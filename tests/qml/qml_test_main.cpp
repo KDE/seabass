@@ -2185,12 +2185,25 @@ public:
     // Two Engine playlists spelling "<folder>/<inner>" on a stick copy: one
     // at the top level with a "/" in its name, and `inner` inside a
     // top-level `folder`. A path Browse cannot tell apart. False on failure.
-    Q_INVOKABLE bool plantEngineSlashTwin(const QString &stickRoot, const QString &folder, const QString &inner)
+    // withTracks: the one in the folder holds the library's first two tracks,
+    // the other its third.
+    Q_INVOKABLE bool plantEngineSlashTwin(const QString &stickRoot, const QString &folder, const QString &inner,
+                                          bool withTracks = false)
     {
         try {
             auto db = djinterop::engine::load_database((stickRoot + QStringLiteral("/Engine Library")).toStdString());
-            db.create_root_playlist((folder + QLatin1Char('/') + inner).toStdString());
-            db.create_root_playlist(folder.toStdString()).create_sub_playlist(inner.toStdString());
+            auto top = db.create_root_playlist((folder + QLatin1Char('/') + inner).toStdString());
+            auto inside = db.create_root_playlist(folder.toStdString()).create_sub_playlist(inner.toStdString());
+            if (withTracks) {
+                const auto tracks = db.tracks();
+                if (tracks.size() < 3) {
+                    qWarning() << "plantEngineSlashTwin: the stick has" << tracks.size() << "tracks, not three";
+                    return false;
+                }
+                inside.add_track_back(tracks.at(0));
+                inside.add_track_back(tracks.at(1));
+                top.add_track_back(tracks.at(2));
+            }
             return true;
         } catch (const std::exception &e) {
             qWarning() << "plantEngineSlashTwin:" << e.what();

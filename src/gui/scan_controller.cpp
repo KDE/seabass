@@ -529,8 +529,8 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         tracksResult.playlistPaths = std::move(playlists.paths);
         for (auto &node : playlists.nodes) {
             if (!node.titles.empty()) {
-                tracksResult.playlistNodes.push_back({node.path, node.titles.back(), static_cast<int>(node.titles.size()) - 1, node.folder});
-                tracksResult.playlistOwnNames.emplace_back(std::move(node.path), std::move(node.titles.back()));
+                tracksResult.playlistNodes.push_back({std::move(node.path), node.titles.back(), static_cast<int>(node.titles.size()) - 1,
+                                                      node.folder, std::move(node.titles)});
             }
         }
         tracksResult.playlistReadError = QString::fromStdString(playlists.error);
@@ -772,14 +772,37 @@ void ScanController::publishDetails(ScanTaskResult &result)
     // The same tracks with the lengths and sizes the Full stage added.
     // Nothing about the page's state changes: the rows update where
     // they stand, and only a listener that cares hears about it.
+    nameMemberships(result.tracks);
     m_allTracks = std::move(result.tracks);
     dropImportPathKeys();
     applyFilters(true);
     emit detailsPublished();
 }
 
+void ScanController::nameMemberships(std::vector<domain::Track> &tracks) const
+{
+    for (domain::Track &track : tracks) {
+        for (domain::PlaylistMembership &membership : track.playlists) {
+            membership.name = m_playlistsNamed.of(membership);
+        }
+    }
+}
+
 void ScanController::publishTracks(ScanTaskResult &result)
 {
+    // First of all what each playlist is called: by the tree, which has the
+    // empty ones, and by the tracks, for one the tree does not list.
+    m_playlistsNamed = {};
+    m_playlistsNamed.count(result.tracks);
+    for (const auto &node : result.playlistNodes) {
+        m_playlistsNamed.count({node.path, -1, 0, node.titles});
+    }
+    nameMemberships(result.tracks);
+    std::erase_if(result.playlistPaths, [this](const std::string &path) { return m_playlistsNamed.shared(path); });
+    for (auto &node : result.playlistNodes) {
+        node.path = m_playlistsNamed.of({node.path, -1, 0, node.titles});
+    }
+
     std::set<std::string> uniquePlaylistNames;
     std::unordered_map<std::string, int> countByPlaylist;
     for (const auto &track : result.tracks) {
@@ -794,9 +817,8 @@ void ScanController::publishTracks(ScanTaskResult &result)
         uniquePlaylistNames.insert(path);
     }
     m_scannedPlaylistOwnNames.clear();
-    // Twins collapse here, the last one wins (see the member).
-    for (const auto &[path, own] : result.playlistOwnNames) {
-        m_scannedPlaylistOwnNames[QString::fromStdString(path)] = QString::fromStdString(own);
+    for (const auto &node : result.playlistNodes) {
+        m_scannedPlaylistOwnNames[QString::fromStdString(node.path)] = QString::fromStdString(node.ownName);
     }
     for (auto it = s_playlistOwnNamesForTesting.constBegin(); it != s_playlistOwnNamesForTesting.constEnd(); ++it) {
         m_scannedPlaylistOwnNames[it.key()] = it.value();
@@ -807,13 +829,19 @@ void ScanController::publishTracks(ScanTaskResult &result)
     // The players' order first: each node as its library lists it, folders
     // before what they hold. A folder that holds tracks of its own (Engine's
     // can) is a playlist as well; one that holds none is a row, not a
-    // playlist. Twins spelling one path are one row.
+    // playlist. Two of one title in one folder are one row: nothing a
+    // row can say tells them apart.
     std::set<std::string> placed;
+    QStringList above;  // the rows the next one can be in, by depth
     const auto place = [&](const std::string &path, const std::string &own, int depth, bool folder, bool playlist) {
+        above.resize(std::min<qsizetype>(above.size(), depth));
+        const QString parent = above.isEmpty() ? QString() : above.back();
+        above << QString::fromStdString(path);
         if (!placed.insert(path).second) {
             return;
         }
-        m_scannedTreeRows.push_back({QString::fromStdString(path), QString::fromStdString(own), depth, folder, playlist});
+        m_scannedTreeRows.push_back(
+            {QString::fromStdString(path), QString::fromStdString(own), depth, folder, playlist, parent});
         if (playlist) {
             m_scannedPlaylistNames << QString::fromStdString(path);
             m_scannedPlaylistTrackCounts[QString::fromStdString(path)] = countByPlaylist[path];
@@ -893,12 +921,30 @@ void ScanController::publishCues(ScanTaskResult &result)
     // The same tracks with their cues: the playlists are what they were,
     // and so is whatever the page has selected among them, so none of
     // that is announced again. The rows update where they stand.
+    nameMemberships(result.tracks);
     m_allTracks = std::move(result.tracks);
     dropImportPathKeys();
     applyFilters(true);
     setCuesPending(false);
     emit tracksPublished(true);
 }
+
+namespace
+{
+
+// The title of a playlist a staged rename lists as `shown`, in the folder
+// listed as `parent` (empty: at the top level).
+QString titleUnder(const QString &parent, const QString &shown)
+{
+    if (parent.isEmpty()) {
+        return shown;
+    }
+    const QString prefix = parent + QLatin1Char('/');
+    return shown.startsWith(prefix) ? shown.mid(prefix.size())
+                                    : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
+}
+
+}  // namespace
 
 void ScanController::rebuildPlaylistNames()
 {
@@ -918,15 +964,8 @@ void ScanController::rebuildPlaylistNames()
         const QString shown = aliasedPlaylistName(m_playlistAliases, row.path);
         // The own title as playlistOwnName() works it out, here once per row
         // rather than a walk of every node per call.
-        QString shownOwn = shown;
-        QString shownParent;
-        if (row.path.size() != row.ownName.size()) {
-            const QString parent = row.path.left(row.path.size() - row.ownName.size() - 1);
-            shownParent = aliasedPlaylistName(m_playlistAliases, parent);
-            const QString shownPrefix = shownParent + QLatin1Char('/');
-            shownOwn = shown.startsWith(shownPrefix) ? shown.mid(shownPrefix.size())
-                                                      : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
-        }
+        const QString shownParent = aliasedPlaylistName(m_playlistAliases, row.parent);
+        const QString shownOwn = shown == row.path ? row.ownName : titleUnder(shownParent, shown);
         m_playlistTreeRows.append(QVariantMap{{QStringLiteral("path"), shown},
                                               {QStringLiteral("key"), row.path},
                                               {QStringLiteral("name"), shownOwn},
@@ -991,15 +1030,15 @@ QString ScanController::playlistOwnName(const QString &shown) const
         if (aliasedPlaylistName(m_playlistAliases, scanned) != shown) {
             continue;
         }
-        // Its parent part, as the scan spelled it, then as the staged
-        // renames spell it now: what is left of `shown` is the title.
-        const QString own = it.value().toString();
-        if (scanned.size() == own.size()) {
-            return shown;
+        if (scanned == shown) {
+            return it.value().toString();
         }
-        const QString parent = scanned.left(scanned.size() - own.size() - 1);
-        const QString shownParent = aliasedPlaylistName(m_playlistAliases, parent) + QLatin1Char('/');
-        return shown.startsWith(shownParent) ? shown.mid(shownParent.size()) : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
+        // Renamed, itself or a folder above it: what is left of `shown`
+        // after the folder it is in, as that is listed now.
+        const auto row = std::find_if(m_scannedTreeRows.begin(), m_scannedTreeRows.end(),
+                                      [&scanned](const ScannedTreeRow &r) { return r.path == scanned; });
+        return titleUnder(row == m_scannedTreeRows.end() ? QString() : aliasedPlaylistName(m_playlistAliases, row->parent),
+                          shown);
     }
     return shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
 }
@@ -1061,30 +1100,16 @@ QVariantMap ScanController::treeAliases(const QVariantMap &renames) const
     if (renames.isEmpty()) {
         return aliases;
     }
-    // Each scanned path's parent by its own title, from the tree: a path
-    // is inside a renamed folder only where the tree says so, never because
-    // it starts with the folder's name and a "/" (#324).
-    QHash<QString, QString> ownNames;
+    // By the tree: a row is inside a renamed folder only where the tree
+    // says so, never because its path starts with the folder's and a "/"
+    // (#324). Folders come before what they hold, so each row's folder has
+    // its name by the time the row is reached. Inside a renamed folder a
+    // rename of its own is not looked at: its new path is under the old one.
     for (const ScannedTreeRow &row : m_scannedTreeRows) {
-        ownNames.insert(row.path, row.ownName);
-    }
-    const auto parentOf = [&ownNames](const QString &path) {
-        const QString own = ownNames.value(path);
-        if (own.isEmpty() || own.size() >= path.size() || !path.endsWith(QLatin1Char('/') + own)) {
-            return QString();
-        }
-        return path.left(path.size() - own.size() - 1);
-    };
-    for (auto it = ownNames.constBegin(); it != ownNames.constEnd(); ++it) {
-        // The outermost renamed one of the path and the folders above it.
-        QString renamed;
-        for (QString at = it.key(); !at.isEmpty(); at = parentOf(at)) {
-            if (renames.contains(at)) {
-                renamed = at;
-            }
-        }
-        if (!renamed.isEmpty()) {
-            aliases.insert(it.key(), renames.value(renamed).toString() + it.key().mid(renamed.size()));
+        if (const auto folder = aliases.constFind(row.parent); !row.parent.isEmpty() && folder != aliases.constEnd()) {
+            aliases.insert(row.path, QString(folder.value().toString() + QLatin1Char('/') + row.ownName));
+        } else if (renames.contains(row.path)) {
+            aliases.insert(row.path, renames.value(row.path));
         }
     }
     // A rename of a path the tree does not list stands as it is.

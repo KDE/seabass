@@ -1230,6 +1230,47 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    Component {
+        id: twinScanComponent
+        ScanController {}
+    }
+
+    // "DC" in the folder "AC" beside a top-level "AC/DC": the sidebar has a
+    // row for each, by a name of its own, with its own tracks and count
+    // (#324). The other playlists keep their path.
+    function test_twoPlaylistsOfOnePathAreTwoRows() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantEngineSlashTwin(stick, "AC", "DC", true), "two playlists spell AC/DC");
+        const scan = createTemporaryObject(twinScanComponent, testCase);
+        scan.scan("engine", stick + "/Engine Library");
+        tryCompare(scan, "busy", false, 60000);
+        compare(scan.errorMessage, "");
+        const rows = scan.playlistTreeRows.filter(r => r.path.indexOf("AC") === 0);
+        const said = rows.map(r => [r.path, r.name, r.depth, r.folder, r.parent].join("|")).sort();
+        compare(said.join("\n"), ["AC/DC (DC in AC)|DC|1|false|AC", "AC/DC (top level)|AC/DC|0|false|",
+                                  "AC|AC|0|true|"].sort().join("\n"));
+        const inside = "AC/DC (DC in AC)";
+        const top = "AC/DC (top level)";
+        compare(scan.playlistTrackCounts[inside], 2);
+        compare(scan.playlistTrackCounts[top], 1);
+        compare(scan.playlistNames.filter(n => n === inside || n === top).length, 2);
+        compare(scan.playlistOwnName(inside), "DC");
+        compare(scan.playlistOwnName(top), "AC/DC");
+        compare(scan.playlistSummary(inside).count, 2);
+        scan.filterByPlaylist(top);
+        compare(scan.tracks.trackCount(), 1, "the top-level one's own track");
+        scan.filterByPlaylist(inside);
+        compare(scan.tracks.trackCount(), 2, "the two of the one in the folder");
+        compare(scan.folderTracks([inside, top]).map(t => t.folderPlaylist).join(" "), "DC DC AC/DC");
+        // The folder renamed: what it holds goes along, its twin stays.
+        scan.setPlaylistAliases({"AC": "Volt"});
+        compare(scan.playlistNames.filter(n => n === "Volt/DC" || n === top).length, 2, scan.playlistNames.join(" "));
+        compare(scan.playlistTrackCounts["Volt/DC"], 2);
+        compare(scan.playlistOwnName("Volt/DC"), "DC");
+        compare(scan.playlistOwnName(top), "AC/DC");
+    }
+
     // Two Engine playlists spelling "AC/DC" (one named so, one "DC" in a
     // folder "AC"): a move of that path, or into it, would have to guess
     // which one, so it is refused when asked, as a delete is, and nothing

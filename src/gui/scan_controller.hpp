@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "domain/playlist_names.hpp"
 #include "domain/track.hpp"
 #include "gui/mix_fit_controller.hpp"
 #include "gui/recordings_controller.hpp"
@@ -209,10 +210,6 @@ struct ScanTaskResult
     // Only on the Tracks result: every playlist the catalog holds, by
     // full path, the empty ones among them, which no track names.
     std::vector<std::string> playlistPaths;
-    // Every node's own title by its full path, folders included: Engine
-    // counts any playlist with children as a folder, and it can still be
-    // renamed (#328).
-    std::vector<std::pair<std::string, std::string>> playlistOwnNames;
     // Every node, folders included, in the order the players show them
     // (folders before what they hold, siblings in the library's own
     // order), with the depth it sits at. What the sidebar draws as a tree.
@@ -222,6 +219,8 @@ struct ScanTaskResult
         std::string ownName;
         int depth = 0;
         bool folder = false;
+        // From the top level down; empty only in a test's nodes.
+        std::vector<std::string> titles;
     };
     std::vector<PlaylistNodeRow> playlistNodes;
     // Only on the Tracks result: why the catalog's playlists could not be
@@ -761,10 +760,17 @@ private:
     // The names and counts as scanned, before the aliases.
     QStringList m_scannedPlaylistNames;
     QVariantMap m_scannedPlaylistTrackCounts;
-    // {scanned path: own title}. Keyed by path, so twins (two nodes
-    // spelling one path) collapse and the last one read wins: harmless,
-    // since a rename of twins is refused at Save.
+    // {scanned path: own title}, folders included: Engine counts any
+    // playlist with children as a folder, and it can still be renamed
+    // (#328).
     QVariantMap m_scannedPlaylistOwnNames;
+    // What the playlists of this scan are called here: their path, and
+    // where they are too when another one has that path (B in the folder A
+    // and a top-level "A/B", #324). A "scanned path" in this class is that
+    // name, and so is the name of every membership in m_allTracks, so two
+    // of one path have rows, tracks, counts and covers of their own.
+    domain::PlaylistNames m_playlistsNamed;
+    void nameMemberships(std::vector<domain::Track> &tracks) const;
     // The sidebar's rows as scanned, before the aliases: folders and
     // playlists in the players' order, then playlists only tracks name.
     struct ScannedTreeRow
@@ -774,6 +780,8 @@ private:
         int depth = 0;
         bool folder = false;
         bool playlist = true;
+        // The row of the folder it is in, by its path; empty at the top.
+        QString parent;
     };
     std::vector<ScannedTreeRow> m_scannedTreeRows;
     QVariantList m_playlistTreeRows;
