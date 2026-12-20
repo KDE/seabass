@@ -114,6 +114,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/SpaceReclaimBar.qml
     qml/common/CueCoveragePie.qml
     qml/common/UnreferencedFilesNotice.qml
+    qml/common/UnusedFilesNotice.qml
     qml/common/StatValue.qml
     qml/common/StatusBadge.qml
     qml/common/StickHeaderRow.qml

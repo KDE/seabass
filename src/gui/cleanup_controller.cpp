@@ -1883,6 +1883,99 @@ void CleanupController::refreshStaleBackups()
         }));
 }
 
+void CleanupController::refreshUnusedFiles(const QString &libraryPath)
+{
+    if (libraryPath.isEmpty()) {
+        return;
+    }
+    const int generation = ++m_unusedGeneration;
+    m_unusedScanning = true;
+    emit unusedFilesChanged();
+    auto *watcher = new QFutureWatcher<UnusedFilesTaskResult>(this);
+    connect(watcher, &QFutureWatcher<UnusedFilesTaskResult>::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        UnusedFilesTaskResult result = takeResult(*watcher);
+        if (result.generation != m_unusedGeneration) {
+            return;  // a newer look is on its way
+        }
+        m_unusedFiles = std::move(result.scan);
+        m_unusedError = result.errorMessage;
+        m_unusedScanning = false;
+        m_unusedLooked = true;
+        emit unusedFilesChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([libraryPath, generation]() {
+        UnusedFilesTaskResult result;
+        result.generation = generation;
+        try {
+            const application::CancellationToken cancel = application::CancellationToken::none();
+            // Every library on the stick, not the one the page works in:
+            // one that is there and cannot be read refuses the look.
+            const auto catalogs = readAllStickCatalogTracks(libraryPath.toStdString(), cancel);
+            result.scan = infrastructure::cleanup::scanUnusedFiles(
+                infrastructure::paths::stickRootForCatalogPath(libraryPath.toStdString()), catalogs.failed, cancel);
+        } catch (const std::exception &e) {
+            result.errorMessage = QString::fromUtf8(e.what());
+        }
+        return result;
+    }));
+}
+
+QVariantMap CleanupController::unusedFiles() const
+{
+    QVariantMap m;
+    int analysis = 0;
+    int artwork = 0;
+    int temp = 0;
+    for (const auto &file : m_unusedFiles.files) {
+        switch (file.kind) {
+        case infrastructure::cleanup::UnusedFileKind::Analysis:
+            ++analysis;
+            break;
+        case infrastructure::cleanup::UnusedFileKind::Artwork:
+            ++artwork;
+            break;
+        case infrastructure::cleanup::UnusedFileKind::WriteTemp:
+            ++temp;
+            break;
+        }
+    }
+    QString state = QStringLiteral("idle");
+    QString refusal;
+    if (m_unusedScanning) {
+        state = QStringLiteral("scanning");
+    } else if (m_unusedLooked) {
+        if (!m_unusedError.isEmpty()) {
+            state = QStringLiteral("refused");
+            refusal = QStringLiteral("Looking for unused files failed (%1), so nothing is offered.").arg(m_unusedError);
+        } else if (!m_unusedFiles.usable) {
+            state = QStringLiteral("refused");
+            refusal = QString::fromStdString(m_unusedFiles.refusal);
+        } else {
+            state = m_unusedFiles.files.empty() ? QStringLiteral("nothing") : QStringLiteral("list");
+        }
+    }
+    QStringList notes;
+    for (const std::string &note : m_unusedFiles.notes) {
+        notes << QString::fromStdString(note);
+    }
+    QStringList consulted;
+    for (const std::string &name : m_unusedFiles.consulted) {
+        consulted << QString::fromStdString(name);
+    }
+    m["state"] = state;
+    m["fileCount"] = static_cast<int>(m_unusedFiles.files.size());
+    m["bytesHuman"] = humanSize(m_unusedFiles.bytes);
+    m["analysisCount"] = analysis;
+    m["artworkCount"] = artwork;
+    m["tempCount"] = temp;
+    m["notes"] = notes;
+    m["consulted"] = consulted;
+    m["walkIncomplete"] = m_unusedFiles.walkIncomplete;
+    m["refusal"] = refusal;
+    return m;
+}
+
 QVariantList CleanupController::staleBackups() const
 {
     QVariantList list;

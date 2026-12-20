@@ -99,6 +99,7 @@ Page {
     Component.onCompleted: {
         root.selectedPlaylistName = root.appSettingsController.lastPlaylistName;
         root.rescanInScope();
+        cleanupController.refreshUnusedFiles(root.currentPath());
     }
 
     // A remembered playlist this library does not have would scan
@@ -331,6 +332,14 @@ Page {
                     UnreferencedFilesNotice {
                         Layout.fillWidth: true
                         info: cleanupController.unreferencedFiles
+                    }
+
+                    // The analysis, artwork and leftover files no library
+                    // uses: told, not yet offered.
+                    UnusedFilesNotice {
+                        objectName: "unusedFilesNotice"
+                        Layout.fillWidth: true
+                        info: cleanupController.unusedFiles
                     }
                 }
             }

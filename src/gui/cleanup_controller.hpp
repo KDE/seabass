@@ -28,6 +28,7 @@
 #include "domain/duplicate_cleanup.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/cleanup/unused_files_scan.hpp"
 
 namespace seabass::gui
 {
@@ -330,6 +331,16 @@ struct StaleBackupsListResult
     int generation = 0;
 };
 
+// What a background look for unused files found (#385), see
+// CleanupController::refreshUnusedFiles(). `generation` lets the controller
+// drop an answer a newer request has overtaken.
+struct UnusedFilesTaskResult
+{
+    infrastructure::cleanup::UnusedFilesScan scan;
+    QString errorMessage;
+    int generation = 0;
+};
+
 // Result of a background prune, see CleanupController::pruneStaleBackups().
 struct StaleBackupsPruneResult
 {
@@ -412,6 +423,12 @@ class CleanupController : public QObject
     // paragraph of text on one page, and every field of it is only ever
     // read together with the others.
     Q_PROPERTY(QVariantMap unreferencedFiles READ unreferencedFiles NOTIFY plansChanged)
+    // The analysis, artwork and temporary files no library on the stick
+    // uses (#385), as refreshUnusedFiles() found them: {state, fileCount,
+    // bytesHuman, analysisCount, artworkCount, tempCount, notes,
+    // consulted, walkIncomplete, refusal}. state is "idle" before a look,
+    // "scanning", "nothing", "list" or "refused".
+    Q_PROPERTY(QVariantMap unusedFiles READ unusedFiles NOTIFY unusedFilesChanged)
     Q_PROPERTY(seabass::gui::PendingDeletionListModel *pendingDeletions READ pendingDeletionsModel CONSTANT)
     Q_PROPERTY(int pendingDeletionsIncludedCount READ pendingDeletionsIncludedCount NOTIFY pendingDeletionsChanged)
     Q_PROPERTY(QString totalPendingBytesHuman READ totalPendingBytesHuman NOTIFY pendingDeletionsChanged)
@@ -455,6 +472,7 @@ public:
     int includedCount() const { return m_model.includedCount(); }
     int includedVisibleCount() const { return m_model.includedVisibleCount(); }
     QVariantMap unreferencedFiles() const;
+    QVariantMap unusedFiles() const;
     PendingDeletionListModel *pendingDeletionsModel() { return &m_pendingModel; }
     int pendingDeletionsIncludedCount() const { return m_pendingModel.includedCount(); }
     QString totalPendingBytesHuman() const;
@@ -561,6 +579,9 @@ public:
     // for is never listed. No backups folder is an empty list, not an
     // error.
     Q_INVOKABLE void refreshStaleBackups();
+    // Looks on the stick `libraryPath` belongs to for files no library on
+    // it uses, off the GUI thread; unusedFiles follows. Lists only.
+    Q_INVOKABLE void refreshUnusedFiles(const QString &libraryPath);
     // Deletes the listed stale backups, oldest first, under the stick's
     // write lock, cancellable between two records like
     // deleteSelectedPendingFiles(). What Undo needs is worked out again
@@ -586,6 +607,7 @@ signals:
     // cancelled, error}, the OperationSummaryDialog shape.
     void pendingDeletionsWriteFinished(const QVariantMap &summary);
     void staleBackupsChanged();
+    void unusedFilesChanged();
     // After pruneStaleBackups(): the same OperationSummaryDialog shape.
     void staleBackupsPruneFinished(const QVariantMap &summary);
     // Another instance is editing this library; no file was deleted.
@@ -645,6 +667,11 @@ private:
     QFutureWatcher<StaleBackupsPruneResult> m_pruneWatcher;
     std::vector<StaleBackup> m_staleBackups;
     int m_staleGeneration = 0;
+    int m_unusedGeneration = 0;
+    bool m_unusedScanning = false;
+    bool m_unusedLooked = false;
+    infrastructure::cleanup::UnusedFilesScan m_unusedFiles;
+    QString m_unusedError;
     bool m_pruning = false;
     bool m_listingStaleBackups = false;
     QString m_format;
