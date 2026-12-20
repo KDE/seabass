@@ -4378,12 +4378,12 @@ uint32_t PdbRowWriter::createPlaylist(uint32_t parentId, const std::string &name
     return id;
 }
 
-bool PdbRowWriter::renamePlaylist(uint32_t id, const std::string &name)
+bool PdbRowWriter::renamePlaylist(uint32_t id, const std::string &name, bool titleMayHoldSlash)
 {
     if (m_format != Format::Export) {
         throw std::logic_error("playlists live in export.pdb");
     }
-    if (name.empty() || name.find('/') != std::string::npos) {  // path-ok: refuses a title with a slash, never cuts one
+    if (name.empty() || (!titleMayHoldSlash && name.find('/') != std::string::npos)) {  // path-ok: refuses a title with a slash, never cuts one
         throw std::invalid_argument("a playlist name must be non-empty and hold no '/'");
     }
     const auto tree = treeRowsOf(m_buffer);

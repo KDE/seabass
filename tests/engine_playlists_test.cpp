@@ -1095,6 +1095,29 @@ int main(int argc, char **argv)
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", " Twin"}, true); }, "flag: same title twice"));
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Semi;colon"}, true); }, "flag: a ';'"));
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", "Semi;colon"}, true); }, "flag: a ';' inside"));
+
+        // "AC/DC" at the top and inside the folder "AC", beside "DC" there
+        // (#324 slice 23a): made and renamed by titles and id, only the one
+        // addressed changes; a ';' is still refused.
+        const std::int64_t acDc = createEnginePlaylist(lib, Titles{"AC", "DC"});
+        const std::int64_t ac = playlistId(idb, "AC", 0);
+        const std::int64_t acDcTop = createEnginePlaylist(lib, Titles{"AC/DC"}, /*spellingMayRepeat=*/true);
+        const std::int64_t acDcIn = createEnginePlaylist(lib, Titles{"AC", "AC/DC"}, /*spellingMayRepeat=*/true);
+        assert(acDcTop == playlistId(idb, "AC/DC", 0) && acDcIn == playlistId(idb, "AC/DC", ac));
+        assert(acDc == playlistId(idb, "DC", ac));
+        assert(resolveEnginePlaylistId(lib, Titles{"AC/DC"}) == acDcTop);
+        assert(resolveEnginePlaylistId(lib, Titles{"AC", "AC/DC"}) == acDcIn);
+        assert(renameEnginePlaylistById(lib, acDcTop, Titles{"Back/In Black"}, &notes));
+        assert(playlistId(idb, "Back/In Black", 0) == acDcTop);
+        assert(playlistId(idb, "AC/DC", ac) == acDcIn && playlistId(idb, "DC", ac) == acDc);
+        assert(renameEnginePlaylistById(lib, acDcIn, Titles{"AC", "Inside"}, &notes));
+        assert(playlistId(idb, "Inside", ac) == acDcIn && playlistId(idb, "DC", ac) == acDc);
+        assert(playlistId(idb, "Back/In Black", 0) == acDcTop);
+        assert(renameEnginePlaylistById(lib, acDcIn, Titles{"AC", "AC/DC"}, &notes) && "renamed to it");
+        assert(playlistId(idb, "AC/DC", ac) == acDcIn);
+        assert(throws([&] { renameEnginePlaylistById(lib, acDcTop, Titles{"AC;DC"}, &notes); }, "rename: a ';'"));
+        assert(throws([&] { createEnginePlaylist(lib, Titles{"AC", "AC;DC"}, true); }, "create: a ';'"));
+        assert(playlistId(idb, "Back/In Black", 0) == acDcTop);
     }
 
     // #360, reworked: a folder Seabass made in an Engine library reads back

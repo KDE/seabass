@@ -685,8 +685,10 @@ public:
     // stay. Refuses as createPlaylist() does (an empty name, a '/', a name
     // its level already has) and an id that is not there, changing
     // nothing; PdbPageFull when the level cannot be placed. Returns false
-    // when the name is that already.
-    bool renamePlaylist(uint32_t id, const std::string &name);
+    // when the name is that already. titleMayHoldSlash lets a '/' through
+    // as createPlaylist's does, for a caller that names playlists by their
+    // titles (#324): the node is found by its id either way.
+    bool renamePlaylist(uint32_t id, const std::string &name, bool titleMayHoldSlash = false);
 
     // Moves a playlist or folder (with everything under it) into the
     // folder newParentId (0: the top level), before the sibling beforeId

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <tuple>
 
 #include <zlib.h>
 
@@ -1779,6 +1780,39 @@ std::optional<int64_t> playlistIdAtPath(SqlCipherDb &db, const std::string &path
     return std::nullopt;
 }
 
+// The node these titles name, found level by level by its parent and its
+// title, never by a spelled path: a title may hold a "/" (#324). Nothing
+// when a level has no node of that title; std::invalid_argument when one
+// has two, since which one is meant cannot be told.
+std::optional<int64_t> playlistIdAtTitles(SqlCipherDb &db, const std::vector<std::string> &titles)
+{
+    std::vector<std::tuple<int64_t, std::string, int64_t>> nodes;
+    {
+        SqlCipherStatement read(db, "SELECT playlist_id, name, playlist_id_parent FROM playlist");
+        while (read.step()) {
+            nodes.emplace_back(read.columnInt64(0), read.columnText(1), read.columnInt64(2));
+        }
+    }
+    int64_t current = 0;
+    for (const std::string &title : titles) {
+        std::optional<int64_t> found;
+        for (const auto &[id, name, parent] : nodes) {
+            if (parent == current && name == title) {
+                if (found) {
+                    throw std::invalid_argument("onelibrary: two playlists are called \"" + title
+                                                + "\" in one folder; refusing to guess which is meant");
+                }
+                found = id;
+            }
+        }
+        if (!found) {
+            return std::nullopt;
+        }
+        current = *found;
+    }
+    return current;
+}
+
 template <typename Statement = SqlCipherStatement>
 int64_t membershipRows(SqlCipherDb &db, int64_t playlistId, const std::vector<int64_t> &contentIds)
 {
@@ -2604,6 +2638,23 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
     return createPlaylistUnder(parentId, name, isFolder, position);
 }
 
+int64_t OneLibraryCueWriter::createPlaylist(const domain::PlaylistPath &path, bool isFolder,
+                                            std::optional<size_t> position)
+{
+    checkNotStale();
+    const auto &titles = path.titles();
+    int64_t parentId = 0;
+    if (titles.size() > 1) {
+        const std::vector<std::string> folder(titles.begin(), titles.end() - 1);
+        const auto parent = playlistIdAtTitles(writeConnection(), folder);
+        if (!parent) {
+            throw std::invalid_argument("onelibrary: no folder \"" + domain::PlaylistPath::of(folder)->shown() + "\"");
+        }
+        parentId = *parent;
+    }
+    return createPlaylistUnder(parentId, titles.back(), isFolder, position);
+}
+
 int64_t OneLibraryCueWriter::createPlaylistUnder(int64_t parentId, const std::string &title, bool isFolder,
                                                  std::optional<size_t> position)
 {
@@ -2670,21 +2721,39 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
         throw std::invalid_argument("onelibrary: a playlist name must be non-empty and hold no '/'");
     }
     checkNotStale();
-    SqlCipherDb &db = writeConnection();
-    const auto id = playlistIdAtPath(db, path);
+    const auto id = playlistIdAtPath(writeConnection(), path);
     if (!id) {
         throw std::runtime_error("onelibrary: no playlist \"" + path + "\"");
     }
+    return renamePlaylistRow(*id, name, path);
+}
+
+bool OneLibraryCueWriter::renamePlaylist(const domain::PlaylistPath &path, const std::string &name)
+{
+    if (name.empty()) {
+        throw std::invalid_argument("onelibrary: a playlist name must be non-empty");
+    }
+    checkNotStale();
+    const auto id = playlistIdAtTitles(writeConnection(), path.titles());
+    if (!id) {
+        throw std::runtime_error("onelibrary: no playlist \"" + path.shown() + "\"");
+    }
+    return renamePlaylistRow(*id, name, path.shown());
+}
+
+bool OneLibraryCueWriter::renamePlaylistRow(int64_t id, const std::string &name, const std::string &shown)
+{
+    SqlCipherDb &db = writeConnection();
     const auto rows = playlistRows(db);
-    const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == *id; });
+    const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == id; });
     if (row == rows.end()) {
-        throw std::runtime_error("onelibrary: no playlist \"" + path + "\"");
+        throw std::runtime_error("onelibrary: no playlist \"" + shown + "\"");
     }
     if (row->name == name) {
         return false;
     }
     for (const auto &r : rows) {
-        if (r.parentId == row->parentId && r.id != *id && r.name == name) {
+        if (r.parentId == row->parentId && r.id != id && r.name == name) {
             throw std::invalid_argument("onelibrary: \"" + name + "\" is already there");
         }
     }
@@ -2692,7 +2761,7 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
     try {
         SqlCipherStatement update(db, "UPDATE playlist SET name = ? WHERE playlist_id = ?");
         update.bindText(1, name);
-        update.bindInt64(2, *id);
+        update.bindInt64(2, id);
         update.run();
         db.exec("COMMIT;");
     } catch (...) {
@@ -2702,17 +2771,17 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
         }
         throw;
     }
-    // Read back by the row's id, not by the path rebuilt from `path`: a
+    // Read back by the row's id, not by a path rebuilt from the old one: a
     // name that itself holds a "/" puts a slash inside the spelled path,
-    // and the last '/' of `path` is then not the segment separator, so
-    // the rebuilt path names a playlist that does not exist (#317).
+    // and the last '/' of it is then not the segment separator, so the
+    // rebuilt path names a playlist that does not exist (#317).
     (void)runReadBack([&] {
         ReadBackStatement check(readBackConnection(),
                                 "SELECT name, playlist_id_parent FROM playlist WHERE playlist_id = ?");
-        check.bindInt64(1, *id);
+        check.bindInt64(1, id);
         if (!check.step() || check.columnText(0) != name || check.columnInt64(1) != row->parentId) {
             throw std::runtime_error("onelibrary: post-write verification failed, the playlist row "
-                                     + std::to_string(*id) + " is not renamed to \"" + name + "\"");
+                                     + std::to_string(id) + " is not renamed to \"" + name + "\"");
         }
     });
     refreshStalenessBaseline();

@@ -321,6 +321,69 @@ int main(int argc, char **argv)
     }
     std::cout << "case 8 (a '/' refused by default, taken whole when asked for) OK\n";
 
+    // 9. "AC/DC" at the top level and in the folder AC, beside DC in that
+    //    folder (#324 slice 23a): created and renamed by id with the
+    //    titles whole, only the one addressed changes; a rename to a name
+    //    with a '/' is refused unless asked for, and changes nothing.
+    {
+        const auto nameOf = [&](uint32_t id) {
+            PdbRowWriter r(path);
+            for (const auto &n : r.playlistTree()) {
+                if (n.id == id) {
+                    return std::make_tuple(n.parentId, n.name);
+                }
+            }
+            return std::make_tuple(uint32_t{0xFFFFFFFF}, std::string());
+        };
+        uint32_t folder = 0;
+        uint32_t dc = 0;
+        uint32_t top = 0;
+        uint32_t inside = 0;
+        {
+            PdbRowWriter w(path);
+            folder = w.createPlaylist(0, "AC", true);
+            dc = w.createPlaylist(folder, "DC", false);
+            top = w.createPlaylist(0, "AC/DC", false, std::nullopt, /*titleMayHoldSlash=*/true);
+            inside = w.createPlaylist(folder, "AC/DC", false, std::nullopt, /*titleMayHoldSlash=*/true);
+            assert(w.commit());
+        }
+        assert(nameOf(top) == std::make_tuple(uint32_t{0}, std::string("AC/DC")));
+        assert(nameOf(inside) == std::make_tuple(folder, std::string("AC/DC")));
+        assert(nameOf(dc) == std::make_tuple(folder, std::string("DC")));
+        {
+            PdbRowWriter w(path);
+            bool refused = false;
+            try {
+                w.renamePlaylist(dc, "D/C");
+            } catch (const std::invalid_argument &) {
+                refused = true;
+            }
+            assert(refused && "a '/' in a new name is refused by default");
+            assert(w.renamePlaylist(top, "Back/In Black", /*titleMayHoldSlash=*/true));
+            assert(w.commit());
+        }
+        assert(nameOf(top) == std::make_tuple(uint32_t{0}, std::string("Back/In Black")));
+        assert(nameOf(inside) == std::make_tuple(folder, std::string("AC/DC")));
+        assert(nameOf(dc) == std::make_tuple(folder, std::string("DC")));
+        {
+            PdbRowWriter w(path);
+            assert(w.renamePlaylist(top, "AC/DC", /*titleMayHoldSlash=*/true));
+            assert(w.renamePlaylist(inside, "Inside", /*titleMayHoldSlash=*/true));
+            bool refused = false;
+            try {
+                w.renamePlaylist(dc, "Inside", /*titleMayHoldSlash=*/true);
+            } catch (const std::invalid_argument &) {
+                refused = true;
+            }
+            assert(refused && "a name its level already has");
+            assert(w.commit());
+        }
+        assert(nameOf(top) == std::make_tuple(uint32_t{0}, std::string("AC/DC")));
+        assert(nameOf(inside) == std::make_tuple(folder, std::string("Inside")));
+        assert(nameOf(dc) == std::make_tuple(folder, std::string("DC")));
+    }
+    std::cout << "case 9 (AC/DC beside DC in AC: only the one addressed changes) OK\n";
+
     fs::remove_all(dir);
     std::cout << "pdb_playlist_tree_test: all cases passed\n";
     return 0;

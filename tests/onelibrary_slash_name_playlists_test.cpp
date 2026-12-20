@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/playlist_path.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -28,6 +29,7 @@
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
+using seabass::domain::PlaylistPath;
 using seabass::infrastructure::onelibrary::OneLibraryCueWriter;
 using seabass::infrastructure::onelibrary::SqlCipherDb;
 using seabass::infrastructure::onelibrary::SqlCipherLibrary;
@@ -92,7 +94,9 @@ int main(int argc, char **argv)
            "(4, 2, 'X / Y', NULL, 1, 0), "
            "(5, 3, 'C / D', NULL, 0, 0), "
            "(6, 4, 'C ', NULL, 1, 0), "
-           "(7, 0, ' D', NULL, 0, 6)");
+           "(7, 0, ' D', NULL, 0, 6), "
+           "(8, 5, 'Twin', NULL, 0, 0), "
+           "(9, 6, 'Twin', NULL, 0, 0)");
 
     // Held by pointer so it can be closed before the scratch stick is
     // removed: Windows will not delete a database something has open.
@@ -225,6 +229,88 @@ int main(int argc, char **argv)
         assert(n && n->name == "a/b" && n->parentId == 0);
     }
     std::cout << "createPlaylist by path refuses a '/', createPlaylistUnder takes it OK\n";
+
+    // 8. Addressed by titles (#324), a title may hold a "/": "AC/DC" at the
+    // top level and inside the folder "AC", beside "DC" in that folder,
+    // which the joined path "AC/DC" would also spell. Each create, rename
+    // to and rename from changes only the node its titles address.
+    {
+        const auto at = [](std::vector<std::string> titles) { return *PlaylistPath::of(std::move(titles)); };
+        const int64_t folder = w.createPlaylist(at({"AC"}), true);
+        const int64_t dc = w.createPlaylist(at({"AC", "DC"}), false);
+        const int64_t top = w.createPlaylist(at({"AC/DC"}), false);
+        const int64_t inside = w.createPlaylist(at({"AC", "AC/DC"}), false);
+        const auto check = [&](int64_t id, int64_t parent, const std::string &name) {
+            const auto tree = w.playlistTree();
+            const auto *n = nodeWithId(tree, id);
+            assert(n && n->parentId == parent && n->name == name);
+        };
+        check(folder, 0, "AC");
+        check(dc, folder, "DC");
+        check(top, 0, "AC/DC");
+        check(inside, folder, "AC/DC");
+
+        assert(w.renamePlaylist(at({"AC/DC"}), "Back/In Black"));
+        check(top, 0, "Back/In Black");
+        check(inside, folder, "AC/DC");
+        check(dc, folder, "DC");
+        assert(w.renamePlaylist(at({"Back/In Black"}), "AC/DC"));
+        check(top, 0, "AC/DC");
+
+        assert(w.renamePlaylist(at({"AC", "AC/DC"}), "Inside"));
+        check(inside, folder, "Inside");
+        check(top, 0, "AC/DC");
+        check(dc, folder, "DC");
+        assert(w.renamePlaylist(at({"AC", "DC"}), "D/C"));
+        check(dc, folder, "D/C");
+        check(inside, folder, "Inside");
+
+        // A name the level has already is refused, and nothing changes.
+        bool refused = false;
+        try {
+            w.renamePlaylist(at({"AC", "D/C"}), "Inside");
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused);
+        check(dc, folder, "D/C");
+
+        // The joined path two nodes spell is one node by its titles.
+        assert(w.renamePlaylist(at({"C / D"}), "Top C D"));
+        check(5, 0, "Top C D");
+        check(7, 6, " D");
+
+        // Two nodes of one title at one level: which is meant is not
+        // known, so the writer refuses and renames neither.
+        refused = false;
+        try {
+            w.renamePlaylist(at({"Twin"}), "One");
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused);
+        check(8, 0, "Twin");
+        check(9, 0, "Twin");
+
+        // A path that is not there, and a folder that is not there.
+        refused = false;
+        try {
+            w.renamePlaylist(at({"AC", "Nothing"}), "Something");
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        assert(refused);
+        const auto before = w.playlistTree().size();
+        refused = false;
+        try {
+            w.createPlaylist(at({"No Folder", "AC/DC"}), false);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused);
+        assert(w.playlistTree().size() == before);
+    }
+    std::cout << "create and rename by titles, a title holding a '/', only the one addressed changes OK\n";
 
     writer.reset();
     std::error_code ignored;

@@ -17,6 +17,7 @@
 
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "domain/onelibrary_cue_table.hpp"
+#include "domain/playlist_path.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -676,6 +677,14 @@ public:
     // folder, or a title its level already has.
     int64_t createPlaylistUnder(int64_t parentId, const std::string &title, bool isFolder,
                                 std::optional<size_t> position = std::nullopt);
+    // The same for a caller that names the new playlist by its titles
+    // (#324): the folders it goes in from the top down, its own title
+    // last, which may hold a "/". Each folder is found by its parent and
+    // its title, never by a spelled path; a level with two nodes of that
+    // title is refused rather than guessed (std::invalid_argument), as are
+    // a missing folder and the reasons createPlaylistUnder refuses.
+    int64_t createPlaylist(const domain::PlaylistPath &path, bool isFolder,
+                           std::optional<size_t> position = std::nullopt);
     // Deletes the playlist or folder at `path` with everything under it
     // and every playlist_content row of those playlists; the level closes
     // up. Tracks stay: rekordbox also deletes tracks no other playlist
@@ -690,6 +699,13 @@ public:
     // there is no such playlist. Verified on a fresh connection. Returns
     // false when the name is that already.
     bool renamePlaylist(const std::string &path, const std::string &name);
+    // The same for the playlist or folder these titles name (#324): it
+    // is found level by level by its titles, never by a spelled path, so
+    // the new name may hold a "/". Throws std::invalid_argument for an
+    // empty name, a name its level already has, or a level where two
+    // nodes hold the title asked for (refused, never guessed), and
+    // std::runtime_error when there is no such playlist.
+    bool renamePlaylist(const domain::PlaylistPath &path, const std::string &name);
     // Moves the playlist or folder `id` (with everything under it) into
     // the folder newParentId (0: the top level), before the node beforeId
     // there, or last. The same parent is a reorder. One transaction sets
@@ -771,6 +787,9 @@ private:
     // what kind of node it is: the path form keeps writing where it always
     // has, addToPlaylistById refuses a folder first.
     bool appendToPlaylist(int64_t playlistId, const std::string &filePath);
+    // Both renamePlaylist forms once they have found the row: `shown`
+    // names it in a message.
+    bool renamePlaylistRow(int64_t id, const std::string &name, const std::string &shown);
 
     // The two connections this writer works through, opened on first use
     // and then kept.
