@@ -7335,6 +7335,20 @@ endif()
 target_compile_definitions(cli_onelibrary_write_report_test PRIVATE SEABASS_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\")
 add_test(NAME cli_onelibrary_write_report_test COMMAND cli_onelibrary_write_report_test)
 
+# #308: the CLI refuses an "Apply?" answered after the library's stick was pulled and left an empty mount
+# point. Drives the binary through a pseudo-terminal, so not on Windows.
+if(NOT WIN32)
+    add_executable(cli_library_gone_at_prompt_test tests/cli_library_gone_at_prompt_test.cpp)
+    target_include_directories(cli_library_gone_at_prompt_test PRIVATE src tests)
+    target_link_libraries(cli_library_gone_at_prompt_test PRIVATE seabass_core_testing)
+    if(NOT APPLE)
+        target_link_libraries(cli_library_gone_at_prompt_test PRIVATE util)
+    endif()
+    add_test(NAME cli_library_gone_at_prompt COMMAND cli_library_gone_at_prompt_test $<TARGET_FILE:seabass-cli>
+             ${_cli_fixture})
+    set_tests_properties(cli_library_gone_at_prompt PROPERTIES TIMEOUT 300)
+endif()
+
 add_executable(onelibrary_playlist_tree_test tests/onelibrary_playlist_tree_test.cpp)
 target_link_libraries(onelibrary_playlist_tree_test PRIVATE seabass_core_testing ZLIB::ZLIB)
 target_include_directories(onelibrary_playlist_tree_test PRIVATE src tests)
