@@ -1873,4 +1873,52 @@ TestCase {
     // The page's own controller, for contrast, does work out its previews.
     // A playlist whose lists differ has rows in conflict, which have no
     // state; "Select only" once read their state and aborted.
+    // The badge's repair is read on the page (#366 review): while it runs
+    // the page says so, a refusal is shown with what happened and why, and
+    // a run that lands says its outcome. With the page's Connections to its
+    // repairer deleted this test fails on the popup that never opens.
+    function test_theRepairIsSaidWhileItRunsWhenItFailsAndWhenItLands() {
+        const o = openOn(t73(), {appSettingsController: {experimentalFeaturesEnabled: true}});
+        waitSettled(o.c);
+        const repairer = findChild(o.page, "damagedRepairer");
+        verify(repairer !== null);
+        compare(repairer.experimentalEnabled, true, "experimental on, so the repair may stage");
+
+        // A repair that fails: a file no library on the stick lists. The run
+        // starts and is said in the body while it runs, then the refusal is
+        // shown, headed as what did not happen.
+        verify(repairer.analyseTrackAgain(o.page.rekordboxPath, o.page.enginePath, "/not/on/the/stick.mp3"),
+               "the repair starts");
+        const progressRow = findChild(o.page, "repairProgressRow");
+        verify(progressRow !== null, "the page has its repair progress row");
+        tryVerify(() => repairer.busy, 10000, "the repair runs");
+        tryVerify(() => progressRow.visible, 5000, "and the page says it is running");
+        const message = findChild(o.page, "repairMessage");
+        verify(message !== null, "the page has its repair message popup");
+        tryVerify(() => repairer.errorMessage.length > 0, 120000, "the repair is refused");
+        tryVerify(() => message.opened, 5000, "the refusal is shown on the page");
+        compare(message.title, "Not analysed again", "headed as what did not happen");
+        verify(message.headline.indexOf("no library") >= 0 && message.headline.indexOf("analyse again") >= 0,
+               "what happened and why: " + message.headline);
+        findChild(message, "acceptButton").clicked();
+        tryVerify(() => !message.opened, 5000, "closed with OK");
+
+        // A repair that runs to its end: a real track of the stick asked for,
+        // and the outcome dialog on the page says what came of it, with the
+        // reason for what was left as it is (the fixture's audio is cut down,
+        // so its rows describe another size than the files have).
+        const track = o.c.zoomTrack(b04);
+        verify(track.filePath && track.filePath.length > 0, "B04's file on the stick");
+        verify(repairer.analyseTrackAgain(o.page.rekordboxPath, o.page.enginePath, track.filePath),
+               "the repair starts");
+        const result = findChild(o.page, "repairResultDialog");
+        verify(result !== null, "the page has its repair result dialog");
+        tryVerify(() => result.opened, 300000, "the outcome is shown");
+        const name = track.filePath.split("/").pop();
+        compare(result.headline, "\"" + name + "\" could not be analysed again.");
+        verify(result.detailText.indexOf("another size") >= 0,
+               "what happened and why, in the outcome: " + result.detailText);
+        findChild(result, "repairResultOkButton").clicked();
+        tryVerify(() => !result.opened, 5000);
+    }
 }

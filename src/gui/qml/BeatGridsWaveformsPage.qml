@@ -63,11 +63,17 @@ Page {
     // Analyse again for a waveform's Damaged badge (#366), staged into the
     // same session as the page's other changes and written by its Save.
     // Experimental, as Analyse again is; the app's setting is bound here.
+    // Its run, refusal and outcome are read below, as Browse reads its own
+    // controller's: a repair that fails or is refused is never silent.
     TrackImportController {
-        id: repairer
+        id: damagedRepairer
+        objectName: "damagedRepairer"
         experimentalEnabled: root.appSettingsController !== null
             && root.appSettingsController.experimentalFeaturesEnabled === true
     }
+    // An Analyse again running now (the badge's repair): said in the body
+    // while it runs.
+    readonly property bool repairing: damagedRepairer.busy
 
     Component.onCompleted: root.controller.load(root.rekordboxPath, root.enginePath)
     // Back in front after another page saved to this stick (the link below
@@ -96,6 +102,60 @@ Page {
         parent: root
         z: 1100
         anchors.centerIn: parent
+    }
+    // What the badge's repair was refused with (#366): the words say what
+    // happened, why and what to do next; the title heads it as what did not
+    // happen, as Browse heads the same controller's errors (Analyse again
+    // imports nothing).
+    MessagePopup {
+        id: repairMessage
+        objectName: "repairMessage"
+    }
+    Connections {
+        target: damagedRepairer
+        function onErrorMessageChanged() {
+            if (damagedRepairer.errorMessage.length > 0) {
+                repairMessage.show(damagedRepairer.errorMessage, true,
+                                   damagedRepairer.errorSource === "reanalysis" ? qsTr("Not analysed again")
+                                                                         : qsTr("Not imported"));
+            }
+        }
+        function onReanalysisReady() {
+            repairResultDialog.outcome = damagedRepairer.lastReanalysis;
+            repairResultDialog.open();
+        }
+    }
+    // What the badge's repair came to (#366): how many tracks wait for
+    // Save with a new analysis, and which were left as they are, with why.
+    SeabassDialog {
+        id: repairResultDialog
+        objectName: "repairResultDialog"
+        property var outcome: ({})
+        readonly property int analysed: outcome.analysed ?? 0
+        readonly property string track: outcome.track ?? ""
+        readonly property int cuesToMove: outcome.cuesToMove ?? 0
+        readonly property var leftAloneTracks: outcome.leftAloneTracks ?? []
+        severity: analysed > 0 ? SeabassDialog.Info : SeabassDialog.Warning
+        title: qsTr("Analyse again")
+        headline: analysed > 0
+            ? (analysed === 1 ? qsTr("1 track analysed again.") : qsTr("%n tracks analysed again.", "", analysed))
+            : qsTr("\"%1\" could not be analysed again.").arg(track)
+        detailText: (analysed > 0 ? qsTr("Nothing is written until you save.") : "")
+            + (cuesToMove > 0
+                ? (analysed > 0 ? " " : "") + qsTr("%n cue points or loops would move with the new grid on Save.",
+                                                   "", cuesToMove)
+                : "")
+            + (leftAloneTracks.length > 0
+                ? "\n\n" + leftAloneTracks.map(t => t.name + ": " + t.why).join("\n")
+                : "")
+        footer: DialogButtonBox {
+            Button {
+                objectName: "repairResultOkButton"
+                text: qsTr("OK")
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
     }
     Connections {
         target: root.controller
@@ -746,6 +806,40 @@ Page {
                 + " data to check what syncing would change..."
         }
 
+        // The Damaged badge's repair while it runs (#366): the track being
+        // analysed again and how far along it is, so a run is never
+        // invisible. Its refusal and outcome come as dialogs above.
+        RowLayout {
+            objectName: "repairProgressRow"
+            Layout.fillWidth: true
+            visible: root.repairing
+            spacing: Theme.rowSpacing
+            SeabassBusyIndicator {
+                running: root.repairing
+                implicitWidth: Theme.scaled(20)
+                implicitHeight: Theme.scaled(20)
+                Layout.alignment: Qt.AlignVCenter
+            }
+            Label {
+                objectName: "repairProgressLabel"
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                color: Theme.textMuted
+                text: damagedRepairer.reanalysingTrack.length > 0
+                    ? qsTr("Analysing \"%1\" again...").arg(damagedRepairer.reanalysingTrack)
+                    : qsTr("Analysing again...")
+            }
+            ProgressTrack {
+                objectName: "repairProgressBar"
+                visible: damagedRepairer.progressPlanned
+                barHeight: Theme.scaled(6)
+                Layout.preferredWidth: Theme.scaled(160)
+                Layout.alignment: Qt.AlignVCenter
+                to: 1
+                value: damagedRepairer.progressFraction
+            }
+        }
+
         ListView {
             id: trackList
             objectName: "trackList"
@@ -991,7 +1085,7 @@ Page {
                                 filePath: trackRow.playTrack.filePath || ""
                                 rekordboxPath: root.rekordboxPath
                                 enginePath: root.enginePath
-                                repairer: repairer
+                                repairer: damagedRepairer
                                 experimental: root.appSettingsController !== null
                                     && root.appSettingsController.experimentalFeaturesEnabled === true
                             }
@@ -1171,7 +1265,7 @@ Page {
                                 filePath: trackRow.playTrack.filePath || ""
                                 rekordboxPath: root.rekordboxPath
                                 enginePath: root.enginePath
-                                repairer: repairer
+                                repairer: damagedRepairer
                                 experimental: root.appSettingsController !== null
                                     && root.appSettingsController.experimentalFeaturesEnabled === true
                             }
