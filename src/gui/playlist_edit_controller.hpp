@@ -504,6 +504,9 @@ private:
     // of them waits to be deleted. `what` opens the refusal. Empty when
     // it can.
     QString folderDeleteRefusal(const QStringList &names, const QString &what) const;
+    // The same for adding, moving or removing a track: also when one of
+    // the playlists itself waits to be deleted.
+    QString trackEditGoingRefusal(const QStringList &names, const QString &what) const;
     void runNextLookup();
     void onLookupFinished();
     void setBusy(bool busy);

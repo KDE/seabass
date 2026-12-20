@@ -927,6 +927,37 @@ TestCase {
         verify(!EditSessionRegistry.anyDirty);
     }
 
+    // The page asks whether to add a track some library lacks; the answer
+    // comes after the playlist's delete was staged: not staged behind it,
+    // where it would find no playlist and stop the whole save.
+    function test_anAddAnsweredAfterThePlaylistsDeleteIsRefused() {
+        const t = scannedCopy(null);
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        const asks = createTemporaryObject(additionAskSpy, testCase, {target: browse});
+        const file = fileOnStick(t, "Contents/795079.mp3");
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, "Playlist 000", file, "A Track")), browse.errorMessage);
+        compare(asks.count, 1);
+        verify(edited(browse, browse.deletePlaylist(t.pioneer, engine, "Playlist 000")), browse.errorMessage);
+        compare(t.session.pendingCount, 1);
+        browse.addAnyway("Playlist 000", file);
+        compare(t.session.pendingCount, 1, "the delete alone");
+        verify(browse.errorMessage.indexOf("the playlist \"Playlist 000\" is to be deleted when you Save") > 0, browse.errorMessage);
+        // Nor is one moved out of it into a playlist made where missing.
+        verify(edited(browse, browse.addToPlaylistMakingItWhereMissing(t.pioneer, engine, "Made Here", file, "A Track", -1,
+                                                                       "Playlist 000")), browse.errorMessage);
+        if (asks.count > 1) {
+            browse.addAnyway("Made Here", file);
+        }
+        compare(t.session.pendingCount, 1, "the delete alone, and no playlist made");
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+    }
+    Component {
+        id: additionAskSpy
+        SignalSpy { signalName: "additionNeedsLibraries" }
+    }
+
     // Browse's Cancel beside Save, with the real controllers: two playlist
     // edits staged, Cancel asks, Discard drops both, the session is clean,
     // nothing is said and Back leaves without asking.

@@ -1716,6 +1716,37 @@ TestCase {
         verify(!edits.isFolderDeleteStaged("Box"));
         verify(!edits.isPlaylistStaged("Box/Picked"));
 
+        // The same for a playlist deleted on its own: Save would make the
+        // edit after the delete, find no playlist and stop whole.
+        verify(edits.deletePlaylist(pioneer, engine, "Other"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        const gone = " cannot be staged now: the playlist \"Other\" is to be deleted when you Save. Keep the playlist "
+                   + "first (its menu, Keep this playlist), then try again.";
+        verify(!edits.addToPlaylist(pioneer, engine, "Other", picked[0], "Picked's", -1));
+        compare(edits.errorMessage, "Adding a track to \"Other\"" + gone);
+        verify(!edits.addToPlaylist(pioneer, engine, "Box/Picked", other[0], "Other's", -1, "Other"));
+        compare(edits.errorMessage, "Adding a track to \"Box/Picked\"" + gone);
+        verify(!edits.moveInPlaylist(pioneer, engine, "Other", other[0], "Other's", 0));
+        compare(edits.errorMessage, "Moving a track in \"Other\"" + gone);
+        verify(!edits.removeFromPlaylist(pioneer, engine, "Other", other[0], "Other's"));
+        compare(edits.errorMessage, "Removing a track from \"Other\"" + gone);
+        compare(session.pendingCount, 1);
+        edits.keepPlaylist("Other");
+        compare(session.pendingCount, 0);
+        // Asked for while the delete is still being looked up: refused in
+        // its turn. Kept, it is taken.
+        verify(edits.deletePlaylist(pioneer, engine, "Other"), edits.errorMessage);
+        verify(edits.moveInPlaylist(pioneer, engine, "Other", other[0], "Other's", 0), edits.errorMessage);
+        compare(settledEdits(edits), "Moving a track in \"Other\"" + gone);
+        compare(session.pendingCount, 1);
+        edits.keepPlaylist("Other");
+        verify(edits.moveInPlaylist(pioneer, engine, "Other", other[0], "Other's", 0), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        session.discard();
+        compare(session.pendingCount, 0);
+
         // Agreed for what it held: one playlist in, the other out, it holds
         // as many as before, and the delete is refused.
         verify(edits.movePlaylist(pioneer, engine, ["Other"], ["Box"], ""), edits.errorMessage);

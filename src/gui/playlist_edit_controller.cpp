@@ -1124,6 +1124,26 @@ QString PlaylistEditController::folderDeleteRefusal(const QStringList &names, co
     return {};
 }
 
+QString PlaylistEditController::trackEditGoingRefusal(const QStringList &names, const QString &what) const
+{
+    // First, as its delete stages one for each playlist in it: what to
+    // keep is the folder.
+    if (const QString refusal = folderDeleteRefusal(names, what); !refusal.isEmpty() || !m_session) {
+        return refusal;
+    }
+    // Staged by any page. The edit would come after the delete, find no
+    // playlist and stop the whole save.
+    const QStringList staged = m_session->pendingIds();
+    for (const QString &name : names) {
+        if (!name.isEmpty() && staged.contains(DeletePlaylistChange::idFor(name.toStdString()))) {
+            return QStringLiteral("%1 cannot be staged now: the playlist \"%2\" is to be deleted when you Save. Keep "
+                                  "the playlist first (its menu, Keep this playlist), then try again.")
+                .arg(what, name);
+        }
+    }
+    return {};
+}
+
 bool PlaylistEditController::planFolderDelete(const QString &rekordboxPath, const QString &enginePath,
                                               const QStringList &titles)
 {
@@ -1722,20 +1742,21 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
                          .arg(playlist)
                    : QString();
     };
-    // Into a playlist, or out of one, of a folder staged to go: the
-    // folder's delete would meet it at Save. Asked again at the lookup.
-    const auto inFolderGoing = [=, this]() -> QString {
+    // Into a playlist, or out of one, that is staged to go, or whose
+    // folder is: the delete would meet it at Save. Asked again at the
+    // lookup.
+    const auto going = [=, this]() -> QString {
         QStringList names = namesOf(playlist);
         if (!moveFrom.isEmpty()) {
             names << namesOf(moveFrom);
         }
-        return folderDeleteRefusal(names, QStringLiteral("Adding a track to \"%1\"").arg(playlist));
+        return trackEditGoingRefusal(names, QStringLiteral("Adding a track to \"%1\"").arg(playlist));
     };
     if (const QString refusal = madeByImport(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
-    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+    if (const QString refusal = going(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
@@ -1760,7 +1781,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
                 setErrorMessage(refusal);
                 return;
             }
-            if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+            if (const QString refusal = going(); !refusal.isEmpty()) {
                 setErrorMessage(refusal);
                 return;
             }
@@ -1841,6 +1862,18 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
 
 void PlaylistEditController::stageAdd(const PendingAdd &add)
 {
+    // Asked again now: the page's answer may have come after a delete was
+    // staged. One made where missing says its own below.
+    QStringList names = add.whereMissing ? QStringList() : namesOf(add.playlist);
+    if (!add.moveFrom.isEmpty()) {
+        names << namesOf(add.moveFrom);
+    }
+    if (const QString refusal =
+            trackEditGoingRefusal(names, QStringLiteral("Adding a track to \"%1\"").arg(add.playlist));
+        !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return;
+    }
     if (add.whereMissing) {
         // Asked again now: the page's answer may have come after a delete,
         // a rename or the import's create was staged.
@@ -2042,19 +2075,19 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
     if (playlist.isEmpty() || filePath.isEmpty() || toIndex < 0 || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
-    // A playlist of a folder staged to go is not reordered: the folder's
+    // A playlist staged to go, or whose folder is, is not reordered: the
     // delete would meet the move at Save. Asked again at the lookup.
-    const auto inFolderGoing = [=, this]() {
-        return folderDeleteRefusal(namesOf(playlist), QStringLiteral("Moving a track in \"%1\"").arg(playlist));
+    const auto going = [=, this]() {
+        return trackEditGoingRefusal(namesOf(playlist), QStringLiteral("Moving a track in \"%1\"").arg(playlist));
     };
-    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+    if (const QString refusal = going(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
     const std::string name = playlist.toStdString();
     const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
-        if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+        if (const QString refusal = going(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
         }
@@ -2506,17 +2539,17 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
     }
     // Nor is a track taken out of one: the playlist goes whole with its
     // folder. Asked again at the lookup.
-    const auto inFolderGoing = [=, this]() {
-        return folderDeleteRefusal(namesOf(playlist), QStringLiteral("Removing a track from \"%1\"").arg(playlist));
+    const auto going = [=, this]() {
+        return trackEditGoingRefusal(namesOf(playlist), QStringLiteral("Removing a track from \"%1\"").arg(playlist));
     };
-    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+    if (const QString refusal = going(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
     const std::string name = playlist.toStdString();
     const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
-        if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+        if (const QString refusal = going(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
         }
