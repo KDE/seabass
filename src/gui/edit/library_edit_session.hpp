@@ -223,6 +223,7 @@ public:
 
     // The stick's backups folder, from the catalog paths once known, else
     // from the mount point; empty when neither is.
+    std::string stickRootString() const;
     std::string stickBackupDir() const;
 
     QString rekordboxPath() const { return m_rekordboxPath; }

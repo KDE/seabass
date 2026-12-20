@@ -125,8 +125,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     int restored = 0;
     std::size_t kept = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
+        // The root the backup came with; failing that, the one its folder's spelling gives.
         infrastructure::backup::FilesystemBackupStore store(
-            it->backupDir.toStdString(), infrastructure::backup::stickRootForBackupDir(it->backupDir.toStdString()));
+            it->backupDir.toStdString(),
+            it->stickRoot.isEmpty() ? infrastructure::backup::stickRootForBackupDir(it->backupDir.toStdString())
+                                    : it->stickRoot.toStdString());
         // A record whose last addition was torn (a crash or a pull during
         // that save) restores what it had recorded before it; said in the
         // stick's log, whichever way the restore goes.

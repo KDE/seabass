@@ -652,7 +652,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 madeHere.push_back(record.id);
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
-                                     QString::fromStdString(record.id)});
+                                     QString::fromStdString(record.id), QString::fromStdString(stickRoot())});
                 noteSaveInProgress();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files, absent);
@@ -1068,7 +1068,7 @@ void SaveContext::collectUndoCopy()
     for (const UndoCopyDone &made : done) {
         m_recordByLabel[made.label] = made.record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(made.record.path).parent_path()),
-                             QString::fromStdString(made.record.id)});
+                             QString::fromStdString(made.record.id), QString::fromStdString(stickRoot())});
         log().record(made.label + ": backed up " + std::to_string(made.files.size()) + " file(s) -> "
                      + made.record.path);
         for (const std::string &file : made.absent) {
@@ -1212,7 +1212,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         noteChangeTimeNotEdit(secondsSince(started));
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
-                             QString::fromStdString(record.id)});
+                             QString::fromStdString(record.id), QString::fromStdString(stickRoot())});
         noteSaveInProgress();
     } else {
         record = archiveStore().addToArchive(existing->second, {file});
@@ -1252,7 +1252,7 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
             id = record.id;
             m_recordByLabel[label] = id;
             m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
-                                 QString::fromStdString(record.id)});
+                                 QString::fromStdString(record.id), QString::fromStdString(stickRoot())});
             noteSaveInProgress();
         } else {
             id = existing->second;
@@ -1284,7 +1284,7 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
         id = record.id;
         m_recordByLabel[label] = id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
-                             QString::fromStdString(id)});
+                             QString::fromStdString(id), QString::fromStdString(stickRoot())});
         noteSaveInProgress();
     } else {
         id = existing->second;

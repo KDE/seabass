@@ -240,6 +240,11 @@ int main()
                 assert(!ec && "the stick folder comes back");
             }
 
+            // The records of the save carry the root of the stick they are on (#308), so that the undo of
+            // them makes folders only while it is a stick root.
+            for (const auto &backup : result.backups) {
+                assert(pathFromQString(backup.stickRoot) == scratch && "a record of the save carries its stick's root");
+            }
             const bool finished = result.error.isEmpty() && result.appliedIds.size() == 1;
             if (!finished) {
                 ++pulledMidSave;

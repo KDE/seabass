@@ -22,6 +22,10 @@ struct UndoableBackup
 {
     QString backupDir;
     QString id;
+    // The root of the stick the backups folder is on, when it is known: the restore makes the folders of
+    // what it puts back only while that is a stick root (infrastructure::paths::makeFolderOnStick, #308).
+    // Empty: derived from the spelling of backupDir, "<root>/Seabass/backups", or not known to be on a stick.
+    QString stickRoot;
 };
 
 }  // namespace seabass::gui

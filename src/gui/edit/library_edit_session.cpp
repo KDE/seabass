@@ -115,11 +115,16 @@ LibraryEditSession::LibraryEditSession(EditSessionRegistry *registry, QString li
 
 // The stick's backups folder, from the catalog paths once known, else from
 // the mount point: the same folder SaveContext writes its records to.
-std::string LibraryEditSession::stickBackupDir() const
+std::string LibraryEditSession::stickRootString() const
 {
     const QString &catalog = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
-    const std::string root = catalog.isEmpty() ? m_mountPoint.toStdString()
-                                               : infrastructure::backup::stickRootForCatalogPath(catalog.toStdString());
+    return catalog.isEmpty() ? m_mountPoint.toStdString()
+                             : infrastructure::backup::stickRootForCatalogPath(catalog.toStdString());
+}
+
+std::string LibraryEditSession::stickBackupDir() const
+{
+    const std::string root = stickRootString();
     return root.empty() ? std::string() : infrastructure::backup::backupDirForStickRoot(root);
 }
 
@@ -142,7 +147,8 @@ void LibraryEditSession::adoptInterruptedSave()
         // went is not one to restore from; the save wrote nothing it
         // covers yet, since it is made before the files it holds change.
         if (store.isRestorable(id)) {
-            found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id)});
+            found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id),
+                             QString::fromStdString(stickRootString())});
         }
     }
     if (found.empty()) {
