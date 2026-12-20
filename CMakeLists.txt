@@ -4381,12 +4381,20 @@ if(TARGET seabass_edit)
     if(NOT WIN32)
         target_link_libraries(pulled_save_sweep_rekordbox_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    add_test(NAME pulled_save_sweep_rekordbox_test COMMAND pulled_save_sweep_rekordbox_test)
+    # Built on Windows so it keeps compiling, run only where the durable write
+    # calls the step hook it pulls at: not yet on Windows (#380).
+    if(NOT WIN32)
+        add_test(NAME pulled_save_sweep_rekordbox_test COMMAND pulled_save_sweep_rekordbox_test)
+    endif()
 
     add_executable(pulled_undo_sweep_test tests/pulled_undo_sweep_test.cpp)
     target_include_directories(pulled_undo_sweep_test PRIVATE src tests)
     target_link_libraries(pulled_undo_sweep_test PRIVATE seabass_edit)
-    add_test(NAME pulled_undo_sweep_test COMMAND pulled_undo_sweep_test)
+    # Built on Windows so it keeps compiling, run only where the durable write
+    # calls the step hook it pulls at: not yet on Windows (#380).
+    if(NOT WIN32)
+        add_test(NAME pulled_undo_sweep_test COMMAND pulled_undo_sweep_test)
+    endif()
 
     # The GUI sources several tests below need, compiled once each rather
     # than once per test. The GUI is one executable target, not a library,
