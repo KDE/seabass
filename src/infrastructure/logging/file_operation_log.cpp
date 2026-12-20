@@ -71,7 +71,11 @@ void FileOperationLog::record(const std::string &message)
         // folder with a log in it on the computer's own disk (#308).
         const std::filesystem::path file = pathFromUtf8(m_logFilePath);
         std::error_code ec;
-        paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec);
+        if (m_stickRoot.empty()) {
+            std::filesystem::create_directory(file.parent_path(), ec);  // its own folder, not the ones above it
+        } else {
+            paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec);
+        }
         m_out.open(file, std::ios::app);
         if (m_out) {
             m_out << timestampNow() << "  " << writerLine() << "\n";

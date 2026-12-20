@@ -1429,20 +1429,18 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         return summary;
     }
 
-    // The folders of what is restored are made only while the target is there: a target pulled during the
-    // restore (a stick, or a folder that went with it) must not be made again at its place, with the rest of
-    // the files written there, on the computer's own disk, and the restore reported as done (#308). A target
-    // that is a stick must also still be a stick root (infrastructure::paths::isStickRoot); one that was not
-    // there at the start is made as ever.
-    const bool targetWasThere = fs::is_directory(longPathSafe(options.targetRoot), ec);
-    ec.clear();
+    // The folders of what is restored are made only while the target is there (execute() refused one that
+    // was not, above): a target pulled during the restore (a stick, or a folder that went with it) must not be
+    // made again at its place, with the rest of the files written there, on the computer's own disk, and the
+    // restore reported as done (#308). A target that is a stick must also still be a stick root
+    // (infrastructure::paths::isStickRoot): a mount point that stays after the stick went is not.
     const auto makeTargetFolder = [&](const fs::path &folder, std::error_code &madeEc) {
-        if (targetWasThere && !fs::is_directory(longPathSafe(options.targetRoot), madeEc)) {
+        if (!fs::is_directory(longPathSafe(options.targetRoot), madeEc)) {
             madeEc = madeEc ? madeEc : std::make_error_code(std::errc::no_such_device);
             return false;
         }
-        return infrastructure::paths::makeFolderOnStick(
-            longPathSafe(folder), targetWasThere && options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
+        return infrastructure::paths::makeFolderOnStick(longPathSafe(folder),
+                                                        options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
     };
 
     for (const PlannedEntry &dir : plan.directories) {
@@ -1568,6 +1566,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     };
     report(RestoreProgress::Phase::Writing);
     reporter.start("Restoring files", progress.filesTotal);
+    bool targetLost = false;  // the target went during the restore: no file after that is written
     for (const PlannedEntry &file : plan.files) {
         if (options.cancel.cancelled()) {
             reporter.finish();
@@ -1579,9 +1578,24 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         if (file.unchanged) {
             continue;
         }
+        if (targetLost) {
+            passFile(file);
+            continue;
+        }
         progress.currentFile = file.name;
         fs::path destination = options.targetRoot / file.relative;
-        makeTargetFolder(destination.parent_path(), ec);  // refused with the target gone: the write below says so
+        // The target is still a folder but no longer the stick (a mount point that stays leaves an empty
+        // folder, which a file could still be written into): said once, and no file after it is written. A
+        // target that is not a folder any more is the drive removed, which the write below finds out and
+        // stops on (#84).
+        if (std::error_code folderEc, dirEc;
+            !makeTargetFolder(destination.parent_path(), folderEc) && folderEc == std::errc::no_such_device
+            && fs::is_directory(longPathSafe(options.targetRoot), dirEc)) {
+            targetLost = true;
+            summary.writeErrors.push_back(file.name + ": the target is no longer there, so this and the files after it were not restored");
+            passFile(file);
+            continue;
+        }
         ec.clear();
         auto rowIt = rowsByPath.find(file.name);
         const ManifestRow *row = rowIt == rowsByPath.end() ? nullptr : rowIt->second;

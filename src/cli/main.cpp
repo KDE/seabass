@@ -2115,14 +2115,14 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         std::optional<seabass::infrastructure::backup::FilesystemBackupStore> engineBackupStoreOpt;
         std::optional<seabass::infrastructure::logging::FileOperationLog> engineLogOpt;
         if (hasEngine) {
-            engineBackupStoreOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(seabass::pathFromUtf8(engineRootDir))));
-            engineLogOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(seabass::pathFromUtf8(engineRootDir))));
+            engineBackupStoreOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(seabass::pathFromUtf8(engineRootDir))), engineRootDir);
+            engineLogOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(seabass::pathFromUtf8(engineRootDir))), engineRootDir);
         }
         std::optional<seabass::infrastructure::backup::FilesystemBackupStore> rekordboxBackupStoreOpt;
         std::optional<seabass::infrastructure::logging::FileOperationLog> rekordboxLogOpt;
         if (hasRekordbox) {
-            rekordboxBackupStoreOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(seabass::pathFromUtf8(rekordboxRootDir))));
-            rekordboxLogOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(seabass::pathFromUtf8(rekordboxRootDir))));
+            rekordboxBackupStoreOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(seabass::pathFromUtf8(rekordboxRootDir))), rekordboxRootDir);
+            rekordboxLogOpt.emplace(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(seabass::pathFromUtf8(rekordboxRootDir))), rekordboxRootDir);
         }
 
         // Where each target's cues were first (#192): its record's file,
@@ -2693,7 +2693,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
-            seabass::pathToUtf8(paths::stickBackupsDir(root)));
+            seabass::pathToUtf8(paths::stickBackupsDir(root)), seabass::pathToUtf8(root));
         seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(paths::stickOperationLog(root)), seabass::pathToUtf8(root));
         // Should the run's backup record turn out to end in a torn append
         // when coverFileLate adds to it, the stick's log says so.
@@ -3152,7 +3152,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
-            seabass::pathToUtf8(paths::stickBackupsDir(seabass::pathFromUtf8(stickRoot))));
+            seabass::pathToUtf8(paths::stickBackupsDir(seabass::pathFromUtf8(stickRoot))), stickRoot);
         seabass::infrastructure::logging::FileOperationLog log(
             seabass::pathToUtf8(paths::stickOperationLog(seabass::pathFromUtf8(stickRoot))), stickRoot);
         // Should the run's backup record turn out to end in a torn append
@@ -3833,7 +3833,7 @@ int main(int argc, char **argv)
             seabass::infrastructure::rekordbox::RekordboxCueWriter writer(target.path);
             fs::path stickRoot = seabass::pathFromUtf8(target.path).parent_path();
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
-                seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)));
+                seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
             std::string pioneerRoot = target.path;
             // export.pdb and exportLibrary.db are one library in two formats,
@@ -3963,7 +3963,7 @@ int main(int argc, char **argv)
             seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(target.path);
             fs::path stickRoot = seabass::pathFromUtf8(target.path).parent_path();
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
-                seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)));
+                seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
             std::string engineDbFile = seabass::pathToUtf8(seabass::pathFromUtf8(target.path) / "Database2" / "m.db");
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {

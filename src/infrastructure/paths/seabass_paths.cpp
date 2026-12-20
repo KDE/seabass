@@ -410,15 +410,39 @@ bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::e
 {
     ec.clear();
     try {
-        if (!stickRoot.empty()) {
-            std::error_code rootEc;
-            if (!isStickRoot(stickRoot, rootEc)) {
-                ec = rootEc ? rootEc : std::make_error_code(std::errc::no_such_device);
-                return false;
-            }
+        if (stickRoot.empty()) {
+            fs::create_directories(folder, ec);
+            return !ec && fs::is_directory(folder, ec);
         }
-        fs::create_directories(folder, ec);
-        return !ec && fs::is_directory(folder, ec);
+        std::error_code rootEc;
+        if (!isStickRoot(stickRoot, rootEc)) {
+            ec = rootEc ? rootEc : std::make_error_code(std::errc::no_such_device);
+            return false;
+        }
+        // Level by level below the root, never the root itself: a stick that goes between the check above and
+        // the first folder made cannot have its root made again at the mount point.
+        const fs::path relative = folder.lexically_relative(stickRoot);
+        if (relative.empty() || *relative.begin() == "..") {
+            ec = std::make_error_code(std::errc::invalid_argument);  // not below the root
+            return false;
+        }
+        fs::path at = stickRoot;
+        for (const fs::path &part : relative) {
+            if (part.empty() || part == ".") {
+                continue;
+            }
+            at /= part;
+            std::error_code madeEc;
+            if (fs::create_directory(at, madeEc) || !madeEc) {
+                continue;  // made, or there already
+            }
+            if (fs::is_directory(at, ec)) {
+                continue;
+            }
+            ec = madeEc;
+            return false;
+        }
+        return fs::is_directory(folder, ec);
     } catch (...) {
         ec = std::make_error_code(std::errc::not_enough_memory);
         return false;

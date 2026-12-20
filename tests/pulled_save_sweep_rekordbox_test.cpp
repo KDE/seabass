@@ -318,6 +318,7 @@ int main()
         std::cout << (folderGone ? "folder renamed away: " : "EIO: ") << pulledMidSave << " of " << steps + 2
                   << " pulls caught the save before it finished\n";
         std::cout << "  " << leftoversBeforeUndo << " half-written file(s) were left by the pulls before the undo\n";
+        assert((!folderGone || leftoversBeforeUndo > 0) && "the folder-gone pulls leave half-written files for the undo to clear, or the check proves nothing");
         assert(pulledMidSave > 0 && "the sweep pulls the stick mid-save somewhere");
         assert(changedWithoutCopy == 0 && "no file is changed without its original in the undo copy");
     }

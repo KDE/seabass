@@ -116,6 +116,7 @@ int main(int argc, char **argv)
         options.archivePath = archive;
         options.targetRoot = root;
         options.exact = true;
+        options.targetIsStick = true;  // a real stick: no folders are made again at a mount point that stays (#308)
         options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
 
         const application::RestorePreview before = application::RestoreStickBackup::preview(options);
