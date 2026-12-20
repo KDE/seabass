@@ -347,7 +347,16 @@ TestCase {
         const rekordboxOutside = JSON.stringify(stickFixture.cuesOnStick(stick, "rekordbox", "102"));
         const engineOutside = JSON.stringify(stickFixture.cuesOnStick(stick, "engine", "107"));
 
+        // As the save ends, before the stick is read again.
+        let atOnce = [];
+        const look = () => { atOnce = rows(o.c).map(r => r.key); };
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        session.saveFinished.connect(look);
         const summary = saveAndWait(o);
+        session.saveFinished.disconnect(look);
+        verify(atOnce.indexOf("rekordbox:102") >= 0 && atOnce.indexOf("engine:107") >= 0,
+               "the two left alone stay listed: " + atOnce);
+        verify(atOnce.indexOf("rekordbox:105") < 0, "the one written does not: " + atOnce);
         compare(summary.written, 1, "only the track that is as it was read: " + JSON.stringify(summary));
         verify(JSON.stringify(summary).indexOf("its cue points changed after they were read") > 0, JSON.stringify(summary));
         compare(JSON.stringify(stickFixture.cuesOnStick(stick, "rekordbox", "102")), rekordboxOutside,
@@ -356,6 +365,8 @@ TestCase {
                 "Engine's row is as the other program left it");
         tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the save");
         verify(byKey(o.c)["rekordbox:105"] === undefined, "the one that was as read is aligned");
+        verify(byKey(o.c)["rekordbox:102"] !== undefined && byKey(o.c)["engine:107"] !== undefined,
+               "and the two left alone are listed still");
     }
 
     // The read of the stick is one counted bar (#58), on the page's busy
@@ -1257,7 +1268,7 @@ TestCase {
         verify(findChild(page, "alignSummary").text.endsWith(", 7 ticked (4 not shown)"),
                findChild(page, "alignSummary").text);
         fake.tracks.clear();
-        tryCompare(findChild(page, "alignSummary"), "text", "No cue point in \"Warm-up\" is off its beat by 20 ms or less.");
+        tryCompare(findChild(page, "alignSummary"), "text", "No cue point in \"Warm-up\" is off its beat by 20 ms or less. 4 ticked tracks are not shown.");
         compare(findChild(page, "selectNoneButton").visible, true, "what is ticked can still be unticked");
         picker.playlistPicked(0, picker.model[0]);
         compare(fake.playlistName, "", "All tracks");

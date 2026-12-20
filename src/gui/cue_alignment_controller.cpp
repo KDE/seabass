@@ -950,8 +950,11 @@ void CueAlignmentController::attachSession()
         // written: that read takes a while on a stick, may be cancelled
         // or fail, and the old places are not where the cues are now.
         // A track the save left alone is where it was.
+        const QString prefix = QStringLiteral("align-cues:");
         for (const QString &id : m_session->lastSkippedIds()) {
-            m_written.remove(id.mid(QStringLiteral("align-cues:").size()));
+            if (id.startsWith(prefix)) {
+                m_written.remove(id.mid(prefix.size()));
+            }
         }
         relist();
         if (m_rescanAfterSave) {

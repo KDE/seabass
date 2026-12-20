@@ -205,17 +205,19 @@ Page {
             visible: root.controller.checked
             Label {
                 objectName: "alignSummary"
+                readonly property int hiddenTicked: root.controller.hiddenTickedCount ?? 0
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.bold: true
                 text: alignList.count === 0
                     ? "No cue point " + (root.playlistName.length > 0 ? "in \"" + root.playlistName + "\" " : "")
                       + "is off its beat by " + root.controller.toleranceMs + " ms or less."
+                      + (hiddenTicked > 0 ? " " + root.plural(hiddenTicked, "ticked track is", "ticked tracks are")
+                         + " not shown." : "")
                     : root.plural(root.controller.cuePointCount, "cue point", "cue points") + " off the beat in "
                       + root.plural(alignList.count, "track", "tracks")
                       + (root.controller.tickedCount > 0 ? ", " + root.controller.tickedCount + " ticked" : "")
-                      + ((root.controller.hiddenTickedCount ?? 0) > 0
-                         ? " (" + root.controller.hiddenTickedCount + " not shown)" : "")
+                      + (hiddenTicked > 0 ? " (" + hiddenTicked + " not shown)" : "")
             }
             PlaylistPickerCombo {
                 objectName: "playlistPicker"
