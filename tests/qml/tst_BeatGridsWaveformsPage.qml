@@ -1866,13 +1866,6 @@ TestCase {
         TrackDetailPanel { width: 460; height: 700 }
     }
 
-    // What the Browse pane's zoomed popup reads the stick with: no rows, no
-    // preview of the library's copies (it would read every analysis file
-    // and m.db), after the read or after a save; and rekordboxIdFor()
-    // pairs the two libraries' ids.
-    // The page's own controller, for contrast, does work out its previews.
-    // A playlist whose lists differ has rows in conflict, which have no
-    // state; "Select only" once read their state and aborted.
     // The Damaged badges on the page's waveforms (#366) are wired to the
     // page's own repair controller: the row waveform's badge and the open
     // row's lane badge are there, ask that controller, and show once the
