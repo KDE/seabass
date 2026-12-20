@@ -139,6 +139,8 @@ fs::path withoutLongPathPrefix(const fs::path &path)
         if (!unc) {
             return fs::path(native.substr(4));
         }
+        // The share's long-path form, "\\?\UNC\server\share", is "\\server\share".
+        return fs::path(fs::path::string_type(2, Char('\\')) + native.substr(8));
     }
     return path;
 }
