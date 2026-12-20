@@ -945,6 +945,19 @@ private:
 // cannot be read.
 std::vector<OneLibraryCueWriter::PlaylistNode> oneLibraryPlaylistTree(const std::string &pioneerRoot);
 
+// The files on the stick the rows of exportLibrary.db name: every
+// content.analysisDataFilePath and every image.path, as the database spells
+// them ("/PIONEER/USBANLZ/P06D/0001F5E1/ANLZ0000.DAT"), read from a copy as
+// oneLibraryPlaylistTree() reads. Throws when the database cannot be read,
+// or has no analysisDataFilePath column: then it cannot say which analysis
+// files it needs, and a caller deciding what is unused must not guess.
+struct OneLibraryFileReferences
+{
+    std::vector<std::string> analysisPaths;
+    std::vector<std::string> imagePaths;
+};
+OneLibraryFileReferences oneLibraryFileReferences(const std::string &pioneerRoot);
+
 // setNamesNewCues() on while it lives: a save shares its writer. Nothing for
 // a null one.
 class NamesForNewCues

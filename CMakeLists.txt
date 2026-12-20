@@ -778,6 +778,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/summarize_engine_update.cpp
     src/infrastructure/local/engine_update_stick_facts.cpp
     src/infrastructure/cleanup/audio_file_walk.cpp
+    src/infrastructure/cleanup/unused_files_scan.cpp
     src/infrastructure/local/duration_cache.cpp
     src/infrastructure/local/silence_cache.cpp
     src/infrastructure/local/alignment_cache.cpp
@@ -2956,6 +2957,11 @@ add_executable(find_unreferenced_files_test tests/find_unreferenced_files_test.c
 target_include_directories(find_unreferenced_files_test PRIVATE src)
 target_link_libraries(find_unreferenced_files_test PRIVATE seabass_core)
 add_test(NAME find_unreferenced_files_test COMMAND find_unreferenced_files_test)
+
+add_executable(unused_files_scan_test tests/unused_files_scan_test.cpp)
+target_include_directories(unused_files_scan_test PRIVATE src tests)
+target_link_libraries(unused_files_scan_test PRIVATE seabass_core)
+add_test(NAME unused_files_scan_test COMMAND unused_files_scan_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 
 add_executable(audio_file_walk_test tests/audio_file_walk_test.cpp)
 target_include_directories(audio_file_walk_test PRIVATE src)

@@ -2134,6 +2134,38 @@ std::vector<OneLibraryCueWriter::PlaylistNode> oneLibraryPlaylistTree(const std:
     return nodes;
 }
 
+OneLibraryFileReferences oneLibraryFileReferences(const std::string &pioneerRoot)
+{
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
+    opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    OneLibraryFileReferences references;
+    bool hasAnalysisColumn = false;
+    {
+        SqlCipherStatement columns(opened, "PRAGMA table_info(content)");
+        while (columns.step()) {
+            hasAnalysisColumn = hasAnalysisColumn || columns.columnText(1) == "analysisDataFilePath";
+        }
+    }
+    if (!hasAnalysisColumn) {
+        throw std::runtime_error("exportLibrary.db has no analysisDataFilePath column");
+    }
+    {
+        SqlCipherStatement analysis(opened, "SELECT analysisDataFilePath FROM content WHERE analysisDataFilePath IS NOT NULL");
+        while (analysis.step()) {
+            references.analysisPaths.push_back(analysis.columnText(0));
+        }
+    }
+    {
+        SqlCipherStatement images(opened, "SELECT path FROM image WHERE path IS NOT NULL");
+        while (images.step()) {
+            references.imagePaths.push_back(images.columnText(0));
+        }
+    }
+    return references;
+}
+
 std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContent(const std::string &playlistPath)
 {
     SqlCipherDb &db = verifyConnection();

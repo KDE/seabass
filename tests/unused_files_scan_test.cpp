@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The files no library on a stick uses (#385), listed and never touched:
+// who says a file is used, what is kept when in doubt, and every case where
+// nothing is offered.
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "fixture_copy.hpp"
+#include "infrastructure/cleanup/unused_files_scan.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+using namespace seabass::infrastructure::cleanup;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+void put(const fs::path &file, const std::string &bytes = "x")
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+}
+
+std::string utf16(const std::string &ascii)
+{
+    std::string out;
+    for (const char c : ascii) {
+        out += c;
+        out += '\0';
+    }
+    return out;
+}
+
+std::set<std::string> names(const UnusedFilesScan &scan)
+{
+    std::set<std::string> out;
+    for (const UnusedFile &file : scan.files) {
+        out.insert(file.relativePath);
+    }
+    return out;
+}
+
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: unused_files_scan_test <anonymized_library fixture>\n";
+        return 2;
+    }
+    const fs::path fixture = seabass::pathFromUtf8(argv[1]);
+    const fs::path scratch = seabass::testing::scratchRoot() / "unused_files_scan";
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    const auto cancel = seabass::application::CancellationToken::none();
+    const auto fresh = [&](const std::string &name) {
+        const fs::path stick = scratch / name;
+        fs::remove_all(stick);
+        fs::create_directories(stick);
+        std::error_code ec;
+        seabass::testing::copyPioneerFixture(fixture / "rekordbox", stick / "PIONEER", ec);
+        check(!ec, "the fixture copies");
+        return stick;
+    };
+    const auto scanOf = [&](const fs::path &stick, std::vector<std::string> failed = {}, std::int64_t grace = 600) {
+        return scanUnusedFiles(seabass::pathToUtf8(stick), failed, cancel, grace);
+    };
+
+    // The pristine fixture: whatever its libraries name is used. Nothing new
+    // is planted, so what is listed is the baseline for every case below.
+    const fs::path stick = fresh("main");
+    const UnusedFilesScan base = scanOf(stick);
+    check(base.usable, "a readable stick: " + base.refusal);
+    check(base.consulted.size() == 2 && base.consulted[0] == "export.pdb" && base.consulted[1] == "exportLibrary.db",
+          "both libraries are asked");
+    const std::set<std::string> baseline = names(base);
+    std::cout << "fixture baseline: " << baseline.size() << " unused of its analysis files\n";
+
+    // Planted: the three files of one analysis nobody names, an extra
+    // ANLZ0001 beside a referenced one is not planted (it would be a track's).
+    const fs::path anlz = stick / "PIONEER" / "USBANLZ";
+    for (const char *ext : {"DAT", "EXT", "2EX"}) {
+        put(anlz / "P0ZZ" / "DEADBEEF" / (std::string("ANLZ0000.") + ext), "analysis");
+    }
+    put(stick / "PIONEER" / "Artwork" / "00099" / "a99.jpg", "art");
+    put(stick / "PIONEER" / "Artwork" / "00099" / "a99_m.jpg", "art");
+    put(stick / "PIONEER" / "rekordbox" / "export.pdb.tmp-seabass-write", "half a write");
+    put(stick / "Seabass" / "backups" / "something", "ours");
+    put(anlz / "P0ZZ" / "DEADBEEF" / "NOTES.txt", "not an analysis file");
+    UnusedFilesScan planted = scanOf(stick);
+    check(planted.usable, "still usable");
+    const std::set<std::string> found = names(planted);
+    const auto has = [&](const std::string &name) { return found.count(name) != 0; };
+    check(has("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT") && has("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.EXT")
+              && has("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.2EX"),
+          "the three files of an analysis no row names");
+    check(!has("PIONEER/USBANLZ/P0ZZ/DEADBEEF/NOTES.txt"), "a file that is not an analysis file is left alone");
+    check(has("PIONEER/Artwork/00099/a99.jpg") && has("PIONEER/Artwork/00099/a99_m.jpg"),
+          "an artwork image no row names, with its medium size");
+    check(!has("PIONEER/rekordbox/export.pdb.tmp-seabass-write"), "a temp file of the last ten minutes may be a save in progress");
+    check(!has("Seabass/backups/something"), "Seabass' own folder is never offered");
+    check(planted.files.size() == baseline.size() + 5, "nothing else changed: " + std::to_string(planted.files.size()));
+    std::uint64_t sum = 0;
+    for (const UnusedFile &file : planted.files) {
+        sum += file.bytes;
+    }
+    check(planted.bytes == sum, "the size is the files' sizes added");
+    check(planted.files.size() >= 3, "the count");
+
+    // A temporary file past the grace time.
+    const UnusedFilesScan old = scanOf(stick, {}, 0);
+    check(names(old).count("PIONEER/rekordbox/export.pdb.tmp-seabass-write") == 1, "an old temp file is offered");
+    for (const UnusedFile &file : old.files) {
+        if (file.relativePath.find("tmp-seabass-write") != std::string::npos) {
+            check(file.kind == UnusedFileKind::WriteTemp, "it is a write temp");
+        }
+    }
+
+    // A file only exportExt.pdb names stays, in ASCII or UTF-16.
+    put(stick / "PIONEER" / "rekordbox" / "exportExt.pdb",
+        "xx" + std::string("/PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT") + utf16("/PIONEER/Artwork/00099/a99.jpg"));
+    UnusedFilesScan kept = scanOf(stick);
+    check(names(kept).count("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT") == 0, "exportExt.pdb names it (ASCII): kept, with its .EXT and .2EX");
+    check(names(kept).count("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.EXT") == 0 && names(kept).count("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.2EX") == 0,
+          "the siblings of a named .DAT are used with it");
+    check(kept.consulted.size() == 3, "exportExt.pdb is asked too");
+    check(names(kept).count("PIONEER/Artwork/00099/a99.jpg") == 0 && names(kept).count("PIONEER/Artwork/00099/a99_m.jpg") == 0,
+          "exportExt.pdb names the artwork in UTF-16 right after a path: both sizes kept");
+    check(kept.files.size() == baseline.size(), "back to the baseline");
+
+    // An unreadable exportExt.pdb: nothing offered.
+    {
+        const fs::path emptied = fresh("emptyext");
+        put(emptied / "PIONEER" / "rekordbox" / "exportExt.pdb", "");
+        const UnusedFilesScan refused = scanOf(emptied);
+        check(!refused.usable && !refused.refusal.empty() && refused.files.empty(), "an empty exportExt.pdb is not 'names nothing'");
+    }
+    // A library the caller could not read.
+    {
+        const UnusedFilesScan refused = scanOf(stick, {"Engine DJ"});
+        check(!refused.usable && refused.files.empty() && refused.refusal.find("Engine DJ") != std::string::npos, "a library that could not be read: nothing offered, named");
+    }
+    // OneLibrary that cannot be opened.
+    {
+        const fs::path broken = fresh("brokenone");
+        fs::remove(broken / "PIONEER" / "rekordbox" / "exportLibrary.db");
+        put(broken / "PIONEER" / "rekordbox" / "exportLibrary.db", "this is not a database");
+        const UnusedFilesScan refused = scanOf(broken);
+        check(!refused.usable && refused.files.empty() && refused.refusal.find("exportLibrary.db") != std::string::npos,
+              "a OneLibrary that cannot be read: nothing offered, said why: " + refused.refusal);
+    }
+    // export.pdb that names no analysis files while the stick holds them.
+    {
+        const fs::path nameless = fresh("nameless");
+        put(nameless / "PIONEER" / "rekordbox" / "export.pdb", "a pdb that names nothing");
+        fs::remove(nameless / "PIONEER" / "rekordbox" / "exportLibrary.db");
+        const UnusedFilesScan refused = scanOf(nameless);
+        check(!refused.usable && refused.files.empty(), "analysis files and no library naming any: nothing offered");
+    }
+    // No library at all.
+    {
+        const fs::path bare = scratch / "bare";
+        fs::remove_all(bare);
+        put(bare / "PIONEER" / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        const UnusedFilesScan scan = scanOf(bare);
+        check(scan.files.empty(), "no library on the stick: none of it is claimed unused");
+    }
+    // No PIONEER folder.
+    {
+        const fs::path empty = scratch / "empty";
+        fs::remove_all(empty);
+        fs::create_directories(empty);
+        const UnusedFilesScan scan = scanOf(empty);
+        check(scan.usable && scan.files.empty(), "a stick without PIONEER: nothing to list");
+    }
+    // Artwork: a row names a7.jpg, the a7_m.jpg beside it is used with it.
+    {
+        const fs::path withArt = fresh("art");
+        put(withArt / "PIONEER" / "rekordbox" / "exportExt.pdb", "/PIONEER/Artwork/00001/a7.jpg");
+        put(withArt / "PIONEER" / "Artwork" / "00001" / "a7.jpg");
+        put(withArt / "PIONEER" / "Artwork" / "00001" / "a7_m.jpg");
+        put(withArt / "PIONEER" / "Artwork" / "00001" / "a70.jpg");
+        const auto listed = names(scanOf(withArt));
+        check(listed.count("PIONEER/Artwork/00001/a7.jpg") == 0 && listed.count("PIONEER/Artwork/00001/a7_m.jpg") == 0,
+              "a7 and a7_m are used");
+        check(listed.count("PIONEER/Artwork/00001/a70.jpg") == 1, "a70 is not a7");
+    }
+    // The stems.
+    check(referenceStem("/PIONEER/USBANLZ/P039/000237A3/ANLZ0000.DAT") == "/pioneer/usbanlz/p039/000237a3/anlz0000", "a stem");
+    check(referenceStem("PIONEER\\Artwork\\00001\\a7.jpg") == "/pioneer/artwork/00001/a7", "another spelling");
+    check(referencedStemsInBytes("zz/PIONEER/USBANLZ/P1/0000/ANLZ0000.DATjunk").front() == "/pioneer/usbanlz/p1/0000/anlz0000",
+          "a name glued to what follows it is cut at its extension");
+
+    if (failures != 0) {
+        return 1;
+    }
+    std::cout << "unused_files_scan_test: ok\n";
+    return 0;
+}
