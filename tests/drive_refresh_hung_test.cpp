@@ -120,6 +120,46 @@ void checkThrow(const char *page)
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a walk that throws ends the looking and says so OK\n";
 }
+// A message the page already has (a restore's, a format's) is not replaced by a failed walk.
+void checkKeepsOtherErrors()
+{
+    seabass::infrastructure::media::setStandInSticksForTesting([]() { return std::vector<DetectedStick>{}; });
+    {
+        RestoreStickBackupController controller;
+        controller.setArchivePath(QStringLiteral("/nonexistent/folder/backup.zip"));
+        controller.analyze(QString());
+        assert(waitUntil([&] { return !controller.errorMessage().isEmpty(); }, 8000) && "the backup cannot be read: said");
+        const QString said = controller.errorMessage();
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive went away"); });
+        seabass::infrastructure::media::announceMediaChangeForTesting();
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 2500) {  // the debounce, and the walk
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        assert(controller.errorMessage() == said && "a failed walk does not replace the restore page's own message");
+    }
+    seabass::infrastructure::media::setStandInSticksForTesting([]() { return std::vector<DetectedStick>{}; });
+    {
+        FormatUsbController controller;
+        assert(waitUntil([&] { return !controller.listing(); }, 8000));
+        controller.format(QStringLiteral("/dev/not-chosen"), QStringLiteral("fat32"), QStringLiteral("L"));
+        const QString said = controller.errorMessage();
+        assert(!said.isEmpty() && "the format of a drive nobody picked is refused, and says so");
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive went away"); });
+        seabass::infrastructure::media::announceMediaChangeForTesting();
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 2500) {  // the debounce, and the walk
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        assert(controller.errorMessage() == said && "a failed walk does not replace the format page's own message");
+    }
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::cout << "a failed walk keeps the message the page already has OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -130,6 +170,7 @@ int main(int argc, char **argv)
     check<FormatUsbController>("format page");
     checkThrow<RestoreStickBackupController>("restore page");
     checkThrow<FormatUsbController>("format page");
+    checkKeepsOtherErrors();
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

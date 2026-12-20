@@ -250,6 +250,10 @@ void FormatUsbController::onDisksFailed(const QString &why)
         m_listing = false;
         emit listingChanged();
     }
+    // Any other message of the page stays: this one replaces nothing but its own or an empty one.
+    if (!m_errorMessage.isEmpty() && m_errorMessage != m_listError) {
+        return;
+    }
     m_listError = QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
                       .arg(why);
     setErrorMessage(m_listError);

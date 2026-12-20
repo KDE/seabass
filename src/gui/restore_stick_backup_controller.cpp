@@ -245,6 +245,11 @@ void RestoreStickBackupController::onDisksFailed(const QString &why)
         m_drivesListing = false;
         emit listingChanged();
     }
+    // A restore running has its own word to say (a stick pulled under it is the likely cause of this), and
+    // any other message of the page stays as well: this one replaces nothing but its own or an empty one.
+    if (m_restoring || (!m_errorMessage.isEmpty() && m_errorMessage != m_listError)) {
+        return;
+    }
     m_listError = QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
                       .arg(why);
     setErrorMessage(m_listError);
