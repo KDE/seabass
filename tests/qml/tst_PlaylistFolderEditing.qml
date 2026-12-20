@@ -1335,6 +1335,88 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // A "/" typed in a playlist's name is part of its one title (#324): made
+    // new, renamed before Save and after, kept over a restart, and written
+    // as one top-level playlist in every library, never as a folder.
+    function test_aTypedNameWithASlashIsOneTitle() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const scan = createTemporaryObject(twinScanComponent, testCase);
+        const read = (format) => {
+            scan.scan(format, format === "engine" ? engine : pioneer);
+            tryCompare(scan, "busy", false, 60000);
+        };
+        const settled = (what) => {
+            tryCompare(edits, "busy", false, 60000);
+            compare(edits.errorMessage, "", what);
+        };
+        read("engine");
+        const file = scan.tracks.trackAt(0).filePath;
+
+        verify(!edits.createPlaylist(pioneer, engine, "AC;DC"), "Engine parts titles with a ;");
+        compare(edits.errorMessage, "A playlist name cannot hold \";\".");
+        for (const name of ["AC/DC", "AC;DC"]) {
+            verify(!edits.createFolder(pioneer, engine, name, []), "no folder " + name);
+            compare(edits.errorMessage, "A folder name cannot hold \"/\" or \";\".");
+        }
+
+        edits.createPlaylist(pioneer, engine, "Draft/One");
+        settled("created");
+        edits.addToPlaylist(pioneer, engine, "Draft/One", file, "T");
+        settled("a track added to it");
+        // The fixture's libraries spell the file differently: asked, and yes.
+        edits.addAnyway("Draft/One", file);
+        settled("added where it has a row");
+        edits.renamePlaylist(pioneer, engine, "Draft/One", "AC/DC");
+        settled("renamed before it is made");
+        edits.renamePlaylist(pioneer, engine, "Playlist 001", "Back/In Black", ["Playlist 001"]);
+        settled("one of the stick's renamed");
+        compare(JSON.stringify(edits.newPlaylists), JSON.stringify(["AC/DC"]));
+        compare(session.pendingCount, 3);
+
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        settled("kept over a restart");
+        compare(JSON.stringify(edits.newPlaylists), JSON.stringify(["AC/DC"]));
+        compare(session.pendingCount, 3);
+
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.pendingCount, 0);
+        for (const format of ["rekordbox", "onelibrary", "engine"]) {
+            read(format);
+            for (const name of ["AC/DC", "Back/In Black"]) {
+                const rows = scan.playlistTreeRows.filter(r => r.path === name);
+                compare(JSON.stringify(rows.map(r => [r.name, r.depth, r.folder])), JSON.stringify([[name, 0, false]]),
+                        format);
+            }
+            compare(scan.playlistTreeRows.filter(r => ["AC", "Back", "Draft"].indexOf(r.name) >= 0).length, 0,
+                    format + ": no folder made of it");
+            verify(scan.playlistNames.indexOf("Playlist 001") < 0, format);
+        }
+        compare(scan.playlistTrackCounts["AC/DC"], 1);
+
+        // Taken now, whichever way it is asked for.
+        edits.createPlaylist(pioneer, engine, "AC/DC");
+        tryCompare(edits, "busy", false, 60000);
+        verify(edits.errorMessage.indexOf("There is already a playlist \"AC/DC\"") === 0, edits.errorMessage);
+        edits.renamePlaylist(pioneer, engine, "Back/In Black", "AC/DC", ["Back/In Black"]);
+        tryCompare(edits, "busy", false, 60000);
+        verify(edits.errorMessage.indexOf("There is already a playlist \"AC/DC\"") === 0, edits.errorMessage);
+        compare(session.pendingCount, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     function test_oneOfTwoPlaylistsOfOnePathIsRenamed() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");

@@ -3474,9 +3474,9 @@ std::vector<BackupTarget> RenamePlaylistChange::filesToBackup(SaveContext &) con
 ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
 {
     if (m_newName.empty() || QString::fromStdString(m_newName).trimmed().toStdString() != m_newName
-        || m_newName.find_first_of("/;") != std::string::npos) {
+        || m_newName.find(';') != std::string::npos) {
         return ChangeOutcome::failure(QStringLiteral("\"%1\" is no playlist name: it must be non-empty, trimmed, "
-                                                     "and hold no \"/\" or \";\".")
+                                                     "and hold no \";\".")
                                           .arg(QString::fromStdString(m_newName)));
     }
     const std::string pioneer = m_pioneerRoot.toStdString();

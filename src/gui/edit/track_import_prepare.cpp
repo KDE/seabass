@@ -21,8 +21,10 @@
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/ports/track_tag_reader.hpp"
+#include "domain/sync_planning.hpp"
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
@@ -543,6 +545,21 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         return track;
     };
 
+    // A playlist made new is not made beside another that reads the same:
+    // Browse's New Playlist refuses that name too (#324).
+    if (request.playlist && request.playlist->create && !request.playlist->titles.empty()) {
+        const QStringList shared =
+            playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, request.playlist->titles).spellingShared;
+        if (!shared.isEmpty()) {
+            std::string in;
+            for (const QString &library : shared) {
+                in += (in.empty() ? "" : ", ") + domain::catalogDisplayName(library.toStdString());
+            }
+            prepared.refusal = "There is already a playlist or folder that reads \"" + request.playlist->path + "\" (in " + in
+                               + "). Choose another name.";
+            return prepared;
+        }
+    }
     prepared.staged = stageTrackImport(plan, target, tags, probe, request.date, request.playlist, onStick);
     if (!prepared.staged.refusal.empty()) {
         prepared.refusal = prepared.staged.refusal;

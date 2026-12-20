@@ -915,6 +915,15 @@ bool TrackImportController::importFiles(const QString &rekordboxPath, const QStr
         ImportPlaylist into;
         into.path = playlist.toStdString();
         into.create = create;
+        if (create) {
+            if (playlist.contains(QLatin1Char(';'))) {
+                setErrorMessage(tr("A playlist name cannot hold \";\"."));
+                return false;
+            }
+            // Made at the top level: a "/" in the name is part of its one
+            // title (#324).
+            into.titles = {into.path};
+        }
         if (atIndex >= 0) {
             into.atIndex = atIndex;
         }

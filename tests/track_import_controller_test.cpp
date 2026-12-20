@@ -109,6 +109,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "application/path_key.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
@@ -8180,6 +8181,66 @@ int main(int argc, char **argv)
         assert(session->pendingCount() == 0);
         controller.setRoomForTracksForTesting(std::nullopt);
         std::cout << "case 40g (possible duplicates taken in after Import what fits: asked again) OK\n";
+    }
+
+    // 41. A "/" in the name of the playlist an import makes is part of its
+    //     one title (#324): one top-level playlist in every library. Beside
+    //     a playlist in a folder that reads the same it is not made, and a
+    //     ";", which parts titles in Engine, is no part of a name.
+    if (runs(3)) {
+        const testing::EngineChangeStick other = testing::makeEngineChangeStick(fixture, "track_import_controller_slash");
+        testing::levelImportCounter(other);
+        const QString pioneer41 = other.pioneerPath();
+        const QString engine41 = other.enginePath();
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(
+                pathToUtf8(other.pioneer / "rekordbox" / "export.pdb"));
+            rows.createPlaylist(rows.createPlaylist(0, "Twin", true), "Set", false);
+            assert(rows.commit());
+        }
+        const auto waitUntil = [](const std::function<bool()> &done) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+            while (!done() && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return done();
+        };
+        writeWav(computer / "Slash" / "slash one.wav", 44100, 171);
+        const QVariantList one{pathToQString(computer / "Slash")};
+        TrackImportController slash;
+        slash.setExperimentalEnabled(true);
+        LibraryEditSession *its = registry->sessionFor(registry->libraryIdForPath(pioneer41));
+        assert(its && its->pendingCount() == 0);
+        QSignalSpy answered(&slash, &TrackImportController::resultReady);
+        QSignalSpy written(its, &LibraryEditSession::saveFinished);
+        assert(!slash.importFiles(pioneer41, engine41, one, QStringLiteral("AC;DC"), true));
+        assert(slash.errorMessage() == QStringLiteral("A playlist name cannot hold \";\"."));
+
+        assert(slash.importFiles(pioneer41, engine41, one, QStringLiteral("Twin/Set"), true));
+        assert(waitUntil([&] { return !slash.busy(); }));
+        std::cerr << "  41 twin: " << slash.errorMessage().toStdString() << "\n";
+        assert(slash.errorMessage().startsWith(
+            QStringLiteral("There is already a playlist or folder that reads \"Twin/Set\" (in rekordbox).")));
+        assert(its->pendingCount() == 0);
+
+        assert(slash.importFiles(pioneer41, engine41, one, QStringLiteral("AC/DC"), true));
+        assert(waitUntil([&] { return !slash.busy() && answered.count() > 0; }));
+        std::cerr << "  41 staged: " << slash.errorMessage().toStdString() << "\n";
+        assert(slash.errorMessage().isEmpty() && slash.stagedCount() == 1 && slash.stagedPlaylistIsNew());
+        slash.resultClosed();
+        its->save();
+        assert(waitFor(its, &LibraryEditSession::saveFinished, [&] { return !written.isEmpty(); }));
+        assert(its->lastSummary().value("error").toString().isEmpty() && its->pendingCount() == 0);
+        const std::vector<std::string> title{"AC/DC"};
+        const auto there = playlistWhereaboutsByTitles(pioneer41, engine41, title);
+        assert(there.having == there.onStick && there.onStick.size() == 3 && there.folders.isEmpty());
+        assert(there.spellingShared.isEmpty() && "no folder AC made of it");
+        const std::vector<std::string> expected{"slash one.wav"};
+        assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(other.pioneer)), "AC/DC") == expected);
+        assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(other.pioneer)), "AC/DC") == expected);
+        assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(other.engineUtf8()), "AC/DC") == expected);
+        std::cout << "case 41 (a new playlist's name holding a \"/\": one title in all three libraries) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

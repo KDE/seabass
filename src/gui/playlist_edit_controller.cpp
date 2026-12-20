@@ -264,7 +264,8 @@ std::vector<DeleteTracksChange::Entry> entriesOf(const domain::PlaylistTracksDel
 constexpr const char *LastAddKey = "lastAddPlaylist";
 
 // A playlist name as a create or a rename takes it: trimmed; empty when
-// it is none, `why` saying so.
+// it is none, `why` saying so. A "/" in it is part of the one title
+// (#324); Engine parts titles with a ";", so that is never taken.
 QString playlistName(const QString &name, QString &why)
 {
     const QString trimmed = name.trimmed();
@@ -272,11 +273,22 @@ QString playlistName(const QString &name, QString &why)
         why = QStringLiteral("A playlist needs a name.");
         return {};
     }
-    if (trimmed.contains(QLatin1Char('/')) || trimmed.contains(QLatin1Char(';'))) {
-        why = QStringLiteral("A playlist name cannot hold \"/\" or \";\".");
+    if (trimmed.contains(QLatin1Char(';'))) {
+        why = QStringLiteral("A playlist name cannot hold \";\".");
         return {};
     }
     return trimmed;
+}
+
+// The same for a name that takes no "/" either: a folder's, and that of a
+// playlist made only where it is missing, which is looked for by its path.
+QString nameWithoutSlash(const QString &name, const QString &refusal, QString &why)
+{
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char(';'))) {
+        why = refusal;
+        return {};
+    }
+    return playlistName(name, why);
 }
 
 }  // namespace
@@ -753,7 +765,8 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
 {
     setErrorMessage({});
     QString why;
-    const QString folder = playlistName(name, why);
+    const QString folder =
+        nameWithoutSlash(name, QStringLiteral("A folder name cannot hold \"/\" or \";\"."), why);
     if (folder.isEmpty()) {
         setErrorMessage(why);
         return false;
@@ -1443,8 +1456,11 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
             return;
         }
         const QStringList libraries = where.onStick;
+        // By its one title: a "/" in the name is no folder's end (#324).
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
-            return std::make_unique<CreatePlaylistChange>(rekordboxPath, enginePath, named, libraries);
+            auto change = std::make_unique<CreatePlaylistChange>(rekordboxPath, enginePath, named, libraries);
+            change->makeFoldersFrom({named});
+            return change;
         };
         if (!m_session->stage(remake(path))) {
             // The session reported why (another page's edits).
@@ -1468,7 +1484,8 @@ bool PlaylistEditController::createPlaylistWhereMissing(const QString &rekordbox
     setErrorMessage({});
     m_replayNothingNeeded = false;
     QString why;
-    const QString playlist = playlistName(name, why);
+    const QString playlist =
+        nameWithoutSlash(name, QStringLiteral("This playlist's name cannot hold \"/\" or \";\"."), why);
     if (playlist.isEmpty()) {
         setErrorMessage(why);
         return false;
@@ -1829,7 +1846,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
             add.folders = folders;
             add.madeAtLookup = made;
             add.moveFromTitles = moveFromTitles;
-            if (!made) {
+            if (made) {
+                // At the top level, so its name is its one title (#324).
+                add.only = {domain::PlaylistPath::of({playlist.toStdString()}), {}};
+            } else {
                 add.only = {titlesAtSave(playlist, titles, reach), reach.others};
                 if (const QString unknown = trackEditUnknown(playlist, add.only); !unknown.isEmpty()) {
                     setErrorMessage(unknown);
@@ -2115,7 +2135,10 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
             return;
         }
         const std::string file = filePath.toStdString();
-        const OnlyPlaylist only = made ? OnlyPlaylist{} : OnlyPlaylist{titlesAtSave(playlist, titles, reach), reach.others};
+        // One made by this Save is at the top level: its name is its one
+        // title (#324), also under another name (renameNewPlaylist).
+        const OnlyPlaylist only = made ? OnlyPlaylist{domain::PlaylistPath::of({name}), {}}
+                                       : OnlyPlaylist{titlesAtSave(playlist, titles, reach), reach.others};
         if (const QString unknown = made ? QString() : trackEditUnknown(playlist, only); !unknown.isEmpty()) {
             setErrorMessage(unknown);
             return;
@@ -2123,7 +2146,7 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
-            change->onlyOf(only);
+            change->onlyOf(made ? OnlyPlaylist{domain::PlaylistPath::of({named}), {}} : only);
             change->shownIn(shown);
             return change;
         };
@@ -2624,8 +2647,11 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
     // folders end, the titles say (a title may hold a "/"); without them
     // a "/" in the old path is not known to part two titles, so nothing
     // is guessed (#324).
+    // One not made yet is at the top level: its name is its one title.
     QString renamed;
-    if (!titles.isEmpty() && titles.join(QLatin1Char('/')) == playlist) {
+    if (isNewPlaylistStaged(playlist)) {
+        renamed = name;
+    } else if (!titles.isEmpty() && titles.join(QLatin1Char('/')) == playlist) {
         renamed = (titles.mid(0, titles.size() - 1) + QStringList{name}).join(QLatin1Char('/'));
     } else if (playlist.contains(QLatin1Char('/'))) {
         setErrorMessage(QStringLiteral("\"%1\" is not renamed: without its titles Seabass cannot tell a playlist "

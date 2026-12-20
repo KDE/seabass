@@ -364,7 +364,7 @@ TestCase {
         verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "Playlist 000")), "a name the stick has");
         verify(browse.errorMessage.indexOf("already a playlist") >= 0, browse.errorMessage);
         verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "  ")), "no name");
-        verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "AC/DC")), "a folder path");
+        verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "AC;DC")), "a name Engine does not take");
         compare(t.session.pendingCount, 0);
         verify(edited(browse, browse.createPlaylist(t.pioneer, engine, "  Fresh Picks ")), browse.errorMessage);
         verify(!t.session.writing, "nothing written before Save");
@@ -781,7 +781,7 @@ TestCase {
 
         verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, oldName, "Playlist 000")), "a name the stick has");
         verify(browse.errorMessage.indexOf("already a playlist") >= 0, browse.errorMessage);
-        verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, oldName, "A/B")), "a folder path");
+        verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, oldName, "A;B")), "a name Engine does not take");
         compare(t.session.pendingCount, 0);
 
         verify(edited(browse, browse.renamePlaylist(t.pioneer, engine, oldName, "  " + newName + " ")), browse.errorMessage);

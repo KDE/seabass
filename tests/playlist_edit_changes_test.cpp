@@ -971,11 +971,12 @@ int main(int argc, char **argv)
         assert(result.notes.join(QLatin1Char(' ')).contains(
             QStringLiteral("\"Crate\" was not renamed in rekordbox and OneLibrary: there it is a folder")));
 
-        // A name with a "/" fails, nothing written.
+        // A name with a ";" fails, nothing written: Engine parts titles
+        // with it.
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
-            const SaveLoopResult bad = runSaveLoop({rename("Fresh", "A/B", all)}, ctx);
-            assert(!bad.error.isEmpty() && "a name holding a slash fails");
+            const SaveLoopResult bad = runSaveLoop({rename("Fresh", "A;B", all)}, ctx);
+            assert(!bad.error.isEmpty() && "a name holding a semicolon fails");
             assert(playlistWhereabouts(pioneerQ, libraryQ, "Fresh").having == all);
         }
         {
