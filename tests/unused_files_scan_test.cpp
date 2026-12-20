@@ -217,12 +217,20 @@ int main(int argc, char **argv)
                            "('image://fileart//media/MY STICK/PIONEER/Artwork/00099/a99.jpg')",
                            nullptr, nullptr, nullptr) == SQLITE_OK,
               "a string naming the cover is planted");
+        // The same as a BLOB, as Seabass itself expects some image:// values to be stored.
+        check(sqlite3_exec(db,
+                           "CREATE TABLE BlobPathsOfTheTest (p); INSERT INTO BlobPathsOfTheTest VALUES "
+                           "(CAST('image://fileart//media/MY STICK/PIONEER/Artwork/00098/a98.jpg' AS BLOB))",
+                           nullptr, nullptr, nullptr) == SQLITE_OK,
+              "a BLOB naming the other cover is planted");
         sqlite3_close(db);
         const UnusedFilesScan after = scanOf(withEngine);
         check(after.usable, "still usable: " + after.refusal);
         check(names(after).count("PIONEER/Artwork/00099/a99.jpg") == 0 && names(after).count("PIONEER/Artwork/00099/a99_m.jpg") == 0,
               "a cover only Engine's m.db names is used, with its other size");
-        check(names(after).count("PIONEER/Artwork/00098/a98.jpg") == 1, "and the one nobody names is not");
+        check(names(after).count("PIONEER/Artwork/00098/a98.jpg") == 0, "a cover Engine's m.db holds as a BLOB is used too");
+        put(withEngine / "PIONEER" / "Artwork" / "00097" / "a97.jpg");
+        check(names(scanOf(withEngine)).count("PIONEER/Artwork/00097/a97.jpg") == 1, "and one nobody names is not");
         check(std::find(after.consulted.begin(), after.consulted.end(), "m.db") != after.consulted.end(), "m.db is asked");
         // An m.db that cannot be read refuses.
         const fs::path broken = fresh("brokenengine");
@@ -232,8 +240,8 @@ int main(int argc, char **argv)
         check(!refused.usable && refused.files.empty() && refused.refusal.find("m.db") != std::string::npos,
               "an m.db that cannot be read: nothing offered: " + refused.refusal);
     }
-    // A truncated export.pdb: nothing offered.
-    {
+    // A truncated export.pdb: nothing offered, at any length.
+    for (const int percent : {99, 90, 60}) {
         const fs::path cut = fresh("truncated");
         const fs::path pdb = cut / "PIONEER" / "rekordbox" / "export.pdb";
         std::string bytes;
@@ -242,9 +250,44 @@ int main(int argc, char **argv)
             bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         fs::remove(pdb);
-        put(pdb, bytes.substr(0, bytes.size() * 6 / 10));
+        put(pdb, bytes.substr(0, bytes.size() * static_cast<std::size_t>(percent) / 100));
         const UnusedFilesScan refused = scanOf(cut);
-        check(!refused.usable && refused.files.empty(), "an export.pdb cut short: nothing offered: " + refused.refusal);
+        check(!refused.usable && refused.files.empty(),
+              "an export.pdb cut to " + std::to_string(percent) + "%: nothing offered: " + refused.refusal);
+    }
+    // A '%' in a live analysis path: the bytes and the parsed row disagree, and it refuses (the cross-check alone).
+    {
+        const fs::path patched = fresh("percent");
+        const fs::path pdb = patched / "PIONEER" / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        // Every one: the file also holds rows no track uses (stale pages), and a live one is among them.
+        std::size_t patchedPaths = 0;
+        for (std::size_t at = bytes.find("ANLZ0000.DAT"); at != std::string::npos; at = bytes.find("ANLZ0000.DAT", at + 1)) {
+            bytes[at + 7] = '%';
+            ++patchedPaths;
+        }
+        check(patchedPaths > 1000, "the fixture's export.pdb holds its analysis paths");
+        {
+            fs::remove(pdb);
+            put(pdb, bytes);
+            const UnusedFilesScan refused = scanOf(patched);
+            check(!refused.usable && refused.files.empty(), "a '%' in a live analysis path: nothing offered: " + refused.refusal);
+            check(refused.refusal.find("not whole") != std::string::npos, "it is the cross-check that refuses: " + refused.refusal);
+        }
+    }
+    // Backslashes in a path a source writes.
+    {
+        const fs::path slashes = fresh("backslash");
+        put(slashes / "PIONEER" / "rekordbox" / "exportExt.pdb", "\\PIONEER\\Artwork\\00077\\a77.jpg");
+        put(slashes / "PIONEER" / "Artwork" / "00077" / "a77.jpg");
+        put(slashes / "PIONEER" / "Artwork" / "00077" / "a77_m.jpg");
+        const auto listed = names(scanOf(slashes));
+        check(listed.count("PIONEER/Artwork/00077/a77.jpg") == 0 && listed.count("PIONEER/Artwork/00077/a77_m.jpg") == 0,
+              "a path written with backslashes counts");
     }
     // Artwork: a row names a7.jpg, the a7_m.jpg beside it is used with it.
     {

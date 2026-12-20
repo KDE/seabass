@@ -18,7 +18,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/rekordbox/anlz_path_index.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 namespace seabass::infrastructure::cleanup
 {
@@ -184,7 +184,7 @@ std::vector<std::string> referencedStemsInBytes(const std::string &bytes)
     text.reserve(bytes.size());
     for (const char c : bytes) {
         if (c != '\0') {
-            text += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+            text += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : (c == '\\' ? '/' : c);
         }
     }
     std::set<std::string> stems;
@@ -267,13 +267,26 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
         // the file is not whole, and nothing is offered.
         if (file == pdb) {
             try {
-                const rekordbox::AnlzPathIndex index(pathToUtf8(pioneer));
+                rekordbox::KaitaiRekordboxReader reader(pathToUtf8(pioneer));
                 const std::set<std::string> named(byteStems.begin(), byteStems.end());
-                for (const std::string &path : index.paths()) {
-                    used.insert(referenceStem(path));
-                    if (named.count(referenceStem(path)) == 0) {
-                        scan.refusal = "export.pdb names an analysis file its bytes do not hold, so it is not whole. "
-                                       "Nothing is offered.";
+                const auto mustBeNamed = [&](const std::string &spelled, const char *what) {
+                    // The row's path cut back to where it starts under PIONEER: the reader joins it to the stick.
+                    const std::string lower = lowered(spelled);
+                    const std::size_t from = lower.find("/pioneer/");
+                    const std::string stem = referenceStem(from == std::string::npos ? spelled : spelled.substr(from));
+                    used.insert(stem);
+                    if (named.count(stem) == 0) {
+                        scan.refusal = std::string("export.pdb names ") + what
+                                       + " its bytes do not hold, so it is not whole. Nothing is offered.";
+                        return false;
+                    }
+                    return true;
+                };
+                for (const domain::Track &track : reader.readAll()) {
+                    if (!track.analysisFile.empty() && !mustBeNamed(track.analysisFile, "an analysis file")) {
+                        return scan;
+                    }
+                    if (!track.artworkPath.empty() && !mustBeNamed(track.artworkPath, "an artwork image")) {
                         return scan;
                     }
                 }

@@ -854,6 +854,12 @@ std::vector<std::string> enginePioneerPathStrings(const std::string &engineLibra
             const unsigned char *value = sqlite3_column_text(stmt, column);
             return value ? std::string(reinterpret_cast<const char *>(value)) : std::string();
         };
+        // A value as its bytes, whatever it is stored as: Seabass itself expects image:// values as BLOBs.
+        const auto bytes = [](sqlite3_stmt *stmt, int column) {
+            const void *value = sqlite3_column_blob(stmt, column);
+            const int size = sqlite3_column_bytes(stmt, column);
+            return value ? std::string(static_cast<const char *>(value), static_cast<std::size_t>(size)) : std::string();
+        };
         std::vector<std::string> tables;
         rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
              [&](sqlite3_stmt *stmt) { tables.push_back(text(stmt, 0)); });
@@ -864,6 +870,10 @@ std::vector<std::string> enginePioneerPathStrings(const std::string &engineLibra
                 rows("SELECT \"" + column + "\" FROM \"" + table + "\" WHERE typeof(\"" + column + "\") = 'text' AND \""
                          + column + "\" LIKE '%/pioneer/%'",
                      [&](sqlite3_stmt *stmt) { found.push_back(text(stmt, 0)); });
+                // A path stored as a BLOB (a short one: the analysis blobs are large and hold none).
+                rows("SELECT \"" + column + "\" FROM \"" + table + "\" WHERE typeof(\"" + column
+                         + "\") = 'blob' AND length(\"" + column + "\") <= 4096",
+                     [&](sqlite3_stmt *stmt) { found.push_back(bytes(stmt, 0)); });
             }
         }
     } catch (...) {
