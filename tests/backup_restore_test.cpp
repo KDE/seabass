@@ -774,7 +774,7 @@ int main()
         // The same archive onto a stick that has none of its folders yet, with the target held as a stick
         // (#308): the restore makes the folder itself, level by level below the root. It gives the folder with
         // the long-path prefix on Windows and the root without; the rule spells both the same way.
-        fs::remove_all(longPathSafe(target));
+        removeTreeBestEffort(target);  // std::filesystem::remove_all fails on this chain of folders past MAX_PATH on Windows
         fs::create_directories(target);
         RestoreOptions onStick;
         onStick.archivePath = archive;
