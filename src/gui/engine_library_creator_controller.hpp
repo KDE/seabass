@@ -73,6 +73,9 @@ public:
     // for a value used nowhere else in this app.
     // stickLabel only names this instance in the lock cookie other
     // instances see.
+    // The page shows the stick at `rekordboxPath`: create() writes only to
+    // that stick, not to another one put in its place since (#383).
+    Q_INVOKABLE void readStick(const QString &rekordboxPath);
     Q_INVOKABLE void create(const QString &rekordboxPath, int schemaGeneration, const QString &stickLabel = {});
     // Stops the build before the next track; nothing is left on the stick.
     Q_INVOKABLE void cancelWrite();
@@ -114,6 +117,10 @@ private:
     QString m_libraryId;
     // The stick being written, for what the destructor hands on.
     QString m_rekordboxPath;
+    // What readStick() read: the path and the strong id of the stick there
+    // (empty when it had none).
+    QString m_readPath;
+    QString m_strongIdAtRead;
     application::CancellationToken m_cancel;
     int m_scanCurrent = 0;
     int m_scanTotal = 0;

@@ -276,6 +276,9 @@ private:
     QString m_error;
     QString m_rekordboxPath;
     QString m_enginePath;
+    // The strong id of the stick refresh() listed (empty when it had
+    // none): removeIncluded() writes only to that stick (#383).
+    QString m_strongIdAtRead;
     bool m_listing = false;
     bool m_removing = false;
 };

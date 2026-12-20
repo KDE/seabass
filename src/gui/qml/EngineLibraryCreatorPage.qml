@@ -24,6 +24,8 @@ Page {
     EngineLibraryCreatorController {
         id: controller
     }
+    // The stick the page shows is the one create() may write (#383).
+    Component.onCompleted: controller.readStick(root.rekordboxPath)
     // Exposed so a test can raise the controller's own signals against
     // the page. The page owns its controller rather than being handed
     // one, so without this there is no way to check what it does when a

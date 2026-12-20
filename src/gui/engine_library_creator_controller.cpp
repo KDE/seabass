@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "engine_library_creator_controller.hpp"
+#include "application/path_key.hpp"
 #include "gui/product_names.hpp"
 
 #include "gui/stick_path.hpp"
@@ -101,18 +102,31 @@ void EngineLibraryCreatorController::cancelWrite()
     emit cancellableChanged();
 }
 
+void EngineLibraryCreatorController::readStick(const QString &rekordboxPath)
+{
+    m_readPath = rekordboxPath;
+    m_strongIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(
+        EditSessionRegistry::instance()->mountPointForPath(rekordboxPath));
+}
+
 void EngineLibraryCreatorController::create(const QString &rekordboxPath, int schemaGeneration,
                                             const QString &stickLabel)
 {
     if (m_busy) {
         return;
     }
+    // A stick the page never read is read now: nothing to compare with.
+    if (m_readPath.isEmpty() || !application::samePath(m_readPath.toStdString(), rekordboxPath.toStdString())) {
+        readStick(rekordboxPath);
+    }
     // A direct write on the stick's library: the new folder joins it.
     m_libraryId = EditSessionRegistry::instance()->libraryIdForPath(rekordboxPath);
     m_rekordboxPath = rekordboxPath;
-    if (auto refusal = m_writeHold.acquire({m_libraryId}, stickLabel)) {
+    if (auto refusal = m_writeHold.acquire({m_libraryId}, stickLabel, {}, {rekordboxPath}, {m_strongIdAtRead})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder);
+        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+            setErrorMessage(refusal->message);
         }
         return;
     }

@@ -798,6 +798,10 @@ void KeptAnalysisSpaceController::refresh(const QString &rekordboxPath, const QS
     }
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
+    // The stick this listing is of: a removal writes only to that one
+    // (#383), not to another stick put in its place since.
+    m_strongIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(
+        EditSessionRegistry::instance()->mountPointForPath(lockPath()));
     const QString any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
     if (any.isEmpty()) {
         return;
@@ -838,9 +842,12 @@ void KeptAnalysisSpaceController::removeIncluded()
     // the locked dialog and Remove Lock speak of the lock that refused.
     const QString path = lockPath();
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(path);
-    if (auto refusal = m_writeHold.acquire({libraryId}, QString())) {
+    if (auto refusal = m_writeHold.acquire({libraryId}, QString(), {}, {path}, {m_strongIdAtRead})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, libraryId);
+        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
+            m_error = refusal->message;
+            emit groupsChanged();
         }
         return;
     }
@@ -850,8 +857,10 @@ void KeptAnalysisSpaceController::removeIncluded()
             chosen.push_back(group);
         }
     }
+    m_error.clear();
     m_removing = true;
     emit busyChanged();
+    emit groupsChanged();
     const fs::path root = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(path.toStdString()));
     const fs::path engineLibrary = m_enginePath.isEmpty() ? root / "Engine Library" : pathFromUtf8(m_enginePath.toStdString());
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Removing kept analyses from a USB stick"));

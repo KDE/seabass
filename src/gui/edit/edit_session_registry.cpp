@@ -477,7 +477,8 @@ QString EditSessionRegistry::writeRefusalFor(const QString &lockId, const QStrin
         return {};
     }
     return QStringLiteral("The stick at %1 is not the one this page read: another stick is there now. Nothing "
-                          "was written. Open the stick that is there from the stick list.")
+                          "was written. Put the stick it read back in to write to it, or open the stick that is there "
+                          "from the stick list.")
         .arg(root);
 }
 

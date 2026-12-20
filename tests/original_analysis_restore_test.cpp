@@ -1037,6 +1037,9 @@ int main(int argc, char **argv)
         local::StickKeptRekordboxAnalysisStore(stick.root).keep(gone, goneRecord);
         KeptAnalysisSpaceController space;
         QSignalSpy removed(&space, &KeptAnalysisSpaceController::removeFinished);
+        // #383: the page reads stick "one"; a swap before Remove is refused further down.
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
         space.refresh(pioneer, engine);
         require(waitFor(&space, &KeptAnalysisSpaceController::busyChanged, [&] { return !space.busy(); }), "9: listed");
         const QVariantList groups = space.groups();
@@ -1073,7 +1076,20 @@ int main(int argc, char **argv)
         for (int i = 0; i < groups.size(); ++i) {
             space.setIncluded(i, true);
         }
+        // #383: another stick at the same place between the read and Remove: refused, nothing removed.
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("two"), true}; });
         space.removeIncluded();
+        QCoreApplication::processEvents();
+        require(removed.count() == 0 && !space.removing()
+                    && space.errorMessage().contains(QStringLiteral("not the one this page read"))
+                    && fs::exists(keptFile("k one.wav")) && fs::exists(keptEngineFile("k one.wav"))
+                    && fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey)),
+                "9: Remove refuses a different stick at the place, and removes nothing (#383)");
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
+        space.removeIncluded();
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
         require(waitFor(&space, &KeptAnalysisSpaceController::removeFinished, [&] { return removed.count() > 0; }),
                 "9: removed");
         const QVariantMap summary = removed.at(0).at(0).toMap();
