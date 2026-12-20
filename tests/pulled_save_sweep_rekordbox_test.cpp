@@ -201,6 +201,7 @@ int main()
 #endif
         std::size_t pulledMidSave = 0;
         std::size_t changedWithoutCopy = 0;
+        std::size_t leftoversBeforeUndo = 0;  // half-written files the pulls left, for the undo to clear
         const fs::path away = fs::path(scratch) += ".gone";
         for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
             pioneer = freshCopy(scratch);
@@ -278,7 +279,18 @@ int main()
                         ++changedWithoutCopy;
                         std::cerr << style << " at step " << pullAt << ": the undo of the noted records says " << undone.error.toStdString() << "\n";
                     }
+                    for (const auto &[name, bytes] : after) {
+                        leftoversBeforeUndo += name.find(".tmp-seabass-write") != std::string::npos ? 1 : 0;
+                    }
                     const Files restored = snapshot(pioneer);
+                    // The undo of the interrupted save leaves no half-written file of it behind (#301).
+                    for (const auto &[name, bytes] : restored) {
+                        if (name.find(".tmp-seabass-write") != std::string::npos) {
+                            ++changedWithoutCopy;
+                            std::cerr << style << " at step " << pullAt << ": after the undo of the noted records " << name
+                                      << " is left behind\n";
+                        }
+                    }
                     for (const auto &[name, original] : before) {
                         const auto now = restored.find(name);
                         if (now == restored.end() || now->second != original) {
@@ -305,6 +317,7 @@ int main()
         }
         std::cout << (folderGone ? "folder renamed away: " : "EIO: ") << pulledMidSave << " of " << steps + 2
                   << " pulls caught the save before it finished\n";
+        std::cout << "  " << leftoversBeforeUndo << " half-written file(s) were left by the pulls before the undo\n";
         assert(pulledMidSave > 0 && "the sweep pulls the stick mid-save somewhere");
         assert(changedWithoutCopy == 0 && "no file is changed without its original in the undo copy");
     }
