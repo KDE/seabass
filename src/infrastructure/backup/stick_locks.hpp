@@ -34,6 +34,18 @@ inline std::string backupDirForStickRoot(const std::string &stickRoot)
     return pathToUtf8(paths::stickBackupsDir(pathFromUtf8(stickRoot)));
 }
 
+// The stick root of a backups folder spelled as backupDirForStickRoot() makes it, "<root>/Seabass/backups";
+// empty for any other spelling (then it is not known to be on a stick).
+inline std::string stickRootForBackupDir(const std::string &backupDir)
+{
+    const std::filesystem::path dir = pathFromUtf8(backupDir);
+    const std::filesystem::path seabass = dir.parent_path();
+    if (dir.filename() != "backups" || seabass.filename() != "Seabass") {
+        return {};
+    }
+    return pathToUtf8(seabass.parent_path());
+}
+
 inline std::string backupDirForCatalogPath(const std::string &catalogPath)
 {
     return backupDirForStickRoot(stickRootForCatalogPath(catalogPath));

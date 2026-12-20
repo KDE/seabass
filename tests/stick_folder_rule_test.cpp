@@ -136,6 +136,32 @@ int main()
         std::cout << "case 3 (on a stick that is there they make their folders as before) OK\n";
     }
 
+    // ---- 4. a restore makes the folders of the files it puts back only on a stick ----------------------------
+    // The backup store's own restore (Undo, a save's rollback): the folder of a file that is to come back may
+    // be gone with the library, and it is made again on a stick, but not in a mount point that stays.
+    for (const bool onStick : {true, false}) {
+        const fs::path root = scratch / (onStick ? "restore-stick" : "restore-mountpoint");
+        fs::remove_all(root, ec);
+        const fs::path file = root / "PIONEER" / "rekordbox" / "export.pdb";
+        touch(file);
+        backup::FilesystemBackupStore store(pathToUtf8(paths::stickBackupsDir(root)), pathToUtf8(root));
+        const auto record = store.backup({pathToUtf8(file)}, "write");
+        fs::remove_all(root / "PIONEER", ec);  // the library folder is gone: what Undo is to bring back
+        if (onStick) {
+            fs::create_directories(root / "Engine Library");  // the stick still holds a library
+        }
+        const bool restored = store.restore(record.id);
+        if (onStick) {
+            assert(restored && fs::exists(file) && "on a stick the folders of the restored file are made again");
+        } else {
+            if (fs::exists(root / "PIONEER")) {
+                std::cerr << "the restore made folders in a mount point that stays\n";
+            }
+            assert(!restored && !fs::exists(root / "PIONEER") && "in a mount point that stays nothing is made");
+        }
+    }
+    std::cout << "case 4 (a restore makes the folders of what it puts back on a stick only) OK\n";
+
     std::cout << "stick_folder_rule_test: all passed\n";
     return 0;
 }

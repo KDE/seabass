@@ -83,6 +83,9 @@ bool windowsLockOpenErrorMeansBusy(unsigned long windowsError)
 
 StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(lockFilePath)
 {
+    // Not makeFolderOnStick(): the lock is shared with stores that are not on a stick, and it makes its folder
+    // only at the start of a save, while the stick is there (a pulled stick has no folder to make by then, and
+    // the lock refuses the save with the error below).
     fs::create_directories(lockFilePath.parent_path());
     m_fd = ::open(lockFilePath.c_str(), O_CREAT | O_RDWR, 0644);
     if (m_fd < 0) {

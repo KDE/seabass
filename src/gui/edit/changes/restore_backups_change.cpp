@@ -19,6 +19,7 @@
 
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -124,7 +125,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     int restored = 0;
     std::size_t kept = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
-        infrastructure::backup::FilesystemBackupStore store(it->backupDir.toStdString());
+        infrastructure::backup::FilesystemBackupStore store(
+            it->backupDir.toStdString(), infrastructure::backup::stickRootForBackupDir(it->backupDir.toStdString()));
         // A record whose last addition was torn (a crash or a pull during
         // that save) restores what it had recorded before it; said in the
         // stick's log, whichever way the restore goes.

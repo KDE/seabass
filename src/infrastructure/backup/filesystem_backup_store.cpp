@@ -1309,7 +1309,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         const fs::path target = resolveRecordedPath(originalPath);
-        fs::create_directories(target.parent_path(), ec);
+        paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec);  // refused: the write below says so
         if (!writeFileDurablyAtomic(pathToUtf8(target), contents)) {
             // A write, not a read: the archive was fine, the volume was not.
             // Nor the volume when another program has the file open: the
@@ -1941,8 +1941,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             break;
         }
         std::error_code moveEc;
-        fs::create_directories(move.from.parent_path(), moveEc);
-        moveEc.clear();
+        paths::makeFolderOnStick(move.from.parent_path(), m_stickRoot, moveEc);
+        moveEc.clear();  // refused or not, the move below says what came of it
         if (!retryWhileOpen(pathToUtf8(move.to), [&] {
                 fs::rename(move.to, move.from, moveEc);
                 return !moveEc;
