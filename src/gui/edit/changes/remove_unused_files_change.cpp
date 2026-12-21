@@ -127,7 +127,7 @@ ChangeOutcome RemoveUnusedFilesChange::apply(SaveContext &ctx)
     const Verified now = verified(ctx);
     if (!now.refusal.empty()) {
         ctx.log().record("unused files: left everything as it is. " + now.refusal);
-        ctx.addSummaryNote(QStringLiteral("The unused files were not removed, and stay staged. %1")
+        ctx.addSummaryNote(QStringLiteral("Nothing was removed; scan again to try once more. %1")
                                .arg(QString::fromStdString(now.refusal)));
         return ChangeOutcome::leaveAlone();
     }
