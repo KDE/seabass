@@ -451,7 +451,7 @@ int main()
                 std::string line = seabass::pathToUtf8(it->path());
                 if (it->is_regular_file(statEc)) {
                     line += " " + std::to_string(it->file_size(statEc)) + " "
-                        + std::to_string(it->last_write_time(statEc).time_since_epoch().count());
+                        + std::to_string(static_cast<long long>(it->last_write_time(statEc).time_since_epoch().count()));
                 }
                 state.insert(line);
             }
