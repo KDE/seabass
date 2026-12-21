@@ -60,6 +60,15 @@ class StickJobs : public QObject
     // Stop and close was asked: every run stops, and a cancelled backup
     // keeps what it copied.
     Q_PROPERTY(bool stopping READ stopping NOTIFY changed)
+    // Set while the window waits to close when the jobs are done (Close
+    // when done): a backup cancelled meanwhile keeps what it copied, as
+    // with Stop and close, rather than asking keep or discard under a
+    // window that is about to go.
+    Q_PROPERTY(bool closeWhenDone READ closeWhenDone WRITE setCloseWhenDone NOTIFY changed)
+    // One calm line for the window when a cancelled backup's copied part
+    // could not be kept on the way out (what, why, what next); empty
+    // otherwise.
+    Q_PROPERTY(QString closeNotice READ closeNotice NOTIFY changed)
 
 public:
     static StickJobs *instance();
@@ -89,6 +98,9 @@ public:
     QString runningKind() const;
     QString runningName() const;
     bool stopping() const { return m_stopping; }
+    bool closeWhenDone() const { return m_closeWhenDone; }
+    void setCloseWhenDone(bool on);
+    QString closeNotice() const { return m_closeNotice; }
 
     // Tests: how many controllers this keeps.
     int countForTesting() const { return static_cast<int>(m_jobs.size()); }
@@ -109,6 +121,10 @@ private:
         QString stickRoot;  // a backup's
         int pages = 0;
         QVariantList unseen;
+        // The automatic keep (Stop and close, Close when done) was refused:
+        // the copied part is left to the archive's journal recovery, and
+        // the job no longer holds the window.
+        bool keepRefused = false;
     };
 
     Job *find(QObject *controller);
@@ -125,6 +141,10 @@ private:
     std::vector<Job> m_jobs;
     bool m_settleQueued = false;
     bool m_stopping = false;
+    bool m_closeWhenDone = false;
+    QString m_closeNotice;
+    // A cancelled backup keeps what it copied by itself (see settle()).
+    bool keepsByItself() const { return m_stopping || m_closeWhenDone; }
     // What running, startRefusal and the rest said last, so changed() is
     // sent once per change and not in the middle of one.
     QString m_lastState;

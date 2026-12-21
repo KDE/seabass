@@ -55,8 +55,8 @@ TestCase {
     }
 
     // Back Up Now, held running at its first read.
-    function startHeldBackup(page) {
-        controllerFixture.holdBackupRuns(true);
+    function startHeldBackup(page, afterFiles) {
+        controllerFixture.holdBackupRuns(true, afterFiles || 0);
         const button = findChild(page, "backUpButton");
         verify(button.enabled && button.visible, "Back Up Now is offered");
         button.clicked();
@@ -237,7 +237,8 @@ TestCase {
     function test_f_stopAndCloseStopsTheBackupThenCloses() {
         const win = makeWindow();
         const opened = openBackupPage(win, "JOBF");
-        startHeldBackup(opened.page);
+        // Held once a file is in: there is something to keep.
+        startHeldBackup(opened.page, 1);
         const controller = opened.controller;
         const dialog = askToClose(win);
         findChild(dialog, "stopAndCloseButton").clicked();
@@ -247,8 +248,8 @@ TestCase {
         tryCompare(win, "visible", false, 30000);
         compare(StickJobs.running, false);
         compare(controller.pendingCancelDecision, false, "what was copied was kept, nothing left to ask");
-        verify(controller.lastBackup.exists === true || controller.statusMessage.length > 0,
-               "the kept backup is there: " + JSON.stringify(controller.lastBackup) + " " + controller.statusMessage);
+        compare(controller.statusMessage, "Kept. The next backup continues from here.", "kept, not discarded");
+        compare(StickJobs.closeNotice, "", "nothing to say on the way out");
     }
 
     // The question for a restore, with a stand-in for StickJobs: its own
@@ -262,6 +263,8 @@ TestCase {
             property string runningKind: "restore"
             property string runningName: "TARGET"
             property int stopCalls: 0
+            property bool closeWhenDone: false
+            property string closeNotice: ""
             function stopAll() { ++stopCalls; stopping = true; }
         }
     }
@@ -293,5 +296,53 @@ TestCase {
         tryCompare(closes, "count", 1, 5000);
         tryCompare(stopping, "opened", false, 5000);
         compare(guard.ask(), false, "nothing runs: nothing to ask");
+    }
+
+    // Close when done tells the jobs, so a backup cancelled meanwhile keeps
+    // what it copied; Keep working takes it back.
+    function test_h_closeWhenDoneTellsTheJobs() {
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {runningKind: "backup"});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs});
+        const closes = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        verify(guard.ask());
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(dialog, "closeWhenDoneButton").clicked();
+        compare(jobs.closeWhenDone, true, "Close when done: a cancel keeps by itself");
+        verify(guard.ask());
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(dialog, "keepWorkingButton").clicked();
+        compare(jobs.closeWhenDone, false, "Keep working: asked again on a cancel");
+        compare(closes.count, 0);
+        verify(guard.ask());
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(dialog, "closeWhenDoneButton").clicked();
+        jobs.running = false;
+        tryCompare(closes, "count", 1, 5000);
+    }
+
+    // Stop and close with the keep refused: the jobs stop holding the
+    // window and say why in one line; the window shows it a moment and
+    // closes all the same.
+    function test_i_aRefusedKeepIsSaidAndTheWindowCloses() {
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {runningKind: "backup", runningName: "JOBI"});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs, noticeMs: 300});
+        const closes = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        verify(guard.ask());
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(dialog, "stopAndCloseButton").clicked();
+        const stopping = findChild(guard, "stickJobStoppingDialog");
+        tryCompare(stopping, "opened", true, 5000);
+        const line = "The backup of JOBI stopped, but what it copied this time could not be kept now: another task "
+            + "is using the stick. The backup goes back to how it was the next time Seabass opens it; back up again "
+            + "then.";
+        jobs.closeNotice = line;
+        jobs.running = false;
+        compare(stopping.headline, line, "the line is shown");
+        compare(stopping.title, "Backup stopped");
+        compare(closes.count, 0, "for a moment");
+        tryCompare(closes, "count", 1, 5000);
+        tryCompare(stopping, "opened", false, 5000);
     }
 }

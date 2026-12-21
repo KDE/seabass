@@ -189,14 +189,23 @@ QString EditSessionRegistry::jobStickName(const QString &mountPoint) const
     return name;
 }
 
-QString EditSessionRegistry::stickJobStartRefusal() const
+QString EditSessionRegistry::runningStickJobSentence() const
 {
     const auto job = infrastructure::StickJobGate::instance().firstJob();
     if (!job) {
         return {};
     }
     const QString root = QString::fromUtf8(job->first.c_str());
-    return QStringLiteral("Not started: ") + jobSentence(QString::fromStdString(job->second.purpose), jobStickName(root))
+    return jobSentence(QString::fromStdString(job->second.purpose), jobStickName(root));
+}
+
+QString EditSessionRegistry::stickJobStartRefusal() const
+{
+    const QString running = runningStickJobSentence();
+    if (running.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("Not started: ") + running
         + QStringLiteral(" One backup or restore runs at a time. Start this one when that one is done.");
 }
 

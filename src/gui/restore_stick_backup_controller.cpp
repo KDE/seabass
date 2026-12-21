@@ -48,6 +48,12 @@ using application::RestoreSummary;
 namespace
 {
 
+RestoreStickBackupController::RestoreProgressHook &restoreProgressHookForTesting()
+{
+    static RestoreStickBackupController::RestoreProgressHook hook;
+    return hook;
+}
+
 QVariantMap diskToVariant(const DetectedStick &disk)
 {
     QVariantMap map;
@@ -154,6 +160,11 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
     });
 }
 
+void RestoreStickBackupController::setRestoreProgressHookForTesting(RestoreProgressHook hook)
+{
+    restoreProgressHookForTesting() = std::move(hook);
+}
+
 RestoreStickBackupController::~RestoreStickBackupController()
 {
     if (m_monitor) {
@@ -162,7 +173,8 @@ RestoreStickBackupController::~RestoreStickBackupController()
     // StickJobs, which has the window's controllers, lets go of one only
     // once it restores nothing (#342), so leaving the page no longer comes
     // here with a restore going. One made elsewhere (a test) still may:
-    // a restore still going is asked to stop (it rolls back) and waited
+    // a restore still going is asked to stop (it keeps the files it has
+    // finished and leaves nothing half written) and waited
     // for, freeze or not (docs/async-requests.md, "Writes are
     // different"), and then what its finished handler would have done
     // without the page: the target's catalogs are forgotten and the stick
@@ -624,7 +636,11 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     }
     QPointer<RestoreStickBackupController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
-    options.onProgress = [self, lastPost](const RestoreProgress &progress) {
+    options.onProgress = [self, lastPost, hook = restoreProgressHookForTesting(),
+                          cancel = m_cancel](const RestoreProgress &progress) mutable {
+        if (hook) {
+            hook(progress, cancel);
+        }
         auto now = std::chrono::steady_clock::now();
         bool edge = progress.bytesDone == progress.bytesAlreadyPresent || progress.bytesDone == progress.bytesTotal;
         if (!edge && now - *lastPost < std::chrono::milliseconds(100)) {

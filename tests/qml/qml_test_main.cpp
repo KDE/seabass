@@ -4274,8 +4274,9 @@ public:
     // Full Stick Backup's runs wait at their first read until
     // holdBackupRuns(false), or until cancelled: a backup that runs as
     // long as the test needs (StickBackupController's progress hook).
-    // Only runs started after the call wait.
-    Q_INVOKABLE void holdBackupRuns(bool hold)
+    // Only runs started after the call wait. With `afterFiles`, a run
+    // waits once that many files are in (something to keep when cancelled).
+    Q_INVOKABLE void holdBackupRuns(bool hold, int afterFiles = 0)
     {
         static std::shared_ptr<std::atomic<bool>> release;
         if (release) {
@@ -4289,9 +4290,10 @@ public:
         release = std::make_shared<std::atomic<bool>>(false);
         m_backupRunHeld = std::make_shared<std::atomic<bool>>(false);
         seabass::gui::StickBackupController::setBackupProgressHookForTesting(
-            [release = release, held = m_backupRunHeld](const seabass::application::BackupProgress &progress,
-                                                        seabass::application::CancellationToken &cancel) {
-                if (progress.phase != seabass::application::BackupProgress::Phase::Reading) {
+            [release = release, held = m_backupRunHeld, afterFiles = std::size_t(std::max(afterFiles, 0))](
+                const seabass::application::BackupProgress &progress, seabass::application::CancellationToken &cancel) {
+                if (progress.phase != seabass::application::BackupProgress::Phase::Reading
+                    || progress.filesDone < afterFiles) {
                     return;
                 }
                 held->store(true);

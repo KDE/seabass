@@ -16,6 +16,9 @@ import SeabassGui
 //   has, then the window closes.
 // - Keep working: nothing changes, and an earlier Close when done is
 //   forgotten.
+// A cancelled backup's copied part that cannot be kept on the way out is
+// left to the archive's journal recovery; the window says so in one line
+// for a moment, and closes all the same.
 Item {
     id: guard
     // The jobs (StickJobs); a test hands in its own.
@@ -81,9 +84,16 @@ Item {
         rejectObjectName: "keepWorkingButton"
         onAccepted: {
             guard.closeWhenEnded = true;
+            // A backup cancelled on its page meanwhile keeps what it
+            // copied, as the line above promises: no keep or discard is
+            // asked under a window that closes.
+            guard.jobs.closeWhenDone = true;
             guard.closeIfEnded();
         }
-        onRejected: guard.closeWhenEnded = false
+        onRejected: {
+            guard.closeWhenEnded = false;
+            guard.jobs.closeWhenDone = false;
+        }
         onAlternateRequested: {
             guard.closeWhenEnded = true;
             guard.jobs.stopAll();
@@ -99,11 +109,25 @@ Item {
         objectName: "stickJobStoppingDialog"
         severity: SeabassDialog.Info
         closePolicy: Popup.NoAutoClose
-        title: "Stopping"
-        headline: "Stopping..."
-        detailText: guard.restoring
+        title: guard.notice.length > 0 ? "Backup stopped" : "Stopping"
+        headline: guard.notice.length > 0 ? guard.notice : "Stopping..."
+        detailText: guard.notice.length > 0 ? "The window closes in a moment."
+            : guard.restoring
             ? "The window closes by itself once the file in hand is done."
             : "What was copied is kept. The window closes by itself once the backup has stopped."
+    }
+
+    // What could not be done on the way out (StickJobs.closeNotice), said
+    // for a moment before the window goes; the close is not held for it.
+    readonly property string notice: guard.jobs !== null ? (guard.jobs.closeNotice || "") : ""
+    property int noticeMs: 4000
+    Timer {
+        id: noticeTimer
+        interval: guard.noticeMs
+        onTriggered: {
+            stoppingDialog.close();
+            guard.closeRequested();
+        }
     }
 
     function closeIfEnded() {
@@ -112,8 +136,14 @@ Item {
         }
         const close = guard.closeWhenEnded;
         guard.closeWhenEnded = false;
-        stoppingDialog.close();
+        guard.jobs.closeWhenDone = false;
         askDialog.close();
+        if (close && guard.notice.length > 0) {
+            stoppingDialog.open();
+            noticeTimer.restart();
+            return;
+        }
+        stoppingDialog.close();
         if (close) {
             guard.closeRequested();
         }

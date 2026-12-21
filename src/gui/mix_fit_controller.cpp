@@ -721,8 +721,10 @@ void MixFitController::listen()
     }
     // A backup is no write (anyWriting, #342), but listening beside one
     // shares the stick's reads with it: as before, not until it is done.
+    // (A restore to a blank drive holds no library, so is no write either.)
     if (EditSessionRegistry::instance()->stickJobRunning()) {
-        setProblem(QStringLiteral("Seabass is backing up a stick right now. Listen when the backup is done."));
+        setProblem(EditSessionRegistry::instance()->runningStickJobSentence()
+                   + QStringLiteral(" Listen when it is done."));
         return;
     }
     // Without a library id nothing would be held.

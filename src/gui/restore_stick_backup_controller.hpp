@@ -13,6 +13,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -71,6 +72,12 @@ class RestoreStickBackupController : public QObject
 public:
     explicit RestoreStickBackupController(QObject *parent = nullptr);
     ~RestoreStickBackupController() override;
+    // Tests: called for every progress step of a restore, on the worker
+    // thread, with the run's token, as StickBackupController's backup
+    // hook: a test holds a restore running there. Empty turns it off;
+    // restore() takes a copy when it starts.
+    using RestoreProgressHook = std::function<void(const application::RestoreProgress &, application::CancellationToken &)>;
+    static void setRestoreProgressHookForTesting(RestoreProgressHook hook);
 
     QVariantList disks() const { return m_disks; }
     bool listing() const { return m_drivesListing; }

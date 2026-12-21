@@ -8,7 +8,8 @@
 // meanwhile, a controller with nothing left to show and no page is let
 // go of, and a second backup or restore, of any stick, is refused with
 // what runs and what to do next. Real controllers on folders in scratch,
-// a backup held at its first read by the controller's progress hook.
+// a backup held at its first read by the controller's progress hook, a
+// restore at its first step by the restore controller's.
 
 #include <QCoreApplication>
 #include <QPointer>
@@ -23,12 +24,14 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/dj_software_guard_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_jobs.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/system/rekordbox_process_detector.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -81,16 +84,19 @@ void spinABit()
     }
 }
 
-// The backup's first read waits here until let go, or until cancelled.
+// The backup's first read (or, with holdAfterFiles, its read once that
+// many files are in) waits here until let go, or until cancelled.
 std::atomic<bool> letGo{false};
 std::atomic<bool> held{false};
+std::atomic<std::size_t> holdAfterFiles{0};
 
 void holdBackupsAtTheirFirstRead()
 {
     letGo = false;
     held = false;
+    holdAfterFiles = 0;
     StickBackupController::setBackupProgressHookForTesting([](const BackupProgress &progress, CancellationToken &cancel) {
-        if (progress.phase != BackupProgress::Phase::Reading) {
+        if (progress.phase != BackupProgress::Phase::Reading || progress.filesDone < holdAfterFiles) {
             return;
         }
         held = true;
@@ -99,6 +105,10 @@ void holdBackupsAtTheirFirstRead()
         }
     });
 }
+
+// The restore's first step waits here until let go, or until cancelled.
+std::atomic<bool> letRestoreGo{false};
+std::atomic<bool> restoreHeld{false};
 
 struct Fixture
 {
@@ -120,11 +130,22 @@ struct Fixture
             return info;
         });
         holdBackupsAtTheirFirstRead();
+        letRestoreGo = false;
+        restoreHeld = false;
+        RestoreStickBackupController::setRestoreProgressHookForTesting(
+            [](const RestoreProgress &, CancellationToken &cancel) {
+                restoreHeld = true;
+                while (!letRestoreGo && !cancel.cancelled()) {
+                    QThread::msleep(5);
+                }
+            });
     }
     ~Fixture()
     {
         letGo = true;
+        letRestoreGo = true;
         StickBackupController::setBackupProgressHookForTesting({});
+        RestoreStickBackupController::setRestoreProgressHookForTesting({});
         StickBackupController::setStickReaderForTesting({});
         std::error_code ec;
         fs::remove_all(root, ec);
@@ -263,13 +284,17 @@ void stopAllKeepsWhatWasCopied()
     Fixture f;
     StickJobs *jobs = StickJobs::instance();
     StickBackupController *page = f.open(f.stickA, "STICKA");
+    holdAfterFiles = 1;  // one file copied: there is something to keep
     page->backUp();
     expect(spinUntil([] { return held.load(); }), "the backup runs");
     jobs->close(page);
     QPointer<StickBackupController> controller(page);
     jobs->stopAll();
     expect(spinUntil([&] { return !jobs->running(); }), "Stop and close: it stops");
-    expect(controller.isNull() || !controller->pendingCancelDecision(), "with no keep or discard left to ask");
+    expect(!controller.isNull() && !controller->pendingCancelDecision(), "with no keep or discard left to ask");
+    expect(controller && controller->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "kept, not discarded", controller ? controller->statusMessage().toStdString() : std::string());
+    expect(jobs->closeNotice().isEmpty(), "and nothing to say on the way out");
     const fs::path archive = f.backups / "STICKA.zip";
     expect(fs::exists(archive), "and the copied part is kept as the backup");
     spinUntil([jobs] { return jobs->countForTesting() == 0 || !jobs->running(); });
@@ -280,6 +305,160 @@ void stopAllKeepsWhatWasCopied()
         jobs->close(seeing);
     }
     expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
+// Stop and close with the keep refused (another task of the window holds
+// the library for a write): the job no longer holds the window, the copied
+// part is left to the archive's journal recovery, and one line says so.
+void aRefusedKeepStillLetsTheWindowClose()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    holdAfterFiles = 1;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    jobs->close(page);
+    // Cancelled on its page, the question left open.
+    page->cancel();
+    expect(spinUntil([&] { return controller && !controller->busy() && controller->pendingCancelDecision(); }),
+           "cancelled: keep or discard is asked");
+    const QString libraryId = registry->libraryIdForPath(pathToQString(f.stickA));
+    expect(!libraryId.isEmpty(), "the stick has a library id");
+    seabass::gui::DirectWriteHold other;
+    expect(!other.acquire({libraryId}, QStringLiteral("STICKA"), {}).has_value(), "another task holds it for a write");
+    jobs->stopAll();
+    expect(spinUntil([&] { return !jobs->running(); }), "the refused keep holds the window no longer");
+    expect(controller && controller->pendingCancelDecision(), "nothing decided: left to journal recovery");
+    expect(jobs->closeNotice() == QStringLiteral(
+               "The backup of STICKA stopped, but what it copied this time could not be kept now: another task is "
+               "using the stick. The backup goes back to how it was the next time Seabass opens it; back up again "
+               "then."),
+           "and the window has one line saying so", jobs->closeNotice().toStdString());
+    other.release();
+    // The window would be gone now; here the page decides and lets go.
+    if (controller) {
+        controller->discardPartial();
+        spinUntil([&] { return !controller->busy(); });
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+    }
+    expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
+// Close when done, then Cancel on the page: the window is about to go, so
+// the copied part is kept by itself, as with Stop and close, and the job
+// holds the window until it is.
+void closeWhenDoneKeepsACancelledBackup()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    holdAfterFiles = 1;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    jobs->setCloseWhenDone(true);
+    page->cancel();
+    expect(spinUntil([&] { return controller && !controller->busy() && !controller->pendingCancelDecision(); }),
+           "cancelled: no question, it decides by itself");
+    expect(controller && controller->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "and keeps what was copied", controller ? controller->statusMessage().toStdString() : std::string());
+    expect(spinUntil([&] { return !jobs->running(); }), "then the window may close");
+    jobs->setCloseWhenDone(false);
+    jobs->close(page);
+    if (controller) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+    }
+    expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
+// A restore outlives its page as a backup does: opened again it is the same
+// live controller, and what it said with no page is replayed once.
+void aRunningRestoreOutlivesItsPage()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    // A backup of stick A to restore onto stick B.
+    letGo = true;
+    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    backup->backUp();
+    expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }), "a backup to restore from");
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    if (jobs->countForTesting() != 0) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    }
+    const fs::path archive = f.backups / "STICKA.zip";
+    expect(fs::exists(archive), "the backup is there");
+
+    auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+    QPointer<RestoreStickBackupController> controller(page);
+    const QString target = pathToQString(f.stickB);
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(target);
+    expect(spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); }), "the restore is previewed");
+    page->restore(target, false);
+    expect(spinUntil([] { return restoreHeld.load(); }), "the restore runs and is held");
+    expect(spinUntil([jobs] { return jobs->running(); }) && jobs->runningKind() == QStringLiteral("restore"),
+           "StickJobs says a restore runs");
+    jobs->close(page);
+    spinABit();
+    expect(!controller.isNull() && controller->restoring(), "the page gone, the restore still runs");
+    auto *again = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+    expect(again == controller.data() && again->restoring(), "the page opened again gets the same live restore");
+    jobs->close(again);
+
+    letRestoreGo = true;
+    expect(spinUntil([&] { return controller && !controller->busy() && !jobs->running(); }), "the restore ends");
+    spinABit();
+    expect(!controller.isNull(), "an outcome no page saw keeps the controller");
+    auto *seeing = jobs->openRestore(pathToQString(f.backups));
+    expect(seeing == controller.data(), "the page opened then gets that controller");
+    const QVariantList unseen = jobs->takeUnseen(seeing);
+    const QString said = unseen.isEmpty() ? QString() : unseen.front().toMap().value("message").toString();
+    expect(unseen.size() == 1 && !said.isEmpty(), "and what the restore said meanwhile", said.toStdString());
+    expect(jobs->takeUnseen(seeing).isEmpty(), "said once");
+    jobs->close(seeing);
+    expect(spinUntil([&] { return controller.isNull(); }) && jobs->countForTesting() == 0, "then let go of");
+}
+
+// rekordbox or Engine DJ writing the stick during a backup leaves its
+// database out of it: the DJ software guard watches and warns during a
+// backup's hold too, though a backup is no write.
+bool rekordboxRuns(const std::string &name)
+{
+    return name == "rekordbox";
+}
+
+void theDjSoftwareGuardWatchesDuringABackup()
+{
+    Fixture f;
+    seabass::infrastructure::system::setProcessScanForTesting(&rekordboxRuns);
+    seabass::gui::DjSoftwareGuardController guard;
+    expect(guard.pollIntervalMs() == 0 && !guard.blocking(), "nothing held: not watching");
+    seabass::gui::DirectWriteHold backup;
+    expect(!backup.acquire({QStringLiteral("guard-test-stick")}, QStringLiteral("GUARD"), {}, {}, {},
+                           seabass::gui::DirectWriteHold::Kind::ExclusiveOfWrites, {}, QStringLiteral("backup"),
+                           pathToQString(f.stickA))
+                .has_value(),
+           "a backup holds a stick");
+    expect(!EditSessionRegistry::instance()->anyWriting(), "which is no write");
+    expect(guard.pollIntervalMs() > 0, "the guard watches all the same");
+    guard.pollNow();
+    expect(spinUntil([&] { return guard.blocking(); }), "and rekordbox running blocks",
+           guard.conflictingSoftware().toStdString());
+    backup.release();
+    expect(guard.pollIntervalMs() == 0 && !guard.blocking(), "the backup done: not watching");
+    seabass::tests::assumeNothingElseRunning();
 }
 
 }  // namespace
@@ -299,6 +478,10 @@ int main(int argc, char **argv)
     anIdleControllerGoesWithItsPage();
     aSecondJobIsRefused();
     stopAllKeepsWhatWasCopied();
+    aRefusedKeepStillLetsTheWindowClose();
+    closeWhenDoneKeepsACancelledBackup();
+    aRunningRestoreOutlivesItsPage();
+    theDjSoftwareGuardWatchesDuringABackup();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

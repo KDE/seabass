@@ -96,6 +96,9 @@ public:
     // this window (one at a time, #342). What, why and what next, as the
     // page shows it beside its disabled button; empty when one may start.
     QString stickJobStartRefusal() const;
+    // What runs, as one sentence ("Seabass is backing up STICK right
+    // now."), empty when no backup or restore runs.
+    QString runningStickJobSentence() const;
     // The same, said through directWriteRefused() as well ("oneAtATime"),
     // for DirectWriteHold::acquire() to refuse a second job with.
     std::optional<QString> refuseSecondStickJob(const QString &libraryId);

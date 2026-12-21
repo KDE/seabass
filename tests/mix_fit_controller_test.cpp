@@ -686,6 +686,29 @@ void aHeldInProcessRefusalStaysSilentHere(Fixture &f)
     removeStick(stick.root);
 }
 
+// A full stick backup holds a stick (#342): no write (anyWriting), but
+// Matching does not listen beside it, and says what runs and what next.
+void aBackupKeepsListeningOff(Fixture &f)
+{
+    const Stick stick = makeStick("seabass_mix_fit_controller_backup");
+    auto controller = f.controller(stick, always(40.0));
+    seabass::gui::DirectWriteHold backup;
+    const auto refused = backup.acquire({QStringLiteral("mix-fit-backup-stick")}, QStringLiteral("BACKUPSTICK"), {}, {},
+                                        {}, seabass::gui::DirectWriteHold::Kind::ExclusiveOfWrites, {},
+                                        QStringLiteral("backup"), QStringLiteral("/nonexistent/BACKUPSTICK"));
+    check(!refused.has_value(), "a backup holds another stick");
+    check(!f.registry->anyWriting(), "which is no write");
+    controller->listen();
+    check(!controller->busy(), "no pass beside a backup");
+    check(controller->problem() == QStringLiteral("Seabass is backing up BACKUPSTICK right now. Listen when it is done."),
+          "says what runs and what next: " + controller->problem().toStdString());
+    backup.release();
+    controller->listen();
+    check(controller->busy() || controller->problem().isEmpty(), "the backup done, it listens");
+    waitFor([&] { return !controller->busy(); });
+    removeStick(stick.root);
+}
+
 // A recording being kept from the stick (a shared hold, #231) does not
 // keep the pass off it, as it did not before the keep held anything.
 void listensWhileARecordingIsKept(Fixture &f)
@@ -831,6 +854,7 @@ int main(int argc, char **argv)
     noLibraryIdIsRefused(f);
     anotherStickThanTheScannedOneIsRefused(f);
     aHeldInProcessRefusalStaysSilentHere(f);
+    aBackupKeepsListeningOff(f);
     listensWhileARecordingIsKept(f);
     aMountFolderLeftBehindIsNoStick(f);
     aGridThatCannotBeReadIsUnreadable(f);

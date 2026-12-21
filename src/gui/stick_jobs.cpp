@@ -9,6 +9,7 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 
+#include <QDebug>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -154,9 +155,22 @@ QVariantList StickJobs::takeUnseen(QObject *controller)
     return unseen;
 }
 
+void StickJobs::setCloseWhenDone(bool on)
+{
+    if (m_closeWhenDone == on) {
+        return;
+    }
+    m_closeWhenDone = on;
+    if (on) {
+        m_closeNotice.clear();
+    }
+    settleLater();
+}
+
 void StickJobs::stopAll()
 {
     m_stopping = true;
+    m_closeNotice.clear();
     for (const Job &job : m_jobs) {
         if (auto *backup = qobject_cast<StickBackupController *>(job.controller)) {
             backup->cancel();
@@ -189,8 +203,9 @@ bool StickJobs::pendingDecision(const Job &job)
 bool StickJobs::running() const
 {
     return std::any_of(m_jobs.begin(), m_jobs.end(), [this](const Job &job) {
-        // With Stop and close, a cancelled backup's keep is still to come.
-        return busy(job) || (m_stopping && pendingDecision(job));
+        // With Stop and close or Close when done, a cancelled backup's
+        // keep is still to come, unless it was refused.
+        return busy(job) || (keepsByItself() && pendingDecision(job) && !job.keepRefused);
     });
 }
 
@@ -253,13 +268,29 @@ void StickJobs::settleLater()
 void StickJobs::settle()
 {
     m_settleQueued = false;
-    // Stop and close: a backup cancelled keeps what it copied. Asked here,
-    // after the run's own end has been handled, not inside it.
-    if (m_stopping) {
-        for (const Job &job : m_jobs) {
+    // Stop and close, or Close when done: a backup cancelled keeps what
+    // it copied. Asked here, after the run's own end has been handled, not
+    // inside it. A keep that is refused (another task or instance has the
+    // library) is not asked again and holds the window no longer: the
+    // copied part is left to the archive's journal recovery, which the
+    // next open of the backup does, and the window says so in one line.
+    if (keepsByItself()) {
+        for (Job &job : m_jobs) {
             auto *backup = qobject_cast<StickBackupController *>(job.controller);
-            if (backup && backup->pendingCancelDecision() && !backup->busy()) {
-                backup->keepPartial();
+            if (!backup || job.keepRefused || !backup->pendingCancelDecision() || backup->busy()) {
+                continue;
+            }
+            backup->keepPartial();
+            if (!backup->busy() && backup->pendingCancelDecision()) {
+                job.keepRefused = true;
+                const QString name = backup->stickLabel().isEmpty() ? QStringLiteral("the stick") : backup->stickLabel();
+                m_closeNotice = QStringLiteral(
+                                    "The backup of %1 stopped, but what it copied this time could not be kept now: "
+                                    "another task is using the stick. The backup goes back to how it was the next "
+                                    "time Seabass opens it; back up again then.")
+                                    .arg(name);
+                qWarning().noquote() << "StickJobs: the keep of a cancelled backup of" << name
+                                     << "was refused; left to the archive's journal recovery";
             }
         }
     }
@@ -280,6 +311,7 @@ void StickJobs::settle()
         m_stopping = false;
     }
     QString state = QString::number(runs) + QLatin1Char('|') + QString::number(m_stopping) + QLatin1Char('|')
+        + QString::number(m_closeWhenDone) + QLatin1Char('|') + m_closeNotice + QLatin1Char('|')
         + startRefusal() + QLatin1Char('|') + runningKind() + QLatin1Char('|') + runningName();
     for (const Job &job : m_jobs) {
         state += QLatin1Char('|') + QString::number(reinterpret_cast<quintptr>(job.controller.data()));

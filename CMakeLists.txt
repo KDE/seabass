@@ -4934,6 +4934,7 @@ if(TARGET seabass_edit)
         src/gui/backup_changelog_text.cpp
         src/gui/library_fingerprint_reader.cpp
         src/gui/sleep_inhibitor.cpp
+        src/gui/dj_software_guard_controller.cpp
         tests/stick_jobs_test.cpp
     )
     target_include_directories(stick_jobs_test PRIVATE src tests)
