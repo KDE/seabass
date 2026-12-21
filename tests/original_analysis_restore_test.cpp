@@ -1132,7 +1132,11 @@ int main(int argc, char **argv)
         require(fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))
                     && fs::exists(local::keptRekordboxRecordFile(stick.root, gone.pathKey)),
                 "9: the kept analysis whose track is back, and its record, are still there after Undo");
-        // The track goes again: listed as gone once more, and removed.
+        // The track goes again: listed as gone once more, and removed. The
+        // undo's own refresh may still run: a refresh asked while busy is
+        // dropped, so wait for it first, or the listing read is stale.
+        require(waitFor(&space, &KeptAnalysisSpaceController::busyChanged, [&] { return !space.busy(); }),
+                "9: the undo's refresh is done");
         fs::remove(backTrack);
         space.refresh(pioneer, engine);
         require(waitFor(&space, &KeptAnalysisSpaceController::busyChanged, [&] { return !space.busy(); }),
