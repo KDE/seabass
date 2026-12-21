@@ -113,11 +113,27 @@ bool EditSessionRegistry::anyEditing() const
 bool EditSessionRegistry::onlyWaitingToPutBack() const
 {
     const bool directWrite = std::any_of(m_directHolds.begin(), m_directHolds.end(),
-                                         [](const auto &holds) { return holds.second.writes > 0; });
+                                         [](const auto &holds) {
+                                             return holds.second.writes > 0 && holds.second.purpose != QLatin1String("backup");
+                                         });
     return !directWrite && anyWriting() && std::all_of(m_sessions.begin(), m_sessions.end(), [](const auto &session) {
         return session.second->writing() ? session.second->waitingToPutBack() : !session.second->dirty();
     });
 }
+
+namespace
+{
+
+// A full stick backup's hold (#342): ExclusiveOfWrites, beside readers,
+// and it never writes the library, only reads the stick for its archive.
+// Not a write for anyWriting and writesRunning, so playback, waveforms
+// and the window do not wait for a backup that can take an hour.
+bool countsAsWrite(const QString &purpose)
+{
+    return purpose != QLatin1String("backup");
+}
+
+}  // namespace
 
 bool EditSessionRegistry::anyWriting() const
 {
@@ -127,7 +143,7 @@ bool EditSessionRegistry::anyWriting() const
         }
     }
     for (const auto &[id, holds] : m_directHolds) {
-        if (holds.writes > 0) {
+        if (holds.writes > 0 && countsAsWrite(holds.purpose)) {
             return true;
         }
     }
@@ -141,9 +157,57 @@ int EditSessionRegistry::writesRunning() const
         running += session->writing() ? 1 : 0;
     }
     for (const auto &[id, holds] : m_directHolds) {
-        running += holds.writes;
+        running += countsAsWrite(holds.purpose) ? holds.writes : 0;
     }
     return running;
+}
+
+bool EditSessionRegistry::stickJobRunning() const
+{
+    return infrastructure::StickJobGate::instance().firstJob().has_value();
+}
+
+QString EditSessionRegistry::jobStickName(const QString &mountPoint) const
+{
+    const std::string mount = mountPoint.toStdString();
+    QString name;
+    for (const auto &[id, holds] : m_directHolds) {
+        if (holds.writes > 0 && !holds.purpose.isEmpty() && application::samePath(holds.jobRoot.toStdString(), mount)) {
+            name = stickNameFor(id, holds.jobLabel);
+            break;
+        }
+    }
+    if (name.isEmpty() && m_mediaController) {
+        name = stickNameFor(m_mediaController->libraryIdForMountPoint(mountPoint), QString());
+    }
+    if (name.isEmpty()) {
+        name = pathToQString(pathFromQString(mountPoint).filename());
+    }
+    if (name.isEmpty()) {
+        name = QStringLiteral("this stick");
+    }
+    return name;
+}
+
+QString EditSessionRegistry::stickJobStartRefusal() const
+{
+    const auto job = infrastructure::StickJobGate::instance().firstJob();
+    if (!job) {
+        return {};
+    }
+    const QString root = QString::fromUtf8(job->first.c_str());
+    return QStringLiteral("Not started: ") + jobSentence(QString::fromStdString(job->second.purpose), jobStickName(root))
+        + QStringLiteral(" One backup or restore runs at a time. Start this one when that one is done.");
+}
+
+std::optional<QString> EditSessionRegistry::refuseSecondStickJob(const QString &libraryId)
+{
+    const QString refusal = stickJobStartRefusal();
+    if (refusal.isEmpty()) {
+        return std::nullopt;
+    }
+    emit directWriteRefused(libraryId, refusal, QStringLiteral("oneAtATime"));
+    return refusal;
 }
 
 QString EditSessionRegistry::holdingActivity() const
@@ -153,7 +217,9 @@ QString EditSessionRegistry::holdingActivity() const
             return QStringLiteral("staged");
         }
     }
-    if (anyWriting()) {
+    // A backup too (no write for anyWriting, #342): the guard still
+    // warns about DJ software while one runs.
+    if (anyWriting() || stickJobRunning()) {
         return QStringLiteral("operation");
     }
     return {};
@@ -177,23 +243,7 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     // restored. Its hold put the stick in StickJobGate, a blank drive with
     // no library too; the hold of its library, when it has one, names it.
     if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint))) {
-        QString name;
-        for (const auto &[id, holds] : m_directHolds) {
-            if (holds.writes > 0 && !holds.purpose.isEmpty()
-                && application::samePath(holds.jobRoot.toStdString(), mount)) {
-                name = stickNameFor(id, holds.jobLabel);
-                break;
-            }
-        }
-        if (name.isEmpty() && m_mediaController) {
-            name = stickNameFor(m_mediaController->libraryIdForMountPoint(mountPoint), QString());
-        }
-        if (name.isEmpty()) {
-            name = pathToQString(pathFromQString(mountPoint).filename());
-        }
-        if (name.isEmpty()) {
-            name = QStringLiteral("this stick");
-        }
+        const QString name = jobStickName(mountPoint);
         if (job->purpose == "restore") {
             return QStringLiteral("Not ejected: Seabass is restoring a backup to %1. Eject it when the restore is done.")
                 .arg(name);

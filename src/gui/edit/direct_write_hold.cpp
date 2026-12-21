@@ -27,6 +27,16 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
     release();
     m_kind = kind;
     auto *registry = EditSessionRegistry::instance();
+    // One backup or restore at a time (#342): a second one, of any stick,
+    // is refused with what runs and what to do next. The page's button
+    // says the same before it is pressed (StickJobs.startRefusal).
+    if (!purpose.isEmpty() && kind != Kind::Shared) {
+        if (auto busy = registry->refuseSecondStickJob(libraryIds.value(0))) {
+            m_refusedLibraryId = libraryIds.value(0);
+            m_retry = nullptr;
+            return Refusal{Refusal::Kind::HeldInProcess, {}, *busy};
+        }
+    }
     for (int i = 0; i < libraryIds.size() && i < writePaths.size(); ++i) {
         const QString why = registry->writeRefusalFor(libraryIds[i], writePaths[i],
                                                       i < expectedStrongIds.size() ? expectedStrongIds[i] : QString());
@@ -104,6 +114,9 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
     if (!purpose.isEmpty() && !sourceRoot.isEmpty()) {
         m_sourceJob = infrastructure::holdStickForJob(pathFromQString(sourceRoot), purpose.toStdString() + "-source");
     }
+    if (m_job.active()) {
+        registry->announceStickJobChange();
+    }
     m_refusedLibraryId.clear();
     m_retry = nullptr;
     return std::nullopt;
@@ -122,12 +135,16 @@ void DirectWriteHold::releaseNothingWritten()
 void DirectWriteHold::releaseAs(bool succeeded, bool nothingWritten)
 {
     // First: the sticks are the job's no longer, whatever else is held.
+    const bool hadJob = m_job.active();
     m_job.reset();
     m_sourceJob.reset();
+    auto *registry = EditSessionRegistry::instance();
+    if (hadJob) {
+        registry->announceStickJobChange();
+    }
     if (m_held.isEmpty()) {
         return;
     }
-    auto *registry = EditSessionRegistry::instance();
     for (const QString &id : m_held) {
         if (m_kind == Kind::Shared) {
             registry->leaveSharedHold(id);

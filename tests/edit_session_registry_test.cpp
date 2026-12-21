@@ -2405,6 +2405,62 @@ int main(int argc, char **argv)
         std::cout << "case 31 (#402: a backup or a restore keeps Eject and a repair out, and lets go however it ends) OK\n";
     }
 
+    // Case 32 (#342): a full stick backup is no write for anyWriting and
+    // writesRunning (it never writes the library): the player goes on to
+    // the next track, waveforms load and the window closes as usual. A
+    // restore writes the stick, and counts. Both are a stick job
+    // (stickJobRunning), also a restore to a blank drive with no lock,
+    // and each change of that is announced.
+    {
+        using Hold = seabass::gui::DirectWriteHold;
+        const fs::path stick = scratch / "stick-anywriting";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        const QString root = seabass::gui::pathToQString(stick);
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-anywriting");
+        assert(!registry->anyWriting() && registry->writesRunning() == 0 && !registry->stickJobRunning());
+        QSignalSpy changes(registry, &EditSessionRegistry::stateChanged);
+        {
+            Hold backup;
+            assert(!backup.acquire({id}, QStringLiteral("AW"), {}, {root}, {QString()}, Hold::Kind::ExclusiveOfWrites,
+                                   {id}, QStringLiteral("backup"), root)
+                        .has_value());
+            if (registry->anyWriting() || registry->writesRunning() != 0) {
+                std::cerr << "a backup counted as a write: anyWriting " << registry->anyWriting() << ", writesRunning "
+                          << registry->writesRunning() << "\n";
+            }
+            assert(!registry->anyWriting() && "a backup is no write");
+            assert(registry->writesRunning() == 0 && "nor counted among the writes");
+            assert(registry->stickJobRunning() && "but it is a stick job");
+            assert(registry->holdingActivity() == QStringLiteral("operation") && "the DJ software guard still words it");
+        }
+        assert(!registry->stickJobRunning() && !registry->anyWriting());
+        {
+            Hold restore;
+            assert(!restore.acquire({id}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {}, QStringLiteral("restore"),
+                                    root)
+                        .has_value());
+            assert(registry->anyWriting() && registry->writesRunning() == 1 && "a restore writes the stick");
+            assert(registry->stickJobRunning());
+        }
+        assert(!registry->anyWriting() && !registry->stickJobRunning());
+        // A restore to a blank drive takes no lock: only the gate knows,
+        // and the registry still says so.
+        changes.clear();
+        {
+            Hold blank;
+            assert(!blank.acquire({QString()}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                  QStringLiteral("restore"), root)
+                        .has_value());
+            assert(registry->stickJobRunning() && changes.count() >= 1 && "announced though no lock was taken");
+            changes.clear();
+        }
+        assert(!registry->stickJobRunning() && changes.count() >= 1 && "and its end too");
+        fs::remove_all(stick);
+        std::cout << "case 32 (#342: a backup is no write for anyWriting, a restore is; both are stick jobs) OK\n";
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

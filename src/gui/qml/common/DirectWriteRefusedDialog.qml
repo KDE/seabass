@@ -17,13 +17,15 @@ MessageDialog {
     id: dialog
     objectName: "directWriteRefusedDialog"
     property string reason: ""
-    // "readOnly" or "held", as directWriteRefused() says.
+    // "readOnly", "held" or "oneAtATime" (a second backup or restore,
+    // #342), as directWriteRefused() says.
     property string kind: "readOnly"
     severity: SeabassDialog.Warning
     closePolicy: Popup.NoAutoClose
-    title: dialog.kind === "held" ? "This stick is busy" : "This library is read-only"
+    title: dialog.kind === "oneAtATime" ? "One at a time"
+        : (dialog.kind === "held" ? "This stick is busy" : "This library is read-only")
     headline: dialog.reason
-    detailText: dialog.kind === "held" ? "" : "Nothing was changed."
+    detailText: dialog.kind === "readOnly" ? "Nothing was changed." : ""
     showReject: false
     acceptText: "Understood"
 

@@ -42,11 +42,16 @@ class EditSessionRegistry : public QObject
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(bool anyEditing READ anyEditing NOTIFY stateChanged)
+    // Whether anything writes a library now: a save, or a direct write.
+    // A full stick backup does not count (#342): it only reads the stick
+    // and writes its archive, so the player, the waveforms and the window
+    // go on as usual meanwhile. A restore counts. What must still notice
+    // a backup asks stickJobRunning.
     Q_PROPERTY(bool anyWriting READ anyWriting NOTIFY stateChanged)
     // How many writes run: each session saving, and each direct write held
     // (a hold nested on one library counted as often as it was taken). A
     // shared hold (HoldKind::Shared) is a read: it counts neither here nor
-    // in anyWriting.
+    // in anyWriting, and neither does a backup.
     // Read only; the window asks it to tell a listen pass running alone
     // from one running beside another write.
     Q_PROPERTY(int writesRunning READ writesRunning NOTIFY stateChanged)
@@ -57,6 +62,9 @@ class EditSessionRegistry : public QObject
     // (a direct write: the Matching listen pass, stick backup, clone, ...),
     // "" when nothing holds.
     Q_PROPERTY(QString holdingActivity READ holdingActivity NOTIFY stateChanged)
+    // A full stick backup or a restore has a stick (StickJobGate), with a
+    // library or a blank drive (#342).
+    Q_PROPERTY(bool stickJobRunning READ stickJobRunning NOTIFY stateChanged)
     Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY stateChanged)
     // Imports waiting their turn in an import queue (TrackImportController),
     // all pages together: closing the window drops them, so it asks first.
@@ -83,6 +91,21 @@ public:
     bool anyEditing() const;
     bool anyWriting() const;
     int writesRunning() const;
+    bool stickJobRunning() const;
+    // Why a backup or a restore may not start now: another one runs, in
+    // this window (one at a time, #342). What, why and what next, as the
+    // page shows it beside its disabled button; empty when one may start.
+    QString stickJobStartRefusal() const;
+    // The same, said through directWriteRefused() as well ("oneAtATime"),
+    // for DirectWriteHold::acquire() to refuse a second job with.
+    std::optional<QString> refuseSecondStickJob(const QString &libraryId);
+    // A stick went into StickJobGate or came out of it (DirectWriteHold):
+    // stickJobRunning changed, also for a blank drive no lock was taken on.
+    void announceStickJobChange() { emit stateChanged(); }
+    // The name of the stick at `mountPoint` a backup or a restore has, as
+    // its sentences say it: the job's own label, the stick list's, or the
+    // folder's name.
+    QString jobStickName(const QString &mountPoint) const;
     QString holdingActivity() const;
     bool anyDirty() const;
     QStringList lockedByOther() const { return m_lockedByOther; }

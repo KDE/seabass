@@ -719,6 +719,12 @@ void MixFitController::listen()
         setProblem(QStringLiteral("Another task is writing to a stick. Listen when it is done."));
         return;
     }
+    // A backup is no write (anyWriting, #342), but listening beside one
+    // shares the stick's reads with it: as before, not until it is done.
+    if (EditSessionRegistry::instance()->stickJobRunning()) {
+        setProblem(QStringLiteral("Seabass is backing up a stick right now. Listen when the backup is done."));
+        return;
+    }
     // Without a library id nothing would be held.
     if (m_library.libraryId.isEmpty()) {
         setProblem(QStringLiteral("This stick cannot be held for listening. Read it again, then listen."));

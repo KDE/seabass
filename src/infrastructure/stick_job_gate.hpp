@@ -132,6 +132,24 @@ public:
 
     bool holds(const std::filesystem::path &anyPath) const { return jobAt(anyPath).has_value(); }
 
+    // A stick a job has, the one it writes or reads whole ("backup" or
+    // "restore", not a restore's "-source" stick), and its root as held;
+    // nothing while no job runs. One backup or restore runs at a time
+    // (#342), so there is at most one.
+    std::optional<std::pair<std::string, Job>> firstJob() const
+    {
+        if (!m_any.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[root, entry] : m_held) {
+            if (entry.job.purpose.find("-source") == std::string::npos) {
+                return std::make_pair(root, entry.job);
+            }
+        }
+        return std::nullopt;
+    }
+
     // See Job::readsRefused. Declared only (#342 step 6).
     void setReadsRefused(const std::filesystem::path &root, bool refused)
     {

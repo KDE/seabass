@@ -53,7 +53,9 @@ bool DjSoftwareGuardController::blocking() const
         return false;
     }
     auto *registry = EditSessionRegistry::instance();
-    return registry->anyEditing() || registry->anyWriting();
+    // A backup is no write (anyWriting, #342), but rekordbox or Engine DJ
+    // writing the stick meanwhile leaves its database out of the backup.
+    return registry->anyEditing() || registry->anyWriting() || registry->stickJobRunning();
 }
 
 void DjSoftwareGuardController::setDialogOpen(bool open)
@@ -95,7 +97,7 @@ void DjSoftwareGuardController::updateInterval()
     int interval = 0;
     if (m_dialogOpen) {
         interval = DialogOpenIntervalMs;
-    } else if (registry->anyEditing() || registry->anyWriting() || m_watchers > 0) {
+    } else if (registry->anyEditing() || registry->anyWriting() || registry->stickJobRunning() || m_watchers > 0) {
         interval = EditModeIntervalMs;
     }
     int before = pollIntervalMs();
