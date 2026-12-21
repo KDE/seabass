@@ -1482,6 +1482,106 @@ TestCase {
         compare(c.rekordboxIdFor("rekordbox", ""), "");
     }
 
+    // #397, as Sebastian did it: a track playing, the popup opened from
+    // its waveform in Browse's details pane, then Engine DJ's waveform
+    // picked in the popup's box. The player goes on from the same place,
+    // never from the start; and back to rekordbox's the same way. Also
+    // with the stick read before the zoom (a second zoom).
+    Component {
+        id: originalViewStub
+        QtObject {
+            property bool available: true
+            property string why: ""
+            property string note: ""
+            property string library: "rekordbox"
+            property bool nowIsSeabass: true
+            property var detail: ({})
+            function request(format, libraryPath, sourceId, filePath) {}
+            function release() {}
+            function beatTicksAt(durationMs, widthPx, shift) { return []; }
+        }
+    }
+    function test_theDetailsPanesPopupSwitchKeepsThePlace_data() {
+        return [{tag: "the first zoom", readFirst: false, experimental: false},
+                {tag: "the stick read already", readFirst: true, experimental: false},
+                {tag: "Experimental, an original kept", readFirst: true, experimental: true}];
+    }
+    function test_theDetailsPanesPopupSwitchKeepsThePlace(data) {
+        const stick = t73();
+        const panel = createTemporaryObject(detailPanelComponent, testCase, {
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: realPlayback,
+            rekordboxPath: stick + "/PIONEER",
+            enginePath: stick + "/Engine Library",
+            format: "rekordbox",
+            libraryPath: stick + "/PIONEER",
+        });
+        verify(panel !== null);
+        if (data.experimental) {
+            // Experimental's Now / Original: rekordbox's copy has an
+            // original kept, offered as a third, view-only side.
+            panel.appSettingsController = {experimentalFeaturesEnabled: true, keyNotation: "camelot",
+                                           waveformZoomBars: 0};
+            panel.originalAnalysisView = createTemporaryObject(originalViewStub, testCase);
+        }
+        panel.readStick();
+        const c = panel.stick;
+        tryVerify(() => c.loaded && !c.loading, 120000, "the stick is read " + c.errorMessage);
+        const rekordbox = c.zoomTrack(b04);
+        const engine = c.engineZoomTrack(b04);
+        verify((engine.filePath || "").length > 0, "B04 has Engine's copy");
+        // The fixture's audio is only the files' first bytes: a minute
+        // that plays, in place of each copy's file.
+        verify(artworkFixture.writeBeatWav(rekordbox.filePath, 60, 120));
+        if (engine.filePath !== rekordbox.filePath) {
+            verify(artworkFixture.writeBeatWav(engine.filePath, 60, 120));
+        }
+        if (!data.readFirst) {
+            // As on the first zoom: the pane has not read the stick yet.
+            panel.stickAskedKey = "";
+            panel.stickReadKey = "";
+        }
+        // Played from Browse's list, as Browse loads it.
+        realPlayback.load("rekordbox", stick + "/PIONEER", b04, rekordbox.filePath, rekordbox.title, rekordbox.artist,
+                          "", [], "", true);
+        tryVerify(() => realPlayback.duration > 0 && realPlayback.playing, 10000, "playing rekordbox's copy");
+        realPlayback.seek(40000);
+        tryVerify(() => realPlayback.position >= 40000 && realPlayback.position < 41000, 5000, "seeked");
+        panel.showFor({sourceId: b04, title: rekordbox.title, artist: rekordbox.artist, cues: [],
+                       durationSeconds: 60, playlistNames: [], streamingSource: "", filePath: rekordbox.filePath});
+        waitForPolish(testCase.Window.window);
+        const view = findChild(panel, "trackDetailPanelWaveform");
+        tryVerify(() => view.opensZoom, 10000, "the pane's waveform opens the popup");
+        mouseClick(view, view.width / 2, view.height / 2);
+        const popup = findChild(panel, "waveformZoomPopup");
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.sides.length >= 2 && popup.sideChoices[1].available === true, 30000,
+                  "Engine DJ's side is offered: " + JSON.stringify(popup.sideChoices));
+        compare(popup.sides.length, data.experimental ? 3 : 2, "the box's sides");
+        verify(realPlayback.playing, "still playing once open");
+        verify(realPlayback.position >= 40000 && realPlayback.position < 43000,
+               "opening moved nothing: " + realPlayback.position);
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        for (const side of [1, 0]) {
+            const before = realPlayback.position;
+            // Picked with the mouse, as in the app.
+            box.popup.open();
+            tryCompare(box.popup, "opened", true);
+            const entry = findChild(box.popup.contentItem, "zoomSideEntry_" + side);
+            verify(entry !== null && entry.enabled, "the entry for side " + side);
+            mouseClick(entry);
+            tryCompare(realPlayback, "currentFormat", side === 1 ? "engine" : "rekordbox", 5000,
+                       "that side's copy is loaded");
+            tryVerify(() => popup.pendingSideMs < 0 && popup.lengthKnown, 10000, "the switch has finished");
+            tryVerify(() => realPlayback.playing, 5000, "playing on after the switch to " + side);
+            wait(300);
+            verify(realPlayback.position >= before - 100 && realPlayback.position < before + 2500,
+                   "at the same place after the switch to " + side + ": " + realPlayback.position + ", was " + before);
+        }
+        popup.close();
+        realPlayback.stop();
+    }
+
     function test_theBeatGridsPagesControllerStillPreviews() {
         const o = openOn(t73());
         compare(o.c.pairingOnly, false);
