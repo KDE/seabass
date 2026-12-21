@@ -667,6 +667,11 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
                                const QString &artworkPath, const QVariantList &cues,
                                const QString &fallbackArtworkPath, bool startPlaying)
 {
+    // Nothing from a stick a restore is replacing (#342): its files are
+    // being overwritten. What plays now plays on.
+    if (refusedByRestore(filePath, libraryPath)) {
+        return;
+    }
     // A row of the queue that stands for no track the library has read (a
     // track an import has not saved yet, or one it saved before the stick
     // was read again) is nothing to play: its id is no library's.
@@ -875,6 +880,9 @@ void PlaybackController::readLoadedAnalysis()
 void PlaybackController::loadFile(const QString &format, const QString &libraryPath, const QString &filePath,
                                   const QString &title, const QString &artist)
 {
+    if (refusedByRestore(filePath, libraryPath)) {  // as load()
+        return;
+    }
     emit trackAboutToChange();
     if (m_player) {
         m_player->stop();
@@ -1485,20 +1493,44 @@ void PlaybackController::setReadRefusedPlaces(const QStringList &places)
     if (!m_hasTrack) {
         return;
     }
-    const std::string file = m_currentFilePath.toStdString();
-    const std::string library = m_currentLibraryPath.toStdString();
+    QStringList added;
     for (const QString &place : places) {
-        if (place.isEmpty() || before.contains(place)) {
+        if (!before.contains(place)) {
+            added.append(place);
+        }
+    }
+    if (const QString place = readRefusedPlaceOf(added, m_currentFilePath, m_currentLibraryPath); !place.isEmpty()) {
+        stop();
+        emit stoppedByRestore(place);
+    }
+}
+
+QString PlaybackController::readRefusedPlaceOf(const QStringList &places, const QString &filePath,
+                                               const QString &libraryPath)
+{
+    const std::string file = filePath.toStdString();
+    const std::string library = libraryPath.toStdString();
+    for (const QString &place : places) {
+        if (place.isEmpty()) {
             continue;
         }
         const std::string root = place.toStdString();
         if ((!file.empty() && application::pathIsAtOrUnder(file, root))
             || (!library.empty() && application::pathIsAtOrUnder(library, root))) {
-            stop();
-            emit stoppedByRestore(place);
-            return;
+            return place;
         }
     }
+    return {};
+}
+
+bool PlaybackController::refusedByRestore(const QString &filePath, const QString &libraryPath)
+{
+    const QString place = readRefusedPlaceOf(m_readRefusedPlaces, filePath, libraryPath);
+    if (place.isEmpty()) {
+        return false;
+    }
+    emit loadRefusedByRestore(place);
+    return true;
 }
 
 void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
@@ -1608,6 +1640,11 @@ int PlaybackController::playableRowFrom(int row, int step) const
 void PlaybackController::loadQueueRow(int row)
 {
     if (row < 0 || libraryBusyAt(m_queueLibraryPath)) {
+        return;
+    }
+    // A row whose file is on a stick a restore is replacing (#342), also
+    // in a queue of a library elsewhere: as load().
+    if (refusedByRestore(queueValue(row, "filePath").toString(), m_queueLibraryPath)) {
         return;
     }
     const QString previousSourceId = m_currentSourceId;

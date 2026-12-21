@@ -448,6 +448,10 @@ signals:
     // The loaded track was stopped: a restore onto the stick at `place`
     // began (readRefusedPlaces).
     void stoppedByRestore(const QString &place);
+    // load(), loadFile() or a move through the queue was refused: the
+    // track's file or library is on the stick at `place`, which a restore
+    // is replacing (readRefusedPlaces). What played plays on.
+    void loadRefusedByRestore(const QString &place);
     void analysisRevisionChanged();
     void loadedAnalysisChanged();
     void liveLevelsChanged();
@@ -525,6 +529,11 @@ private:
     bool m_libraryBusy = false;
     QStringList m_writePlaces;
     QStringList m_readRefusedPlaces;
+    // The first of `places` the file or the library is on, or empty.
+    static QString readRefusedPlaceOf(const QStringList &places, const QString &filePath, const QString &libraryPath);
+    // Whether the track is on a stick a restore is replacing; says so
+    // (loadRefusedByRestore) when it is.
+    bool refusedByRestore(const QString &filePath, const QString &libraryPath);
     // Whether the library at `libraryPath` is being written now: every
     // library while libraryBusy, else one under writePlaces.
     bool libraryBusyAt(const QString &libraryPath) const;

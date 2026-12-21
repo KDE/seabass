@@ -261,11 +261,13 @@ TestCase {
         compare(player.currentSourceId, "b", "so the player goes on to the next track");
         controllerFixture.releaseStickJob(stick);
 
-        // A restore writes the stick: a queue on it waits, as before.
-        verify(holdJob(stick, "restore"), "the restore's hold is taken");
+        // A restore replaces the stick: a queue on it stops, and nothing
+        // of it is loaded meanwhile (#342).
         loadQueue(player, stick + "/PIONEER");
+        verify(holdJob(stick, "restore"), "the restore's hold is taken");
+        tryCompare(player, "hasTrack", false, 5000, "the track stops");
         player.next();
-        compare(player.currentSourceId, "a", "next waits for the restore");
+        compare(player.currentSourceId, "", "next loads nothing from the stick being restored");
         controllerFixture.releaseStickJob(stick);
         player.stop();
     }
@@ -295,11 +297,11 @@ TestCase {
         player.next();
         compare(player.currentSourceId, "b", "a queue on B goes on to the next track");
         loadQueue(player, pioneerA);
-        player.next();
-        compare(player.currentSourceId, "a", "a queue on A waits");
+        compare(player.hasTrack, false, "nothing of A is loaded while it is restored to (#342)");
 
         controllerFixture.releaseStickJob(stickA);
         tryVerify(() => drawnCount(player, pioneerA, idsA) >= 6, 5000, "A's rows are read once the restore is over");
+        loadQueue(player, pioneerA);
         player.next();
         compare(player.currentSourceId, "b", "and its queue goes on");
         player.stop();
@@ -665,6 +667,58 @@ TestCase {
         verify(player.hasTrack);
         verify(holdJob(stick, "restore"));
         tryCompare(player, "hasTrack", false, 5000, "a track whose file is on the stick stops");
+
+        // Nor is one loaded while the restore runs (a playlist window of
+        // the page, the queue), and what plays elsewhere plays on.
+        toast.text = "";
+        player.load("rekordbox", stick + "/PIONEER", "a", aFile, "Track a", "Artist", "", []);
+        compare(player.hasTrack, false, "a track of the stick is not loaded");
+        compare(toast.text, "Not played. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
+                + "when the restore is done.");
+        player.load("rekordbox", "/lib", "a", aFile, "Track a", "Artist", "", []);
+        verify(player.hasTrack, "a track from elsewhere is");
+        queue.clear();
+        queue.append({sourceId: "a", filePath: aFile, streamingSource: "", title: "Track a", artist: "Artist",
+                      artworkPath: ""});
+        queue.append({sourceId: "b", filePath: stick + "/Contents/a.mp3", streamingSource: "", title: "Track b",
+                      artist: "Artist", artworkPath: ""});
+        player.setQueue(queue, "rekordbox", "/lib");
+        player.next();
+        compare(player.currentSourceId, "a", "a queue row whose file is on the stick is not loaded");
         controllerFixture.releaseStickJob(stick);
+        player.stop();
+    }
+
+    // Every page open in the window is asked, not only the one in front,
+    // and by the sticks it reads from too (#342): an export's source, a
+    // Browse page under another page.
+    Component {
+        id: plainPage
+        Item {
+            property string sourceRekordboxPath: ""
+        }
+    }
+    function test_o_aRestoreClosesEveryPageThatReadsItsStick() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const dialog = findChild(win, "stickGoneDialog");
+        const stick = controllerFixture.jobStick("JOBSOURCE");
+
+        stackView.push(plainPage, {sourceRekordboxPath: stick + "/PIONEER"}, StackView.Immediate);
+        verify(holdJob(stick, "restore"), "the restore onto the export's source");
+        tryCompare(dialog, "opened", true, 5000, "a page reading from the stick goes");
+        verify(dialog.headline.indexOf("Seabass is restoring a backup to JOBSTICK right now.") === 0, dialog.headline);
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        controllerFixture.releaseStickJob(stick);
+
+        const page = openBrowse(win, "JOBSOURCE", stick);
+        stackView.push(plainPage, {}, StackView.Immediate);
+        tryVerify(() => stackView.depth === 3 && !stackView.busy, 5000);
+        verify(holdJob(stick, "restore"), "the restore onto the stick Browse below reads");
+        tryCompare(dialog, "opened", true, 5000, "a page under another one goes too");
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        EditSessionRegistry.mediaController.closeFolder(stick);
     }
 }

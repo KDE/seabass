@@ -41,6 +41,8 @@ ApplicationWindow {
         readRefusedPlaces: EditSessionRegistry.readRefusedPlaces
         onStoppedByRestore: (place) => window.sayDone("The track stopped. "
                                                       + EditSessionRegistry.readRefusal(place, "play"))
+        onLoadRefusedByRestore: (place) => window.sayDone("Not played. "
+                                                          + EditSessionRegistry.readRefusal(place, "play"))
     }
     // A stick plugged in or taken out: what the player kept about tracks
     // under a mount path may now be about another stick's.
@@ -431,6 +433,33 @@ ApplicationWindow {
         return "";
     }
 
+    // Every stick path a page names, the sticks it reads from included:
+    // an export's or a copy's source as well as its target (#342).
+    function pageStickPaths(page) {
+        if (!page) {
+            return [];
+        }
+        const candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot,
+                            page.targetRekordboxPath, page.targetEnginePath, page.targetMountPoint,
+                            page.sourceRekordboxPath, page.sourceEnginePath];
+        return candidates.filter(path => typeof path === "string" && path.length > 0);
+    }
+    // Why the pages open in the window have to go: a restore is replacing
+    // a stick one of them reads (#342), any page in the stack, not only
+    // the one in front, since going back would show it again. Empty when
+    // none does.
+    function openPagesRestoreRefusal() {
+        for (let i = 0; i < stackView.depth; ++i) {
+            for (const path of window.pageStickPaths(stackView.get(i, StackView.DontLoad))) {
+                const refusal = EditSessionRegistry.readRefusal(path, "leave");
+                if (refusal.length > 0) {
+                    return refusal;
+                }
+            }
+        }
+        return "";
+    }
+
     // A page that is itself the reason the stick went away: the
     // filesystem repair unmounts, checks and remounts it, so the row
     // disappears for a few seconds by design. "USB stick removed" is the
@@ -456,15 +485,15 @@ ApplicationWindow {
             return;
         }
         var path = window.currentPageStickPath();
-        // A restore onto the page's stick began (#342): nothing on it is
+        // A restore onto a stick an open page reads began (#342): nothing on it is
         // read until it is done, so the page goes as for a pulled stick,
         // in the restore's words. Once said, it stays until pressed, also
         // when the restore ends meanwhile: the page shows the library the
         // restore replaced.
-        if (path.length > 0 && stickGoneDialog.opened && stickGoneDialog.restoreSentence.length > 0) {
+        if (stickGoneDialog.opened && stickGoneDialog.restoreSentence.length > 0) {
             return;
         }
-        const restoring = path.length > 0 ? EditSessionRegistry.readRefusal(path, "leave") : "";
+        const restoring = window.openPagesRestoreRefusal();
         if (restoring.length > 0) {
             stickGoneDialog.pulledWrite = "";
             stickGoneDialog.restoreSentence = restoring;
