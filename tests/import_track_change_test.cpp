@@ -1226,6 +1226,44 @@ int main(int argc, char **argv)
         std::cout << "case 16 (an Engine row that is another file's now gives nothing) OK\n";
     }
 
+    // 17. A track of another stick copied ahead, then changed there
+    //     before the save (a restore of that stick since, #342): the
+    //     copy ahead is dropped and the file copied as it is now, so the
+    //     file and what is read with it there are of one track.
+    {
+        using infrastructure::track_import::CopyAhead;
+        using infrastructure::track_import::CopyAheadFile;
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_other");
+        testing::levelImportCounter(stick);
+        const fs::path other = computer / "OTHERSTICK3";
+        fs::remove_all(other);
+        const fs::path onOther = makeSource(other / "Contents", "song from disk.flac");
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{onOther, destination}}, CopyAhead::Options{});
+        assert(copy->start().empty());
+        copy->wait();
+        assert(copy->copied(0) && copy->flush().empty());
+        // Another file at that place now: other bytes, another size.
+        const std::string nowBytes = sourceBytes + std::string(4096, 'x');
+        std::ofstream(onOther, std::ios::binary | std::ios::trunc) << nowBytes;
+        auto change = std::make_shared<ImportTrackChange>(pathToUtf8(onOther), pathToQString(stick.root), stick.pioneerPath(),
+                                                          stick.enginePath(), description(stickPath), AllThree, 1);
+        change->setStickSource(StickTrackSource{});
+        change->setCopiedAhead(*copy->copied(0));
+        const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        if (!saved.error.isEmpty()) {
+            std::cerr << "save: " << saved.error.toStdString() << "\n";
+        }
+        assert(saved.error.isEmpty());
+        const bool asNow = testing::fileBytes(destination) == nowBytes;
+        if (!asNow) {
+            std::cerr << "the stick got the file as it was copied ahead, not as it is on the other stick now\n";
+        }
+        assert(asNow && "the file is copied as it is now");
+        copy->removeCopied();
+        std::cout << "case 17 (a copy ahead of a track of another stick that changed there is not used) OK\n";
+    }
+
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;
 }

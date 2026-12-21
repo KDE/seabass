@@ -854,6 +854,16 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // does not cost the whole save. A copy made for another place is
     // dropped but left where it is: it may be another track's.
     std::optional<std::string> waiting;
+    // The source is still the file the copy ahead was made from: its size,
+    // and its time to within 2 seconds (FAT keeps two).
+    const auto stickSourceUnchangedSince = [&](const infrastructure::track_import::CopiedAhead &ahead) {
+        std::error_code sizeError;
+        const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
+        const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
+        const std::int64_t thenMtime = infrastructure::stick_backup::toUnixSeconds(ahead.sourceModified);
+        return !sizeError && nowSize == ahead.bytes && nowMtime
+               && (*nowMtime > thenMtime ? *nowMtime - thenMtime : thenMtime - *nowMtime) <= 2;
+    };
     if (m_copiedAhead) {
         const infrastructure::track_import::CopiedAhead &ahead = *m_copiedAhead;
         std::string unusable;
@@ -862,6 +872,11 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             unusable = "it was made for another place";
         } else if (!ahead.flushed) {
             unusable = "it was not written out to the stick";
+        } else if (m_stickSource && !stickSourceUnchangedSince(ahead)) {
+            // A track of another stick is read there now, its analysis
+            // and its rows: the file is taken as it is now too, or they
+            // could be another file's (a restore of that stick, #342).
+            unusable = "its file on the other stick changed or went since";
         } else {
             unusable = infrastructure::track_import::fileMatches(ahead.waiting, ahead.bytes, ahead.sha256);
         }
