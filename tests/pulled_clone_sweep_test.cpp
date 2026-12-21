@@ -125,11 +125,12 @@ int main()
             bool taken = false;
             CloneStickOptions options = optionsFor();
             options.onProgress = [&](const CloneProgress &) {
-                if (!taken && seen++ == pullAt) {
-                    taken = true;
+                // Windows will not move a folder something inside it is open in, as it will not eject a busy
+                // stick: the pull then happens at the first later report where nothing is held.
+                if (!taken && seen++ >= pullAt) {
                     std::error_code ec;
                     fs::rename(pulled, away, ec);
-                    assert(!ec);
+                    taken = !ec;
                 }
             };
             CloneStickOutcome first;
