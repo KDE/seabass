@@ -525,6 +525,26 @@ TestCase {
         tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
     }
 
+    // A write on the page's own stick that is not a restore (a direct
+    // write, as a repair or a copy takes one) holds the rows back: nothing
+    // of theirs is read while the stick is being written, and they are
+    // read by themselves once it is over (writePlaces, #342).
+    function test_rowsWaitForAWriteOnTheirOwnStick() {
+        const stick = t73();
+        verify(controllerFixture.holdStickJob(stick, ""), "a direct write holds the page's stick");
+        testCase.heldRestoreRoot = stick;
+        const o = openOn(stick);
+        showPlaylist(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        const view = rowWaveformOf(delegateInView(o.page, b01));
+        wait(1500);
+        compare(o.c.rowAnalysis(b01).ready, false, "B01's analysis waits for the write");
+        controllerFixture.releaseStickJob(stick);
+        testCase.heldRestoreRoot = "";
+        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "and is read once it is over");
+        tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
+    }
+
     // A restore onto the page's own stick: nothing on it is read while it
     // is being replaced (#342), not the libraries and so not a row; the
     // window closes the page then (Main.qml). Read once the restore is over.

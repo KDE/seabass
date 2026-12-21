@@ -4309,7 +4309,9 @@ public:
     Q_INVOKABLE bool backupRunHeld() const { return m_backupRunHeld && m_backupRunHeld->load(); }
     // A backup's or a restore's hold on the stick at `root` (`purpose`
     // "backup" or "restore"), as the controllers take it, without a run:
-    // for what must or must not wait for one. False when refused.
+    // for what must or must not wait for one. An empty purpose is a direct
+    // write that is no backup or restore (a repair, a copy). False when
+    // refused.
     Q_INVOKABLE bool holdStickJob(const QString &root, const QString &purpose)
     {
         auto hold = std::make_unique<seabass::gui::DirectWriteHold>();

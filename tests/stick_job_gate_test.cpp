@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -147,6 +148,10 @@ int main()
             {
                 const StickJobGate::OwnReads own;
                 check(readOf(targetLibrary).empty(), "the restore's own check reads what it wrote");
+                std::string elsewhere;
+                std::thread other([&] { elsewhere = readOf(targetLibrary); });
+                other.join();
+                check(!elsewhere.empty(), "another thread is refused meanwhile: the check's reads are its own");
             }
             check(!readOf(targetLibrary).empty(), "and nobody else, before or after it");
             check(StickJobGate::instance().readRefusedRoots().size() == 1, "one stick refuses reads");
