@@ -4,7 +4,9 @@
 
 // The result a Full Stick Backup run leaves behind (#403): a backup that
 // finished with warnings says so, how many, and points to Full Stick Backup
-// for the details, instead of the plain "done" a clean run gets.
+// for the details, instead of the plain "done" a clean run gets. A run
+// that could not read part of the stick keeps that result's own words, with
+// its other warnings not counted on top.
 
 #include <QCoreApplication>
 #include <QThread>
@@ -23,10 +25,12 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
+using namespace seabass::infrastructure::stick_backup;
 using seabass::gui::pathToQString;
 using seabass::gui::StickBackupController;
 namespace fs = std::filesystem;
@@ -75,6 +79,7 @@ struct Fixture
     }
     ~Fixture()
     {
+        walkErrorForTesting = nullptr;
         page.reset();
         StickBackupController::setStickReaderForTesting({});
         std::error_code ec;
@@ -130,10 +135,15 @@ void finishedWithWarningsSaysSo()
     expect(f.page->errorMessage().isEmpty(), "warnings case: the run is no error", f.page->errorMessage().toStdString());
     expect(has(message, "warning"), "warnings case: the result says the backup finished with warnings, not just done",
            message.toStdString());
+    expect(message.contains(QStringLiteral("finished with ") + QString::number(expectedWarnings)
+                            + QStringLiteral(" warnings:")),
+           "warnings case: the result says how many warnings, as a real plural (\"2 warnings\", not \"2 warning(s)\")",
+           message.toStdString());
+    expect(!has(message, "warning(s)"), "warnings case: no lazy \"warning(s)\"", message.toStdString());
+    expect(has(message, "Some files were skipped or could not be checked"),
+           "warnings case: the result says why the warnings are there", message.toStdString());
     expect(has(message, "Full Stick Backup"), "warnings case: the result points to Full Stick Backup for the details",
            message.toStdString());
-    expect(message.contains(QString::number(expectedWarnings) + QStringLiteral(" warning")),
-           "warnings case: the result says how many warnings", message.toStdString());
     expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
            "warnings case: the popup is shown the same words, as something to read rather than a done toast");
 }
@@ -177,12 +187,62 @@ void nothingToDoStillSaysWarnings()
     expect(f.page->errorMessage().isEmpty(), "nothing-to-do case: the run is no error", f.page->errorMessage().toStdString());
     expect(message.startsWith(QStringLiteral("Nothing changed since the last backup")),
            "nothing-to-do case: the result still says nothing changed", message.toStdString());
-    expect(message.contains(QStringLiteral("1 warning")),
-           "nothing-to-do case: the result says how many warnings", message.toStdString());
+    expect(message.contains(QStringLiteral("finished with 1 warning.")),
+           "nothing-to-do case: the result says how many warnings, in the singular (\"1 warning\", not \"1 warning(s)\")",
+           message.toStdString());
+    expect(!has(message, "warning(s)"), "nothing-to-do case: no lazy \"warning(s)\"", message.toStdString());
+    expect(has(message, "Some files were skipped or could not be checked"),
+           "nothing-to-do case: the result says why the warnings are there", message.toStdString());
     expect(has(message, "Full Stick Backup"),
            "nothing-to-do case: the result points to Full Stick Backup for the details", message.toStdString());
     expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
            "nothing-to-do case: the popup is shown the same words, as something to read rather than a done toast");
+}
+
+// A run that could not read part of the stick (a folder the walk could not
+// list, so what the backup already has from it is kept) and whose walk
+// still raised other warnings (the skipped link): the part-not-read result
+// keeps its own words, the warnings are not counted a second time on top.
+void partOfStickNotReadPlusWarningsKeepsItsOwnWords()
+{
+    Fixture f;
+    // A real, readable catalog, so the only warning a run can raise here is
+    // the skipped link.
+    const fs::path catalog = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library"
+                             / "rekordbox" / "rekordbox" / "export.pdb";
+    assert(fs::is_regular_file(catalog) && "the anonymized export.pdb fixture is missing");
+    fs::create_directories(f.stick / "PIONEER" / "rekordbox");
+    fs::copy_file(catalog, f.stick / "PIONEER" / "rekordbox" / "export.pdb");
+    writeFile(f.stick / "Contents" / "Album" / "b.mp3", std::string(100'000, 'b'));
+    const std::string notLinked =
+        seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+    expect(notLinked.empty(), "part-not-read case: the link is made on this platform", notLinked);
+    f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
+    f.backUpAndSettle();
+    // The first run completed with the link as its one warning: the count
+    // says "1 warning", in the singular.
+    expect(f.page->statusMessage().contains(QStringLiteral("finished with 1 warning:")),
+           "part-not-read case: the first run says its one warning in the singular (\"1 warning\", not \"1 warning(s)\")",
+           f.page->statusMessage().toStdString());
+
+    // The next run cannot list Contents/Album: what the backup already has
+    // from there is kept (partOfStickNotRead), and the link is still
+    // skipped (a warning).
+    walkErrorForTesting = [](WalkStep step, const std::string &path) {
+        return step == WalkStep::List && path == "Contents/Album/" ? std::make_error_code(std::errc::io_error)
+                                                                   : std::error_code();
+    };
+    f.backUpAndSettle();
+    walkErrorForTesting = nullptr;
+    const QString message = f.page->statusMessage();
+    expect(f.page->errorMessage().isEmpty(), "part-not-read case: the run is no error",
+           f.page->errorMessage().toStdString());
+    expect(message.startsWith(QStringLiteral("Part of the stick could not be read")),
+           "part-not-read case: the result keeps the part-not-read words", message.toStdString());
+    expect(!has(message, "warning"),
+           "part-not-read case: the other warnings are not counted a second time on top of it", message.toStdString());
+    expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
+           "part-not-read case: the popup is shown the same words, as something to read rather than a done toast");
 }
 
 }  // namespace
@@ -201,6 +261,7 @@ int main(int argc, char **argv)
     finishedWithWarningsSaysSo();
     cleanRunStillSaysDone();
     nothingToDoStillSaysWarnings();
+    partOfStickNotReadPlusWarningsKeepsItsOwnWords();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {
