@@ -77,4 +77,31 @@ TestCase {
         const sorted = names.slice().sort();
         compare(JSON.stringify(names), JSON.stringify(sorted), "listed by name, as the fallback says");
     }
+
+    // The queue rows a playlist window's tracks make carry the tempo and key
+    // the player bar names (#391): the same ones the library row has.
+    function test_aPopupQueueRowCarriesBpmAndKey() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const scan = scanned("rekordbox", stick);
+        let checked = 0;
+        for (const name of scan.playlistNames) {
+            for (const t of scan.playlistTracks(name)) {
+                const full = scan.trackBySourceId(t.sourceId);
+                const row = scan.queueRowsBySourceIds([t.sourceId])[0];
+                if (full.sourceId === undefined || row === undefined) {
+                    continue;
+                }
+                compare(row.bpm, t.bpm, "bpm of " + t.sourceId);
+                compare(row.key, t.key, "key of " + t.sourceId);
+                if (row.bpm > 0 && row.key.length > 0) {
+                    checked++;
+                }
+            }
+            if (checked >= 3) {
+                break;
+            }
+        }
+        verify(checked >= 3, "the fixture has tracks with a tempo and a key to compare");
+    }
 }

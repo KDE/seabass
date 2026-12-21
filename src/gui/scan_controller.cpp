@@ -2261,6 +2261,9 @@ QVariantList ScanController::queueRowsBySourceIds(const QStringList &sourceIds) 
         m["streamingSource"] = QString::fromStdString(track->streamingSource);
         m["artworkPath"] = m_model.artworkFor(*track);
         m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(*track);
+        // What the player bar names of the loaded track (#391).
+        m["bpm"] = track->bpm;
+        m["key"] = QString::fromStdString(track->key);
         rows.append(m);
     }
     return rows;
