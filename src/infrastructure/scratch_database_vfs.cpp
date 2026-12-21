@@ -5,6 +5,7 @@
 #include "infrastructure/scratch_database_vfs.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <sqlite3.h>
@@ -304,6 +305,14 @@ int vfsOpen(sqlite3_vfs *, const char *name, sqlite3_file *file, int flags, int 
 {
     File *own = reinterpret_cast<File *>(file);
     own->base.pMethods = nullptr;
+    // Not a database opened for writing on a stick a backup or a restore
+    // has (#402): whoever opens it, Seabass's own Engine writers, an
+    // ATTACH, or libdjinterop (whose open hook has said why already). A
+    // read-only open, a journal or a temporary file goes on as before.
+    if (name != nullptr && (flags & SQLITE_OPEN_MAIN_DB) != 0 && (flags & SQLITE_OPEN_READWRITE) != 0
+        && StickJobGate::instance().holds(pathFromUtf8(name))) {
+        return SQLITE_CANTOPEN;
+    }
     own->real = reinterpret_cast<sqlite3_file *>(reinterpret_cast<char *>(file) + HeaderBytes);
     own->scratch = inRegisteredFolder(name);
     const int rc = g_real->xOpen(g_real, name, own->real, flags, outFlags);

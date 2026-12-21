@@ -19,7 +19,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -70,7 +70,7 @@ int main(int argc, char **argv)
     // #402: while a restore (or a backup) has the stick, OneLibrary is not
     // opened for writing, and the refusal says why; a read still opens.
     {
-        const auto job = infrastructure::StickJobGate::instance().hold(scratch, "restore");
+        const auto job = infrastructure::holdStickForJob(scratch, "restore");
         std::string refused;
         try {
             SqlCipherDb writer(lib, file, /*readOnly=*/false);

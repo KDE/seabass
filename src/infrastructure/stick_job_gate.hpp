@@ -6,24 +6,29 @@
 
 // Standard headers only: djinterop_open_hook.hpp reads this ahead of every
 // libdjinterop source file, which sees none of Seabass's include paths.
+// The path rule comes with each hold instead (Matcher, and
+// stick_job_gate_hold.hpp, which every holder goes through).
 #include <atomic>
-#include <cwctype>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <utility>
 
 namespace seabass::infrastructure
 {
 
 // The sticks a full backup or a restore has right now (#402). Such a job
-// reads or writes the whole stick, the caches and the catalogs included,
-// so nothing else of this process may write to it meanwhile: a cache that
-// saves, a journal rolled back on open, a catalog opened for writing. Each
-// of those asks here first, by the path it is about to write.
+// reads or writes the whole stick, so this process leaves it alone
+// meanwhile. Asked, by the path about to be written:
+// - the caches under <stick>/Seabass/caches (their save() is skipped);
+// - recoverPendingJournal() (a hot journal is not rolled back);
+// - every SQLite open for writing of a main database through the default
+//   VFS (scratch_database_vfs.cpp), libdjinterop's and Seabass's own
+//   writers alike, and libdjinterop's open hook first, to say why;
+// - SqlCipherDb's open for writing (OneLibrary);
+// - DirectWriteHold::acquire() for a write to that stick, Format, Eject.
 //
 // The holder is the job's DirectWriteHold (gui/edit/direct_write_hold.hpp),
 // which takes a Scope with the edit lock and lets go of it with the lock,
@@ -35,7 +40,14 @@ namespace seabass::infrastructure
 class StickJobGate
 {
 public:
-    // What holds a stick: "backup" or "restore". Only for the wording.
+    // Whether `path` is `root` or inside it, both UTF-8. The project's
+    // rule (application::pathIsAtOrUnder: separators, case and Unicode
+    // composition folded) is handed in with each hold, since this header
+    // may not name it.
+    using Matcher = bool (*)(const std::string &path, const std::string &root);
+
+    // What holds a stick: "backup", "restore", or "restore-source" (the
+    // stick a restore reads its backup from). Only for the wording.
     struct Job
     {
         std::string purpose;
@@ -78,22 +90,24 @@ public:
 
     private:
         friend class StickJobGate;
-        explicit Scope(std::filesystem::path key) : m_key(std::move(key)) {}
-        std::optional<std::filesystem::path> m_key;
+        explicit Scope(std::string key) : m_key(std::move(key)) {}
+        std::optional<std::string> m_key;
     };
 
     // Holds the stick at `root` for a job; nested holds of one root count.
-    // An empty root holds nothing.
-    [[nodiscard]] Scope hold(const std::filesystem::path &root, const std::string &purpose)
+    // An empty root or no matcher holds nothing. Through
+    // holdStickForJob() (stick_job_gate_hold.hpp), which brings the rule.
+    [[nodiscard]] Scope hold(const std::filesystem::path &root, const std::string &purpose, Matcher matcher)
     {
-        if (root.empty()) {
+        if (root.empty() || matcher == nullptr) {
             return {};
         }
-        std::filesystem::path key = keyOf(root);
+        std::string key = utf8(root);
         const std::lock_guard<std::mutex> lock(m_mutex);
         Entry &entry = m_held[key];
         if (entry.count++ == 0) {
             entry.job.purpose = purpose;
+            entry.matcher = matcher;
         }
         m_any.store(true, std::memory_order_release);
         return Scope(std::move(key));
@@ -106,10 +120,10 @@ public:
         if (!m_any.load(std::memory_order_acquire) || anyPath.empty()) {
             return std::nullopt;
         }
-        const std::filesystem::path path = keyOf(anyPath);
+        const std::string path = utf8(anyPath);
         const std::lock_guard<std::mutex> lock(m_mutex);
         for (const auto &[root, entry] : m_held) {
-            if (isUnder(path, root)) {
+            if (entry.matcher(path, root)) {
                 return entry.job;
             }
         }
@@ -122,7 +136,7 @@ public:
     void setReadsRefused(const std::filesystem::path &root, bool refused)
     {
         const std::lock_guard<std::mutex> lock(m_mutex);
-        if (const auto it = m_held.find(keyOf(root)); it != m_held.end()) {
+        if (const auto it = m_held.find(utf8(root)); it != m_held.end()) {
             it->second.job.readsRefused = refused;
         }
     }
@@ -139,6 +153,10 @@ public:
             return "Seabass is restoring a backup to this stick right now, so nothing else is written to it. "
                    "Try again when the restore is done.";
         }
+        if (purpose == "restore-source") {
+            return "Seabass is restoring a backup from this stick right now, so nothing is written to it meanwhile. "
+                   "Try again when the restore is done.";
+        }
         return "Seabass is backing up this stick right now, so nothing is written to it meanwhile. "
                "Try again when the backup is done.";
     }
@@ -147,12 +165,19 @@ private:
     struct Entry
     {
         Job job;
+        Matcher matcher = nullptr;
         int count = 0;
     };
 
     StickJobGate() = default;
 
-    void release(const std::filesystem::path &key)
+    static std::string utf8(const std::filesystem::path &path)
+    {
+        const std::u8string text = path.u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    void release(const std::string &key)
     {
         const std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_held.find(key);
@@ -162,54 +187,8 @@ private:
         m_any.store(!m_held.empty(), std::memory_order_release);
     }
 
-    // One spelling per place: links and ".." resolved where the path is
-    // there, a trailing separator dropped.
-    static std::filesystem::path keyOf(const std::filesystem::path &path)
-    {
-        std::error_code ec;
-        std::filesystem::path key = std::filesystem::weakly_canonical(path, ec);
-        if (ec || key.empty()) {
-            key = path.lexically_normal();
-        }
-        if (!key.has_filename() && key.has_relative_path()) {
-            key = key.parent_path();
-        }
-        return key;
-    }
-
-    static bool sameName(const std::filesystem::path &a, const std::filesystem::path &b)
-    {
-#ifdef _WIN32
-        const std::wstring &x = a.native();
-        const std::wstring &y = b.native();
-        if (x.size() != y.size()) {
-            return false;
-        }
-        for (std::size_t i = 0; i < x.size(); ++i) {
-            if (std::towlower(x[i]) != std::towlower(y[i])) {
-                return false;
-            }
-        }
-        return true;
-#else
-        return a == b;
-#endif
-    }
-
-    // By whole names, so /media/RV2 does not hold /media/RV22.
-    static bool isUnder(const std::filesystem::path &path, const std::filesystem::path &root)
-    {
-        auto p = path.begin();
-        for (auto r = root.begin(); r != root.end(); ++r, ++p) {
-            if (p == path.end() || !sameName(*r, *p)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     mutable std::mutex m_mutex;
-    std::map<std::filesystem::path, Entry> m_held;
+    std::map<std::string, Entry> m_held;
     std::atomic<bool> m_any{false};
 };
 

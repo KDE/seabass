@@ -21,7 +21,8 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                                                                  const QStringList &writePaths,
                                                                  const QStringList &expectedStrongIds, Kind kind,
                                                                  const QStringList &readOnlyIds,
-                                                                 const QString &purpose, const QString &jobRoot)
+                                                                 const QString &purpose, const QString &jobRoot,
+                                                                 const QString &sourceRoot)
 {
     release();
     m_kind = kind;
@@ -42,13 +43,15 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         }
         const bool readOnly = readOnlyIds.contains(id);
         const bool hadMark = !registry->writeWhenPulled(id).isEmpty();
-        // The job's purpose goes with the library of the stick it has, the
-        // first, not with another it reads (a restore's archive).
-        const bool jobsStick = index == 0 && !purpose.isEmpty();
+        // The job's purpose goes with every library of the hold, for the
+        // wording: the first is the stick the job has, any other one it
+        // reads from (a restore's archive), "<purpose>-source".
+        const QString purposeHere =
+            purpose.isEmpty() ? QString() : (index == 0 ? purpose : purpose + QStringLiteral("-source"));
+        const QString rootHere = index == 0 ? jobRoot : sourceRoot;
         if (auto refusal = kind == Kind::Shared
                 ? registry->enterSharedHold(id, stickLabel)
-                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly, jobsStick ? purpose : QString(),
-                                             jobsStick ? jobRoot : QString())) {
+                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly, purposeHere, rootHere)) {
             // Nothing ran: the locks taken so far wrote nothing either.
             releaseNothingWritten();
             m_refusedLibraryId = id;
@@ -62,8 +65,44 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             m_markAdded.push_back(id);
         }
     }
+    // A write to a stick another backup or restore has is refused, also one
+    // with no library to lock (a blank drive being restored to), #402. After
+    // the locks, so that a library the job holds is refused by the registry,
+    // which names the stick as the job does.
+    if (kind != Kind::Shared) {
+        QStringList places = writePaths;
+        places.push_back(jobRoot);
+        for (const QString &place : places) {
+            if (place.isEmpty()) {
+                continue;
+            }
+            const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(place));
+            if (!job) {
+                continue;
+            }
+            QString name = stickLabel;
+            if (name.isEmpty()) {
+                name = pathToQString(pathFromQString(place).filename());
+            }
+            if (name.isEmpty()) {
+                name = QStringLiteral("this stick");
+            }
+            const QString purposeOf = QString::fromStdString(job->purpose);
+            const QString sentence = EditSessionRegistry::jobSentence(purposeOf, name)
+                + EditSessionRegistry::jobNextStep(purposeOf);
+            const QString id = libraryIds.isEmpty() ? QString() : libraryIds.front();
+            emit registry->directWriteRefused(id, sentence, QStringLiteral("held"));
+            releaseNothingWritten();
+            m_refusedLibraryId = id;
+            m_retry = nullptr;
+            return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+        }
+    }
     if (!purpose.isEmpty() && !jobRoot.isEmpty()) {
-        m_job = infrastructure::StickJobGate::instance().hold(pathFromQString(jobRoot), purpose.toStdString());
+        m_job = infrastructure::holdStickForJob(pathFromQString(jobRoot), purpose.toStdString());
+    }
+    if (!purpose.isEmpty() && !sourceRoot.isEmpty()) {
+        m_sourceJob = infrastructure::holdStickForJob(pathFromQString(sourceRoot), purpose.toStdString() + "-source");
     }
     m_refusedLibraryId.clear();
     m_retry = nullptr;
@@ -82,8 +121,9 @@ void DirectWriteHold::releaseNothingWritten()
 
 void DirectWriteHold::releaseAs(bool succeeded, bool nothingWritten)
 {
-    // First: the stick is the job's no longer, whatever else is held.
+    // First: the sticks are the job's no longer, whatever else is held.
     m_job.reset();
+    m_sourceJob.reset();
     if (m_held.isEmpty()) {
         return;
     }

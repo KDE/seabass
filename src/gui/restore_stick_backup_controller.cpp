@@ -571,8 +571,11 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
                                           [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
                                           DirectWriteHold::Kind::Exclusive,
                                           archiveId == targetId || archiveOnItsStick ? QStringList() : QStringList{archiveId},
-                                          // The target is the restore's until it ends (#402).
-                                          QStringLiteral("restore"), targetRoot)) {
+                                          // The target is the restore's until it ends, and the
+                                          // stick the backup is read from, if it is on one (#402).
+                                          QStringLiteral("restore"), targetRoot,
+                                          EditSessionRegistry::instance()->listedStickRootHolding(
+                                              QFileInfo(m_archivePath).absolutePath()))) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 

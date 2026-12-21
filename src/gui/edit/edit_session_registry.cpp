@@ -185,6 +185,9 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
                 break;
             }
         }
+        if (name.isEmpty() && m_mediaController) {
+            name = stickNameFor(m_mediaController->libraryIdForMountPoint(mountPoint), QString());
+        }
         if (name.isEmpty()) {
             name = pathToQString(pathFromQString(mountPoint).filename());
         }
@@ -193,6 +196,11 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
         }
         if (job->purpose == "restore") {
             return QStringLiteral("Not ejected: Seabass is restoring a backup to %1. Eject it when the restore is done.")
+                .arg(name);
+        }
+        if (job->purpose == "restore-source") {
+            return QStringLiteral("Not ejected: Seabass is restoring a backup from %1. Eject it when the restore is "
+                                  "done.")
                 .arg(name);
         }
         return QStringLiteral("Not ejected: Seabass is backing up %1. Eject it when the backup is done, or cancel the "
@@ -697,10 +705,7 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
     const LibraryEditSession *session = findSession(libraryId);
     // A backup or a restore says what it is (#402).
     if (it != m_directHolds.end() && it->second.writes > 0 && !it->second.purpose.isEmpty()) {
-        return (it->second.purpose == QLatin1String("restore")
-                    ? QStringLiteral("Seabass is restoring a backup to %1 right now.")
-                    : QStringLiteral("Seabass is backing up %1 right now."))
-            .arg(name);
+        return jobSentence(it->second.purpose, name);
     }
     const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
     if (session && session->writing() && session->runningBackgroundTag() == QLatin1String("dedup")) {
@@ -713,16 +718,67 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
         .arg(name);
 }
 
+QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &name)
+{
+    if (purpose == QLatin1String("restore")) {
+        return QStringLiteral("Seabass is restoring a backup to %1 right now.").arg(name);
+    }
+    if (purpose == QLatin1String("restore-source")) {
+        return QStringLiteral("Seabass is restoring a backup from %1 right now.").arg(name);
+    }
+    return QStringLiteral("Seabass is backing up %1 right now.").arg(name);
+}
+
+QString EditSessionRegistry::jobNextStep(const QString &purpose)
+{
+    if (purpose == QLatin1String("backup")) {
+        return QStringLiteral(" Nothing was written. Try again when the backup is done, or cancel the backup.");
+    }
+    if (purpose.startsWith(QLatin1String("restore"))) {
+        return QStringLiteral(" Nothing was written. Try again when the restore is done.");
+    }
+    return QStringLiteral(" Nothing was written.");
+}
+
+QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
+{
+    if (mountPoint.isEmpty()) {
+        return {};
+    }
+    const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint));
+    if (!job) {
+        return {};
+    }
+    if (job->purpose == "restore") {
+        return QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when the restore "
+                              "is done.");
+    }
+    if (job->purpose == "restore-source") {
+        return QStringLiteral("Not formatted: Seabass is restoring a backup from this drive. Format it when the "
+                              "restore is done.");
+    }
+    return QStringLiteral("Not formatted: Seabass is backing up this drive. Format it when the backup is done, or "
+                          "cancel the backup.");
+}
+
+QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const
+{
+    if (folder.isEmpty() || !m_mediaController) {
+        return {};
+    }
+    const QStorageInfo storage(folder);
+    if (!storage.isValid() || !storage.isReady()) {
+        return {};
+    }
+    const QString root = storage.rootPath();
+    return m_mediaController->libraryIdForMountPoint(root).isEmpty() ? QString() : root;
+}
+
 QString EditSessionRegistry::nothingWrittenSentence(const QString &libraryId) const
 {
     const auto it = m_directHolds.find(libraryId);
     if (it != m_directHolds.end() && it->second.writes > 0) {
-        if (it->second.purpose == QLatin1String("backup")) {
-            return QStringLiteral(" Nothing was written. Try again when the backup is done, or cancel the backup.");
-        }
-        if (it->second.purpose == QLatin1String("restore")) {
-            return QStringLiteral(" Nothing was written. Try again when the restore is done.");
-        }
+        return jobNextStep(it->second.purpose);
     }
     return QStringLiteral(" Nothing was written.");
 }

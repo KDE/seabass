@@ -148,6 +148,8 @@ const std::map<std::string, Entry> &knownWriters()
         {"infrastructure/sqlite_settle_copy.cpp", {Kind::NeverAnalysis, "a database's copy, settled"}},
         {"infrastructure/stick_backup/archive_vacuum.cpp",
          {Kind::NeverAnalysis, "a backup's database set unpacked into its working folder, and its vacuumed copy"}},
+        {"infrastructure/scratch_database_vfs.cpp",
+         {Kind::NeverAnalysis, "none: it reads the open flags to refuse a write open on a stick a backup has"}},
         {"infrastructure/stick_backup/backup_artwork_lookup.cpp", {Kind::NeverAnalysis, "a cover read from a backup"}},
         {"infrastructure/stick_backup/posix_archive_file.cpp", {Kind::NeverAnalysis, "the stick backup's archive"}},
         {"infrastructure/track_import/verified_file_copy.cpp", {Kind::NeverAnalysis, "an imported audio file"}},

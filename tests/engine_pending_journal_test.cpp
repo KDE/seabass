@@ -42,7 +42,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -462,7 +462,7 @@ int main()
         const std::set<std::string> stickBefore = stickState();
         fs::remove_all(recovered, ec);
         {
-            const auto job = seabass::infrastructure::StickJobGate::instance().hold(stick, "backup");
+            const auto job = seabass::infrastructure::holdStickForJob(stick, "backup");
             const auto read = readAll(library);
             assert(read.size() == before && "every track is read while the backup has the stick");
             for (const auto &track : read) {

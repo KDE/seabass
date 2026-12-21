@@ -759,6 +759,8 @@ add_library(seabass_core STATIC
     src/application/use_cases/clone_stick.cpp
     src/application/use_cases/fill_missing_durations.cpp
     src/application/path_key.cpp
+    # Here, not in seabass_edit: StickJobGate's holder installs it (#402).
+    src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
     src/application/use_cases/collapse_catalog_rows.cpp
     src/application/use_cases/export_rekordbox_xml.cpp
@@ -833,6 +835,7 @@ target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB 
 # and this is a library. Do not rely on a name to do it.
 add_library(seabass_core_testing STATIC
     src/application/path_key.cpp
+    src/infrastructure/scratch_database_vfs.cpp
     src/application/prefetch_registry.cpp
     src/application/ports/progress_reporter.cpp
     src/application/phased_progress.cpp
@@ -1575,8 +1578,6 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/sleep_inhibitor.cpp
         src/gui/edit/format_write_session.hpp
         src/gui/edit/format_write_session.cpp
-        src/infrastructure/scratch_database_vfs.hpp
-        src/infrastructure/scratch_database_vfs.cpp
         src/gui/edit/changes/change_helpers.hpp
         src/gui/edit/changes/change_helpers.cpp
         src/gui/edit/changes/add_cue_change.hpp
@@ -2503,6 +2504,12 @@ endif()
 if(SEABASS_TESTS)
 
 enable_testing()
+# #402: the stick job gate's path rule, and the SQLite open for writing it refuses.
+add_executable(stick_job_gate_test tests/stick_job_gate_test.cpp)
+target_include_directories(stick_job_gate_test PRIVATE src tests)
+target_link_libraries(stick_job_gate_test PRIVATE seabass_core SQLite::SQLite3)
+add_test(NAME stick_job_gate_test COMMAND stick_job_gate_test)
+
 add_executable(duration_cache_test tests/duration_cache_test.cpp)
 target_include_directories(duration_cache_test PRIVATE src)
 target_link_libraries(duration_cache_test PRIVATE seabass_core)

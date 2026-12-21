@@ -19,7 +19,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/duration_cache.hpp"
 #include "infrastructure/local/flat_json.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -430,7 +430,7 @@ int main()
         const std::string before = bytesOf(file);
         assert(!before.empty());
         {
-            const auto job = seabass::infrastructure::StickJobGate::instance().hold(root13, "backup");
+            const auto job = seabass::infrastructure::holdStickForJob(root13, "backup");
             cache.store(second, 102.0);
             assert(cache.save() && "a held stick is no failure: the save comes later");
             assert(bytesOf(file) == before && "nothing written while the backup has the stick");

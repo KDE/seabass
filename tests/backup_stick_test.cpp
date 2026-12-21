@@ -966,6 +966,28 @@ int main()
         assert(f.manifest().status == BackupStatus::PartialSkipped);
         std::cout << "case 20 (#402: a carried catalog file changed during an update is caught too) OK\n";
     }
+    // Case 21: a journal that appears beside m.db during an update (a
+    // writer that has started a transaction) marks the backup incomplete
+    // too, though m.db itself still looks as it was.
+    {
+        Fixture f("journal-appeared");
+        assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
+        writeFile(f.stick / "Contents" / "a.mp3", pseudoRandom(100'000, 21), 1'700'000'500);
+        const fs::path journal = f.stick / "Engine Library" / "Database2" / "m.db-journal";
+        bool appeared = false;
+        archiveWriteForTesting = [&] {
+            if (!appeared) {
+                writeFile(journal, pseudoRandom(512, 22), 1'700'000'600);
+                appeared = true;
+            }
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        archiveWriteForTesting = nullptr;
+        assert(appeared);
+        assert(saysChangedDuringBackup(outcome, "Engine Library/Database2/m.db-journal") && "the journal is named");
+        assert(f.manifest().status == BackupStatus::PartialSkipped);
+        std::cout << "case 21 (#402: a journal that appears beside a database during the backup is caught) OK\n";
+    }
 
     std::cout << "all cases passed\n";
     return 0;

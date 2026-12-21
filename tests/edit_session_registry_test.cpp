@@ -2287,6 +2287,83 @@ int main(int argc, char **argv)
                                      "the restore is done."));
         }
         assert(registry->ejectRefusal(root).isEmpty());
+
+        // A restore whose backup is on another stick: the hold names the
+        // job for each of its libraries, "to" the target and "from" the
+        // archive's stick; that stick is held too, and not ejected.
+        {
+            const fs::path target = scratch / "stick-restore-target";
+            const fs::path source = scratch / "stick-restore-archive";
+            fs::create_directories(target / "PIONEER");
+            fs::create_directories(source / "Seabass Backups");
+            const QString targetRoot = seabass::gui::pathToQString(target);
+            const QString sourceRoot = seabass::gui::pathToQString(source);
+            const QString targetId = QStringLiteral("lib-restore-target");
+            const QString sourceId = QStringLiteral("lib-restore-archive");
+            Hold restore;
+            assert(!restore.acquire({targetId, sourceId}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                    QStringLiteral("restore"), targetRoot, sourceRoot)
+                        .has_value());
+            const QString toTarget = registry->directWriteHoldRefusal(targetId);
+            const QString fromSource = registry->directWriteHoldRefusal(sourceId);
+            if (toTarget != QStringLiteral("Seabass is restoring a backup to lib-restore-target right now. Nothing was "
+                                           "written. Try again when the restore is done.")
+                || fromSource != QStringLiteral("Seabass is restoring a backup from lib-restore-archive right now. "
+                                                "Nothing was written. Try again when the restore is done.")) {
+                std::cerr << "target: " << toTarget.toStdString() << "\nsource: " << fromSource.toStdString() << "\n";
+            }
+            assert(toTarget.startsWith(QStringLiteral("Seabass is restoring a backup to lib-restore-target right now."))
+                   && toTarget.endsWith(QStringLiteral("Try again when the restore is done.")));
+            assert(fromSource.startsWith(
+                       QStringLiteral("Seabass is restoring a backup from lib-restore-archive right now."))
+                   && fromSource.endsWith(QStringLiteral("Try again when the restore is done."))
+                   && "the archive's library names the restore as what reads from it");
+            const QString ejectSource = registry->ejectRefusal(sourceRoot);
+            if (ejectSource != QStringLiteral("Not ejected: Seabass is restoring a backup from stick-restore-archive. "
+                                              "Eject it when the restore is done.")) {
+                std::cerr << "eject of the archive's stick said: " << ejectSource.toStdString() << "\n";
+            }
+            assert(ejectSource
+                   == QStringLiteral("Not ejected: Seabass is restoring a backup from stick-restore-archive. Eject it "
+                                     "when the restore is done."));
+            assert(registry->ejectRefusal(targetRoot).startsWith(QStringLiteral("Not ejected: Seabass is restoring a "
+                                                                              "backup to ")));
+            restore.release();
+            assert(registry->ejectRefusal(sourceRoot).isEmpty() && registry->ejectRefusal(targetRoot).isEmpty());
+            fs::remove_all(target);
+            fs::remove_all(source);
+        }
+
+        // A write to a blank drive a restore is writing: no library, so no
+        // lock refuses it; the gate does, with what to do next.
+        {
+            const fs::path blankDrive = scratch / "stick-blank";
+            fs::create_directories(blankDrive);
+            const QString blankRoot = seabass::gui::pathToQString(blankDrive);
+            Hold restore;
+            assert(!restore.acquire({QString()}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                    QStringLiteral("restore"), blankRoot)
+                        .has_value());
+            refusedSpy.clear();
+            Hold writer;
+            const auto blocked = writer.acquire({QString()}, QString(), {}, {blankRoot}, {QString()},
+                                                Hold::Kind::Exclusive);
+            assert(blocked.has_value() && blocked->kind == EditSessionRegistry::Refusal::Kind::HeldInProcess);
+            if (blocked->message != QStringLiteral("Seabass is restoring a backup to stick-blank right now. Nothing was "
+                                                   "written. Try again when the restore is done.")) {
+                std::cerr << "the write to the blank drive was refused with: " << blocked->message.toStdString() << "\n";
+            }
+            assert(blocked->message
+                   == QStringLiteral("Seabass is restoring a backup to stick-blank right now. Nothing was written. Try "
+                                     "again when the restore is done."));
+            assert(refusedSpy.count() == 1 && "and the window says so");
+            restore.release();
+            assert(!writer.acquire({QString()}, QString(), {}, {blankRoot}, {QString()}, Hold::Kind::Exclusive)
+                        .has_value()
+                   && "granted once the restore is over");
+            writer.release();
+            fs::remove_all(blankDrive);
+        }
         fs::remove_all(stick);
         std::cout << "case 31 (#402: a backup or a restore keeps Eject and a repair out, and lets go however it ends) OK\n";
     }

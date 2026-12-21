@@ -262,6 +262,17 @@ public:
     // library; a shared hold keeps no save out.
     // LibraryEditSession::save() refuses with it (#170).
     QString directWriteHoldRefusal(const QString &libraryId) const;
+    // A backup's or a restore's sentences (#402), by its purpose
+    // ("backup", "restore", "restore-source"): what holds the stick, and
+    // after a refused write, that nothing was written and what to do next.
+    static QString jobSentence(const QString &purpose, const QString &name);
+    static QString jobNextStep(const QString &purpose);
+    // Why the stick at `mountPoint` may not be formatted now: a backup or
+    // a restore has it (StickJobGate). Empty when none does.
+    QString formatRefusal(const QString &mountPoint) const;
+    // The root of the stick in the stick list `folder` is on, or empty when
+    // it is on none (the computer's own disk).
+    QString listedStickRootHolding(const QString &folder) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has

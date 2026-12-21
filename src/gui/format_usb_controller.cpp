@@ -68,6 +68,10 @@ QVariantMap diskToVariant(const DetectedStick &disk)
         rootEntries.push_back(QString::fromStdString(entry));
     }
     map["rootEntries"] = rootEntries;
+    // Where its partitions are mounted: a format is refused while a
+    // backup or a restore has one of them (#402).
+    map["mountPoints"] = disk.mountPoint.empty() ? QStringList()
+                                                 : QStringList{QString::fromStdString(disk.mountPoint)};
     return map;
 }
 
@@ -95,6 +99,11 @@ void mergePartitionInto(QVariant &entry, const DetectedStick &partition)
         rootEntries.push_back(QString::fromStdString(name));
     }
     map["rootEntries"] = rootEntries;
+    QStringList mountPoints = map["mountPoints"].toStringList();
+    if (!partition.mountPoint.empty()) {
+        mountPoints.push_back(QString::fromStdString(partition.mountPoint));
+    }
+    map["mountPoints"] = mountPoints;
     entry = map;
 }
 
@@ -352,11 +361,23 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
     // what the edit lock adds is the refusal while another instance is
     // editing the library on this very drive.
     QString libraryId;
+    QStringList mountPoints;
     for (const QVariant &entry : m_disks) {
         const QVariantMap disk = entry.toMap();
         if (disk.value("wholeDiskPath").toString() == wholeDiskPath) {
             libraryId = disk.value("libraryId").toString();
+            mountPoints = disk.value("mountPoints").toStringList();
             break;
+        }
+    }
+    // Not while a backup or a restore has the drive (#402): a blank drive
+    // being restored to has no library, so no lock would refuse it.
+    for (const QString &mountPoint : mountPoints) {
+        const QString why = EditSessionRegistry::instance()->formatRefusal(mountPoint);
+        if (!why.isEmpty()) {
+            setErrorMessage(why);
+            emit actionFeedback(why, true);
+            return;
         }
     }
     if (auto refusal = m_writeHold.acquire({libraryId}, volumeLabel, [this, wholeDiskPath, filesystem, volumeLabel] {

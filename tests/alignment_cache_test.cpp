@@ -23,7 +23,7 @@
 
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/alignment_cache.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -410,7 +410,7 @@ int main()
         const std::string before = readFile(gatedFile);
         assert(!before.empty());
         {
-            const auto job = seabass::infrastructure::StickJobGate::instance().hold(gated, "backup");
+            const auto job = seabass::infrastructure::holdStickForJob(gated, "backup");
             assert(probe.cached->align(ga, gc).kind == Kind::NotLinedUp);
             assert(probe.cached->save() && "a held stick is no failure: the save comes later");
             assert(readFile(gatedFile) == before && "nothing written while the backup has the stick");

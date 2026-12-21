@@ -17,17 +17,22 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "application/ports/removable_media_locator.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "nothing_else_running.hpp"
 #include "gui/format_usb_controller.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
+#include "scratch_path.hpp"
 
 using seabass::application::DetectedStick;
 using seabass::gui::FormatUsbController;
@@ -160,6 +165,53 @@ void checkKeepsOtherErrors()
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "a failed walk keeps the message the page already has OK\n";
 }
+// #402: a drive a backup or a restore has is not formatted, also a blank
+// one being restored to, which has no library and so no lock to refuse it.
+// The format task is a stand-in, so nothing could be formatted even if the
+// refusal were missing.
+void checkFormatRefusedDuringJob()
+{
+    const std::filesystem::path mount = seabass::testing::scratchRoot() / "seabass_format_job_drive";
+    std::filesystem::create_directories(mount);
+    seabass::infrastructure::media::setStandInSticksForTesting([mount]() {
+        DetectedStick disk;
+        disk.devicePath = "/dev/jobdisk1";
+        disk.wholeDiskPath = "/dev/jobdisk";
+        disk.label = "JOB";
+        disk.capacityBytes = 32ull << 30;
+        disk.mounted = true;
+        disk.mountPoint = seabass::pathToUtf8(mount);
+        return std::vector<DetectedStick>{disk};
+    });
+    static std::atomic<bool> formatted{false};
+    FormatUsbController::setFormatTaskForTesting([] {
+        formatted = true;
+        return seabass::gui::FormatUsbTaskResult{};
+    });
+    {
+        FormatUsbController controller;
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        controller.chooseDrive(QStringLiteral("/dev/jobdisk"));
+        {
+            const auto job = seabass::infrastructure::holdStickForJob(mount, "restore");
+            controller.format(QStringLiteral("/dev/jobdisk"), QStringLiteral("fat32"), QStringLiteral("JOB"));
+            const QString said = controller.errorMessage();
+            if (said != QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when the "
+                                       "restore is done.")) {
+                std::cerr << "format during a restore said: " << said.toStdString() << "\n";
+            }
+            assert(said == QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when "
+                                          "the restore is done."));
+            waitUntil([] { return formatted.load(); }, 500);
+            assert(!controller.busy() && !formatted && "nothing started");
+        }
+    }
+    FormatUsbController::setFormatTaskForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::error_code ec;
+    std::filesystem::remove_all(mount, ec);
+    std::cout << "format page: a drive a restore has is not formatted OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -171,6 +223,7 @@ int main(int argc, char **argv)
     checkThrow<RestoreStickBackupController>("restore page");
     checkThrow<FormatUsbController>("format page");
     checkKeepsOtherErrors();
+    checkFormatRefusedDuringJob();
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

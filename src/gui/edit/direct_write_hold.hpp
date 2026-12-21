@@ -7,7 +7,7 @@
 #include <QStringList>
 
 #include "gui/edit/edit_session_registry.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include <QVariantMap>
 
 #include <memory>
@@ -60,16 +60,21 @@ public:
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
                                    const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive,
                                    const QStringList &readOnlyIds = {}, const QString &purpose = {},
-                                   const QString &jobRoot = {});
+                                   const QString &jobRoot = {}, const QString &sourceRoot = {});
     // `readOnlyIds`: the ids among `libraryIds` the run only reads (a clone
     // source, a stick whose backup archive is on the host): locked, but a
     // pull of that stick during the run is not reported as a pulled write.
     // `purpose` ("backup" or "restore") and `jobRoot`, the stick the job
     // has, whose library is the first of `libraryIds` (empty for a blank
     // drive) (#402): for as long as this holds, the stick is in StickJobGate,
-    // so no cache, journal rollback or open for writing of this process
-    // writes to it, and Eject of it is refused. Let go of with the locks,
-    // also when the hold is destroyed (a throw, a cancel, a page closed).
+    // so no cache, journal rollback or SQLite open for writing of this
+    // process writes to it, a write hold or a Format of it is refused, and
+    // so is Eject. `sourceRoot`, the stick the job reads from (a restore's
+    // archive), is held as "<purpose>-source", and the other libraries of
+    // the hold carry that purpose for the wording. A write hold whose
+    // `writePaths` or `jobRoot` lie on a stick another job has is refused.
+    // Let go of with the locks, also when the hold is destroyed (a throw,
+    // a cancel, a page closed).
     // `succeeded`: the write is known to have finished well, so a pull
     // right after it says nothing about it (see writeWhenPulled()). Left
     // false when unknown or failed.
@@ -93,6 +98,7 @@ public:
         next->m_readOnly = std::move(m_readOnly);
         next->m_markAdded = std::move(m_markAdded);
         next->m_job = std::move(m_job);
+        next->m_sourceJob = std::move(m_sourceJob);
         m_held.clear();
         m_readOnly.clear();
         m_markAdded.clear();
@@ -116,6 +122,7 @@ private:
     QString m_refusedLibraryId;
     std::function<void()> m_retry;
     infrastructure::StickJobGate::Scope m_job;
+    infrastructure::StickJobGate::Scope m_sourceJob;  // the stick the job reads from, see acquire()
 };
 
 }  // namespace seabass::gui

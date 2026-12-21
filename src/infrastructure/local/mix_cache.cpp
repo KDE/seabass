@@ -539,7 +539,9 @@ bool MixCache::save()
         return true;
     }
     // Not while a backup or a restore has the stick (#402): the cache is
-    // part of what it copies. Still dirty, so a later save writes it.
+    // part of what it copies. Skipped and kept dirty: a save of this object
+    // after the job writes it, and what an object gone by then measured is
+    // measured again by the next pass. Nothing relies on it being kept.
     if (StickJobGate::instance().holds(m_cachePath)) {
         return true;
     }
