@@ -115,7 +115,7 @@ Page {
            || root.copyRefusal)
     // A Clone or an Update copies from a stick this restore touches: the
     // stick restored to, the one the backup lies on, or the one it is a
-    // backup of (#342).
+    // backup of; or a save copies tracks from the stick restored to (#342).
     readonly property string copyRefusal: {
         if (!root.controller || typeof root.controller.copyRefusal !== "function") {
             return "";

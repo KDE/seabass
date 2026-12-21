@@ -21,6 +21,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/system/process_liveness.hpp"
@@ -1117,6 +1118,39 @@ std::shared_ptr<void> EditSessionRegistry::holdCopyFrom(const QString &libraryId
         }
         emit self->stateChanged();
     });
+}
+
+std::shared_ptr<void> EditSessionRegistry::holdSaveReadingFrom(const QStringList &sourcePaths)
+{
+    const int key = ++m_nextSaveRead;
+    m_saveReads[key] = sourcePaths;
+    emit stateChanged();
+    QPointer<EditSessionRegistry> self(this);
+    return std::shared_ptr<void>(nullptr, [self, key](void *) {
+        if (!self) {
+            return;
+        }
+        self->m_saveReads.erase(key);
+        emit self->stateChanged();
+    });
+}
+
+QString EditSessionRegistry::saveReadingRefusal(const QString &targetRoot) const
+{
+    if (targetRoot.isEmpty()) {
+        return {};
+    }
+    const std::string root = targetRoot.toStdString();
+    for (const auto &[key, paths] : m_saveReads) {
+        for (const QString &path : paths) {
+            if (!path.isEmpty() && infrastructure::stickJobPathMatches(path.toStdString(), root)) {
+                return QStringLiteral("Seabass is saving changes that copy tracks from %1 right now. Restore a "
+                                      "backup onto it when the save is done.")
+                    .arg(jobStickName(targetRoot));
+            }
+        }
+    }
+    return {};
 }
 
 QString EditSessionRegistry::copyRunningRefusal(const QString &libraryId, const QString &mountPoint,

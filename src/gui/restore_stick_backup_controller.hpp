@@ -123,8 +123,10 @@ public:
     // Why a restore of the chosen backup onto `targetRoot` may not start
     // now because a Clone or an Update copies from a stick it touches
     // (#342): the stick restored to, the stick the backup lies on, or the
-    // stick it is a backup of, which the copy backs up first. Empty when
-    // none runs. restore() refuses with it; the Restore button says it.
+    // stick it is a backup of, which the copy backs up first; or because a
+    // save copies tracks from the stick restored to (holdSaveReadingFrom).
+    // Empty when none runs. restore() refuses with it; the Restore button
+    // says it.
     Q_INVOKABLE QString copyRefusal(const QString &targetRoot) const;
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }

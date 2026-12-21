@@ -970,6 +970,13 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // In a save of two halves each half has its stretch of one bar
     // (m_barFrom, m_barTo), so the second does not start it over.
     setHalfProgress(QStringLiteral("Preparing"), 0, 0);
+    {
+        QStringList sources;
+        for (const auto &change : changes) {
+            sources.append(change->sourcePaths());
+        }
+        m_sourceReads = sources.isEmpty() ? nullptr : m_registry->holdSaveReadingFrom(sources);
+    }
     setWriting(true);
 
     auto bridge = makeMainThreadShared<SaveProgressBridge>();
@@ -1709,6 +1716,7 @@ void LibraryEditSession::onSaveFinished()
     m_writingPassively = false;
     m_savingTag.clear();
     m_savingStrongId.clear();
+    m_sourceReads.reset();
     setWriting(false);
     m_lastSkippedIds = skippedIds;
     for (const QString &id : std::as_const(appliedToTell)) {

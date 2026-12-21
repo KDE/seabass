@@ -17,11 +17,13 @@
 #include <QThread>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -990,6 +992,100 @@ void aSaveCopyingFromARestoredStickWaits()
     closeSessions({&f.stickA, &f.stickB});
 }
 
+// A change copying a file of another stick, held inside its copy until the
+// test lets it go: what an export's ImportTrackChange does while it reads
+// stick A.
+std::atomic<bool> copyEntered{false};
+std::atomic<bool> letCopyGo{false};
+// What it read of the file (the session lets go of the change once saved).
+std::atomic<std::uintmax_t> copyBytesRead{0};
+class HeldCopyChange : public seabass::gui::PendingChange
+{
+public:
+    explicit HeldCopyChange(fs::path source) : m_source(std::move(source)) {}
+    QString id() const override { return QStringLiteral("test:copy-from-a"); }
+    QString description() const override { return QStringLiteral("copy from A"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList sourcePaths() const override { return {pathToQString(m_source)}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        copyEntered = true;
+        while (!letCopyGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        copyBytesRead = fs::file_size(m_source);
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    fs::path m_source;
+};
+
+// A save on stick B copying from stick A keeps a restore onto A out for as
+// long as it runs (#342): refused up front, as the Restore button says it,
+// and the save reads the A it began with. Once the save is over the
+// restore may start.
+void aRestoreWaitsForASaveCopyingFromIt()
+{
+    Fixture f;
+    const fs::path archive = backUpStickAToTheComputer(f);
+    restoreHeld = false;
+    letRestoreGo = true;
+    copyEntered = false;
+    letCopyGo = false;
+    copyBytesRead = 0;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<RestoreStickBackupController> page(
+        qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups))));
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(pathToQString(f.stickA));
+    spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+    expect(page->copyRefusal(pathToQString(f.stickA)).isEmpty(), "before the save, the restore onto A may start",
+           page->copyRefusal(pathToQString(f.stickA)).toStdString());
+
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    const fs::path fileOnA = f.stickA / "Contents" / "a.mp3";
+    const auto sizeBefore = fs::file_size(fileOnA);
+    auto held = std::make_unique<HeldCopyChange>(fileOnA);
+    expect(session->stage(std::move(held)), "B's change copying from A is staged");
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->save();
+    expect(spinUntil([] { return copyEntered.load(); }), "B's save copies from A");
+
+    const QString expected = QStringLiteral("Seabass is saving changes that copy tracks from STICKA right now. "
+                                            "Restore a backup onto it when the save is done.");
+    expect(page->copyRefusal(pathToQString(f.stickA)) == expected, "the Restore button says why it waits",
+           page->copyRefusal(pathToQString(f.stickA)).toStdString());
+    expect(page->copyRefusal(pathToQString(f.stickB)).isEmpty(), "a restore onto another stick is not held by it",
+           page->copyRefusal(pathToQString(f.stickB)).toStdString());
+    QSignalSpy refused(registry, &EditSessionRegistry::directWriteRefused);
+    page->restore(pathToQString(f.stickA), false);
+    spinABit();
+    expect(!page->restoring() && !restoreHeld.load() && !jobs->running(), "the restore onto A does not start");
+    expect(refused.count() == 1 && refused.front().at(1).toString() == expected,
+           "refused with the sentence, shown by the window",
+           refused.isEmpty() ? std::string() : refused.front().at(1).toString().toStdString());
+    expect(!seabass::infrastructure::StickJobGate::instance().holds(f.stickA), "stick A is not taken into the gate");
+
+    letCopyGo = true;
+    spinUntil([&] { return finished.count() > 0; });
+    const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+    expect(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1,
+           "B's save completes", summary.value("error").toString().toStdString());
+    expect(copyBytesRead.load() == sizeBefore, "from the A it began with",
+           std::to_string(copyBytesRead.load()) + " bytes read, " + std::to_string(sizeBefore) + " before");
+    expect(page->copyRefusal(pathToQString(f.stickA)).isEmpty(), "the save over, the restore onto A may start",
+           page->copyRefusal(pathToQString(f.stickA)).toStdString());
+    if (page) {
+        jobs->close(page.data());
+    }
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    closeSessions({&f.stickA, &f.stickB});
+}
+
 // The sticks a test lists, for where a backup lies: a folder under one of
 // them is on that stick, any other on the computer's own disk
 // (EditSessionRegistry::setStickRootOfFolderForTesting).
@@ -1386,6 +1482,7 @@ int main(int argc, char **argv)
     theDjSoftwareGuardWatchesDuringABackup();
     aRestoreChecksTheLibraryItWrote();
     aSaveCopyingFromARestoredStickWaits();
+    aRestoreWaitsForASaveCopyingFromIt();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

@@ -545,6 +545,11 @@ QString RestoreStickBackupController::copyRefusal(const QString &targetRoot) con
         if (!onTarget.isEmpty()) {
             return onTarget;
         }
+        // Nor while a save copies tracks from it (#342): it would read the
+        // stick's files as they are replaced.
+        if (const QString saving = registry->saveReadingRefusal(targetRoot); !saving.isEmpty()) {
+            return saving;
+        }
     }
     if (m_archivePath.isEmpty()) {
         return {};

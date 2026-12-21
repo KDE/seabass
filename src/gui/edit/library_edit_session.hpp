@@ -414,6 +414,10 @@ private:
     int m_writeTotal = 0;
     bool m_cancelRequested = false;
     bool m_writing = false;
+    // While a save runs: the places off this library its changes read
+    // (PendingChange::sourcePaths), marked in the registry, so a restore
+    // onto one of those sticks waits for the save (#342).
+    std::shared_ptr<void> m_sourceReads;
     bool m_writingPassively = false;
     QString m_backgroundTag;
     QString m_savingTag;

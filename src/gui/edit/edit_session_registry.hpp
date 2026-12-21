@@ -389,6 +389,15 @@ public:
     // (the backup is of that stick's library). The stick is found by its
     // library id or at `mountPoint`.
     QString copyRunningRefusal(const QString &libraryId, const QString &mountPoint, const QString &action) const;
+    // A save of this process reads `sourcePaths` (PendingChange::
+    // sourcePaths, another stick's files it copies) for as long as the
+    // returned token is held (#342): a restore onto a stick one of them is
+    // on waits (saveReadingRefusal).
+    std::shared_ptr<void> holdSaveReadingFrom(const QStringList &sourcePaths);
+    // Why a restore onto the stick at `targetRoot` may not start now: a
+    // save reads from it (holdSaveReadingFrom). What, why and what next;
+    // empty when none does.
+    QString saveReadingRefusal(const QString &targetRoot) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has
@@ -551,6 +560,10 @@ private:
         QString stickLabel;
     };
     std::map<QString, CopiesFrom> m_copiesFrom;
+    // The saves reading from other sticks (holdSaveReadingFrom), by a
+    // number of their own.
+    std::map<int, QStringList> m_saveReads;
+    int m_nextSaveRead = 0;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;
