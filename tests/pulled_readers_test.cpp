@@ -47,9 +47,11 @@ struct Reading
     long long milliseconds = 0;
 };
 
-// Runs `read` on a thread of its own; waits up to ten seconds for it.
+// Runs `read` on a thread of its own; waits up to `patience` for it. A stick that is gone is read in ten seconds at
+// most; one that is there is only waited for long enough to tell a slow reader (rekordbox's export.pdb takes ten
+// seconds and more on a Windows laptop) from one that never comes back.
 template <typename Read>
-Reading timed(Read read)
+Reading timed(Read read, std::chrono::seconds patience = std::chrono::seconds(10))
 {
     Reading reading;
     const auto started = std::chrono::steady_clock::now();
@@ -64,7 +66,7 @@ Reading timed(Read read)
         made.returned = true;
         return made;
     });
-    if (future.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+    if (future.wait_for(patience) != std::future_status::ready) {
         // A reader that never comes back cannot be waited for (the state of an async future blocks the thread
         // that drops it): the test says so and ends at once, so a second one cannot make it hang.
         std::cerr << "FAIL: a reader did not come back in ten seconds\n";
@@ -102,7 +104,7 @@ int main()
     };
 
     for (const Named &reader : readers) {
-        const Reading whole = timed(reader.read);
+        const Reading whole = timed(reader.read, std::chrono::seconds(120));
         assert(whole.returned && !whole.threw && whole.tracks > 0 && "the reader reads a stick that is there");
         std::cout << reader.name << ": " << whole.tracks << " tracks in " << whole.milliseconds << " ms\n";
     }
