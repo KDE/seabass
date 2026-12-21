@@ -17,8 +17,14 @@ TestCase {
     width: 200
     height: 100
 
-    readonly property string aFile: Qt.resolvedUrl("tst_HotCueKeys.qml").toString()
-        .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1")
+    // Audio the player opens, long enough for every cue: a jump made while
+    // it loads is said once it has landed (#397), never for a file that
+    // does not open.
+    property string aFile: ""
+    function initTestCase() {
+        aFile = stickFixture.scratchDirectory() + "/hot-cue-keys.wav";
+        verify(artworkFixture.writeBeatWav(aFile, 90, 120));
+    }
 
     PlaybackController { id: player }
     SignalSpy { id: seeked; target: player; signalName: "seeked" }
@@ -72,7 +78,9 @@ TestCase {
     function test_jumpsToTheHotCueWithThatNumber() {
         load();
         verify(player.jumpToHotCue(3));
-        compare(seeked.count, 1);
+        // Said once the jump has landed: right after the load, once the
+        // file has loaded (#397).
+        tryCompare(seeked, "count", 1);
         compare(seeked.signalArguments[0][0], 30501, "to the cue, to the nearest millisecond");
         verify(player.jumpToHotCue(1));
         compare(seeked.signalArguments[1][0], 1000);

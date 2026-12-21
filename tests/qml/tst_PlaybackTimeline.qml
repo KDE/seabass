@@ -49,6 +49,8 @@ TestCase {
         fuzzyCompare(player.cues[1].positionMs, 64000 + lameShiftMs, 0.001);
         fuzzyCompare(player.cues[1].loopEndMs, 68000 + lameShiftMs, 0.001, "a loop's end moves with it");
         verify(player.jumpToHotCue(1));
+        // Said once the jump has landed, after the file has loaded (#397).
+        tryCompare(seeked, "count", 1);
         compare(seeked.signalArguments[0][0], 5000, "the pad jumps to the sound, in whole milliseconds");
     }
 
