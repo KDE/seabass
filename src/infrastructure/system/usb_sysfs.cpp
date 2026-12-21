@@ -4,6 +4,8 @@
 
 #include "infrastructure/system/usb_sysfs.hpp"
 
+#include "infrastructure/paths/utf8_path.hpp"
+
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -100,18 +102,18 @@ bool sameFile(const fs::path &a, const fs::path &b)
 std::vector<fs::path> portDirsOf(const fs::path &hub)
 {
     std::vector<fs::path> ports;
-    const std::string prefix = hub.filename().string() + "-port";
+    const std::string prefix = seabass::pathToUtf8(hub.filename()) + "-port";
     std::error_code ec;
     // The kernel puts them under the hub's interface ("1-0:1.0"), some
     // trees right under the hub.
     for (const auto &entry : fs::directory_iterator(hub, ec)) {
-        const std::string name = entry.path().filename().string();
+        const std::string name = seabass::pathToUtf8(entry.path().filename());
         if (name.rfind(prefix, 0) == 0) {
             ports.push_back(entry.path());
         } else if (entry.is_directory(ec) && name.find(':') != std::string::npos) {
             std::error_code inner;
             for (const auto &port : fs::directory_iterator(entry.path(), inner)) {
-                if (port.path().filename().string().rfind(prefix, 0) == 0) {
+                if (seabass::pathToUtf8(port.path().filename()).rfind(prefix, 0) == 0) {
                     ports.push_back(port.path());
                 }
             }
@@ -187,7 +189,7 @@ std::optional<bool> fasterUsbSocketExists(const fs::path &devicesDir, const std:
     {
         const fs::path hub = devicesDir / ("usb" + bus);
         for (const fs::path &port : portDirsOf(hub)) {
-            if (port.filename().string() == "usb" + bus + "-port" + rootPort) {
+            if (seabass::pathToUtf8(port.filename()) == "usb" + bus + "-port" + rootPort) {
                 ownPort = port;
                 std::error_code ec;
                 if (fs::exists(port / "peer", ec)) {
@@ -201,7 +203,7 @@ std::optional<bool> fasterUsbSocketExists(const fs::path &devicesDir, const std:
     bool someSocketNotTold = false;
     std::error_code ec;
     for (const auto &entry : fs::directory_iterator(devicesDir, ec)) {
-        if (!startsWithUsbBus(entry.path().filename().string())) {
+        if (!startsWithUsbBus(seabass::pathToUtf8(entry.path().filename()))) {
             continue;
         }
         const auto speed = numberOf(entry.path() / "speed");
