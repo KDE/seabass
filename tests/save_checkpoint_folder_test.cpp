@@ -115,7 +115,7 @@ int main()
         try {
             ctx.beginChange({{seabass::pathToUtf8(db), "test"}});
         } catch (const std::runtime_error &e) {
-            refused = std::string(e.what()).find("not enough temporary space") != std::string::npos;
+            refused = std::string(e.what()).find("Free some space on it, then save again") != std::string::npos;
         }
         assert(refused && "the folder the copies go to is the one measured");
         std::cout << "case 2 (the room check measures the checkpoint folder) OK\n";

@@ -433,10 +433,10 @@ int main(int argc, char **argv)
         assert(audit.repairable() == 1);
         const ArtworkRepair repair =
             repairArtwork(pathToUtf8(fixture.library), audit.unreadable, [](const std::string &) {
-                throw std::runtime_error("not enough temporary space to protect it");
+                throw std::runtime_error("Not saved: the computer's disk needs 3 MB free for the safety copy of m.db before it is changed and has 1 MB. Free some space on it, then save again.");
             });
         assert(!repair.error.empty());
-        assert(repair.error.find("not enough temporary space") != std::string::npos);
+        assert(repair.error.find("Free some space on it, then save again") != std::string::npos);
         assert(repair.repaired == 0);
         db = fixture.open();
         assert(hashOf(db, 1).rfind("image://", 0) == 0);  // still the imported path

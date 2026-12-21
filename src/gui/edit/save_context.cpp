@@ -1795,10 +1795,11 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
                                          + spaceEc.message());
             }
             if (*available < size) {
-                throw std::runtime_error("not enough temporary space to protect " + pathToUtf8(memberPath.filename())
-                                         + " before writing it: needs " + std::to_string(size / (1024 * 1024))
-                                         + " MB in " + pathToUtf8(dir->path.parent_path()) + ", "
-                                         + std::to_string(*available / (1024 * 1024)) + " MB free");
+                throw std::runtime_error("Not saved: the computer's disk (" + pathToUtf8(dir->path.parent_path())
+                                         + ") needs " + std::to_string((size + 1024 * 1024 - 1) / (1024 * 1024))
+                                         + " MB free for the safety copy of " + pathToUtf8(memberPath.filename())
+                                         + " before it is changed and has " + std::to_string(*available / (1024 * 1024))
+                                         + " MB. Free some space on it, then save again.");
             }
             // A counter, not m_checkpoints.size(): see the member's own
             // comment. The vector shrinks under redirectWrites() and the

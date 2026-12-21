@@ -228,7 +228,7 @@ int main()
             return said;
         };
         memory = (1024 * 1024) - 1;
-        assert(refusal().find("not enough temporary space") != std::string::npos);
+        assert(refusal().find("Free some space on it, then save again") != std::string::npos);
         memory = 1024 * 1024;
         assert(refusal().empty());
         memory.reset();
