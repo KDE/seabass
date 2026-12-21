@@ -18,6 +18,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "scratch_path.hpp"
@@ -480,12 +481,13 @@ int main()
         for (int i = 0; i < 214; ++i) {
             accented += e;
         }
-        assert(roomForWaitingName(stick / (accented + ".mp3")));
+        assert(roomForWaitingName(stick / seabass::pathFromUtf8(accented + ".mp3")));
         std::string notes;
         for (int i = 0; i < 107; ++i) {
             notes += note;
         }
-        assert(roomForWaitingName(stick / (notes + ".mp3")) && !roomForWaitingName(stick / (notes + "a.mp3")));
+        assert(roomForWaitingName(stick / seabass::pathFromUtf8(notes + ".mp3"))
+               && !roomForWaitingName(stick / seabass::pathFromUtf8(notes + "a.mp3")));
 
         const std::vector<CopyAheadFile> files{{computer / "a.mp3", stick / "Contents" / "Thirteen" / tooLong}};
         CopyAhead copy(stick, files, roomy());
@@ -508,7 +510,7 @@ int main()
         assert(!pathInside("/media/STICK", "/media/STICK", true));
         assert(!pathInside("/media/STICK", "/media/STICK2/a.mp3", true));
         assert(!pathInside("/media/STICK", "/media/STICK/../other/a.mp3", true));
-        assert(pathInside("/media/\xC3\x96L", "/media/\xC3\xB6l/a.mp3", true));
+        assert(pathInside(seabass::pathFromUtf8("/media/\xC3\x96L"), seabass::pathFromUtf8("/media/\xC3\xB6l/a.mp3"), true));
         std::cout << "case 14 (inside the stick, case folded on request) OK\n";
     }
 
