@@ -4076,6 +4076,18 @@ seabass_cli_test(cli_sync_unread_cues EXIT 0
            "\\nsync summary\\n  synced 30 track\\(s\\) to Engine: copied 118 cue\\(s\\) total\\n  synced 8 track\\(s\\) to rekordbox: copied 18 cue\\(s\\) total\\n  synced 1 track\\(s\\) to OneLibrary: copied 1 cue\\(s\\) total\\n"
     FORBID "error:")
 
+# #335: `seabass-cli sync` gives a pad it creates in rekordbox the source's
+# cue name and colour, as the app's two Syncs do: 4f0b5d.mp3 has no hot pad
+# in the fixture's rekordbox, and Engine's named pad 4 and pad 1 loop go
+# onto it with their names.
+add_test(NAME cli_sync_names_new_pads
+    COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:seabass-cli>"
+            "-DFIXTURE=${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library"
+            "-DSCRATCH=${CMAKE_BINARY_DIR}/test-scratch/cli_sync_names_new_pads"
+            -P ${CMAKE_SOURCE_DIR}/tests/cli_sync_names_new_pads.cmake)
+set_tests_properties(cli_sync_names_new_pads PROPERTIES
+    ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+
 # Sync after Rekordbox Export's proposal, read-only, over a fresh copy of
 # the fixture (never the fixture in place): the copy is a stick in the
 # Sync Needed state (export.pdb 15132, Engine counter 14204) with no
@@ -6602,6 +6614,19 @@ if(TARGET seabass_edit)
         target_link_libraries(sync_mirror_claim_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME sync_mirror_claim_test COMMAND sync_mirror_claim_test)
+
+    # #335: a pad a Sync creates in rekordbox that rekordbox did not have
+    # gets Engine's cue name and colour with it; a pad rekordbox already has
+    # keeps its own name.
+    add_executable(sync_new_pad_names_test tests/sync_new_pad_names_test.cpp)
+    target_include_directories(sync_new_pad_names_test PRIVATE src)
+    target_compile_definitions(sync_new_pad_names_test PRIVATE
+        SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(sync_new_pad_names_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(sync_new_pad_names_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME sync_new_pad_names_test COMMAND sync_new_pad_names_test)
 
     add_executable(onelibrary_wal_checkpoint_test tests/onelibrary_wal_checkpoint_test.cpp)
     target_include_directories(onelibrary_wal_checkpoint_test PRIVATE src)

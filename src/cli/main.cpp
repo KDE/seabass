@@ -2421,6 +2421,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t mirrorUnchecked = 0;
         if (!toRekordbox.empty()) {
             seabass::infrastructure::rekordbox::RekordboxCueWriter writer(*resolved.rekordboxPath);
+            // A pad the sync creates in rekordbox that rekordbox did not
+            // have gets the source's cue name and colour with it; a pad
+            // rekordbox already has keeps its own name (#335), as in the app.
+            writer.setNamesNewCues(true);
             std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> mirror;
             if (hasOneLibrary) {
                 mirror.emplace(*resolved.rekordboxPath);
@@ -2500,6 +2504,9 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t oneLibraryUnchecked = 0;
         if (!toOneLibrary.empty()) {
             seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(*resolved.rekordboxPath);
+            // The same rule as the app's SyncPlanChange for a OneLibrary
+            // target (#335): new pads get the source's name and colour.
+            writer.setNamesNewCues(true);
             for (const auto *plan : toOneLibrary) {
                 const auto *target = targetOf(*plan);
                 const auto &source =

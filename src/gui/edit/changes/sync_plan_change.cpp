@@ -51,6 +51,12 @@ struct SyncFormatWriter
         if (format == "rekordbox") {
             rekordbox = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(session.realRoot(),
                                                                                             pathIndex);
+            // A pad the sync creates in rekordbox that rekordbox did not
+            // have gets the source's cue name and colour with it; a pad
+            // rekordbox already has keeps its own name (#335). This writer
+            // is shared by every sync change of the save, all of which want
+            // the same, so it is set here once.
+            rekordbox->setNamesNewCues(true);
         } else if (format == "engine") {
             engine = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(session.writeRoot());
             // The scratch copy holds the database, not the audio.
@@ -562,6 +568,11 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         if (auto refused = recordFirst()) {
             return *refused;
         }
+        // As the rekordbox branch above: a pad the sync creates new in the
+        // analysis files gets the source's cue name and colour, one rekordbox
+        // already has keeps its own (#335). The save shares its OneLibrary
+        // writer, so the flag lives only for this write.
+        const infrastructure::onelibrary::NamesForNewCues namesNewCues(writer.oneLibrary);
         writer.oneLibrary->writeCuesForContents(rows, m_plan.cuesToApply);
         recordCuesLeftOut(ctx, tgt.filePath, tgt.sourceId, m_plan.cuesToApply);
     }
