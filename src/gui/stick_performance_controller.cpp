@@ -7,6 +7,7 @@
 #include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
+#include <QLocale>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -19,6 +20,7 @@
 
 #include "domain/filesystem_compatibility.hpp"
 #include "domain/stick_performance.hpp"
+#include "domain/stick_speed_series.hpp"
 
 #include "application/phased_progress.hpp"
 #include "gui/future_result.hpp"
@@ -34,6 +36,7 @@
 #include "infrastructure/benchmark/stick_write_probe.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/local/stick_write_speed_history.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
@@ -930,6 +933,99 @@ void StickPerformanceController::setWearErrorMessage(const QString &message)
 // one with scratch files writes to the stick and is waited for here, as
 // are the write test and the wear check, which posts its progress to this
 // object.
+namespace
+{
+
+// "12 Dec": the day a stamp falls on, in the user's own month names.
+QString dayText(const std::string &utc)
+{
+    const QDateTime when = QDateTime::fromString(QString::fromStdString(utc), Qt::ISODate);
+    return when.isValid() ? QLocale().toString(when.toLocalTime().date(), QStringLiteral("d MMM")) : QString();
+}
+
+QVariantMap speedSeriesAnswer(const std::string &stickIdentifier, const std::string &port, double linkMbps,
+                              const domain::PortChoice &choice)
+{
+    std::vector<domain::ReadSpeedSample> reads;
+    for (const auto &r : infrastructure::local::StickPerformanceHistory().forStick(stickIdentifier)) {
+        reads.push_back({r.measuredAtUtc, r.streamingBytesPerSecond, r.port, r.usbSpeedMbps});
+    }
+    const auto writes = infrastructure::local::StickWriteSpeedHistory().forStick(stickIdentifier);
+    const domain::StickPort here{port, linkMbps};
+    const std::string now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+    const domain::SpeedSeries series = domain::buildSpeedSeries(reads, writes, here, choice, now);
+
+    QVariantMap m;
+    QVariantList lines;
+    for (const domain::SpeedLine &line : series.lines) {
+        QVariantList points;
+        for (const domain::SpeedPoint &p : line.points) {
+            points.append(QVariantMap{{"atUtc", QString::fromStdString(p.atUtc)}, {"mbps", p.mbps}});
+        }
+        lines.append(QVariantMap{{"port", QString::fromStdString(line.port)}, {"write", line.write}, {"points", points}});
+    }
+    m["lines"] = lines;
+    QStringList ports;
+    for (const std::string &p : series.ports) {
+        ports << QString::fromStdString(p);
+    }
+    m["ports"] = ports;
+    m["currentPort"] = QString::fromStdString(port);
+    m["portChoiceAvailable"] = series.portChoiceAvailable;
+    m["scope"] = series.scope == domain::PortScope::ThisPort ? "this" : series.scope == domain::PortScope::OnePort ? "port" : "all";
+    m["scopePort"] = QString::fromStdString(series.scopePort);
+    m["usualWriteMbps"] = series.usualWriteMbps.value_or(-1.0);
+    m["bandBelowMbps"] = series.bandBelowMbps.value_or(-1.0);
+    m["slowSinceUtc"] = series.slowSinceUtc ? QString::fromStdString(*series.slowSinceUtc) : QString();
+    m["enoughForTrend"] = series.enoughForTrend;
+    QString sentence;
+    if (series.slowSinceUtc) {
+        if (const auto warning = domain::slowWriteWarningFor(writes, here, now)) {
+            sentence = QStringLiteral("Writes slowed down on %1: %2 MB/s, usually %3 MB/s in this port.")
+                           .arg(dayText(*series.slowSinceUtc))
+                           .arg(qRound(warning->nowBytesPerSec / 1.0e6))
+                           .arg(qRound(warning->baselineBytesPerSec / 1.0e6));
+        }
+    }
+    m["sentence"] = sentence;
+    return m;
+}
+
+}  // namespace
+
+void StickPerformanceController::showSpeeds(const QString &scope, const QString &port)
+{
+    const std::string identifier = m_filesystemInfo.value(QStringLiteral("stickIdentifier")).toString().toStdString();
+    if (identifier.empty()) {
+        return;  // nothing measured yet: no stick to draw
+    }
+    domain::PortChoice choice;
+    choice.scope = scope == QLatin1String("port") ? domain::PortScope::OnePort
+                   : scope == QLatin1String("all") ? domain::PortScope::AllPorts
+                                                   : domain::PortScope::ThisPort;
+    choice.port = port.toStdString();
+    const std::uint64_t asked = ++m_speedAsked;
+    const std::string here = m_usbPort.toStdString();
+    const double link = m_usbSpeedMbps;
+    m_speedWatcher.disconnect(this);
+    connect(&m_speedWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this, asked]() {
+        if (asked != m_speedAsked) {
+            return;  // a newer ask is on its way
+        }
+        QString thrown;
+        QVariantMap answer = takeResult(m_speedWatcher, &thrown);
+        if (!thrown.isEmpty()) {
+            qWarning() << "The speed graph could not be built:" << thrown;
+            return;
+        }
+        m_speedSeries = std::move(answer);
+        emit speedSeriesChanged();
+    });
+    m_speedWatcher.setFuture(QtConcurrent::run([identifier, here, link, choice]() {
+        return speedSeriesAnswer(identifier, here, link, choice);
+    }));
+}
+
 StickPerformanceController::~StickPerformanceController()
 {
     m_cancel.cancel();
@@ -938,6 +1034,7 @@ StickPerformanceController::~StickPerformanceController()
     awaitQuietly(m_watcher);
     awaitQuietly(m_writeWatcher);
     awaitQuietly(m_wearWatcher);
+    awaitQuietly(m_speedWatcher);
 }
 
 void StickPerformanceController::measureWrites(const QString &rekordboxPath, const QString &enginePath,

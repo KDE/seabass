@@ -34,6 +34,8 @@
 #include "gui/stick_events.hpp"
 #include "gui/stick_performance_controller.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/local/stick_write_speed_history.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -327,6 +329,74 @@ void pulledWriteTestRunsAgain(const fs::path &stick)
 }
 }  // namespace
 
+// #352: the graph's series for the stick last measured, from the two histories: this port's lines, all ports'
+// lines, the badge's sentence only while it holds, and nothing until a stick has been measured.
+void speedSeriesTest()
+{
+    using seabass::infrastructure::local::StickPerformanceHistory;
+    using seabass::infrastructure::local::StickPerformanceRecord;
+    using seabass::infrastructure::local::StickWriteSpeedHistory;
+    using seabass::domain::WriteSpeedSample;
+    const std::string id = "SERIES-STICK";
+    StickPerformanceHistory reads;
+    for (int i = 0; i < 4; ++i) {
+        StickPerformanceRecord r;
+        r.measuredAtUtc = "2026-11-0" + std::to_string(i + 1) + "T10:00:00Z";
+        r.stickIdentifier = id;
+        r.stickLabel = "SERIES";
+        r.score = 70;
+        r.streamingBytesPerSecond = (60 + i) * 1.0e6;
+        r.usbSpeedMbps = 5000.0;
+        r.port = i < 3 ? "2-1" : "3-2";
+        reads.append(r);
+    }
+    std::vector<WriteSpeedSample> writes;
+    for (int i = 0; i < 4; ++i) {
+        writes.push_back({"2026-11-0" + std::to_string(i + 1) + "T11:00:00Z", "2-1", 5000.0, WriteSpeedSample::kWrite, 100.0e6});
+    }
+    for (int i = 4; i < 14; ++i) {
+        writes.push_back({"2026-11-" + std::string(i < 9 ? "0" : "") + std::to_string(i + 1) + "T11:00:00Z", "2-1", 5000.0,
+                          WriteSpeedSample::kWrite, 40.0e6});
+    }
+    writes.push_back({"2026-11-03T11:00:00Z", "2-1", 5000.0, WriteSpeedSample::kBaseline, 100.0e6});
+    StickWriteSpeedHistory().append(id, writes);
+
+    StickPerformanceController controller;
+    QSignalSpy changed(&controller, &StickPerformanceController::speedSeriesChanged);
+    controller.showSpeeds("this");
+    QCoreApplication::processEvents();
+    check(changed.count() == 0 && controller.speedSeries().isEmpty(), "nothing is asked of a stick that was not measured");
+
+    controller.setMeasuredStickForTesting(
+        {{"stickIdentifier", QString::fromStdString(id)}, {"usbPort", "2-1"}, {"usbSpeedMbps", 5000.0}});
+
+    controller.showSpeeds("this");
+    check(waitUntil([&] { return changed.count() >= 1; }, 20000), "the graph for this port arrives");
+    QVariantMap series = controller.speedSeries();
+    check(series.value("scope").toString() == "this" && series.value("scopePort").toString() == "2-1", "this port is 2-1");
+    int readLines = 0, writeLines = 0, points = 0;
+    for (const QVariant &line : series.value("lines").toList()) {
+        const QVariantMap l = line.toMap();
+        (l.value("write").toBool() ? writeLines : readLines)++;
+        points += l.value("points").toList().size();
+        check(l.value("port").toString() == "2-1", "only this port's lines");
+    }
+    check(readLines == 1 && writeLines == 1 && points == 3 + 14, "its three reads and fourteen saves");
+    check(series.value("usualWriteMbps").toDouble() == 100.0 && series.value("bandBelowMbps").toDouble() == 50.0, "usual 100, band below 50");
+    check(series.value("slowSinceUtc").toString() == "2026-11-10T11:00:00Z", "slowed down at the sixth slow save: " + series.value("slowSinceUtc").toString().toStdString());
+    check(series.value("sentence").toString().contains("usually 100 MB/s in this port") && series.value("sentence").toString().contains("40 MB/s"),
+          "the sentence says the same in words: " + series.value("sentence").toString().toStdString());
+    check(series.value("portChoiceAvailable").toBool() && series.value("ports").toStringList() == QStringList({"2-1", "3-2"}), "both ports to choose from");
+
+    controller.showSpeeds("all");
+    check(waitUntil([&] { return changed.count() >= 2; }, 20000), "all ports arrives");
+    series = controller.speedSeries();
+    check(series.value("scope").toString() == "all" && series.value("slowSinceUtc").toString().isEmpty()
+              && series.value("usualWriteMbps").toDouble() < 0.0,
+          "all ports: no usual line, no mark");
+    check(series.value("lines").toList().size() == 3, "all ports: reads in two ports, writes in one");
+}
+
 int main(int argc, char **argv)
 {
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -342,6 +412,7 @@ int main(int argc, char **argv)
         writeTestHoldsTheStick(stick, scratchFiles);
     }
     pulledWriteTestRunsAgain(scratch / "STICK");
+    speedSeriesTest();
     fs::remove_all(scratch);
     std::cout << "stick_performance_controller_test: "
               << (failures > 0 ? std::to_string(failures) + " FAILED" : std::string("all passed")) << "\n";

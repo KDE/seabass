@@ -85,6 +85,8 @@ set(SEABASS_GUI_QML_FILES
     qml/common/MessageDialog.qml
     qml/common/DedupSaveReport.qml
     qml/common/BackgroundSaveBar.qml
+    qml/common/SpeedGraph.qml
+    qml/common/SpeedGraphCard.qml
     qml/common/MetadataListToolbar.qml
     qml/common/MetadataTrackDelegate.qml
     qml/common/PlayableCover.qml

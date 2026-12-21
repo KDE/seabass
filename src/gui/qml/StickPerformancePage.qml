@@ -48,6 +48,10 @@ Page {
         function onLockRefused(holder, libraryId) {
             lockedDialog.openFor(libraryId, holder);
         }
+        // A new measurement is a new point: the graph asks again, for this port.
+        function onResultsChanged() {
+            root.controller.showSpeeds("this");
+        }
     }
 
     function megabytesPerSecond(bytesPerSecond) {
@@ -328,6 +332,21 @@ Page {
                                    : "Reads real files already on the stick, never writes.")
                         }
                     }
+                }
+            }
+
+            // -- Speed over time (#352) -----------------------------------
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.hasResults
+                spacing: Theme.rowSpacing
+                Subtitle { text: "Speed over time" }
+                SpeedGraphCard {
+                    objectName: "speedGraphCard"
+                    Layout.fillWidth: true
+                    // A plain JS stand-in (tests) has neither.
+                    series: controller.speedSeries || ({})
+                    onChoiceMade: (scope, port) => { if (controller.showSpeeds) { controller.showSpeeds(scope, port); } }
                 }
             }
 

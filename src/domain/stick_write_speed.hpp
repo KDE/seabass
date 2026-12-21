@@ -85,6 +85,9 @@ struct SlowWriteWarning
     // as fast within the last 30 days: the port may be the cause.
     std::optional<double> otherPortBytesPerSec;
 };
+// The port's baseline as the badge reads it: the newest baseline sample of
+// this very port and link speed. nullopt with none.
+std::optional<WriteSpeedSample> baselineFor(const std::vector<WriteSpeedSample> &samples, const StickPort &where);
 std::optional<SlowWriteWarning> slowWriteWarningFor(const std::vector<WriteSpeedSample> &samples,
                                                     const StickPort &where, const std::string &nowUtc);
 

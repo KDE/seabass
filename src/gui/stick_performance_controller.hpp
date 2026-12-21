@@ -91,6 +91,12 @@ class StickPerformanceController : public QObject
     Q_PROPERTY(QString measuredAt READ measuredAt NOTIFY resultsChanged)
     Q_PROPERTY(bool needsScratchFiles READ needsScratchFiles NOTIFY resultsChanged)
     Q_PROPERTY(QVariantMap trend READ trend NOTIFY resultsChanged)
+    // The graph of the stick's speeds over time (#352), from the two local
+    // histories: {lines: [{port, write, points: [{atUtc, mbps}]}], ports,
+    // portChoiceAvailable, scope ("this"/"port"/"all"), scopePort,
+    // usualWriteMbps and bandBelowMbps (-1 when none), slowSinceUtc, sentence,
+    // enoughForTrend}. Empty until showSpeeds() has answered.
+    Q_PROPERTY(QVariantMap speedSeries READ speedSeries NOTIFY speedSeriesChanged)
     // The measurement's one bar (#58), the throwaway-file one included:
     // the total is counted before the first read and announced once,
     // the count only goes up, and measureLabel names the step under way
@@ -139,6 +145,17 @@ public:
     QString measuredAt() const { return m_measuredAt; }
     bool needsScratchFiles() const { return m_needsScratchFiles; }
     QVariantMap trend() const { return m_trend; }
+    QVariantMap speedSeries() const { return m_speedSeries; }
+    // Asks for the graph of the stick last measured: scope "this" (the port it is in),
+    // "port" (the one named) or "all". Read off the GUI thread; the newest ask wins.
+    Q_INVOKABLE void showSpeeds(const QString &scope, const QString &port = QString());
+    // Tests: the stick a measurement would have read (filesystemInfo's keys).
+    void setMeasuredStickForTesting(const QVariantMap &filesystemInfo)
+    {
+        m_filesystemInfo = filesystemInfo;
+        m_usbSpeedMbps = filesystemInfo.value(QStringLiteral("usbSpeedMbps")).toDouble();
+        m_usbPort = filesystemInfo.value(QStringLiteral("usbPort")).toString();
+    }
     int measureCurrent() const { return m_measureCurrent; }
     int measureTotal() const { return m_measureTotal; }
     QString measureLabel() const { return m_measureLabel; }
@@ -201,6 +218,7 @@ signals:
     void busyChanged();
     void errorMessageChanged();
     void resultsChanged();
+    void speedSeriesChanged();
     void cancelled();
     void writeBusyChanged();
     void writeErrorMessageChanged();
@@ -273,6 +291,9 @@ private:
     QString m_measuredAt;
     bool m_needsScratchFiles = false;
     QVariantMap m_trend;
+    QVariantMap m_speedSeries;
+    QFutureWatcher<QVariantMap> m_speedWatcher;
+    std::uint64_t m_speedAsked = 0;
     QString m_lastRecordedAtUtc;  // the history line the last measurement appended, for the wear check to stamp
     double m_usbSpeedMbps = 0.0;
     QString m_usbPort;

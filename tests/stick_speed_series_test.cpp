@@ -153,6 +153,76 @@ int main()
         check(!buildSpeedSeries({}, few, here, {PortScope::ThisPort, ""}, now).enoughForTrend, "and no trend");
     }
 
+    // One port at two link speeds (#352 review): the baseline is the badge's, by port AND link. In the
+    // link the stick is at now there is none, so no usual line and no band; in the other one there is.
+    {
+        const StickPort fast{"2-1", 10000.0};
+        const StickPort slow{"2-1", 5000.0};
+        std::vector<WriteSpeedSample> w;
+        for (int i = 0; i < 12; ++i) {
+            w.push_back(write(i, "2-1", 40, 5000.0));
+        }
+        w.push_back(baseline(0, "2-1", 100, 10000.0));  // only the fast link has a baseline
+        const auto s = buildSpeedSeries({}, w, slow, {PortScope::ThisPort, ""}, now);
+        check(!s.usualWriteMbps && !s.bandBelowMbps, "no baseline at this link: no usual line, as the badge has none");
+        check(!slowWriteWarningFor(w, slow, now).has_value() && !s.slowSinceUtc, "and the badge and the mark agree");
+        const auto f = buildSpeedSeries({}, w, fast, {PortScope::ThisPort, ""}, now);
+        check(f.usualWriteMbps && *f.usualWriteMbps == 100.0, "at the link that has one, it is drawn");
+        // Another port's baseline is read at the link its newest save had.
+        std::vector<WriteSpeedSample> o = {write(0, "3-2", 30, 480.0), baseline(0, "3-2", 33, 480.0), baseline(0, "3-2", 99, 5000.0)};
+        const auto other = buildSpeedSeries({}, o, here, {PortScope::OnePort, "3-2"}, now);
+        check(other.usualWriteMbps && *other.usualWriteMbps == 33.0, "another port: the baseline of the link it was last used at");
+    }
+
+    // The newest baseline is the one that counts, as the badge takes it.
+    {
+        const std::vector<WriteSpeedSample> w = {baseline(0, "2-1", 80), baseline(5, "2-1", 120)};
+        const auto s = buildSpeedSeries({}, w, here, {PortScope::ThisPort, ""}, now);
+        check(s.usualWriteMbps && *s.usualWriteMbps == 120.0 && s.bandBelowMbps && *s.bandBelowMbps == 60.0, "the newest baseline");
+    }
+
+    // A median exactly at the band is slow, as the badge says (at most half).
+    {
+        std::vector<WriteSpeedSample> w;
+        for (int i = 0; i < 4; ++i) {
+            w.push_back(write(i, "2-1", 100));
+        }
+        for (int i = 4; i < 14; ++i) {
+            w.push_back(write(i, "2-1", 50));
+        }
+        w.push_back(baseline(3, "2-1", 100));
+        check(slowWriteWarningFor(w, here, now).has_value(), "precondition: at half is slow");
+        const auto s = buildSpeedSeries({}, w, here, {PortScope::ThisPort, ""}, now);
+        check(s.slowSinceUtc && *s.slowSinceUtc == day(9), "the mark is there too");
+        // Just above the band: neither.
+        std::vector<WriteSpeedSample> above = w;
+        for (std::size_t i = 4; i < 14; ++i) {
+            above[i].value = 50.5e6;
+        }
+        check(!slowWriteWarningFor(above, here, now).has_value()
+                  && !buildSpeedSeries({}, above, here, {PortScope::ThisPort, ""}, now).slowSinceUtc,
+              "just above half: no badge and no mark");
+    }
+
+    // "This port" when the port the stick is in is not known: everything, not an empty graph.
+    {
+        const std::vector<WriteSpeedSample> w = {write(0, "2-1", 60)};
+        const auto s = buildSpeedSeries({read(1, "3-2", 70)}, w, StickPort{}, {PortScope::ThisPort, ""}, now);
+        check(s.portChoiceAvailable && s.scope == PortScope::AllPorts && s.scopePort.empty(), "this port, unknown: all ports");
+        check(s.lines.size() == 2, "with every line");
+        const auto one = buildSpeedSeries({}, w, here, {PortScope::OnePort, ""}, now);
+        check(one.scope == PortScope::AllPorts, "one port with no name: all ports");
+    }
+
+    // Zeros are not measurements: no point, no usual line.
+    {
+        const std::vector<WriteSpeedSample> w = {write(0, "2-1", 0), write(1, "2-1", 50), baseline(0, "2-1", 0)};
+        const auto s = buildSpeedSeries({read(0, "2-1", 0), read(1, "2-1", 60)}, w, here, {PortScope::ThisPort, ""}, now);
+        check(lineOf(s, "2-1", true) && lineOf(s, "2-1", true)->points.size() == 1, "a save of zero is not drawn");
+        check(lineOf(s, "2-1", false) && lineOf(s, "2-1", false)->points.size() == 1, "nor a read of zero");
+        check(!s.usualWriteMbps && !s.bandBelowMbps, "a baseline of zero is no usual line");
+    }
+
     if (failures != 0) {
         return 1;
     }

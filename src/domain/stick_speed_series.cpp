@@ -87,14 +87,30 @@ SpeedSeries buildSpeedSeries(const std::vector<ReadSpeedSample> &reads, const st
         }
     }
 
-    // The thin line is one port's own best: with several ports in one picture there is no "usual".
+    // The thin line is one port's own best: with several ports in one picture there is no "usual". Found
+    // as the badge finds it, by the port AND the link speed it is plugged in at: the stick's own when it
+    // is the port it is in now, else the link of the newest save in that port.
+    StickPort shown;
     if (scope != PortScope::AllPorts) {
-        std::optional<WriteSpeedSample> baseline;
-        for (const WriteSpeedSample &w : writes) {
-            if (w.kind == WriteSpeedSample::kBaseline && w.port == port) {
-                baseline = w;
+        shown.port = port;
+        if (port == currentPort.port) {
+            shown.usbSpeedMbps = currentPort.usbSpeedMbps;
+        } else {
+            bool seen = false;
+            for (const WriteSpeedSample &w : writes) {
+                if (w.kind == WriteSpeedSample::kWrite && w.port == port) {
+                    shown.usbSpeedMbps = w.usbSpeedMbps;
+                    seen = true;
+                }
+            }
+            // No save in that port in the file (aged out): the link its newest baseline was taken at.
+            for (const WriteSpeedSample &w : writes) {
+                if (!seen && w.kind == WriteSpeedSample::kBaseline && w.port == port) {
+                    shown.usbSpeedMbps = w.usbSpeedMbps;
+                }
             }
         }
+        const std::optional<WriteSpeedSample> baseline = baselineFor(writes, shown);
         if (baseline && baseline->value > 0.0) {
             series.usualWriteMbps = baseline->value / kMegabyte;
             series.bandBelowMbps = baseline->value / 2.0 / kMegabyte;

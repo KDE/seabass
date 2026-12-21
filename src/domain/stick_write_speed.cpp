@@ -111,6 +111,17 @@ std::optional<WriteSpeedSample> nextBaseline(const std::vector<WriteSpeedSample>
     return std::nullopt;
 }
 
+std::optional<WriteSpeedSample> baselineFor(const std::vector<WriteSpeedSample> &samples, const StickPort &where)
+{
+    std::optional<WriteSpeedSample> baseline;
+    for (const auto &s : samples) {
+        if (s.kind == WriteSpeedSample::kBaseline && where.matches(s)) {
+            baseline = s;
+        }
+    }
+    return baseline;
+}
+
 std::optional<SlowWriteWarning> slowWriteWarningFor(const std::vector<WriteSpeedSample> &samples,
                                                     const StickPort &where, const std::string &nowUtc)
 {
@@ -125,12 +136,7 @@ std::optional<SlowWriteWarning> slowWriteWarningFor(const std::vector<WriteSpeed
     if (!now || found < kWriteSpeedMedianOf) {
         return std::nullopt;
     }
-    std::optional<WriteSpeedSample> baseline;
-    for (const auto &s : samples) {
-        if (s.kind == WriteSpeedSample::kBaseline && where.matches(s)) {
-            baseline = s;
-        }
-    }
+    const std::optional<WriteSpeedSample> baseline = baselineFor(samples, where);
     if (!baseline || *now > baseline->value / 2.0) {
         return std::nullopt;
     }
