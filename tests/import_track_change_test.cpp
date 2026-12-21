@@ -1183,6 +1183,49 @@ int main(int argc, char **argv)
         std::cout << "case 15 (a track from a stick being restored is not read or imported) OK\n";
     }
 
+    // 16. A track from another stick whose Engine row, by the id staged,
+    //     is now another file's (a restore of that stick since the
+    //     export was staged gives ids to other tracks, #342): nothing of
+    //     that row's analysis is taken. The row of the track itself is
+    //     taken as before.
+    {
+        const fs::path other = computer / "OTHERSTICK2";
+        fs::remove_all(other);
+        const fs::path otherEngine = other / "Engine Library";
+        fs::create_directories(otherEngine);
+        fs::copy(fixture / "engine" / "Database2", otherEngine / "Database2", fs::copy_options::recursive);
+        // Row 1332 of the fixture holds a grid; its file is
+        // "Engine Library/Contents/10d74b.mp3".
+        const std::int64_t rowId = 1332;
+        const auto importFrom = [&](const fs::path &file, const std::string &name) {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            testing::levelImportCounter(stick);
+            fs::create_directories(file.parent_path());
+            fs::copy_file(source, file, fs::copy_options::overwrite_existing);
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(file), pathToQString(stick.root),
+                                                              stick.pioneerPath(), stick.enginePath(),
+                                                              description(stickPath), AllThree, 1);
+            StickTrackSource from;
+            from.engineLibraryDir = pathToUtf8(otherEngine);
+            from.engineTrackId = rowId;
+            change->setStickSource(from);
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            if (!saved.error.isEmpty()) {
+                std::cerr << "the import said: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty() && "the track is imported");
+            return change->engineAnalysed();
+        };
+        const bool fromAnotherFile = importFrom(other / "Contents" / "song from disk.flac", "import_track_other_row");
+        if (fromAnotherFile) {
+            std::cerr << "the new Engine row took the analysis of another file's row\n";
+        }
+        assert(!fromAnotherFile && "nothing of another file's row is taken");
+        const bool fromItsOwn = importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row");
+        assert(fromItsOwn && "the track's own row gives its analysis");
+        std::cout << "case 16 (an Engine row that is another file's now gives nothing) OK\n";
+    }
+
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;
 }

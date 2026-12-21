@@ -7,9 +7,12 @@
 #include <QDir>
 #include <QTemporaryFile>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -47,6 +50,10 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -745,6 +752,61 @@ QString sourceBeingRestored(const QStringList &sources, const QString &subject)
     }
     return {};
 }
+
+// The analysis files of a track on another stick as they were read and
+// checked (anlzNamesPlace), by their extension ("DAT", "EXT", "2EX"): what
+// the grid and the waveforms are taken from, rather than the files there
+// read once more, by then perhaps another track's (#342).
+class KeptAnlzFiles : public infrastructure::rekordbox::AnlzByteSource
+{
+public:
+    explicit KeptAnlzFiles(const std::map<std::string, std::string> &files) : m_files(files) {}
+    std::optional<std::string> read(const std::string &relativePath, bool *damaged) override
+    {
+        if (damaged != nullptr) {
+            *damaged = false;
+        }
+        const std::size_t dot = relativePath.rfind('.');
+        if (dot == std::string::npos) {
+            return std::nullopt;
+        }
+        std::string extension = relativePath.substr(dot + 1);
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        const auto it = m_files.find(extension);
+        return it == m_files.end() ? std::nullopt : std::optional<std::string>(it->second);
+    }
+
+private:
+    const std::map<std::string, std::string> &m_files;
+};
+
+// rekordboxAnalysisAt() over those files.
+application::RekordboxAnalysis rekordboxAnalysisOfKept(const std::map<std::string, std::string> &files,
+                                                       const std::string &analyzePath,
+                                                       const application::BeatGridCopyItem &item)
+{
+    KeptAnlzFiles source(files);
+    application::RekordboxAnalysis analysis;
+    analysis.beats = infrastructure::rekordbox::readTrackAnalysis(source, analyzePath).beats;
+    const auto sections = infrastructure::rekordbox::readWaveformSections(source, analyzePath);
+    analysis.threeBandPreview = sections.threeBandPreview;
+    analysis.colourPreview = sections.colourPreview;
+    analysis.scrollEntries = sections.scrollEntries;
+    infrastructure::local::detail::addKeyAndTempo(analysis, item);
+    return analysis;
+}
+
+// Whether an Engine row's path (`rowPath`, relative to `engineLibraryDir`
+// as Engine keeps it, or absolute) is the file `file`.
+bool engineRowIsFile(const std::string &rowPath, const std::string &engineLibraryDir, const std::string &file)
+{
+    if (rowPath.empty()) {
+        return false;
+    }
+    const fs::path resolved = (pathFromUtf8(engineLibraryDir) / pathFromUtf8(rowPath)).lexically_normal();
+    return application::samePath(pathToUtf8(resolved), pathToUtf8(pathFromUtf8(file).lexically_normal()));
+}
 }  // namespace
 
 ChangeOutcome ImportTrackChange::apply(SaveContext &ctx)
@@ -1362,9 +1424,34 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             if (m_stickSource && m_stickSource->engineTrackId >= 0) {
                 // The other stick's Engine analysis, as it is stored
                 // there: grid, overview and the row's analysis columns.
+                //
+                // Read under the same rule as every read of a stick: not
+                // while a restore replaces it (#342).
+                if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
+                    return ChangeOutcome::failure(restoring);
+                }
+                const fs::path otherLibrary = pathFromUtf8(m_stickSource->engineLibraryDir);
+                const std::string otherDatabase = pathToUtf8(
+                    otherLibrary / std::string(infrastructure::engine::Database2Dir)
+                    / std::string(infrastructure::engine::MainDbName));
+                const std::shared_ptr<void> readHold = infrastructure::holdStickRead(otherDatabase);
+                infrastructure::engine::EngineAnalysisRowAccess otherRows(otherDatabase);
                 std::string readError;
-                const auto kept = infrastructure::local::readEngineAnalysisForBackup(
-                    pathFromUtf8(m_stickSource->engineLibraryDir), m_stickSource->engineTrackId, sourceSize, &readError);
+                // The row by the id staged, only while it is still this
+                // track's: an id the other stick has given to another file
+                // since (a restore, a new library) holds that file's
+                // analysis, which is taken as no row is.
+                const auto otherRow = otherRows.read(m_stickSource->engineTrackId, &readError);
+                std::optional<infrastructure::local::BackedUpAnalysis> kept;
+                if (readError.empty() && otherRow
+                    && !engineRowIsFile(otherRow->trackFile, m_stickSource->engineLibraryDir, m_sourceFile)) {
+                    ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's row "
+                                     + std::to_string(m_stickSource->engineTrackId) + " on the other stick is "
+                                     + otherRow->trackFile + " now, not this track; copied without its analysis");
+                } else if (readError.empty() && otherRow) {
+                    kept = infrastructure::local::readEngineAnalysisForBackup(
+                        otherRows, otherLibrary, m_stickSource->engineTrackId, sourceSize, &readError);
+                }
                 if (!readError.empty()) {
                     return ChangeOutcome::failure(
                         QStringLiteral("The Engine analysis of %1 on the other stick cannot be read (%2).")
@@ -1386,8 +1473,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 application::BeatGridCopyItem item;
                 item.key = m_stickSource->key;
                 item.bpm = m_stickSource->bpm;
-                const application::RekordboxAnalysis forEngine = infrastructure::local::rekordboxAnalysisAt(
-                    m_stickSource->pioneerRoot, m_stickSource->analysisFile, item);
+                // From the files read and checked above, not read there
+                // again (#342).
+                const application::RekordboxAnalysis forEngine =
+                    rekordboxAnalysisOfKept(stickAnlz->anlzFiles, m_stickSource->analysisFile, item);
                 application::AnalysisImportOptions options;
                 options.fileSampleRateHz = static_cast<double>(track.sampleRateHz);
                 options.fileIsMp3 = isMp3;
