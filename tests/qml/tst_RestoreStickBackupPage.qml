@@ -62,8 +62,8 @@ TestCase {
             function refresh() { refreshCalls += 1; disks = nextDisks; }
             function refreshKnownBackups() {}
             function analyze(mountPoint) { analyzeCalls = analyzeCalls.concat([mountPoint]); }
-            function restore(mountPoint, exact) { lastRestore = {mountPoint: mountPoint, exact: exact}; }
-            function restoreAnyway(mountPoint, exact) {}
+            function restore(mountPoint, exact, checkEveryFile) { lastRestore = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; }
+            function restoreAnyway(mountPoint, exact, checkEveryFile) {}
             function retryLockedAction() {}
             function cancel() {}
             function clearResult() { result = ({}); errorMessage = ""; statusMessage = ""; clearCalls += 1; }
@@ -136,9 +136,9 @@ TestCase {
             refresh: function() {},
             refreshKnownBackups: function() {},
             analyze: function(mountPoint) { this.analyzeCalls.push(mountPoint); },
-            restore: function(mountPoint, exact) { this.lastRestore = {mountPoint: mountPoint, exact: exact}; },
+            restore: function(mountPoint, exact, checkEveryFile) { this.lastRestore = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; },
             lastRestoreAnyway: null,
-            restoreAnyway: function(mountPoint, exact) { this.lastRestoreAnyway = {mountPoint: mountPoint, exact: exact}; },
+            restoreAnyway: function(mountPoint, exact, checkEveryFile) { this.lastRestoreAnyway = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; },
             cancel: function() {},
             clearCalls: 0,
             clearResult: function() { this.result = {}; this.clearCalls += 1; },
@@ -502,6 +502,7 @@ TestCase {
         verify(page.controller.lastRestoreAnyway !== null, "Restore Anyway must go on");
         compare(page.controller.lastRestoreAnyway.mountPoint, "/media/STICK");
         compare(page.controller.lastRestoreAnyway.exact, true);
+        compare(page.controller.lastRestoreAnyway.checkEveryFile, false);
         compare(page.controller.lastRestore, null, "and must not loop back into a checking restore()");
     }
 
@@ -568,6 +569,30 @@ TestCase {
         findChild(page, "confirmField").text = "STICK";
         dialog.accept();
         compare(page.controller.lastRestore.exact, true);
+    }
+
+    // #407: files whose size and time match the backup are trusted unless
+    // asked; the tick asks, and is off by default.
+    function test_checkEveryFilePassesTheFlag() {
+        var page = makePage([makeDisk({})]);
+        var box = findChild(page, "checkEveryFileCheckBox");
+        compare(box.checked, false);
+        var dialog = findChild(page, "confirmDialog");
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        dialog.accept();
+        compare(page.controller.lastRestore.checkEveryFile, false);
+
+        page = makePage([makeDisk({})]);
+        findChild(page, "checkEveryFileCheckBox").toggle();
+        compare(page.checkEveryFile, true);
+        compare(page.exact, false);
+        dialog = findChild(page, "confirmDialog");
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        dialog.accept();
+        compare(page.controller.lastRestore.checkEveryFile, true);
+        compare(page.controller.lastRestore.exact, false);
     }
 
     function test_busyControllerDisablesRestore() {

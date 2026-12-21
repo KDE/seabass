@@ -24,6 +24,7 @@
 
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/drive_walk.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
@@ -568,7 +569,7 @@ QString RestoreStickBackupController::copyRefusal(const QString &targetRoot) con
                                : registry->copyRunningRefusal(archiveId, QString(), QStringLiteral("restoreBackupOf"));
 }
 
-void RestoreStickBackupController::restore(const QString &targetRoot, bool exact)
+void RestoreStickBackupController::restore(const QString &targetRoot, bool exact, bool checkEveryFile)
 {
     // Consumed first, before anything can return. restoreAnyway() confirms
     // exactly the call it makes, and a confirmation that survived an early
@@ -631,7 +632,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         libraryIds.push_back(archiveId);
     }
     if (auto refusal = m_writeHold.acquire(libraryIds, QString(),
-                                          [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
+                                          [this, targetRoot, exact, checkEveryFile] { restore(targetRoot, exact, checkEveryFile); }, {}, {},
                                           DirectWriteHold::Kind::Exclusive, {},
                                           // The target is the restore's until it ends, and the
                                           // stick the backup is read from, if it is on one (#402).
@@ -670,6 +671,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.targetRoot = pathFromQString(targetRoot);
     m_restoreTarget = targetRoot;
     options.exact = exact;
+    options.checkEveryFile = checkEveryFile;
     options.cancel = m_cancel;
     options.targetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot).toStdString();
     // The check reads the target the restore has just written, which every
@@ -722,18 +724,31 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         if (!result->refusal.isEmpty()) {
             return result;
         }
-        result->summary = RestoreStickBackup::execute(options);
+        // A stick that gave read errors before gets every file that looks
+        // unchanged compared (#407); one that gives them now, or gives other
+        // bytes than the backup's under the same size and time, is noted
+        // for the next time. A folder is not a stick, and gets neither.
+        const auto stick = options.targetIsStick
+            ? stickWriteKeyFor(pathToUtf8(options.targetRoot), options.targetLabel)
+            : std::nullopt;
+        RestoreOptions run = options;
+        run.readErrorsSeen = readErrorsNoted(stick);
+        result->summary = RestoreStickBackup::execute(run);
+        if (result->summary.filesUnreadable > 0 || result->summary.filesRepaired > 0
+            || result->summary.filesFoundBadNotWritten > 0) {
+            noteStickTrouble(stick, domain::StickTroubleNote::Event::ReadError);
+        }
         return result;
     }));
 }
 
-void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool exact)
+void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool exact, bool checkEveryFile)
 {
     // Consumed by exactly the next restore() call, which is this one. A
     // later restore() -- including the retry after a lock refusal --
     // checks the drive again.
     m_targetChangeConfirmed = true;
-    restore(targetRoot, exact);
+    restore(targetRoot, exact, checkEveryFile);
 }
 
 void RestoreStickBackupController::cancel()

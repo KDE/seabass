@@ -410,6 +410,9 @@ struct RestorePlan
     // folders they are in: none of them is an extra either.
     std::set<std::string> filesAsRestored;
     std::set<std::string> foldersAsRestored;
+    // Asking the target about a file failed (not "it is not there"): a
+    // reason to read every file that looks unchanged (#407).
+    bool targetStatFailed = false;
 };
 
 // What the plan leaves alone and what it writes.
@@ -515,9 +518,18 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         planned.size = entry.size;
         std::error_code ec;
         fs::path target = targetRoot / *relative;
-        if (fs::is_regular_file(target, ec)) {
+        // A file the target lacks is no error: most restores bring some
+        // back. Only a stat that failed for another reason says the drive
+        // may not tell the truth about the files that look unchanged.
+        const fs::file_status status = fs::status(target, ec);
+        const bool missing = status.type() == fs::file_type::not_found
+            || ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory;
+        plan.targetStatFailed = plan.targetStatFailed || (ec && !missing);
+        const bool isFile = !ec && fs::is_regular_file(status);
+        if (isFile) {
             std::uint64_t size = fs::file_size(target, ec);
             std::int64_t mtime = ec ? 0 : toUnixSeconds(fs::last_write_time(target, ec));
+            plan.targetStatFailed = plan.targetStatFailed || static_cast<bool>(ec);
             if (!ec && size == entry.size
                 && infrastructure::stick_backup::mtimeMatchesRecorded(entry.mtimeUnix, mtime)) {
                 planned.unchanged = true;
@@ -1497,9 +1509,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     progress.bytesTotal = plan.totalBytes;
     RestoreBar bar;
     bar.total = plan.totalBytes;
+    // Only with a reason to doubt the drive (#407): otherwise a file with
+    // the backup's size and mtime is the backup's, and is not read. Its
+    // part of the bar is the same either way: read, or done from the start.
+    const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed;
     bar.toRead = plan.totalBytes - plan.bytesToWrite;
     const bool writesAfter = plan.bytesToWrite > 0;
-    const bool comparedAll = compareContent(
+    const bool comparedAll = !checkUnchanged || compareContent(
         plan, *opened.reader, *opened.manifest, options,
         [&](const PlannedEntry &file, std::size_t files, std::uint64_t bytes) {
             progress.currentFile = file.name;
@@ -1808,6 +1824,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                                                &keptTemps);
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
+            summary.filesFoundBadNotWritten +=
+                file.content == OnTarget::Differs || file.content == OnTarget::Unreadable ? 1 : 0;
             if (file.databaseMember) {
                 setsNotPlaced.insert(file.setMainPath);
             }

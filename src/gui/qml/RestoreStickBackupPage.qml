@@ -79,6 +79,9 @@ Page {
     readonly property var selectedDisk: (root.selectedIndex >= 0 && root.selectedIndex < root.disks.length)
         ? root.disks[root.selectedIndex] : null
     property bool exact: false
+    // Read and compare even the files whose size and time match the backup
+    // (#407). The restore does this by itself after read errors on the stick.
+    property bool checkEveryFile: false
     // The advisor's word on the chosen drive, as the home screen's Full
     // Stick Backup card has it; null when it has none (yet).
     readonly property var targetAdvice: root.backupAdvisor && root.backupAdvisor.advice && root.selectedDisk
@@ -497,7 +500,7 @@ Page {
         onAccepted: {
             root.restoreStarted = true;
             root.reportDismissed = false;
-            root.controller.restoreAnyway(targetChangedDialog.targetRoot, targetChangedDialog.exact);
+            root.controller.restoreAnyway(targetChangedDialog.targetRoot, targetChangedDialog.exact, root.checkEveryFile);
         }
     }
 
@@ -542,7 +545,7 @@ Page {
             root.selectedIndex = index;
             root.restoreStarted = true;
             root.reportDismissed = false;
-            root.controller.restore(root.disks[index].mountPoint, root.exact);
+            root.controller.restore(root.disks[index].mountPoint, root.exact, root.checkEveryFile);
         }
 
         // About the backup, so on an empty drive too, where the dialog has
@@ -979,6 +982,23 @@ Page {
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
                         text: "Asks you to type the drive's name before starting."
+                    }
+                    SeabassCheckBox {
+                        objectName: "checkEveryFileCheckBox"
+                        text: "Check every file (slower)"
+                        checked: root.checkEveryFile
+                        onCheckedChanged: root.checkEveryFile = checked
+                    }
+                    Label {
+                        objectName: "checkEveryFileHint"
+                        Layout.leftMargin: 28
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontSmall
+                        text: "Files with the same size and time as in the backup are normally trusted and skipped. "
+                            + "This reads and compares them too, which finds files a failing stick has damaged. "
+                            + "Seabass does this by itself after read errors on this stick."
                     }
                 }
             }

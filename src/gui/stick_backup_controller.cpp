@@ -30,6 +30,7 @@
 
 #include "gui/edit/archive_location.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -750,6 +751,16 @@ void StickBackupController::backUp()
             return fingerprint ? fingerprint->serialize() : std::string();
         };
         result->backup = std::make_shared<BackupStickOutcome>(BackupStick::execute(options));
+        // A finished backup that could not list part of the stick, or kept
+        // files only in part: the next full restore onto it compares every
+        // file that looks unchanged (#407). keptOld stays out: it also
+        // counts files that went away between the walk and the read, and
+        // a false note would slow every restore for months.
+        const BackupStickOutcome &done = *result->backup;
+        if (done.status == BackupOutcomeStatus::Complete && (done.keptUnseen > 0 || !done.salvaged.empty())) {
+            noteStickTrouble(stickWriteKeyFor(pathToUtf8(pathFromQString(stickRoot)), options.stickLabel),
+                             domain::StickTroubleNote::Event::ReadError);
+        }
         return result;
     }));
 }

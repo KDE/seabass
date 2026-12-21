@@ -247,6 +247,21 @@ int main(int argc, char **argv)
     check(save(0, false).empty() && cleanSaves() == domain::CleanSavesThatClear, "and nothing more is noted");
     gui::setStickTroubleClockForTesting({});
 
+    // #407: a full restore reads even the files that look unchanged when the
+    // stick gave read errors lately, and only then.
+    check(!gui::readErrorsNoted(std::nullopt), "no stick, no read errors");
+    check(!gui::readErrorsNoted(key), "write errors and clean saves are no read errors");
+    const gui::StickWriteKey readStick{"test-stick-read-errors", {}};
+    const std::int64_t now = notes().back().atUnix;
+    gui::setStickTroubleClockForTesting([&] { return now; });
+    infrastructure::local::StickTroubleHistory().append(readStick.stickIdentifier,
+                                                        {now - domain::NotesCountSeconds - 60, Event::ReadError});
+    check(!gui::readErrorsNoted(readStick), "a read error too long ago");
+    infrastructure::local::StickTroubleHistory().append(readStick.stickIdentifier, {now - 3600, Event::ReadError});
+    check(gui::readErrorsNoted(readStick), "a read error lately");
+    check(!gui::readErrorsNoted(key), "on that stick, not this one");
+    gui::setStickTroubleClockForTesting({});
+
     gui::setMountedDeviceForTesting({});
     gui::setStickWriteKeyLookupForTesting({});
 #endif

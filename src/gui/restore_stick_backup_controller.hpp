@@ -116,10 +116,13 @@ public:
     // Reads the archive's manifest (background) and, when `targetRoot` is
     // a directory, what restoring onto it would do.
     Q_INVOKABLE void analyze(const QString &targetRoot);
-    Q_INVOKABLE void restore(const QString &targetRoot, bool exact);
+    // checkEveryFile: read and compare every file that looks unchanged
+    // (same size and time as in the backup), not only after read errors
+    // on this stick (#407).
+    Q_INVOKABLE void restore(const QString &targetRoot, bool exact, bool checkEveryFile = false);
     // restore(), after the user was told the drive at targetRoot is not the
     // one the preview was worked out for, and chose to go on anyway.
-    Q_INVOKABLE void restoreAnyway(const QString &targetRoot, bool exact);
+    Q_INVOKABLE void restoreAnyway(const QString &targetRoot, bool exact, bool checkEveryFile = false);
     // Why a restore of the chosen backup onto `targetRoot` may not start
     // now because a Clone or an Update copies from a stick it touches
     // (#342): the stick restored to, the stick the backup lies on, or the

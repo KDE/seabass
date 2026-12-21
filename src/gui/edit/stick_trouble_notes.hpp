@@ -28,6 +28,12 @@ domain::StickTrouble stickTroubleNow(const std::string &stickRoot, const std::st
 // away, so it is asked before.
 void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTroubleNote::Event event);
 
+// Whether a read of the stick failed, or gave other bytes than a backup
+// holds, within domain::NotesCountSeconds (#407): a full restore then
+// compares every file that looks unchanged. Never throws: a history that
+// cannot be read is logged, and answers no. Not for the GUI thread.
+bool readErrorsNoted(const std::optional<StickWriteKey> &stick);
+
 // What a save says of its stick (#364). Made as the save begins, asked once
 // when it is over; not for the GUI thread.
 //

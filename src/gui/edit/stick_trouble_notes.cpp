@@ -181,6 +181,24 @@ domain::StickTrouble stickTroubleNow(const std::string &stickRoot, const std::st
     return domain::stickTroubleFor(state, notes, nowUnix());
 }
 
+bool readErrorsNoted(const std::optional<StickWriteKey> &stick)
+{
+    if (!stick) {
+        return false;
+    }
+    try {
+        const std::int64_t since = nowUnix() - domain::NotesCountSeconds;
+        for (const auto &note : infrastructure::local::StickTroubleHistory().forStick(stick->stickIdentifier)) {
+            if (note.event == domain::StickTroubleNote::Event::ReadError && note.atUnix >= since) {
+                return true;
+            }
+        }
+    } catch (const std::exception &e) {
+        qCWarning(lcStickTrouble) << "could not read what went wrong with the stick before:" << e.what();
+    }
+    return false;
+}
+
 void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTroubleNote::Event event)
 {
     if (!stick) {

@@ -84,6 +84,16 @@ struct RestoreOptions
     // Overlay (default): files on the target that are not in the backup
     // stay. Exact: they are removed after the restore.
     bool exact = false;
+    // A file already on the target with the backup's size and mtime is
+    // taken as the backup's, and not read, unless there is a reason to
+    // doubt the drive (#407): the person asked to check every file, or the
+    // drive was seen failing to read (in this restore's planning, or noted
+    // in an earlier backup or restore of it). Then every such file is read
+    // and compared with the backup's checksum, and one that differs is
+    // written again (#373: a bad sector or a stick pulled mid-write keeps
+    // size and mtime).
+    bool checkEveryFile = false;
+    bool readErrorsSeen = false;
     CancellationToken cancel = CancellationToken::none();
     // The strong identity of the target stick when the restore was asked
     // for (EditSessionRegistry::strongStickIdentityAt), empty when it has
@@ -247,6 +257,9 @@ struct RestoreSummary
     // there, which says something about the drive.
     std::size_t filesRepaired = 0;
     std::size_t filesUnreadable = 0;
+    // Files found damaged or unreadable on the target whose rewrite then
+    // failed: not in filesWritten, but just as much a sign of the drive.
+    std::size_t filesFoundBadNotWritten = 0;
     // Files this restore deliberately did not write because their
     // database set was held back: a sibling could only be read in part
     // and the drive's own copy of that sibling is whole, so writing any

@@ -359,6 +359,65 @@ int main()
             assert(writing.back().filesDone == writing.back().filesTotal);
         };
 
+        // #407: with no reason to doubt the drive, a file that looks
+        // unchanged is taken as the backup's and not read: the damage
+        // stays. That is the price of a quick restore onto the same stick.
+        damage(anlz, 4'999);
+        const auto damagedOnce = snapshot(f.target);
+        {
+            std::size_t reads = 0;
+            bool compared = false;
+            RestoreOptions quick = f.restore;
+            quick.targetReadFailsForTesting = [&reads](const fs::path &) {
+                ++reads;
+                return false;
+            };
+            quick.onProgress = [&compared](const RestoreProgress &p) {
+                compared = compared || p.phase == RestoreProgress::Phase::Comparing;
+            };
+            RestoreSummary quickly = RestoreStickBackup::execute(quick);
+            assert(quickly.status == RestoreSummary::Status::Restored);
+            assert(reads == 0 && "no file that looks unchanged is read");
+            assert(!compared && "and no comparing is shown");
+            assert(quickly.filesRepaired == 0 && quickly.filesWritten == 0 && quickly.filesUnchanged == 8);
+            assert(snapshot(f.target) == damagedOnce);
+
+            // Asked for: every such file is read, and the damage found.
+            quick.checkEveryFile = true;
+            quickly = RestoreStickBackup::execute(quick);
+            assert(quickly.status == RestoreSummary::Status::Restored);
+            assert(reads == 8 && "every file that looked unchanged was read");
+            assert(compared);
+            assert(quickly.filesRepaired == 1 && quickly.filesWritten == 1 && quickly.filesUnchanged == 7);
+            assert(snapshot(f.target) == whole);
+
+            // The drive was seen failing to read: the same, without asking.
+            damage(anlz, 4'999);
+            reads = 0;
+            compared = false;
+            quick.checkEveryFile = false;
+            quick.readErrorsSeen = true;
+            quickly = RestoreStickBackup::execute(quick);
+            assert(reads == 8 && compared);
+            assert(quickly.filesRepaired == 1 && quickly.filesWritten == 1 && snapshot(f.target) == whole);
+
+            // A file gone from the stick is simply written again; it is no
+            // reason to doubt the drive, so nothing else is read.
+            fs::remove(f.target / "Contents" / "long.mp3");
+            reads = 0;
+            compared = false;
+            quick.readErrorsSeen = false;
+            quickly = RestoreStickBackup::execute(quick);
+            assert(quickly.status == RestoreSummary::Status::Restored);
+            assert(reads == 0 && "a missing file is no stat error");
+            assert(!compared);
+            assert(quickly.filesRepaired == 0 && quickly.filesWritten == 1 && quickly.filesUnchanged == 7);
+            assert(snapshot(f.target) == whole);
+        }
+        std::cout << "case damaged-same-stat: a quick restore reads no unchanged file; asked or after read errors, all (#407) OK\n";
+
+        // The rest of this case checks every file, as #373 did always.
+        f.restore.checkEveryFile = true;
         damage(anlz, 4'999);
         assert(snapshot(f.target) != whole);
         RestoreSummary summary = RestoreStickBackup::execute(f.restore);
@@ -570,6 +629,45 @@ int main()
         assert(readFile(f.target / "ok" / "good.txt") == good);
         assert(!fs::exists(f.target.parent_path() / "evil.txt") && !fs::exists(f.target / "evil.txt") && !fs::exists("/abs.txt"));
         std::cout << "case 6 (traversal and absolute names rejected and reported; the good entry restored) OK\n";
+    }
+
+    // ---- #407: a file found damaged whose rewrite fails still counts ----
+    // The restore controller notes a read error from these counts; a file
+    // found bad must not drop out of them because writing it failed too.
+    {
+        Fixture f("damaged-not-rewritten");
+        const fs::path anlz = fs::path("PIONEER") / "USBANLZ" / "P001" / "0001" / "ANLZ0000.DAT";
+        writeFile(f.stick / anlz, pseudoRandom(5'000, 9), 1'700'000'006);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        // The stick's copy: damaged, same size and mtime.
+        const fs::path onTarget = f.target / anlz;
+        const auto mtime = fs::last_write_time(onTarget);
+        {
+            std::fstream file(onTarget, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekg(100);
+            const char was = static_cast<char>(file.get());
+            file.seekp(100);
+            file.put(static_cast<char>(was ^ 0x40));
+            assert(file.good());
+        }
+        fs::last_write_time(onTarget, mtime);
+        // The backup's copy: damaged too, so writing it fails its checksum.
+        {
+            PosixArchiveFile file(f.archive, PosixArchiveFile::OpenMode::ReadWrite);
+            Zip64Reader reader = Zip64Reader::open(file);
+            const std::uint64_t at = reader.dataOffset(*reader.findEntry("PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT")) + 2000;
+            std::string bytes = readFile(f.archive);
+            bytes[static_cast<std::size_t>(at)] ^= 0x01;
+            std::ofstream(f.archive, std::ios::binary) << bytes;
+        }
+        RestoreOptions checking = f.restore;
+        checking.checkEveryFile = true;
+        const RestoreSummary summary = RestoreStickBackup::execute(checking);
+        assert(summary.writeErrors.size() == 1 && summary.writeErrors[0].find("ANLZ0000.DAT") != std::string::npos);
+        assert(summary.filesRepaired == 0 && summary.filesUnreadable == 0);
+        assert(summary.filesFoundBadNotWritten == 1 && "found bad, not written: still counted");
+        std::cout << "case damaged-not-rewritten: a damaged file whose rewrite fails is still counted (#407) OK\n";
     }
 
     // ---- Damaged data is never written ----
