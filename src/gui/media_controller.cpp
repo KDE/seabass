@@ -31,8 +31,10 @@
 #include "application/mount_unless_mounted.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/summarize_engine_update.hpp"
+#include "domain/engine_update_planning.hpp"
 #include "gui/async_request.hpp"
 #include "gui/unsupported_schema.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "application/stick_presence_diff.hpp"
 #include "application/use_cases/open_stick_backup.hpp"
@@ -922,38 +924,32 @@ EngineUpdateReading MediaController::readEngineUpdate(const std::string &rekordb
         // catalog to read to say so.
         return reading;
     }
-    std::optional<domain::RekordboxBaseline> baseline;
-    if (recordedSequence) {
-        baseline = infrastructure::local::readRekordboxBaseline(pathFromUtf8(stickRoot), &error);
-        if (!error.empty()) {
-            reading.error = QString::fromStdString(error);
-            return reading;
-        }
-    }
+    // The page's own plan over the Tracks stage (no cues), from the facts
+    // the page reads: the badge says "library" only where the page has a
+    // library item to show.
+    application::EngineUpdateStickFacts facts;
     reading.readCatalogs = true;
     std::vector<domain::Track> rekordbox;
     std::vector<domain::Track> engine;
     try {
+        facts = infrastructure::local::readEngineUpdateStickFacts(rekordboxPath, enginePath);
+        cancel.throwIfCancelled();
         LibraryCatalogCache &cache = LibraryCatalogCache::instance();
         rekordbox = cache.stagedTracksFor("rekordbox", rekordboxPath, LibraryCatalogCache::Detail::Tracks,
                                           application::NullProgressReporter::instance(), cancel)
                         .tracks;
-        // With a record the summary compares rekordbox with it alone.
-        if (!baseline) {
-            engine = cache.stagedTracksFor("engine", enginePath, LibraryCatalogCache::Detail::Tracks,
-                                           application::NullProgressReporter::instance(), cancel)
-                         .tracks;
-        }
+        engine = cache.stagedTracksFor("engine", enginePath, LibraryCatalogCache::Detail::Tracks,
+                                       application::NullProgressReporter::instance(), cancel)
+                     .tracks;
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &e) {
         reading.error = userFacingReadError(QString::fromStdString(e.what()));
         return reading;
     }
-    const application::EngineUpdateNeed need = application::summarizeEngineUpdate(
-        rekordbox, engine, baseline, importState.librarySequence, importState.engineCounter,
-        [&stickRoot](const std::string &filePath) { return application::stickRelativePathOf(filePath, stickRoot); },
-        [](const std::string &relative) { return application::normalizedPathKey(relative); });
+    const domain::EngineUpdateProposal plan = domain::EngineUpdatePlanner::plan(
+        application::buildEngineUpdateInput(std::move(rekordbox), std::move(engine), std::move(facts)));
+    const application::EngineUpdateNeed need = application::summarizeEngineUpdate(plan, importState.engineCounter);
     reading.engineUpdate = QString::fromStdString(application::engineUpdateNeedName(need));
     return reading;
 }

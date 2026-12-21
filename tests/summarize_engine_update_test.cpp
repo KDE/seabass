@@ -2,15 +2,18 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// application::summarizeEngineUpdate, the stick card badge's cheap answer
-// for Sync after Rekordbox Export: every branch, from hand-built Tracks
-// stage rows (no cues), with the planner's own path functions. Each
-// expected value is pinned by hand from the input as written.
+// application::summarizeEngineUpdate, the stick card badge's answer for
+// Sync after Rekordbox Export, from the page's own plan over hand-built
+// Tracks stage rows (no cues read), through the same input builder the
+// page and seabass-cli use. Each expected value is pinned by hand from
+// the input as written, and where the badge is quiet the plan is checked
+// empty too: the badge and the page agree.
 
 #include "application/use_cases/summarize_engine_update.hpp"
 
 #include <cassert>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,36 +64,64 @@ std::vector<Track> rekordbox()
     return r;
 }
 
-// Engine with the same files and the same playlist, as the player's
-// import leaves it.
+std::vector<PlaylistInfo> tree(const std::string &folder = "Folder")
+{
+    return {{folder, true, 3}, {folder + "/List", false, 7}};
+}
+
+// Engine with the same files, playlist and rating, as a sync leaves it.
 std::vector<Track> engine()
 {
     std::vector<Track> e;
     e.push_back(track("engine", "11", "Contents/a.mp3", {{"Folder/List", 1, 0}}));
     e.push_back(track("engine", "12", "Contents/b.mp3", {{"Folder/List", 0, 0}}));
     e.push_back(track("engine", "13", "Contents/c.mp3"));
+    e[0].rating = 3;
     return e;
 }
 
-// The baseline Seabass would have recorded from rekordbox() at `sequence`.
-RekordboxBaseline baselineOf(const std::vector<Track> &r, std::uint64_t sequence)
+std::vector<EnginePlaylistInfo> enginePlaylists()
 {
-    const std::vector<PlaylistInfo> tree = {{"Folder", true, 3}, {"Folder/List", false, 7}, {"Empty", false, 9}};
+    EnginePlaylistInfo folder;
+    folder.path = "Folder";
+    folder.folder = true;
+    folder.hasChildren = true;
+    folder.titles = {"Folder"};
+    EnginePlaylistInfo list;
+    list.path = "Folder/List";
+    list.titles = {"Folder", "List"};
+    return {folder, list};
+}
+
+// The record Seabass would have saved from `r` and `t` at `sequence`.
+RekordboxBaseline baselineOf(const std::vector<Track> &r, const std::vector<PlaylistInfo> &t, std::uint64_t sequence)
+{
     BaselineGaps gaps;
-    RekordboxBaseline b = baselineFrom(r, tree, sequence, relativeOf, keyOf, &gaps);
+    RekordboxBaseline b = baselineFrom(r, t, sequence, relativeOf, keyOf, &gaps);
     assert(gaps.unkeyedTracks.empty() && gaps.unknownMemberships.empty() && gaps.orphanPlaylists.empty());
     return b;
+}
+
+// The page's plan of the stick, as the badge's request makes it.
+EngineUpdateProposal planOf(const std::vector<Track> &r, const std::vector<Track> &e,
+                            const std::optional<RekordboxBaseline> &b, std::uint64_t sequence)
+{
+    application::EngineUpdateStickFacts facts;
+    facts.stickRoot = Root;
+    facts.rekordboxPlaylists = tree();
+    facts.enginePlaylists = enginePlaylists();
+    facts.baseline = b;
+    facts.currentSequence = sequence;
+    for (const auto &row : e) {
+        facts.enginePdbImportKey[row.sourceId] = 1;
+    }
+    return EngineUpdatePlanner::plan(application::buildEngineUpdateInput(r, e, std::move(facts)));
 }
 
 EngineUpdateNeed summarize(const std::vector<Track> &r, const std::vector<Track> &e,
                            const std::optional<RekordboxBaseline> &b, std::uint64_t sequence, std::uint64_t counter)
 {
-    return application::summarizeEngineUpdate(r, e, b, sequence, counter, relativeOf, keyOf);
-}
-
-void decline(RekordboxBaseline &b, const std::string &itemKey, const std::string &state)
-{
-    b.declined[itemKey] = engineUpdateStateHash(state);
+    return application::summarizeEngineUpdate(planOf(r, e, b, sequence), counter);
 }
 
 void testNames()
@@ -101,146 +132,114 @@ void testNames()
     std::cout << "names OK\n";
 }
 
+void testLibraryPart()
+{
+    EngineUpdateProposal p;
+    assert(!application::engineUpdateTouchesLibrary(p));
+    EngineUpdateConflict cue;
+    cue.header.key = cueItemKey("contents/a.mp3", CuePoint{});
+    assert(cue.header.key.rfind("cue:", 0) == 0);
+    p.conflicts.push_back(cue);
+    p.cuesToEngine.emplace_back();
+    p.engineOwnKept.emplace_back();
+    p.notAdded.emplace_back();
+    p.declinedSuppressed.push_back(trackItemKey("contents/a.mp3"));
+    assert(!application::engineUpdateTouchesLibrary(p) && "cues, Engine's own, refusals: nothing for the library");
+    // A refusal (no side to choose, as for duplicate Engine rows or a path
+    // rekordbox spells twice) says what to do elsewhere: not a sync.
+    EngineUpdateConflict refusal;
+    refusal.header.key = playlistItemKey(14);
+    p.conflicts.push_back(refusal);
+    assert(!application::engineUpdateTouchesLibrary(p));
+    EngineUpdateConflict rating;
+    rating.header.key = ratingItemKey("contents/a.mp3");
+    rating.rekordboxChoice.emplace_back(MetadataEdit{});
+    p.conflicts.push_back(rating);
+    assert(application::engineUpdateTouchesLibrary(p));
+    std::cout << "library part OK\n";
+}
+
 void testWithBaseline()
 {
     const auto r = rekordbox();
-    const auto b = baselineOf(r, 500);
-    assert(b.findPlaylist(7)->members.size() == 2 && "the baseline the cases compare against holds the list");
+    const auto b = baselineOf(r, tree(), 500);
 
     // Level, and rekordbox has not exported since.
     assert(summarize(r, engine(), b, 500, 500) == EngineUpdateNeed::None);
-    // Engine's counter plays no part with a baseline: the baseline says
-    // what rekordbox changed.
+    // Engine's counter plays no part with a record.
     assert(summarize(r, engine(), b, 500, 14) == EngineUpdateNeed::None);
-    // Nor does Engine's side: it may lack anything, the badge asks only
-    // what rekordbox changed since the record.
-    assert(summarize(r, {}, b, 500, 500) == EngineUpdateNeed::None);
     // rekordbox exported, nothing in the library moved: only the cue pass
     // can tell whether a cue did.
     assert(summarize(r, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
 
-    // A track added.
+    // A track rekordbox added that Engine lacks: an add on the page.
     {
         auto more = r;
         more.push_back(track("rekordbox", "4", "Contents/d.mp3"));
         assert(summarize(more, engine(), b, 501, 500) == EngineUpdateNeed::Library);
         // Declined at that state: quiet, the page leaves it out too.
         auto declined = b;
-        decline(declined, trackItemKey("contents/d.mp3"), "track:present:Contents/d.mp3");
+        declined.declined[trackItemKey("contents/d.mp3")] = engineUpdateStateHash("track:present:Contents/d.mp3");
         assert(summarize(more, engine(), declined, 501, 500) == EngineUpdateNeed::Cues);
-        // Declined at another state (it was a different file then): counts.
-        auto stale = b;
-        decline(stale, trackItemKey("contents/d.mp3"), "track:present:Contents/D.mp3");
-        assert(summarize(more, engine(), stale, 501, 500) == EngineUpdateNeed::Library);
     }
-    // A track removed.
-    {
-        auto fewer = r;
-        fewer.pop_back();
-        assert(summarize(fewer, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        auto declined = b;
-        decline(declined, trackItemKey("contents/c.mp3"), "track:absent");
-        assert(summarize(fewer, engine(), declined, 501, 500) == EngineUpdateNeed::Cues);
-    }
-    // A path is a key: the same file under another folder is a change.
-    {
-        auto moved = r;
-        moved[2].filePath = Root + "/Contents/Other/c.mp3";
-        assert(summarize(moved, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        // Case alone is not: the key folds it.
-        auto cased = r;
-        cased[2].filePath = Root + "/Contents/C.MP3";
-        assert(summarize(cased, engine(), b, 500, 500) == EngineUpdateNeed::None);
-    }
-    // A rating.
+    // A rating rekordbox changed: an edit on the page.
     {
         auto rated = r;
         rated[1].rating = 5;
         assert(summarize(rated, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        auto declined = b;
-        decline(declined, ratingItemKey("contents/b.mp3"), "rating:5");
-        assert(summarize(rated, engine(), declined, 501, 500) == EngineUpdateNeed::Cues);
-        // Unrated and zero stars are one value.
-        auto zero = r;
-        zero[1].rating = 0;
-        assert(summarize(zero, engine(), b, 500, 500) == EngineUpdateNeed::None);
-        auto cleared = r;
-        cleared[0].rating.reset();
-        assert(summarize(cleared, engine(), b, 501, 500) == EngineUpdateNeed::Library);
     }
-    // A comment is not among what the badge compares.
+    // A track rekordbox removed that Engine still lists.
     {
-        auto commented = r;
-        commented[0].comment = "new";
-        assert(summarize(commented, engine(), b, 500, 500) == EngineUpdateNeed::None);
+        auto fewer = r;
+        fewer.pop_back();
+        assert(summarize(fewer, engine(), b, 501, 500) == EngineUpdateNeed::Library);
     }
-    // A playlist renamed: same id, another path.
+
+    // The stick from the report: the record is behind both libraries. Since
+    // it was saved, the folder was renamed ("Old" to "Folder") and c.mp3
+    // added, in rekordbox and in Engine alike (an edit Seabass wrote to
+    // both, or an import the player did). rekordbox differs from the
+    // record, but Engine already has every change, so the page finds
+    // nothing; the badge said "library" all the same, and clicking it
+    // opened an empty page. Now it says only that rekordbox exported.
     {
-        auto renamed = r;
-        renamed[0].playlists = {{"Folder/Renamed", 1, 7}};
-        renamed[1].playlists = {{"Folder/Renamed", 0, 7}};
-        assert(summarize(renamed, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        auto declined = b;
-        decline(declined, playlistItemKey(7), "list:Folder/Renamed");
-        assert(summarize(renamed, engine(), declined, 501, 500) == EngineUpdateNeed::Cues);
+        std::vector<Track> before = r;
+        before.pop_back();
+        for (auto &row : before) {
+            for (auto &membership : row.playlists) {
+                membership.name = "Old/List";
+            }
+        }
+        const auto behind = baselineOf(before, tree("Old"), 500);
+        assert(behind.findPlaylist(3)->path == "Old" && behind.findTrack("contents/c.mp3") == nullptr);
+        const EngineUpdateProposal plan = planOf(r, engine(), behind, 501);
+        assert(plan.empty() && "the page finds nothing to sync");
+        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Cues);
+        assert(summarize(r, engine(), behind, 501, 500) != EngineUpdateNeed::Library);
     }
-    // The members' order.
+    // A track the record holds and neither library lists any more: the
+    // page has nothing to remove.
     {
-        auto reordered = r;
-        reordered[0].playlists = {{"Folder/List", 0, 7}};
-        reordered[1].playlists = {{"Folder/List", 1, 7}};
-        assert(summarize(reordered, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        // Declining one of the two moves leaves the other.
-        auto one = b;
-        decline(one, memberItemKey(7, "contents/a.mp3"), "member:in:after:");
-        assert(summarize(reordered, engine(), one, 501, 500) == EngineUpdateNeed::Library);
-        auto both = one;
-        decline(both, memberItemKey(7, "contents/b.mp3"), "member:in:after:contents/a.mp3");
-        assert(summarize(reordered, engine(), both, 501, 500) == EngineUpdateNeed::Cues);
+        auto gone = b;
+        BaselineTrack old;
+        old.pathKey = "contents/removed.mp3";
+        old.stickRelativePath = "Contents/Removed.mp3";
+        gone.tracks.push_back(old);
+        const EngineUpdateProposal plan = planOf(r, engine(), gone, 501);
+        assert(plan.empty());
+        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Cues);
     }
-    // A member added to a list, and one taken out.
+    // A cue rekordbox has and Engine lacks is the cue pass's, never the
+    // library's: on the Tracks stage the plan's cue items mean nothing.
     {
-        auto added = r;
-        added[2].playlists = {{"Folder/List", 2, 7}};
-        assert(summarize(added, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        auto removed = r;
-        removed[0].playlists.clear();
-        assert(summarize(removed, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-    }
-    // A list nobody names any more: every member left it.
-    {
-        auto emptied = r;
-        emptied[0].playlists.clear();
-        emptied[1].playlists.clear();
-        assert(summarize(emptied, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-    }
-    // A playlist the baseline has never seen, by id, and by path when the
-    // reader gave no id.
-    {
-        auto created = r;
-        created[2].playlists = {{"New", 0, 12}};
-        assert(summarize(created, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        auto unnamed = r;
-        unnamed[2].playlists = {{"New", 0, 0}};
-        assert(summarize(unnamed, engine(), b, 501, 500) == EngineUpdateNeed::Library);
-        // No id from the reader, a path the baseline knows: that playlist.
-        auto byPath = r;
-        byPath[0].playlists = {{"Folder/List", 1, 0}};
-        byPath[1].playlists = {{"Folder/List", 0, 0}};
-        assert(summarize(byPath, engine(), b, 500, 500) == EngineUpdateNeed::None);
-    }
-    // An empty playlist is not seen from memberships: the record's
-    // "Empty" (id 9) has no members and nobody names it. Quiet.
-    assert(b.findPlaylist(9) != nullptr);
-    // Streaming rows and rows off the stick are left out, as the planner
-    // leaves them out.
-    {
-        auto extra = r;
-        extra.push_back(track("rekordbox", "5", "Contents/stream.mp3"));
-        extra.back().streamingSource = "TIDAL";
-        extra.push_back(track("rekordbox", "6", "x.mp3"));
-        extra.back().filePath = "/elsewhere/x.mp3";
-        assert(summarize(extra, engine(), b, 500, 500) == EngineUpdateNeed::None);
+        auto cued = r;
+        CuePoint hot;
+        hot.kind = CuePoint::Kind::Hot;
+        hot.hotCueNumber = 1;
+        hot.positionMs = 1000.0;
+        cued[2].cues.push_back(hot);
+        assert(summarize(cued, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
+        assert(summarize(cued, engine(), b, 500, 500) == EngineUpdateNeed::None);
     }
     std::cout << "with a baseline OK\n";
 }
@@ -262,25 +261,6 @@ void testWithoutBaseline()
         assert(summarize(r, e, none, 15132, 15132) == EngineUpdateNeed::Library);
         assert(summarize(r, e, none, 15132, 14204) == EngineUpdateNeed::Library);
     }
-    // A rekordbox playlist path Engine lacks.
-    {
-        auto e = engine();
-        e[0].playlists = {{"Folder/Other", 0, 0}};
-        e[1].playlists = {{"Folder/Other", 1, 0}};
-        assert(summarize(r, e, none, 15132, 15132) == EngineUpdateNeed::Library);
-    }
-    // What Engine has on its own is kept on the page, never raised here:
-    // an extra track, an extra list, an extra member, another order, a
-    // differing rating.
-    {
-        auto e = engine();
-        e.push_back(track("engine", "14", "Contents/own.mp3", {{"Own", 0, 0}}));
-        e[2].playlists = {{"Folder/List", 2, 0}};
-        e[0].playlists = {{"Folder/List", 0, 0}};
-        e[1].playlists = {{"Folder/List", 1, 0}};
-        e[0].rating = 1;
-        assert(summarize(r, e, none, 15132, 15132) == EngineUpdateNeed::None);
-    }
     // An Engine streaming row is no stand-in for a rekordbox file.
     {
         auto e = engine();
@@ -295,6 +275,7 @@ void testWithoutBaseline()
 int main()
 {
     testNames();
+    testLibraryPart();
     testWithBaseline();
     testWithoutBaseline();
     std::cout << "summarize_engine_update_test OK\n";

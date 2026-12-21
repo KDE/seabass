@@ -313,6 +313,17 @@ page shows them. The fallback compares by pathKey and playlist path
 only: a file the stick lacks still reads `"library"` (the page then
 shows it as a refusal).
 
+**Superseded (2026-12-21):** the record-only diff disagreed with the
+page whenever rekordbox moved away from the record and Engine already
+had the change (an edit Seabass wrote to both, a player import), or the
+record held a track neither library lists: the badge read "Engine needs
+syncing" and the page found nothing. The badge now runs the page's own
+plan (`EngineUpdatePlanner::plan` over the Tracks stage of both
+catalogs, with `readEngineUpdateStickFacts`) and says `"library"` when
+`engineUpdateTouchesLibrary` finds an edit or an answerable conflict
+that is not a cue's. Engine's own items, refusals and suppressed keys
+do not count. `"cues"` and the current-record shortcut are unchanged.
+
 ## Domain
 
 New `src/domain/rekordbox_baseline.{hpp,cpp}` (types, `baselineFrom`,

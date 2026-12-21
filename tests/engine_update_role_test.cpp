@@ -25,6 +25,7 @@
 #include <QElapsedTimer>
 #include <QSettings>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -33,10 +34,15 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "application/use_cases/summarize_engine_update.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "fixture_copy.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -253,10 +259,30 @@ int main(int argc, char **argv)
                 (void)last;
             }
             const std::string rootText = pathToUtf8(root);
-            const auto baseline = seabass::domain::baselineFrom(
+            auto baseline = seabass::domain::baselineFrom(
                 tracks, tree, 15132,
                 [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
                 [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
+            // The fixture's three playlist paths rekordbox spells twice are
+            // conflicts on the page; recorded as answered, as a save of the
+            // page leaves them, so the library is level from here on.
+            {
+                auto facts = seabass::infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(pioneer),
+                                                                                       pathToUtf8(engine));
+                facts.baseline = baseline;
+                const auto plan = seabass::domain::EngineUpdatePlanner::plan(seabass::application::buildEngineUpdateInput(
+                    tracks, seabass::infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine)).readTracks(),
+                    std::move(facts)));
+                int answered = 0;
+                for (const auto &conflict : plan.conflicts) {
+                    if (conflict.header.key.rfind("cue:", 0) != 0) {
+                        baseline.declined[conflict.header.key] = conflict.header.rekordboxState;
+                        ++answered;
+                    }
+                }
+                assert(answered == 3);
+                (void)answered;
+            }
             std::string error;
             const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
                 root, baseline, [](const std::string &) {}, &error);
@@ -278,7 +304,9 @@ int main(int argc, char **argv)
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 3);
         assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
-        assert(g_passes.load() == afterInsert + 1 && "rekordbox's Tracks stage again (its file moved), not Engine's");
+        // Both Tracks stages: the page's plan, which the badge runs, compares
+        // rekordbox with Engine too, and case 1 dropped both from the cache.
+        assert(g_passes.load() == afterInsert + 2 && "rekordbox's and Engine's Tracks stage, once each");
         std::cout << "case 3 (the pdb sequence moved: \"cues\" after refreshSyncNeeded) OK\n";
 
         // The player's counter levelled (what any save with both catalogs
@@ -299,9 +327,10 @@ int main(int argc, char **argv)
         assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
         std::cout << "case 4 (syncNeeded follows the counter through the same request) OK\n";
 
-        // A track rekordbox no longer lists against the record: "library".
-        // The baseline is rewritten with one extra track it does not have,
-        // as though rekordbox had dropped it since.
+        // A track the record holds and neither library lists: the page has
+        // nothing to remove, so the badge does not say "library" (it did,
+        // and clicking it opened an empty page). rekordbox exported since
+        // the record (15133 against 15132): "cues".
         {
             std::string error;
             auto baseline = seabass::infrastructure::local::readRekordboxBaseline(root, &error);
@@ -317,8 +346,75 @@ int main(int argc, char **argv)
         }
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 5);
-        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("library"));
-        std::cout << "case 5 (a track gone from rekordbox since the record: \"library\") OK\n";
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
+        std::cout << "case 5 (a track the record holds and neither library lists: not \"library\") OK\n";
+
+        // The stick from the report: the record is behind both libraries.
+        // A playlist renamed and a track added since it was saved, in
+        // rekordbox and in Engine alike, so the page, which compares all
+        // three, finds nothing for the library; the badge compared
+        // rekordbox with the record alone and said "library".
+        {
+            std::string error;
+            auto baseline = seabass::infrastructure::local::readRekordboxBaseline(root, &error);
+            assert(baseline && error.empty());
+            const auto engineRows = seabass::infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine))
+                                        .readTracks();
+            const std::string rootText = pathToUtf8(root);
+            const auto keyOfRow = [&](const seabass::domain::Track &t) {
+                return seabass::application::normalizedPathKey(
+                    seabass::application::stickRelativePathOf(t.filePath, rootText));
+            };
+            auto rekordboxRows = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(pioneer)).readAll();
+            // Both libraries list a track when the planner pairs its rows
+            // (the fixture's Engine files are named apart from rekordbox's).
+            std::set<std::string> pairedKeys;
+            // In no playlist on either side, so its memberships ask nothing.
+            for (const auto &[r, e] : seabass::application::engineUpdatePairs(rekordboxRows, engineRows)) {
+                if (r->playlists.empty() && e->playlists.empty()) {
+                    pairedKeys.insert(keyOfRow(*r));
+                }
+            }
+            std::set<std::string> enginePaths;
+            for (const auto &t : engineRows) {
+                for (const auto &m : t.playlists) {
+                    enginePaths.insert(m.name);
+                }
+            }
+            // A track both libraries list, taken out of the record.
+            const auto both = std::find_if(baseline->tracks.begin(), baseline->tracks.end(),
+                                           [&](const auto &t) { return pairedKeys.count(t.pathKey) > 0; });
+            assert(both != baseline->tracks.end());
+            const std::string added = both->pathKey;
+            baseline->tracks.erase(both);
+            for (auto &list : baseline->playlists) {
+                std::erase(list.members, added);
+            }
+            // A playlist both libraries hold under one path, recorded under
+            // its old name.
+            const auto renamed = std::find_if(baseline->playlists.begin(), baseline->playlists.end(), [&](const auto &p) {
+                return !p.folder && enginePaths.count(p.path) > 0;
+            });
+            assert(renamed != baseline->playlists.end());
+            renamed->path = "Old " + renamed->path;
+            const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+                root, *baseline, [](const std::string &) {}, &error);
+            assert(written && error.empty());
+            (void)written;
+
+            // The page's plan, read in full as the page reads it: nothing
+            // for the library.
+            const auto plan = seabass::domain::EngineUpdatePlanner::plan(seabass::application::buildEngineUpdateInput(
+                std::move(rekordboxRows), engineRows,
+                seabass::infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(pioneer), pathToUtf8(engine))));
+            assert(!seabass::application::engineUpdateTouchesLibrary(plan) && "the page finds nothing to sync");
+        }
+        controller.refreshSyncNeeded();
+        waitForAnswer(model, mountPoint, answers, 6);
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues")
+               && "the badge agrees with the page");
+        std::cout << "case 5b (the record behind both libraries: the badge agrees with the page) OK\n";
+
 
         // export.pdb rewritten outside Seabass while the stick stays
         // listed (rekordbox exported onto it): no save, no replug, no
@@ -329,11 +425,11 @@ int main(int argc, char **argv)
             while (quiet.elapsed() < MediaController::CatalogStampIntervalMs + 1500) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             }
-            assert(answers == 5 && "catalogs untouched: the timer restarts nothing");
+            assert(answers == 6 && "catalogs untouched: the timer restarts nothing");
         }
         assert(!model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool());
         writePdbSequence(pioneer, 15134);
-        waitForAnswer(model, mountPoint, answers, 6);
+        waitForAnswer(model, mountPoint, answers, 7);
         assert(model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool()
                && "15134 against 15133: the timer saw export.pdb change and asked again");
         std::cout << "case 6 (export.pdb changed outside Seabass: syncNeeded flips on the stat timer) OK\n";
