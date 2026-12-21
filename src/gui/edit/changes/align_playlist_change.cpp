@@ -421,8 +421,15 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             return 0;
         };
         const auto fileKey = [](const std::string &file) { return application::normalizedPathKey(file); };
-        if (std::any_of(m_alignments.begin(), m_alignments.end(),
-                        [](const auto &a) { return a.create && a.format != "engine"; })) {
+        // An older build listed tracks against OneLibrary's folder: the
+        // scan shows it as a playlist, and this change, which only adds
+        // and removes, goes the same way, moving those rows (#361).
+        const auto strayFolderRows = [&](const domain::PlaylistAlignment &a) {
+            return !a.create && a.format == "onelibrary" && pioneerFolderAt(pioneerTrees[a.format], m_playlist);
+        };
+        if (std::any_of(m_alignments.begin(), m_alignments.end(), [&](const auto &a) {
+                return (a.create && a.format != "engine") || strayFolderRows(a);
+            })) {
             std::vector<domain::EnginePlaylistInfo> engineNodes;
             if (!enginePath.empty() && present(pathFromUtf8(enginePath) / "Database2" / "m.db")) {
                 engineNodes = infrastructure::engine::listEnginePlaylists(rootFor("engine", enginePath).first);
@@ -434,7 +441,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                            && std::equal(titles.begin(), titles.end(), node.titles.begin());
                 });
             for (const auto &a : m_alignments) {
-                if (!a.create || a.format == "engine") {
+                if ((!a.create || a.format == "engine") && !strayFolderRows(a)) {
                     continue;
                 }
                 const auto &tree = pioneerTrees[a.format];
@@ -457,6 +464,15 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 for (const auto &track : a.add) {
                     engineFiles.insert(fileKey(track.filePath));
                 }
+            }
+        }
+        // Without its titles a path with a "/" may be a playlist inside a
+        // folder or one name: the child would be made under a guess.
+        if (!tracksChildFormats.empty()) {
+            if (const std::string refusal = createRefusalFor(m_playlist, engineByTitles() ? m_referenceTitles
+                                                                                        : std::vector<std::string>{});
+                !refusal.empty()) {
+                return ChangeOutcome::failure(QString::fromStdString(refusal));
             }
         }
         const auto asTracksChild = [&](const std::string &format) {
@@ -604,6 +620,24 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                             throw std::runtime_error("OneLibrary has more than one \"" + path
                                                      + "\", so Seabass cannot tell which one holds the tracks of \""
                                                      + m_playlist + "\". Rename one of them in rekordbox, then save again.");
+                        }
+                    }
+                }
+                // Tracks an older build listed against the folder go into
+                // its "<name> tracks" playlist first, in their order; those
+                // Engine's playlist lacks are only taken off (#361).
+                // A removal not in the folder is in the child: taken off
+                // there below.
+                if (madeChild != tracksChildren.end()) {
+                    std::vector<std::string> drop;
+                    for (const auto &track : a.remove) {
+                        drop.push_back(track.filePath);
+                    }
+                    removed += writer.moveFolderTracksTo(m_playlist, madeChild->second.id, drop).second;
+                    if (!madeChild->second.made) {
+                        if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "onelibrary",
+                                                                    pioneerTreeOf(writer.playlistTree()), m_playlist)) {
+                            path = child->path;
                         }
                     }
                 }

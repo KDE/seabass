@@ -799,7 +799,7 @@ std::vector<std::string> pioneerTracksChildFormats(const std::vector<domain::Pla
         });
     }
     for (const auto &a : alignments) {
-        if (!a.create || a.format == "engine") {
+        if (a.format == "engine" || (!a.create && a.format != "onelibrary")) {
             continue;
         }
         const auto tree = trees.find(a.format);
@@ -808,7 +808,10 @@ std::vector<std::string> pioneerTracksChildFormats(const std::vector<domain::Pla
         }
         const auto node = std::find_if(tree->second.nodes.begin(), tree->second.nodes.end(),
                                        [&](const auto &n) { return n.titles == titles; });
-        if (node != tree->second.nodes.end() ? node->folder : engineHoldsPlaylists) {
+        // Not made: OneLibrary's folder an older build listed tracks
+        // against, whose rows go into its "<name> tracks" playlist.
+        if (!a.create ? node != tree->second.nodes.end() && node->folder
+                      : node != tree->second.nodes.end() ? node->folder : engineHoldsPlaylists) {
             formats.push_back(a.format);
         }
     }
@@ -840,8 +843,8 @@ QString pioneerTracksChildRefusal(SaveContext &ctx, const QString &pioneerRoot, 
         return {};
     }
     return QStringLiteral("In %1 the folder \"%2\" already holds a playlist \"%3\" that Seabass did not make, so it "
-                          "cannot put the tracks of Engine's \"%2\" there: nothing was changed. Rename that playlist, "
-                          "then scan the stick again.")
+                          "cannot put the tracks of Engine's \"%2\" there: nothing was changed. Rename that playlist "
+                          "in Browse, or in rekordbox and export to the stick again, then run Match Engine again.")
         .arg(format == "onelibrary" ? QStringLiteral("OneLibrary") : productName(domain::product_names::kRekordbox),
              QString::fromStdString(path), QString::fromStdString(name));
 }
@@ -1832,8 +1835,9 @@ namespace
 std::runtime_error parentIsPlaylist(const std::string &library, const std::string &parent, const std::string &name)
 {
     return std::runtime_error("\"" + name + "\" was not made: in " + library + " \"" + parent
-                              + "\" is a playlist, and a playlist there cannot hold another one. Rename \"" + parent
-                              + "\" in " + library + ", then scan the stick again.");
+                              + "\" is a playlist, and a playlist there cannot hold another one. Rename that playlist "
+                                "in Browse, or in rekordbox and export to the stick again; Match Engine then makes \""
+                              + parent + "\" as a folder.");
 }
 }  // namespace
 

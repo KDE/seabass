@@ -630,6 +630,15 @@ public:
     // playlist or a folder.
     bool addToPlaylistById(int64_t playlistId, const std::string &filePath);
     bool removeFromPlaylist(const std::string &playlistPath, const std::string &filePath);
+    // The tracks an older build listed against the folder at
+    // `folderPath`, which a folder cannot hold (#361), moved in their
+    // order to the end of the playlist `playlistId`; those whose file is
+    // in `dropFilePaths`, and those it already holds, only taken off the
+    // folder. In one transaction, read back. How many were moved and how
+    // many dropped; {0, 0} when the path is no folder or it holds none.
+    // Throws when the path names two nodes or `playlistId` is a folder.
+    std::pair<int, int> moveFolderTracksTo(const std::string &folderPath, int64_t playlistId,
+                                           const std::vector<std::string> &dropFilePaths);
 
     // The playlist tree (#62), as the playlist table holds it: every
     // playlist and folder with its parent (0: top level) and its place

@@ -520,6 +520,60 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(stick.follow(crate) == nullptr, "f: the next scan finds no difference");
         fs::remove_all(stick.root);
     }
+    // g. A 1.0.x stick: a released build listed tracks against
+    //    OneLibrary's folder "Crate" (a02, which Engine's Crate has, and
+    //    a03, which it has not). The scan shows the folder as a playlist;
+    //    matching Engine moves a02 into "Crate tracks", takes a03 off, adds
+    //    a01, and leaves nothing against the folder. Undo takes it back.
+    for (const bool withPdb : {true, false}) {
+        const std::string tag = withPdb ? "g (with export.pdb): " : "g (OneLibrary alone): ";
+        CrateStick stick(pdbFixtures, olFixture, withPdb ? "oldrows" : "oldrows_ol", Has::Folder, withPdb);
+        stick.makeBoth("Crate", "Inner", false);
+        {
+            namespace ol = infrastructure::onelibrary;
+            const std::string pioneerText = pathToUtf8(stick.pioneer);
+            ol::OneLibraryCueWriter w(pioneerText);
+            const auto a02 = w.contentIdsForFile(pathToUtf8(stick.root / "Contents" / A02));
+            const auto a03 = w.contentIdsForFile(pathToUtf8(stick.root / "Contents" / A03));
+            assert(!a02.empty() && !a03.empty());
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor(pioneerText);
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            int seq = 1;
+            for (const auto id : {a02.front(), a03.front()}) {
+                conn.exec("INSERT INTO playlist_content (content_id, playlist_id, sequenceNo) SELECT " + std::to_string(id)
+                          + ", playlist_id, " + std::to_string(seq++)
+                          + " FROM playlist WHERE name = 'Crate' AND coalesce(playlist_id_parent, 0) = 0");
+            }
+        }
+        is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 2}}, tag + "planted");
+        const auto change = stick.follow(crate);
+        assert(change && "the folder's rows differ from Engine's Crate");
+        const auto says = stick.saysTracksChild(crate);
+        check(std::find(says.begin(), says.end(), "onelibrary") != says.end(), tag + "OneLibrary said before Save");
+        const auto result = stick.save(change);
+        check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "the save stands: " + result.error.toStdString());
+        is(stick.inOneLibrary(), made, tag + "OneLibrary");
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
+            std::vector<std::int64_t> order;
+            for (const auto &[content, unused] : w.playlistContent("Crate/Crate tracks")) {
+                order.push_back(content);
+            }
+            const auto a02 = w.contentIdsForFile(pathToUtf8(stick.root / "Contents" / A02));
+            const auto a01 = w.contentIdsForFile(pathToUtf8(stick.root / "Contents" / A01));
+            check((order == std::vector<std::int64_t>{a02.front(), a01.front()}), tag + "in Engine's order");
+        }
+        if (withPdb) {
+            is(stick.inPdb(), made, tag + "export.pdb");
+        }
+        check(stick.follow(crate) == nullptr, tag + "the next scan finds no difference");
+        const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
+        check(undone.error.isEmpty(), tag + "Undo");
+        is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 2}}, tag + "Undo puts the rows back");
+        fs::remove_all(stick.root);
+    }
     if (failed == 0) {
         std::cout << "case 11 (Follow Engine puts the tracks of a playlist that holds playlists into the folder's "
                      "\"<name> tracks\", or refuses) OK\n";

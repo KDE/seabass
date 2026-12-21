@@ -2039,6 +2039,97 @@ bool OneLibraryCueWriter::removeFromPlaylist(const std::string &playlistPath, co
     return true;
 }
 
+std::pair<int, int> OneLibraryCueWriter::moveFolderTracksTo(const std::string &folderPath, int64_t playlistId,
+                                                            const std::vector<std::string> &dropFilePaths)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    const auto folderId = playlistIdAtPath(db, folderPath);
+    if (!folderId) {
+        return {0, 0};
+    }
+    if (const int n = playlistCountAtPath(folderPath); n > 1) {
+        throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + folderPath
+                                 + "\", so none was changed. Rename one of them in rekordbox, then export again.");
+    }
+    const auto isFolder = [&](int64_t id) {
+        SqlCipherStatement there(db, "SELECT attribute FROM playlist WHERE playlist_id = ?");
+        there.bindInt64(1, id);
+        if (!there.step()) {
+            throw std::runtime_error("onelibrary: no playlist " + std::to_string(id));
+        }
+        return there.columnInt64(0) == 1;
+    };
+    if (!isFolder(*folderId)) {
+        return {0, 0};
+    }
+    if (isFolder(playlistId)) {
+        throw std::runtime_error("onelibrary: the tracks of \"" + folderPath + "\" cannot go into a folder");
+    }
+    std::vector<int64_t> listed;
+    {
+        SqlCipherStatement rows(db, "SELECT content_id FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo");
+        rows.bindInt64(1, *folderId);
+        while (rows.step()) {
+            listed.push_back(rows.columnInt64(0));
+        }
+    }
+    if (listed.empty()) {
+        return {0, 0};
+    }
+    std::set<int64_t> drop;
+    for (const std::string &file : dropFilePaths) {
+        for (const int64_t id : contentIdsAt(db, toContentPath(m_stickRoot, file))) {
+            drop.insert(id);
+        }
+    }
+    int moved = 0;
+    int dropped = 0;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        int64_t next = 1;
+        {
+            SqlCipherStatement last(db, "SELECT coalesce(max(sequenceNo), 0) FROM playlist_content WHERE playlist_id = ?");
+            last.bindInt64(1, playlistId);
+            last.step();
+            next = last.columnInt64(0) + 1;
+        }
+        for (const int64_t contentId : listed) {
+            if (drop.count(contentId) > 0 || membershipRows(db, playlistId, {contentId}) > 0) {
+                ++dropped;
+                continue;
+            }
+            SqlCipherStatement insert(db, "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?, ?, ?)");
+            insert.bindInt64(1, playlistId);
+            insert.bindInt64(2, contentId);
+            insert.bindInt64(3, next++);
+            insert.run();
+            ++moved;
+        }
+        SqlCipherStatement del(db, "DELETE FROM playlist_content WHERE playlist_id = ?");
+        del.bindInt64(1, *folderId);
+        del.run();
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+    (void)runReadBack([&] {
+        ReadBackStatement left(readBackConnection(), "SELECT count(*) FROM playlist_content WHERE playlist_id = ?");
+        left.bindInt64(1, *folderId);
+        left.step();
+        if (left.columnInt64(0) != 0) {
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + folderPath
+                                     + "\" still lists tracks");
+        }
+    });
+    refreshStalenessBaseline();
+    return {moved, dropped};
+}
+
 std::vector<OneLibraryCueWriter::PlaylistNode> OneLibraryCueWriter::playlistTree()
 {
     std::vector<PlaylistNode> nodes;
