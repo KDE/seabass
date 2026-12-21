@@ -43,7 +43,7 @@
 //   not use it.
 // - reorderEnginePlaylistSiblings (#384), on a fresh library: relinks one
 //   level in the order asked, every entry and the other level as they
-//   were; the same order again writes nothing; an order that is not
+//   were, a reversal too (it needs every link detached first); the same order again writes nothing; an order that is not
 //   exactly the level is refused, nothing written; a failure injected at
 //   any step of the relink leaves m.db byte for byte as it was, its chain
 //   walking; a broken chain is refused before anything is written, and
@@ -1487,10 +1487,18 @@ int main(int argc, char **argv)
             assert((order(fId) == std::vector<std::int64_t>{cId, aId, bId}) && "the chain still walks, in its old order");
         }
 
-        // A broken chain: C points at itself, so A heads a chain that
-        // never reaches C.
-        assert(exec(fdb, "UPDATE Playlist SET nextListId = " + std::to_string(cId) + " WHERE id = "
-                             + std::to_string(cId) + ";"));
+        // Reversed (C,A,B to B,A,C): B's new link to A is set while C's
+        // old one still points there, so without every link detached first
+        // UNIQUE (parentListId, nextListId) refuses the relink.
+        assert(reorderEnginePlaylistSiblings(fresh, fId, {bId, aId, cId}) && "a reversed order is written");
+        assert((order(fId) == std::vector<std::int64_t>{bId, aId, cId}) && "the reversed level reads back");
+        assert(entryChains(fdb) == entriesBefore && "no entry moved in the reversal");
+        assert(scalar(fdb, "SELECT count(*) FROM Playlist WHERE nextListId < 0;") == 0);
+
+        // A broken chain: B points at itself, so A heads a chain that
+        // never reaches B.
+        assert(exec(fdb, "UPDATE Playlist SET nextListId = " + std::to_string(bId) + " WHERE id = "
+                             + std::to_string(bId) + ";"));
         assert(!engineChildrenInOrder(fresh, fId) && "a chain with a loop does not walk");
         const std::string broken = bytes();
         bool threw = false;

@@ -18,8 +18,10 @@
 // leave that library alone with a note while the others are written;
 // two children of one title leave every library alone; a move and an
 // order in one save; the backups; Undo Last Save takes the exact bytes
-// back; and a failure injected halfway through Engine's relink leaves
-// every file as it was and Engine readable.
+// back; a failure injected halfway through Engine's relink leaves
+// every file as it was and Engine readable, and says so without the raw
+// reason; a playlist where the folder should be, and a parent link
+// broken anywhere in Engine, each leave that library alone with a note.
 
 #include <algorithm>
 #include <cstdint>
@@ -744,8 +746,10 @@ int main(int argc, char **argv)
         const SaveLoopResult r = save(k, {reorder(k, {}, {"P3", "F2", "F1", "P2", "Q1"}, "P3")});
         check(r.error.isEmpty() && r.appliedIds.size() == 1, "damaged: the save goes through (got \""
                                                                  + r.error.toStdString() + "\")");
-        check(noted(r, "The top level keeps its order in Engine DJ: its playlist links there are damaged. Move one "
-                       "playlist in that folder in Engine DJ, then drag here again."),
+        check(noted(r, "The top level of the playlist list keeps its own order in Engine DJ: Seabass found damaged "
+                       "playlist links in Engine DJ's library and does not change it then. The other libraries have "
+                       "the new order. Export the library to the stick again from Engine DJ to repair it, then drag "
+                       "here again."),
               "damaged: the note says what, why and what next (got \"" + notesOf(r) + "\")");
         calm(r, "damaged");
         check(readWhole(k.library / "Database2" / "m.db") == mdb, "damaged: m.db untouched");
@@ -912,8 +916,12 @@ int main(int argc, char **argv)
         const SaveLoopResult r = save(k, {reorder(k, {}, ShownTop, "Q1")});
         infrastructure::engine::engineRelinkStepForTesting() = nullptr;
         check(reached == 2, "crash: the relink reached its second step");
-        check(!r.error.isEmpty() && r.error.contains(QStringLiteral("the stick went away")),
-              "crash: the save fails and says why (got \"" + r.error.toStdString() + "\")");
+        // What, why and next for the person; the raw reason only in the log.
+        check(!r.error.isEmpty() && r.error.contains(QStringLiteral("is not saved, and nothing was changed"))
+                  && r.error.contains(QStringLiteral("Save again")),
+              "crash: the save fails and says what, why and next (got \"" + r.error.toStdString() + "\")");
+        check(!r.error.contains(QStringLiteral("the stick went away")),
+              "crash: the raw reason is not shown (got \"" + r.error.toStdString() + "\")");
         calm(r, "crash");
         infrastructure::StickReadSnapshots::instance().forget();
         const Bytes failed = bytesOf(k);
@@ -935,6 +943,80 @@ int main(int argc, char **argv)
         check(undone.pdb == before.pdb && undone.ol == before.ol && undone.mdb == before.mdb,
               "crash: Undo Last Save takes every file back to its bytes before both saves");
         std::cout << "case 10 (a failure halfway through Engine's relink) done\n";
+    }
+
+    // 11. Not a folder there. a) F1 holds no playlists in Engine (they are
+    //     deleted there, F1 kept): Engine is left alone with a note, the
+    //     other two are written. b) "P2", a playlist in every library:
+    //     each says so in a note, nothing is written, a skip.
+    {
+        const Stick k = stick("notfolder");
+        const std::string lib = pathToUtf8(k.library);
+        infrastructure::engine::deleteEnginePlaylistById(lib, engineIdOf(k, {"F1", "F1A"}));
+        infrastructure::engine::deleteEnginePlaylistById(lib, engineIdOf(k, {"F1", "F1B"}));
+        const auto was = k.snap("notfolder (before)");
+        const std::string mdb = readWhole(k.library / "Database2" / "m.db");
+        const SaveLoopResult r = save(k, {reorder(k, {"F1"}, {"F1B", "F1A"}, "F1B")});
+        check(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty(),
+              "notfolder: the save goes through (got \"" + r.error.toStdString() + "\")");
+        check(noted(r, "Engine DJ keeps its own order of \"F1\": there it holds no playlists, so there is nothing "
+                       "to put in order. The other libraries have the new order; nothing needs doing."),
+              "notfolder: the note says what, why and what next (got \"" + notesOf(r) + "\")");
+        calm(r, "notfolder");
+        check(readWhole(k.library / "Database2" / "m.db") == mdb, "notfolder: m.db untouched");
+        const auto now = k.snap("notfolder (after)");
+        same(now.pdb, reordered(was.pdb, "F1", {"F1B", "F1A"}), "notfolder: export.pdb written");
+        same(now.ol, reordered(was.ol, "F1", {"F1B", "F1A"}), "notfolder: OneLibrary written");
+        same(now.engine, was.engine, "notfolder: Engine as it was");
+
+        const Stick p = stick("playlist");
+        const Bytes before = bytesOf(p);
+        const SaveLoopResult q = save(p, {reorder(p, {"P2"}, {"X"}, "X")});
+        check(q.error.isEmpty() && q.skippedIds.size() == 1,
+              "playlist: a skip, no error (got \"" + q.error.toStdString() + "\")");
+        for (const char *library : {"rekordbox", "OneLibrary"}) {
+            check(noted(q, std::string(library) + " keeps its own order of \"P2\": there it is a playlist, not a "
+                                                  "folder, so it holds no playlists to order; nothing needs doing."),
+                  std::string("playlist: ") + library + " says it is a playlist there (got \"" + notesOf(q) + "\")");
+        }
+        check(noted(q, "Engine DJ keeps its own order of \"P2\": there it holds no playlists"),
+              "playlist: Engine DJ says so too (got \"" + notesOf(q) + "\")");
+        calm(q, "playlist");
+        const Bytes after = bytesOf(p);
+        check(after.pdb == before.pdb && after.mdb == before.mdb, "playlist: export.pdb and m.db not written");
+        std::cout << "case 11 (a playlist where the folder should be is left alone with a note) done\n";
+    }
+
+    // 12. A parent link broken far from the folder (P2 under a row 9999
+    //     that does not exist): Engine is left alone with the note, the
+    //     other two are written and the save goes through.
+    {
+        const Stick k = stick("parent");
+        const std::string mdbFile = pathToUtf8(k.library / "Database2" / "m.db");
+        {
+            sqlite3 *db = nullptr;
+            sqlite3_open_v2(mdbFile.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr);
+            const std::string sql =
+                "UPDATE Playlist SET parentListId = 9999 WHERE id = " + std::to_string(engineIdOf(k, {"P2"})) + ";";
+            check(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK, "parent: P2's parent broken");
+            sqlite3_close(db);
+        }
+        Stick only = k;
+        only.libs.engine = false;
+        const auto was = only.snap("parent (before)");
+        const std::string mdb = readWhole(k.library / "Database2" / "m.db");
+        const SaveLoopResult r = save(k, {reorder(k, {"F1"}, {"F1B", "F1A"}, "F1B")});
+        check(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty(),
+              "parent: the save goes through (got \"" + r.error.toStdString() + "\")");
+        check(noted(r, "\"F1\" keeps its own order in Engine DJ: Seabass found damaged playlist links in Engine DJ's "
+                       "library"),
+              "parent: the note says what, why and what next (got \"" + notesOf(r) + "\")");
+        calm(r, "parent");
+        check(readWhole(k.library / "Database2" / "m.db") == mdb, "parent: m.db untouched");
+        const auto now = only.snap("parent (after)");
+        same(now.pdb, reordered(was.pdb, "F1", {"F1B", "F1A"}), "parent: export.pdb written");
+        same(now.ol, reordered(was.ol, "F1", {"F1B", "F1A"}), "parent: OneLibrary written");
+        std::cout << "case 12 (a broken parent anywhere in Engine is left alone with a note) done\n";
     }
 
     if (g_failures != 0) {

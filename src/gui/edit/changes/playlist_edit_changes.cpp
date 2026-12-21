@@ -4655,9 +4655,9 @@ std::vector<BackupTarget> ReorderPlaylistsChange::filesToBackup(SaveContext &) c
 ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
 {
     const std::string name = spokenTitles(m_folder);
-    const QString folderSpoken = m_folder.empty() ? QStringLiteral("the top level")
+    const QString folderSpoken = m_folder.empty() ? QStringLiteral("the top level of the playlist list")
                                                   : QStringLiteral("\"%1\"").arg(QString::fromStdString(name));
-    const QString FolderSpoken = m_folder.empty() ? QStringLiteral("The top level") : folderSpoken;
+    const QString FolderSpoken = m_folder.empty() ? QStringLiteral("The top level of the playlist list") : folderSpoken;
     const std::string pioneer = m_pioneerRoot.toStdString();
     // Two of one title in the order shown: which is which cannot be told
     // in the other libraries, so none is written.
@@ -4742,37 +4742,61 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, OrderLabel);
             const std::string root = session.writeRoot();
             const QString engineDj = QStringLiteral("Engine DJ");
-            bool found = true;
-            if (!m_folder.empty()) {
-                const auto ids = engine::enginePlaylistIdsByTitles(root, m_folder);
-                if (ids.empty()) {
-                    enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. The "
-                                                          "other libraries have the new order; nothing needs doing.")
-                                               .arg(engineDj, folderSpoken);
-                    found = false;
-                } else if (ids.size() > 1) {
-                    enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has %3 folders of that "
-                                                          "name. Rename all but one of them in %1, then drag again.")
-                                               .arg(engineDj, folderSpoken)
-                                               .arg(ids.size());
-                    found = false;
-                } else {
-                    enginePlan.parentId = ids.front();
-                }
-            }
-            if (found) {
-                if (const auto children = engine::engineChildrenInOrder(root, enginePlan.parentId)) {
-                    for (const auto &child : *children) {
-                        enginePlan.ids.push_back(child.id);
-                        enginePlan.titles.push_back(child.title);
+            // Damaged links, anywhere in m.db: Engine is left alone, said
+            // in the summary; the other libraries are still written.
+            const QString damaged =
+                QStringLiteral("%1 keeps its own order in Engine DJ: Seabass found damaged playlist links in Engine "
+                               "DJ's library and does not change it then. The other libraries have the new order. "
+                               "Export the library to the stick again from Engine DJ to repair it, then drag here "
+                               "again.")
+                    .arg(FolderSpoken);
+            try {
+                bool found = true;
+                if (!m_folder.empty()) {
+                    const auto ids = engine::enginePlaylistIdsByTitles(root, m_folder);
+                    if (ids.empty()) {
+                        enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. "
+                                                              "The other libraries have the new order; nothing needs "
+                                                              "doing.")
+                                                   .arg(engineDj, folderSpoken);
+                        found = false;
+                    } else if (ids.size() > 1) {
+                        enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has %3 folders of "
+                                                              "that name. Rename all but one of them in %1, then drag "
+                                                              "again.")
+                                                   .arg(engineDj, folderSpoken)
+                                                   .arg(ids.size());
+                        found = false;
+                    } else {
+                        enginePlan.parentId = ids.front();
                     }
-                    enginePlan.read = true;
-                } else {
-                    enginePlan.leftAlone = QStringLiteral("%1 keeps its order in Engine DJ: its playlist links there "
-                                                          "are damaged. Move one playlist in that folder in Engine DJ, "
-                                                          "then drag here again.")
-                                               .arg(FolderSpoken);
                 }
+                if (found) {
+                    if (const auto children = engine::engineChildrenInOrder(root, enginePlan.parentId)) {
+                        if (children->empty()) {
+                            // Engine DJ marks no folder: a node holding no
+                            // playlists is a playlist there, or an empty one.
+                            enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: there it holds no "
+                                                                  "playlists, so there is nothing to put in order. The "
+                                                                  "other libraries have the new order; nothing needs "
+                                                                  "doing.")
+                                                       .arg(engineDj, folderSpoken);
+                        } else {
+                            for (const auto &child : *children) {
+                                enginePlan.ids.push_back(child.id);
+                                enginePlan.titles.push_back(child.title);
+                            }
+                            enginePlan.read = true;
+                        }
+                    } else {
+                        ctx.log().record("playlist-order: " + name + " in Engine DJ: its links do not form one chain");
+                        enginePlan.leftAlone = damaged;
+                    }
+                }
+            } catch (const std::exception &e) {
+                ctx.log().record("playlist-order: " + name + " left alone in Engine DJ: " + e.what());
+                enginePlan = LevelPlan{};
+                enginePlan.leftAlone = damaged;
             }
         }
         // Two children of one title in any library: no library is
@@ -4833,10 +4857,12 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
         }
     } catch (const std::exception &e) {
         ctx.log().record("playlist-order: " + name + " failed: " + e.what());
-        return ChangeOutcome::failure(QStringLiteral("The new order of %1 is not saved, nothing was changed: %2. Save "
-                                                     "again; if it fails once more, discard the staged changes, then "
-                                                     "drag again.")
-                                          .arg(folderSpoken, QString::fromStdString(e.what())));
+        // The raw reason is for the log; the person reads what, why, next.
+        return ChangeOutcome::failure(QStringLiteral("The new order of %1 is not saved, and nothing was changed: a "
+                                                     "library on the stick did not take it as written (the save log "
+                                                     "has the details). Save again; if it fails once more, discard "
+                                                     "the staged changes, then drag again.")
+                                          .arg(folderSpoken));
     }
     for (const LevelPlan *plan : {&pdbPlan, &oneLibraryPlan, &enginePlan}) {
         if (!plan->leftAlone.isEmpty()) {
