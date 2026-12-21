@@ -869,7 +869,7 @@ int main(int argc, char **argv)
         const auto targets = reorder(k, {}, ShownTop, "Q1")->filesToBackup(ctx);
         std::set<std::string> files;
         for (const auto &t : targets) {
-            files.insert(fs::path(pathFromUtf8(t.file)).filename().string());
+            files.insert(pathToUtf8(fs::path(pathFromUtf8(t.file)).filename()));
             check(t.label == "playlist-order", "backups: labelled playlist-order (got " + t.label + ")");
         }
         check(files == std::set<std::string>{"export.pdb", "exportLibrary.db", "m.db"},
