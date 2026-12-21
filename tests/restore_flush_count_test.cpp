@@ -20,6 +20,17 @@
 #include <map>
 #include <string>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#undef small
+#endif
+
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -282,10 +293,12 @@ int main()
         RestoreOptions options = f.restore;
         const std::string prefix = seabass::pathToUtf8(f.target);
         bool pulled = false;
+        int flushCalls = 0;
         seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
             if (step != seabass::infrastructure::DurableStep::Flush || path.rfind(prefix, 0) != 0) {
                 return 0;
             }
+            ++flushCalls;
             if (!pulled) {
                 pulled = true;
                 std::error_code ec;
@@ -300,7 +313,40 @@ int main()
         assert(summary.status == RestoreSummary::Status::Failed && "a last flush that fails with the drive gone is the drive gone");
         assert(summary.driveRemoved);
         assert(summary.message.find("not confirmed") != std::string::npos && "and the files whose flush failed are not told as complete");
+        // That it was the FINAL flush's branch: no group was big enough to flush mid-run, so the only flush that
+        // ran is the last one, and the report names how many files were left unconfirmed by it.
+        assert(flushCalls >= 1 && "the final flush ran, and failed");
+        assert(summary.writeErrors.size() == 1 && "the one failed flush is the only error: no file write failed mid-run");
+        assert(summary.message.find(" more were written but not confirmed on the drive") != std::string::npos
+               && "the final flush's drive-gone report counts the files it could not confirm");
         std::cout << "case final-flush-drive-gone OK\n";
+    }
+#endif
+
+    // ---- Both renames fail: the restored copy that is kept survives this run's own leftover sweep ----
+#if defined(_WIN32)
+    // Windows only, on purpose: it is the file held open without sharing that makes both the rename and the
+    // removal of the old file fail. On Linux and macOS a rename over a file always works while it is open.
+    {
+        Fixture f("kept-temp", 3, 3);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        const fs::path held = f.target / "PIONEER" / "Artwork" / "00001" / "a1.jpg";
+        const fs::path keptTemp = held.parent_path() / (seabass::pathToUtf8(held.filename()) + std::string(seabass::infrastructure::stick_backup::RestoreTempSuffix));
+        const std::string backupBytes = readFile(f.stick / "PIONEER" / "Artwork" / "00001" / "a1.jpg");
+        HANDLE handle = CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        assert(handle != INVALID_HANDLE_VALUE);
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore);  // overlay: not exact
+        CloseHandle(handle);
+        bool told = false;
+        for (const std::string &error : summary.writeErrors) {
+            told = told || (error.find("could not replace") != std::string::npos && error.find("was left as") != std::string::npos);
+        }
+        assert(told && "the restore says the copy was left under its temporary name");
+        std::error_code ec;
+        assert(fs::exists(keptTemp, ec) && "the copy the report names is still there: this run's sweep did not take it");
+        assert(readFile(keptTemp) == backupBytes && "and it holds the backup's bytes");
+        std::cout << "case kept-temp (the copy kept when both renames fail survives the leftover sweep) OK\n";
     }
 #endif
 

@@ -1096,7 +1096,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
 // Returns an error message or empty.
 std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                          const fs::path &destination, std::size_t chunkSize,
-                         const std::function<void(std::uint64_t)> &progress)
+                         const std::function<void(std::uint64_t)> &progress, std::vector<std::string> *keptTemps = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -1173,6 +1173,10 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
             }
             if (ec) {
                 // The old file is gone by now: the temporary file is the one copy left, and stays.
+                // The leftover sweep of this same run must not take it: it is told of it here.
+                if (keptTemps != nullptr) {
+                    keptTemps->push_back(normalizedPathKey(pathToGenericUtf8(temp)));
+                }
                 return "could not replace " + entry.name + ": " + ec.message() + "; the restored copy was left as "
                        + pathToUtf8(temp.filename());
             }
@@ -1625,6 +1629,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // per file and folder (#386). In the order written, so folder by
     // folder. UTF-8, by the rule in utf8_path.hpp.
     std::vector<std::string> written;
+    // Temporary copies a "could not replace" kept: the one copy left of a file, so the sweep leaves them.
+    std::vector<std::string> keptTemps;
     // How much of `written` is on the drive already, and how much is not: the
     // data goes out in groups while the restore runs (by default about 64 MB or
     // 2000 files), so the bar counts what has reached the drive, and the flush at
@@ -1797,7 +1803,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                              replaceSidecars, &summary.warnings)
-                                : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar);
+                                : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
+                                               &keptTemps);
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
             if (file.databaseMember) {
@@ -1947,6 +1954,10 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             auto couldNotRemove = [&]() {
                 summary.warnings.push_back(leftover + ", left by an earlier restore, could not be removed: " + failure);
             };
+            if (item.kind == Kind::Temp
+                && std::find(keptTemps.begin(), keptTemps.end(), normalizedPathKey(pathToGenericUtf8(path))) != keptTemps.end()) {
+                continue;  // this run's own "could not replace": the one copy of that file
+            }
             if (item.kind == Kind::Temp || item.kind == Kind::Other) {
                 // A record caught being written goes; any other name is
                 // none a restore makes, and not ours to judge.
