@@ -33,12 +33,18 @@
 // 7. The same save over a stale baseline: the file is left byte for byte.
 // 8. A playlist made in Engine only: export.pdb does not move, and the
 //    baseline is left byte for byte.
+// 9. Two rekordbox playlists, the save cancelled after the first: what
+//    landed stands, and the record follows export.pdb's sequence.
+// 10. A rekordbox playlist whose save leaves the record unreadable: the
+//    save stands with a warning that names the badge the stick may show
+//    ("Record out of date"). Undo puts the record back byte for byte.
 
 #include <QCoreApplication>
 
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <fstream>
 #include <memory>
 
 #include "domain/metadata_restore.hpp"
@@ -97,6 +103,47 @@ std::shared_ptr<PendingChange> restoreOntoRekordbox(const Planted &p)
     return std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"), p.stick.pioneerPath(),
                                                    QString::fromStdString(p.tracks[1].sourceId), proposal, 1);
 }
+
+// A rekordbox playlist whose apply asks for a cancel once it has landed,
+// as the Cancel button between two changes does.
+class CancelAfterPlaylist : public CreatePlaylistChange
+{
+public:
+    using CreatePlaylistChange::CreatePlaylistChange;
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CreatePlaylistChange::apply(ctx);
+        application::CancellationToken token = ctx.cancel();
+        token.cancel();
+        return outcome;
+    }
+};
+
+// A rekordbox playlist whose apply leaves the stick's record unreadable
+// once it has landed (a stick that went bad under the save).
+class SpoilRecordPlaylist : public CreatePlaylistChange
+{
+public:
+    SpoilRecordPlaylist(const QString &rekordbox, const QString &engine, fs::path record)
+        : CreatePlaylistChange(rekordbox, engine, "Made in Seabass", QStringList{QStringLiteral("rekordbox")})
+        , m_record(std::move(record))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CreatePlaylistChange::apply(ctx);
+        std::ofstream(m_record, std::ios::binary | std::ios::trunc) << "not a record";
+        return outcome;
+    }
+    // It writes a file of the stick's own in apply, which a save of
+    // playlist edits alone does not: its undo copy runs alongside the
+    // changes and would copy the spoilt record. Declared as no playlist
+    // edit, its undo copy is taken before apply.
+    QString playlistEdited() const override { return {}; }
+
+private:
+    fs::path m_record;
+};
 
 void reportError(const SaveLoopResult &result, const char *what)
 {
@@ -304,6 +351,49 @@ int main(int argc, char **argv)
         assert(testing::pdbSequence(p.stick) == testing::FixtureSequence);
         assert(testing::fileBytes(testing::baselineFileOf(p.stick)) == p.bytes && "nothing to follow");
         std::cout << "case 8 (an Engine-only playlist save leaves the record byte for byte) OK\n";
+    }
+
+    // 9. Cancelled after the first of two rekordbox playlists.
+    {
+        const Planted p = plantedStick(fixture, "ledger_playlist_cancel", testing::FixtureSequence);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CancelAfterPlaylist>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                   QStringList{QStringLiteral("rekordbox")}),
+             std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Never made",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        assert(saved.cancelled && saved.appliedIds.size() == 1 && "the first landed, the second never ran");
+        const auto after = testing::pdbSequence(p.stick);
+        assert(after > testing::FixtureSequence);
+        const auto b = testing::readBaseline(p.stick);
+        assert(b && b->pdbSequence == after && "what landed stands, and the record follows it");
+        firstTrackAsPlanted(*b, p.k1);
+        secondTrackAsPlanted(*b, p.k2);
+        std::cout << "case 9 (cancelled after the first playlist: the record follows what landed) OK\n";
+    }
+
+    // 10. The record unreadable after the save.
+    {
+        const Planted p = plantedStick(fixture, "ledger_playlist_spoilt", testing::FixtureSequence);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<SpoilRecordPlaylist>(p.stick.pioneerPath(), p.stick.enginePath(),
+                                                   testing::baselineFileOf(p.stick))},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
+        std::cout << "  warning: " << saved.warning.toStdString() << "\n";
+        assert(saved.warning.contains(QStringLiteral("could not be moved on with this save")));
+        assert(saved.warning.contains(QStringLiteral("\"Record out of date\"")));
+        assert(!saved.warning.contains(QStringLiteral("cue, rating and comment")));
+
+        const SaveLoopResult undone = testing::undoSave(saved, p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty() && undone.appliedIds.size() == 1);
+        // The playlist change declares backups, so the record was backed up
+        // up front, before the change spoilt it: Undo puts it back.
+        assert(testing::fileBytes(testing::baselineFileOf(p.stick)) == p.bytes && "Undo restores the record");
+        std::cout << "case 10 (record unreadable after a playlist save: warned, Undo restores it) OK\n";
     }
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";

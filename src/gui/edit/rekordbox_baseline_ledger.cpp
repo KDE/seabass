@@ -81,7 +81,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
         return {};
     }
     const bool hasWrites = !after.rekordboxWrites.empty();
-    if (!hasWrites && ctx.saveFailed()) {
+    if (ctx.saveFailed()) {
         return {};  // went back: export.pdb is where it was, and so is the record
     }
     const QString rekordbox = productName(domain::product_names::kRekordbox);
@@ -89,8 +89,8 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
         ? QStringLiteral("This save's cue, rating and comment writes onto rekordbox could not be recorded in the stick's "
                          "rekordbox baseline (%1). Sync after %2 Export will not know Seabass wrote them, and asks rather "
                          "than restores.")
-        : QStringLiteral("The stick's rekordbox baseline could not be moved on with this save (%1). The stick may show "
-                         "its record as out of date until the next Sync after %2 Export.");
+        : QStringLiteral("The record of this stick's last %2 export could not be moved on with this save (%1). The "
+                         "stick may show \"Record out of date\" until the next Sync after %2 Export.");
 
     // Current at save start: the record follows export.pdb's sequence to
     // where this save left it, whether or not the save wrote a cue, a rating

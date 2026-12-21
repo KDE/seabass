@@ -218,10 +218,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // origin ledger after the commit needs to know whether it was current
     // now. And the file joins the backups, under the first record's label,
     // so Undo puts it back with the catalogs. Only when a change declared
-    // something to back up: a save that declares nothing (Undo Last Save
-    // itself) writes no rekordbox cue or rating, so its ledger step never
-    // writes the baseline, and an extra record would be a copy nothing
-    // restores. A save without a rekordbox path keeps out of it entirely.
+    // something to back up: a save that declares nothing up front may still
+    // have its ledger step move the record on after the commit (#404), and
+    // that step backs the file up itself under "rekordbox-baseline". Undo
+    // Last Save is kept out of the ledger step by its beforeSave
+    // (noteRekordboxBaselineRecordedBySave), not by declaring nothing: it
+    // puts the baseline back from the backup with export.pdb. A save
+    // without a rekordbox path keeps out of it entirely.
     const BaselineAtSaveStart baselineAtStart = readBaselineAtSaveStart(ctx);
     const std::string baselineLabel = upfront.empty() ? std::string("rekordbox-baseline") : upfront.front().label;
     if (baselineAtStart.exists && !upfront.empty()) {
