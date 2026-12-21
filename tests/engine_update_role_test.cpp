@@ -36,6 +36,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
@@ -68,6 +69,11 @@ namespace
 {
 
 std::atomic<int> g_passes{0};
+// Case 7: the next rekordbox pass waits here until released (or cancelled),
+// so a stamp tick can come while the request's read is in flight.
+std::atomic<bool> g_holdNextRekordbox{false};
+std::atomic<bool> g_held{false};
+std::atomic<bool> g_release{false};
 
 int rowOf(const DetectedStickListModel &model, const std::string &mountPoint)
 {
@@ -155,6 +161,12 @@ int main(int argc, char **argv)
             std::vector<seabass::domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
             seabass::application::ProgressReporter &progress, seabass::application::CancellationToken cancel) {
             ++g_passes;
+            if (format == "rekordbox" && g_holdNextRekordbox.exchange(false)) {
+                g_held = true;
+                while (!g_release && !cancel.cancelled()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
             real(stage, format, path, tracks, notes, progress, cancel);
         },
         LibraryCatalogCache::realMtimeForTesting());
@@ -453,6 +465,74 @@ int main(int argc, char **argv)
         assert(model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool()
                && "15134 against 15133: the timer saw export.pdb change and asked again");
         std::cout << "case 6 (export.pdb changed outside Seabass: syncNeeded flips on the stat timer) OK\n";
+
+        // A read in flight holds the stamp it took when it started, and stores
+        // it when it ends. A stamp tick during the read compares against the
+        // previous read's stamp: it must not restart the read (which threw the
+        // half-done pass away and read the catalog again).
+        const auto holdRekordboxPass = [&] {
+            g_held = false;
+            g_release = false;
+            g_holdNextRekordbox = true;
+        };
+        const auto waitHeld = [&] {
+            QElapsedTimer timer;
+            timer.start();
+            while (!g_held && timer.elapsed() < 60000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+            assert(g_held && "the request's rekordbox pass started");
+        };
+        const auto tickAndSettle = [&] {
+            controller.checkCatalogStampsForTesting();
+            QElapsedTimer settle;
+            settle.start();
+            while (settle.elapsed() < 1000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+        };
+        {
+            writePdbSequence(pioneer, 15135);
+            const int before = g_passes.load();
+            holdRekordboxPass();
+            controller.refreshSyncNeeded();
+            waitHeld();
+            tickAndSettle();
+            g_release = true;
+            waitForAnswer(model, mountPoint, answers, 9);
+            tickAndSettle();
+            assert(g_passes.load() == before + 1 && "one rekordbox pass: the tick during the read restarted nothing");
+            assert(answers == 9 && "one answer");
+        }
+        std::cout << "case 7 (a stamp tick during the read does not restart it) OK\n";
+
+        // A write that lands during the read is newer than the stamp the read
+        // took: the next tick sees it and asks once more, exactly once.
+        {
+            writePdbSequence(pioneer, 15136);
+            const int before = g_passes.load();
+            holdRekordboxPass();
+            controller.refreshSyncNeeded();
+            waitHeld();
+            // Same size: only the time tells the two writes apart, and a
+            // filesystem without fine timestamps can give both the same one.
+            const auto pdbPath = pioneer / "rekordbox" / "export.pdb";
+            const auto readTime = fs::last_write_time(pdbPath);
+            for (int tries = 0; tries < 200 && fs::last_write_time(pdbPath) == readTime; ++tries) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                writePdbSequence(pioneer, 15137);
+            }
+            assert(fs::last_write_time(pdbPath) != readTime && "the write during the read has a time of its own");
+            g_release = true;
+            waitForAnswer(model, mountPoint, answers, 10);
+            assert(g_passes.load() == before + 1);
+            tickAndSettle();
+            waitForAnswer(model, mountPoint, answers, 11);
+            tickAndSettle();
+            assert(g_passes.load() == before + 2 && "the write during the read: one more rekordbox pass");
+            assert(answers == 11 && "and one more answer, no more");
+        }
+        std::cout << "case 7b (export.pdb written during the read: one more read on the next tick) OK\n";
 
         // Closing the folder forgets the answer with the row.
         controller.closeFolder(pathToQString(root));

@@ -1014,6 +1014,14 @@ void MediaController::onStamps(Stamps &&stamps)
         if (known == m_catalogStamps.end()) {
             continue;  // its first read is out and takes the stamp
         }
+        const auto request = m_engineUpdateRequests.find(stick.mountPoint);
+        if (request != m_engineUpdateRequests.end() && request->second && request->second->busy()) {
+            // A read is out: the stamp it took when it started replaces this one when it
+            // ends, and a write since then shows on the next tick. Restarting it here
+            // threw its half-done pass away and read the catalog again. A read that hangs
+            // holds later changes back until it ends (a stat of that stick hangs as well).
+            continue;
+        }
         const auto now = std::find_if(stamps.begin(), stamps.end(),
                                       [&](const auto &entry) { return entry.first == stick.mountPoint; });
         if (now != stamps.end() && known->second != now->second) {
