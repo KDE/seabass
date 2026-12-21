@@ -1174,7 +1174,9 @@ TestCase {
     }
 
     // Anything the user has to read is never only a toast (#316): a clean
-    // run is the toast, and each of these keeps the dialog and says its line.
+    // run is the toast, and each of these keeps the dialog and says its
+    // line. The one exception is the first-second-cues line, which is the
+    // preference's own doing and rides the toast as information (#390).
     function test_aRunWithSomethingToReadIsNotOnlyAToast_data() {
         return [
             {tag: "clean", change: {}, said: 1, line: "", text: "5 tracks stored"},
@@ -1184,6 +1186,8 @@ TestCase {
              text: "1 track stored, 499 already current"},
             {tag: "allCurrent", change: {tracksAdded: 0, tracksUnchanged: 500, tracksSeen: 500}, said: 1, line: "",
              text: "All 500 already current"},
+            {tag: "cuesLeftOut", change: {cuesAtStartLeftOut: 2}, said: 1, line: "",
+             text: "5 tracks stored 2 cues in the first second left out, as Preferences asks (Treat cues in the first second as accidental)."},
             {tag: "rerunWithLine", change: {tracksAdded: 3, tracksUnchanged: 497, tracksSeen: 500, tracksWithoutIdentity: 1},
              said: 0, line: "3 newly stored, 497 already current.", also: "1 track with too little to go on."},
             {tag: "cancelled", change: {tracksAdded: 3, tracksUnchanged: 100, tracksSeen: 500, cancelled: true},
@@ -1194,7 +1198,6 @@ TestCase {
             {tag: "notKept", change: {analysisError: "cannot write the part"}, said: 0, line: "were not kept: cannot write the part"},
             {tag: "tooLittle", change: {tracksWithoutIdentity: 1}, said: 0, line: "1 track with too little to go on."},
             {tag: "tooLittleMany", change: {tracksWithoutIdentity: 3}, said: 0, line: "3 tracks with too little to go on."},
-            {tag: "cuesLeftOut", change: {cuesAtStartLeftOut: 2}, said: 0, line: "2 cues in the first second left out"},
             {tag: "storedCopyWon", change: {tracksSkipped: 1}, said: 0, line: "1 where the stored copy won"},
         ];
     }
