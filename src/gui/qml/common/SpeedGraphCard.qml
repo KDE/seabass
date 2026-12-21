@@ -62,7 +62,6 @@ ColumnLayout {
             font.pointSize: Theme.fontSmall
             wrapMode: Text.WordWrap
             text: "Read " + root.latest(false) + "  ·  Write " + root.latest(true)
-                + "   (round marks are reads, square marks are writes)"
         }
         ComboBox {
             id: choice

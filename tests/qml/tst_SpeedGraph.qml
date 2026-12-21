@@ -79,6 +79,7 @@ TestCase {
         compare(made.join("|"), "all|", "all ports");
         compare(findChild(c, "speedLatest").text.indexOf("Read 81 MB/s") === 0, true, findChild(c, "speedLatest").text);
         verify(findChild(c, "speedLatest").text.indexOf("Write 40 MB/s") > 0, findChild(c, "speedLatest").text);
+        verify(findChild(c, "speedLatest").text.indexOf("marks") < 0, "the legend says it, not the header");
     }
 
     // No port known (Windows, macOS for now): no choice, one line.
