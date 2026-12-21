@@ -369,9 +369,9 @@ Page {
         }
         // Cues in the first second left out is the preference's own doing
         // (Treat cues in the first second as accidental, on by default), so
-        // it rides with the save as information -- said in the toast after a
-        // clean save, in the dialog when one opens for another reason -- and
-        // never makes a finished save a modal popup on its own (#390).
+        // it rides with the save as information: said in the toast after a
+        // clean save, in the dialog when one opens for another reason, and
+        // it never makes a finished save a modal popup on its own (#390).
         const cuesLeftOut = run.cuesAtStartLeftOut > 0
             ? run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
               + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental)."
