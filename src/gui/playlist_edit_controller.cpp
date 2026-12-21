@@ -761,6 +761,10 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                m_staged.insert(id);
                record(id, {QStringLiteral("move-playlist"), playlistTitles.join(PlaylistFileSeparator), QString(),
                            parentTitles.join(PlaylistFileSeparator), -1, beforeSibling});
+               if (m_replaying) {
+                   // An order kept as one drop with this move finds it here.
+                   m_replayMoves[playlistTitles.join(PlaylistFileSeparator)] = id;
+               }
                ++m_pendingRevision;
                emit pendingChanged();
                if (onStaged) {
@@ -781,7 +785,8 @@ bool PlaylistEditController::reorderPlaylists(const QString &rekordboxPath, cons
 bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordboxPath, const QString &enginePath,
                                                          const QStringList &folderTitles, const QStringList &orderTitles,
                                                          const QString &draggedTitle,
-                                                         const std::function<void(const QString &)> &onRefused)
+                                                         const std::function<void(const QString &)> &onRefused,
+                                                         const QStringList &pairedMove)
 {
     setErrorMessage({});
     const auto refuse = [this, onRefused](const QString &why) {
@@ -848,10 +853,12 @@ bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordbo
     const QString shown = shownForEdit();
     // The dragged row where it lands: two playlists of its name there in
     // a library would leave the order to a guess, so it is refused now,
-    // as a move is.
+    // as a move is. Found by its titles: a "/" in one (#324) is no level.
     const QString landed = prefix + draggedTitle;
-    lookUp(rekordboxPath, enginePath, landed.toStdString(), std::string(),
-           [=, this](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
+    std::vector<std::string> landedTitles = folder;
+    landedTitles.push_back(draggedTitle.toStdString());
+    lookUpByTitles(rekordboxPath, enginePath, landedTitles,
+           [=, this](const PlaylistWhereabouts &where) {
                if (where.onStick.isEmpty()) {
                    refuse(QStringLiteral("This stick has no library to put playlists in order in."));
                    return;
@@ -887,12 +894,16 @@ bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordbo
                    return;
                }
                m_staged.insert(id);
+               // Kept with the move it was dropped with, if any (`anyway`,
+               // the moved playlist's titles in `titles`): a replay stages
+               // both or neither.
                record(id, {QStringLiteral("order-playlists"), folderTitles.join(PlaylistFileSeparator), QString(),
-                           orderTitles.join(PlaylistFileSeparator), -1, draggedTitle, false, QString(), shown});
+                           orderTitles.join(PlaylistFileSeparator), -1, draggedTitle, !pairedMove.isEmpty(),
+                           pairedMove.join(PlaylistFileSeparator), shown});
                ++m_pendingRevision;
                emit pendingChanged();
            },
-           /*withReach=*/false, refuse);
+           refuse);
     return true;
 }
 
@@ -912,16 +923,18 @@ bool PlaylistEditController::movePlaylistInOrder(const QString &rekordboxPath, c
     // staged in.
     return movePlaylistWithRefusal(
         rekordboxPath, enginePath, playlistTitles, parentTitles, QString(), nullptr,
-        [this, rekordboxPath, enginePath, parentTitles, orderTitles, dragged, into](const QString &moveId) {
+        [this, rekordboxPath, enginePath, playlistTitles, parentTitles, orderTitles, dragged,
+         into](const QString &moveId) {
             QPointer<LibraryEditSession> stagedIn = m_session;
-            reorderPlaylistsWithRefusal(rekordboxPath, enginePath, parentTitles, orderTitles, dragged,
-                                        [this, moveId, stagedIn, dragged, into](const QString &why) {
-                                            unstageIn(stagedIn, moveId);
-                                            setErrorMessage(why + QStringLiteral(" Moving \"%1\" into %2 is not "
-                                                                                 "staged either, so nothing is "
-                                                                                 "waiting to be saved for this drop.")
-                                                                      .arg(dragged, into));
-                                        });
+            reorderPlaylistsWithRefusal(
+                rekordboxPath, enginePath, parentTitles, orderTitles, dragged,
+                [this, moveId, stagedIn, dragged, into](const QString &why) {
+                    unstageIn(stagedIn, moveId);
+                    setErrorMessage(why + QStringLiteral(" Moving \"%1\" into %2 is not staged either, so nothing "
+                                                         "is waiting to be saved for this drop.")
+                                              .arg(dragged, into));
+                },
+                playlistTitles);
         });
 }
 
@@ -3544,6 +3557,21 @@ void PlaylistEditController::lookUpFolder(const QString &rekordboxPath, const QS
     runNextLookup();
 }
 
+void PlaylistEditController::lookUpByTitles(const QString &rekordboxPath, const QString &enginePath,
+                                            const std::vector<std::string> &titles,
+                                            std::function<void(const PlaylistWhereabouts &)> then,
+                                            std::function<void(const QString &)> refused)
+{
+    Lookup lookup{rekordboxPath, enginePath, std::string(), std::string(), std::string(),
+                  [then = std::move(then)](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
+                      then(where);
+                  }};
+    lookup.byTitles = titles;
+    lookup.refused = std::move(refused);
+    m_lookups.push_back(std::move(lookup));
+    runNextLookup();
+}
+
 void PlaylistEditController::runNextLookup()
 {
     if (m_lookupWatcher.isRunning()) {
@@ -3557,7 +3585,12 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach]() {
+         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach,
+         byTitles = next.byTitles]() {
+            if (!byTitles.empty()) {
+                PlaylistWhereabouts where = playlistWhereaboutsByTitles(rekordboxPath, enginePath, byTitles);
+                return std::make_pair(std::move(where), PlaylistWhereabouts{});
+            }
             if (!folderTitles.empty()) {
                 auto contents = std::make_shared<FolderContents>(folderContents(rekordboxPath, enginePath, folderTitles));
                 PlaylistWhereabouts where;
@@ -4119,6 +4152,7 @@ bool PlaylistEditController::keepLeftOverEdits(const QString &rekordboxPath, con
     m_ownsSnapshot = true;
     m_snapshotLibraryId = id;
     m_replay.assign(edits->requests.begin(), edits->requests.end());
+    m_replayMoves.clear();
     m_replayTotal = static_cast<int>(m_replay.size());
     m_replayRefusals.clear();
     m_replayRekordboxPath = rekordboxPath;
@@ -4170,8 +4204,37 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
         return createFolder(rb, en, r.playlist, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("order-playlists")) {
-        return reorderPlaylists(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts),
-                                r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts), r.newName);
+        const QStringList folder = r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
+        const QStringList order = r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
+        if (!r.anyway || r.titles.isEmpty()) {
+            return reorderPlaylists(rb, en, folder, order, r.newName);
+        }
+        // One drop with a move (movePlaylistInOrder): both are kept or
+        // neither, as when the drop was made.
+        const QStringList moved = titles;
+        const QString dragged = moved.isEmpty() ? r.newName : moved.back();
+        const QString into = folder.isEmpty() ? QStringLiteral("the top level")
+                                              : QStringLiteral("\"%1\"").arg(folder.join(QLatin1Char('/')));
+        const auto it = m_replayMoves.find(r.titles);
+        if (it == m_replayMoves.end() || m_staged.count(it->second) == 0) {
+            m_replayError = QStringLiteral("The new order of %1 could not be kept: it was one drop with moving \"%2\" "
+                                           "there, and that move was not kept. Drag \"%2\" again.")
+                                .arg(into, dragged);
+            return false;
+        }
+        const QString moveId = it->second;
+        QPointer<LibraryEditSession> stagedIn = m_session;
+        return reorderPlaylistsWithRefusal(
+            rb, en, folder, order, r.newName,
+            [this, moveId, stagedIn, dragged, into](const QString &) {
+                // The order's own reason is this call's refusal; the move
+                // it takes back is said, and counted, as one more.
+                unstageIn(stagedIn, moveId);
+                m_replayRefusals << QStringLiteral("Moving \"%1\" into %2 was one drop with the new order of %2, "
+                                                   "so it is not kept either. Drag \"%1\" again.")
+                                        .arg(dragged, into);
+            },
+            moved);
     }
     if (r.kind == QLatin1String("delete-folder")) {
         return deleteFolder(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts),

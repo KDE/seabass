@@ -328,9 +328,13 @@ public:
     Q_INVOKABLE bool reorderPlaylists(const QString &rekordboxPath, const QString &enginePath,
                                       const QStringList &folderTitles, const QStringList &orderTitles,
                                       const QString &draggedTitle);
+    // `pairedMove`: the titles of the playlist movePlaylistInOrder moved in
+    // for this order. The order is kept with that mark, so a replay after a
+    // crash takes both or neither, as the drop did.
     bool reorderPlaylistsWithRefusal(const QString &rekordboxPath, const QString &enginePath,
                                      const QStringList &folderTitles, const QStringList &orderTitles,
-                                     const QString &draggedTitle, const std::function<void(const QString &)> &onRefused);
+                                     const QString &draggedTitle, const std::function<void(const QString &)> &onRefused,
+                                     const QStringList &pairedMove = {});
     // A drop between two rows of another folder (#384): the row moved in
     // last (movePlaylist with no sibling, which no library can refuse for
     // a sibling it lacks), then that folder put in `orderTitles` order
@@ -508,6 +512,12 @@ private:
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
+    // The same for the node these titles name from the top level down,
+    // never by a joined path (playlistWhereaboutsByTitles): a title may
+    // hold a "/" (#324). `refused` as for lookUp.
+    void lookUpByTitles(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
+                        std::function<void(const PlaylistWhereabouts &)> then,
+                        std::function<void(const QString &)> refused);
     // What deleting the folder at `path` stages, from what the stick
     // holds: the playlists inside, then the folders from the deepest up,
     // each with the libraries holding it; or why it cannot.
@@ -698,6 +708,7 @@ private:
         std::optional<domain::PlaylistPath> path;
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
+        std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
     };
     std::deque<Lookup> m_lookups;
@@ -852,6 +863,10 @@ private:
     // The running call's refusal (setErrorMessage holds it back while
     // replaying), and what staging it would have changed.
     QString m_replayError;
+    // The moves a replay staged again, by the moved playlist's titles
+    // (joined by PlaylistFileSeparator) to their new change ids: an order
+    // kept as one drop with a move takes that move back when it is refused.
+    std::map<QString, QString> m_replayMoves;
     int m_replayRevision = 0;
     std::size_t m_replayWaiting = 0;
     // The running call found nothing to do (a where-missing create of a

@@ -34,7 +34,10 @@ namespace seabass::gui
 //             "order-playlists" (#384), the folder's titles joined by
 //             PlaylistFileSeparator (empty: the top level), `title` its
 //             children's titles in the new order the same way, `newName`
-//             the row dragged, and `shown` the library Browse showed. An
+//             the row dragged, and `shown` the library Browse showed;
+//             dropped with a move into the folder (movePlaylistInOrder),
+//             `anyway` is true and `titles` the moved playlist's titles,
+//             so a replay keeps both or neither. An
 //             older build refuses the kind it does not know, one edit,
 //             and keeps the rest
 //   file: the track's file, absolute in memory, relative to the stick's

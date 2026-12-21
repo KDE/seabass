@@ -1033,6 +1033,160 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // Box as boxStick has it, and Solo at the top level in every library.
+    function boxAndSoloStick() {
+        const stick = boxStick();
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(stickFixture.plantPlaylistsInOrder(stick, library, ["Solo"]), "Solo in " + library);
+        }
+        return stick;
+    }
+    function boxAndSoloList(edits, pioneer, engine) {
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Box", 0, true, false), node("Box/A", 1, false, true), node("Box/B", 1, false, true),
+                               node("Box/C", 1, false, true), node("Solo", 0, false, true)],
+            playlistTrackCounts: ({})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C|Solo");
+        return list;
+    }
+    function spokenMoveAndOrder(edits) {
+        return edits.stagedTreeEdits().map(e => e.kind === "order"
+                                           ? "order " + e.parent.join("/") + ": " + e.order.join(",")
+                                           : e.kind === "move" ? "move " + e.titles.join("/") + " > " + e.parent.join("/")
+                                           : e.kind).join(" | ");
+    }
+
+    // #384 condition 1: Solo dropped by the pointer between A and B of Box,
+    // wired like the page, stages the move in last and then Box's new
+    // order, in that order; kept over a crash the two are staged again as
+    // a pair; saved, Box reads A, Solo, B, C in rekordbox, OneLibrary and
+    // Engine alike, and Solo is no longer at the top level.
+    function test_aDropBetweenRowsOfAnotherFolderSavesTheMoveAndItsOrderEverywhere() {
+        const stick = boxAndSoloStick();
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const list = boxAndSoloList(edits, pioneer, engine);
+        dragDrop(list, "Solo", "Box/B", 0.2);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 2, 5000);
+        compare(spokenMoveAndOrder(edits), "move Solo > Box | order Box: A,Solo,B,C");
+        tryVerify(() => names(list) === "All tracks|Box|Box/A|Solo|Box/B|Box/C", 2000, "shown where it lands: "
+                  + names(list));
+
+        // Kept over a crash: one drop, kept as such, staged again as a pair.
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        list.destroy();
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const batch = JSON.parse(stickFixture.readText(file));
+        compare(JSON.stringify(batch.edits.map(e => e.kind)), JSON.stringify(["move-playlist", "order-playlists"]));
+        compare(batch.edits[1].anyway, true, "the order is kept as one drop with its move");
+        compare(batch.edits[1].titles, "Solo");
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([2, 2]), JSON.stringify(refusals));
+        compare(spokenMoveAndOrder(edits), "move Solo > Box | order Box: A,Solo,B,C");
+
+        const again = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        saved(again);
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            compare(boxOrderIn(stick, library), "Box/A,Box/Solo,Box/B,Box/C", "where it was dropped in " + library);
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Solo") < 0, "Solo left the top level in " + library);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A drop whose order is refused takes its move back: when it is
+    // staged, and when the kept pair is staged again after a crash (here
+    // the kept order made to name A twice, as a stick changed meanwhile
+    // could refuse it). Nothing is left staged, and each is said.
+    function test_aRefusedOrderTakesItsMoveBackAtStagingAndAfterACrash() {
+        const stick = boxAndSoloStick();
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.movePlaylistInOrder(pioneer, engine, ["Solo"], ["Box"], ["A", "Solo", "A"]), edits.errorMessage);
+        const said = settledEdits(edits);
+        compare(said, "The new order of \"Box\" was not staged: two playlists there are called \"A\", and Seabass "
+                + "cannot tell them apart in every library. Rename one of them, then drag again. Moving \"Solo\" "
+                + "into \"Box\" is not staged either, so nothing is waiting to be saved for this drop.");
+        compare(session.pendingCount, 0, "the move is taken back with the order");
+        compare(spokenMoveAndOrder(edits), "");
+
+        verify(edits.movePlaylistInOrder(pioneer, engine, ["Solo"], ["Box"], ["A", "Solo", "B", "C"]),
+               edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const batch = JSON.parse(stickFixture.readText(file));
+        compare(batch.edits.length, 2);
+        batch.edits[1].title = ["A", "Solo", "A"].join("\u001f");
+        verify(stickFixture.writeText(file, JSON.stringify(batch)));
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([0, 2]), JSON.stringify(refusals));
+        verify(refusals.join(" ").indexOf("Moving \"Solo\" into \"Box\" was one drop with the new order of \"Box\", "
+                                          + "so it is not kept either.") >= 0, JSON.stringify(refusals));
+        const again = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        compare(again.pendingCount, 0, "neither is staged again");
+        compare(spokenMoveAndOrder(edits), "");
+        for (const said of refusals) {
+            verify(said.indexOf("--") < 0 && said.indexOf("\u2014") < 0, said);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A "/" in a title is no level (#324): folder AC holds DC and Other in
+    // Engine DJ, and a playlist "AC/DC" is at the top level. DC dragged
+    // within AC is told apart from the top-level one by its titles, so its
+    // order is staged, not refused as two of one name, and saved.
+    function test_aFolderOrderFindsTheDraggedRowByItsTitles() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantEngineSlashTwin(stick, "AC", "DC"), "two playlists spell AC/DC");
+        verify(stickFixture.plantPlaylistsInOrder(stick, "engine", ["AC/Other"]));
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const inAC = () => stickFixture.playlistsIn(stick, "engine").filter(p => p === "AC/DC" || p === "AC/Other")
+                           .join(",");
+        const before = inAC();
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.reorderPlaylists(pioneer, engine, ["AC"], ["Other", "DC"], "DC"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1, "staged");
+        saved(session);
+        compare(edits.lastSavedSummary, "The playlists in \"AC\" put in the new order");
+        const after = inAC();
+        verify(after !== before, before + " -> " + after);
+        compare(after, "AC/DC,AC/Other,AC/DC", "Other before DC inside AC, the top-level AC/DC first as it was");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // A saved folder and a playlist dragged onto a folder made in this
     // session and not saved yet, wired like the page: the new folder is
     // marked while each is held over it, and each drop is staged.
