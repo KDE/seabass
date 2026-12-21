@@ -1058,6 +1058,20 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
             emit actionFeedback(m_statusMessage, true);
             break;
         }
+        // Warnings that are neither unread nor kept-old (a skipped link, a
+        // file that could not be opened, a fingerprint that could not be
+        // taken): the run completed, but "done" alone would hide them (#403).
+        if (!outcome.warnings.empty()) {
+            setStatusMessage(QStringLiteral("Backup finished with %5 warning(s): %1 added, %2 changed, %3 removed (%4 read "
+                                            "from the stick). See Full Stick Backup for details.")
+                                 .arg(outcome.added)
+                                 .arg(outcome.changed)
+                                 .arg(outcome.removed)
+                                 .arg(bytes)
+                                 .arg(outcome.warnings.size()));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Backup complete and verified: %1 added, %2 changed, %3 removed (%4 read from the stick).")
                              .arg(outcome.added)
                              .arg(outcome.changed)
