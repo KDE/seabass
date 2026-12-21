@@ -140,6 +140,11 @@ Item {
     // tracks are copied. Anything else staged with them, and the
     // unsaved-changes dialog's Save, keep the modal one.
     property bool savesInBackground: false
+    // A page that leaves while its background save runs (Clean Up
+    // Duplicates, #387): the leave goes at once instead of waiting for the
+    // save, which goes on without the page. The window says how it ended
+    // (Main.qml), so the page's own summary stays shut for such a save.
+    property bool leaveDuringBackgroundSave: false
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
@@ -341,6 +346,10 @@ Item {
     // saying why; one that leaves nothing staged (a failed Undo Last
     // Save, say) still goes, as nothing would be lost.
     function requestLeave(leaveFn) {
+        if (host.writing && host.leaveDuringBackgroundSave && host.session.writingPassively === true) {
+            leaveFn();
+            return;
+        }
         if (host.writing) {
             internal.pendingLeave = leaveFn;
             internal.leaveAfterSave = true;
@@ -622,6 +631,12 @@ Item {
             writingRefusedDialog.open();
         }
         function onSaveFinished(summary) {
+            // A background save the window reports itself (Main.qml): the
+            // page may be gone by then, so it is the window's, always.
+            if (summary.backgroundTag && summary.backgroundTag.length > 0) {
+                internal.dropPendingLeave();
+                return;
+            }
             // On quit the window shows its own summary (see Main.qml).
             if (host.registry && host.registry.quitAfterSave === true) {
                 internal.dropPendingLeave();

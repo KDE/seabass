@@ -128,6 +128,7 @@ ApplicationWindow {
                 const copying = EditSessionRegistry.passiveWriteCloseText();
                 if (copying.length > 0) {
                     copyCloseDialog.headline = copying;
+                    copyCloseDialog.title = copying.indexOf("duplicates") >= 0 ? "Still cleaning up" : "Still copying";
                     copyCloseDialog.open();
                 }
             }
@@ -256,6 +257,63 @@ ApplicationWindow {
         onCloseRequested: window.close()
     }
 
+    // Clean Up Duplicates saves in the background (#387): the page may be
+    // gone when it ends, so the window says how it went. A whole save asks
+    // whether to go on to Clean Up, where the files it made unneeded are
+    // deleted; anything else shows the usual summary.
+    property string dedupLibraryId: ""
+    function dedupSaveEnded(libraryId, summary) {
+        const whole = summary !== undefined && summary !== null
+            && !(summary.error && summary.error.length > 0)
+            && !(summary.warning && summary.warning.length > 0)
+            && summary.cancelled !== true && !(summary.skipped > 0)
+            && summary.written > 0 && summary.written === summary.total;
+        if (!whole) {
+            backgroundSummaryDialog.show(summary);
+            return;
+        }
+        window.dedupLibraryId = libraryId;
+        dedupDoneDialog.open();
+    }
+    // To the Clean Up page of the stick that was cleaned, found by its
+    // library id: where it is mounted now is not where it was.
+    function openCleanUpOf(libraryId) {
+        const stick = EditSessionRegistry.mountedStickFor(libraryId);
+        if (stick.stickLabel === undefined) {
+            dedupGoneDialog.open();
+            return;
+        }
+        stackView.push(pendingDeletionsPageComponent, {
+            stickLabel: stick.stickLabel,
+            rekordboxPath: stick.rekordboxPath,
+            enginePath: stick.enginePath,
+        });
+    }
+    MessageDialog {
+        id: dedupDoneDialog
+        objectName: "dedupDoneDialog"
+        title: "Deduplication Done"
+        headline: "Deduplication done. Head over to Clean Up to actually delete the now-unneeded files."
+        acceptText: "Go to Clean Up"
+        acceptObjectName: "dedupGoToCleanUpButton"
+        rejectText: "Later"
+        onAccepted: window.openCleanUpOf(window.dedupLibraryId)
+    }
+    MessageDialog {
+        id: dedupGoneDialog
+        objectName: "dedupGoneDialog"
+        severity: SeabassDialog.Warning
+        title: "Stick Not Connected"
+        headline: "The stick that was cleaned up is not connected any more. Plug it back in, then open Clean Up "
+            + "from its page to delete the now-unneeded files."
+        showReject: false
+        acceptText: "Understood"
+    }
+    OperationSummaryDialog {
+        id: backgroundSummaryDialog
+        objectName: "backgroundSummaryDialog"
+    }
+
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
@@ -281,6 +339,9 @@ ApplicationWindow {
             // Restore original analysis): the Damaged badges on the waveforms
             // open now are asked again.
             DamagedAnalysisMarks.refresh();
+            if (summary.backgroundTag === "dedup" && !EditSessionRegistry.quitAfterSave) {
+                window.dedupSaveEnded(libraryId, summary);
+            }
             if (EditSessionRegistry.quitAfterSave && !EditSessionRegistry.anyWriting) {
                 quitSummaryDialog.show(summary);
             }

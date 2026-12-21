@@ -64,6 +64,11 @@ class LibraryEditSession : public QObject
     // dialog stays closed. Set before writing turns true, cleared on the
     // same stateChanged that turns it false.
     Q_PROPERTY(bool writingPassively READ writingPassively NOTIFY stateChanged)
+    // What the page that saves in the background says it is saving
+    // ("dedup": Clean Up Duplicates), taken when the save starts. The window
+    // reports such a save when it ends, whether or not the page is still
+    // there (#387), and says what it is while the window is closed on it.
+    Q_PROPERTY(QString backgroundTag READ backgroundTag WRITE setBackgroundTag)
     Q_PROPERTY(bool lockHeld READ lockHeld NOTIFY stateChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
     Q_PROPERTY(QStringList pendingDescriptions READ pendingDescriptions NOTIFY pendingChanged)
@@ -119,6 +124,10 @@ public:
     QString editorOwner() const { return m_editorOwner; }
     bool writing() const { return m_writing; }
     bool writingPassively() const { return m_writingPassively; }
+    QString backgroundTag() const { return m_backgroundTag; }
+    void setBackgroundTag(const QString &tag) { m_backgroundTag = tag; }
+    // The tag the running background save was started with, "" when none runs.
+    QString runningBackgroundTag() const { return m_writingPassively ? m_savingTag : QString(); }
     // "USB Stick X", or "the stick" when it has no label.
     QString stickName() const;
     // Why a stage() or stageAll() is refused while a save runs: the text
@@ -400,6 +409,8 @@ private:
     bool m_cancelRequested = false;
     bool m_writing = false;
     bool m_writingPassively = false;
+    QString m_backgroundTag;
+    QString m_savingTag;
     HeldStickLocks m_heldStickLocks;
     std::function<void()> m_saveHandledBy;
     bool m_lockHeld = false;

@@ -197,6 +197,11 @@ QString EditSessionRegistry::passiveWriteCloseText() const
 {
     for (const auto &[id, session] : m_sessions) {
         if (session->writing() && session->writingPassively()) {
+            if (session->runningBackgroundTag() == QLatin1String("dedup")) {
+                return QStringLiteral("Seabass is cleaning up duplicates on %1. The window stays open until it is "
+                                      "done. Close it then, or cancel the clean-up first.")
+                    .arg(session->stickName());
+            }
             return QStringLiteral("Seabass is copying tracks to %1. The window stays open until the copy is done. "
                                   "Close it then, or cancel the copy first.")
                 .arg(session->stickName());
@@ -495,6 +500,20 @@ QString EditSessionRegistry::mountPointForPath(const QString &anyLibraryPath) co
         return pathToQString(p.parent_path());
     }
     return anyLibraryPath;
+}
+
+QVariantMap EditSessionRegistry::mountedStickFor(const QString &libraryId) const
+{
+    if (libraryId.isEmpty() || !m_mediaController) {
+        return {};
+    }
+    const auto stick = m_mediaController->stickForLibraryId(libraryId);
+    if (!stick || !stick->mounted) {
+        return {};
+    }
+    return {{QStringLiteral("stickLabel"), QString::fromStdString(stick->label)},
+            {QStringLiteral("rekordboxPath"), QString::fromStdString(stick->rekordboxPath.value_or(std::string()))},
+            {QStringLiteral("enginePath"), QString::fromStdString(stick->enginePath.value_or(std::string()))}};
 }
 
 QString EditSessionRegistry::libraryIdForPath(const QString &anyLibraryPath)

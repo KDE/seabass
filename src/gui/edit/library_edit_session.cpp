@@ -775,9 +775,11 @@ void LibraryEditSession::saveInBackground()
         return;
     }
     m_writingPassively = true;
+    m_savingTag = m_backgroundTag;
     save();
     if (!m_writing) {
         m_writingPassively = false;
+        m_savingTag.clear();
         m_heldStickLocks.reset();
     }
 }
@@ -1529,6 +1531,8 @@ void LibraryEditSession::onSaveFinished()
         // Shown by the page's panel rather than the modal dialog
         // (saveInBackground): a clean one ends there, with no summary.
         {"passive", m_writingPassively},
+        // What the page that started it says it saved (backgroundTag).
+        {"backgroundTag", m_writingPassively ? m_savingTag : QString()},
     };
     QStringList appliedToTell = result.appliedIds;
     QStringList skippedIds = result.skippedIds;
@@ -1626,6 +1630,7 @@ void LibraryEditSession::onSaveFinished()
     // Cleared before writing turns false, so nothing sees a passive save
     // that is no longer writing.
     m_writingPassively = false;
+    m_savingTag.clear();
     setWriting(false);
     m_lastSkippedIds = skippedIds;
     for (const QString &id : std::as_const(appliedToTell)) {

@@ -156,6 +156,12 @@ public:
     // folder is not there.
     QString libraryIdOfDriveHolding(const QString &folder);
     Q_INVOKABLE QString mountPointForPath(const QString &anyLibraryPath) const;
+    // The stick with this library id as it is listed now, found by the id
+    // and not by where it was mounted: {stickLabel, rekordboxPath,
+    // enginePath}, or an empty map when no mounted stick has that id (it was
+    // pulled, or came back as another stick). For a button that opens a page
+    // of "that stick" some time after it was named (#387).
+    Q_INVOKABLE QVariantMap mountedStickFor(const QString &libraryId) const;
 
     Q_INVOKABLE bool isLockedByOther(const QString &libraryId);
     Q_INVOKABLE QVariantMap lockHolder(const QString &libraryId);

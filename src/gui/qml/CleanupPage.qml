@@ -57,6 +57,15 @@ Page {
         onActivated: cleanupController.unstageAll()
     }
 
+    readonly property bool dedupOnlyStaged: cleanupController.stagedCount > 0 && editHost.session !== null
+        && editHost.session !== undefined && editHost.session.pendingCount === cleanupController.stagedCount
+    Binding {
+        target: editHost.session
+        property: "backgroundTag"
+        value: root.dedupOnlyStaged ? "dedup" : ""
+        when: editHost.session !== null && editHost.session !== undefined
+    }
+
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
         id: editHost
@@ -64,6 +73,11 @@ Page {
         // EditSessionHost's backupLocationDeclined for why it must.
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "cleanup"
+        // Only duplicate groups staged: the save runs in the background, the
+        // DJ is free to leave, and the window says when it is done (#387).
+        // Anything else staged with them keeps the modal save.
+        savesInBackground: root.dedupOnlyStaged
+        leaveDuringBackgroundSave: true
         // "Save" is right on a page that edits one thing; here the
         // button is the moment a stack of removals becomes real, and
         // saying so is worth more than consistency with pages whose
@@ -186,7 +200,7 @@ Page {
                     stickLabel: root.stickLabel
                     middleLabel: root.hubLabel
                     title: "Clean Up Duplicates"
-                    backEnabled: !cleanupController.writing
+                    backEnabled: !cleanupController.writing || (editHost.session && editHost.session.writingPassively === true)
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
                 }
@@ -650,7 +664,8 @@ Page {
         }
     }
     function sayWholeSave(summary) {
-        if (!summary || !(summary.written > 0)) {
+        // The window says a background save (Main.qml).
+        if (!summary || !(summary.written > 0) || (summary.backgroundTag && summary.backgroundTag.length > 0)) {
             return;
         }
         const whole = !(summary.error && summary.error.length > 0)
@@ -692,6 +707,17 @@ Page {
             visible: cleanupController.statusMessage.length > 0
             text: cleanupController.statusMessage
             color: Theme.good
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
+        // The clean-up running in the background (#387): the page stays free
+        // to leave, and says why nothing more can be staged meanwhile.
+        Label {
+            objectName: "backgroundRunningNote"
+            visible: !!editHost.session && editHost.session.writingPassively === true
+            text: "Seabass is cleaning up duplicates on this stick. Do not remove the stick until it is done. "
+                + "You can leave this page; stage more once it has finished."
+            color: Theme.textMuted
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }

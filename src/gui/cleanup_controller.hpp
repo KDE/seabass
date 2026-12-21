@@ -460,6 +460,7 @@ public:
     // pending-deletion write running.
     bool busy() const { return m_scan.busy() || m_deleting; }
     bool writing() const;
+    QString writingRefusalText() const;
     int stagedCount() const { return static_cast<int>(m_stagedBySurvivor.size()); }
     int scanCurrent() const { return m_scanCurrent; }
     int scanTotal() const { return m_scanTotal; }

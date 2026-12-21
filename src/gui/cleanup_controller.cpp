@@ -1573,6 +1573,17 @@ QVariantMap CleanupController::unreferencedFiles() const
     return m;
 }
 
+// What stagePlan() and apply() say while a save runs: a clean-up that runs in
+// the background (#387) is named, the other writes keep the general line.
+QString CleanupController::writingRefusalText() const
+{
+    if (m_session && m_session->runningBackgroundTag() == QLatin1String("dedup")) {
+        return QStringLiteral("Not staged: Seabass is cleaning up duplicates on this stick and does one clean-up at a "
+                              "time. Stage more once it has finished.");
+    }
+    return QStringLiteral("A write is running. Stage more once it has finished.");
+}
+
 bool CleanupController::writing() const
 {
     return m_writing || (m_session && m_session->writing());
@@ -1709,7 +1720,7 @@ void CleanupController::stagePlan(size_t rawIndex)
         }
     }
     if (writing()) {
-        setErrorMessage("A write is running. Stage more once it has finished.");
+        setErrorMessage(writingRefusalText());
         return;
     }
     if (unusedFilesStaged()) {
@@ -1737,6 +1748,10 @@ void CleanupController::apply(bool matchingSearchOnly)
     }
     setErrorMessage({});
     setStatusMessage({});
+    if (writing()) {
+        setErrorMessage(writingRefusalText());
+        return;
+    }
     int staged = 0;
     const size_t count = m_model.plans().size();
     for (size_t i = 0; i < count; ++i) {
