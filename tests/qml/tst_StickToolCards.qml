@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "../qml-live/LiveHelpers.js" as Live
@@ -1274,6 +1275,20 @@ TestCase {
             {tag: "restore: format", job: "restore", group: "backup", title: "Format USB Stick",
              reason: restore + "Format it" + restoreWhen},
             {tag: "restore: its own card", job: "restore", group: "backup", title: "Restore Backup", reason: ""},
+            // A restore replaces the stick's files: nothing on it is read
+            // either, Browse included (#342). A backup only reads it.
+            {tag: "restore: browse", job: "restore", group: "explore", title: "Browse Library",
+             reason: restore + "Browse it" + restoreWhen},
+            {tag: "restore: compare", job: "restore", group: "explore", title: "Compare Playlists",
+             reason: restore + "Open it" + restoreWhen},
+            {tag: "restore: sync", job: "restore", group: "sync", title: "Sync Cue Points",
+             reason: restore + "Open it" + restoreWhen},
+            {tag: "restore: clean up", job: "restore", group: "maintain", title: "Clean Up Duplicates",
+             reason: restore + "Open it" + restoreWhen},
+            {tag: "restore: manage backups", job: "restore", group: "backup", title: "Manage Backups",
+             reason: restore + "Open it" + restoreWhen},
+            {tag: "backup: browse stays open", job: "backup", group: "explore", title: "Browse Library", reason: ""},
+            {tag: "backup: sync stays open", job: "backup", group: "sync", title: "Sync Cue Points", reason: ""},
         ];
     }
     function test_zz_aStickJobClosesTheCardsThatWouldTouchIt(data) {
@@ -1293,9 +1308,13 @@ TestCase {
                 mouseMove(c, c.width / 2, c.height / 2);
                 tryCompare(grid, "disabledCardUnderPointer", c, 2000, "the reason shows on hover");
                 compare(Live.findByObjectName(cards, "disabledCardTip").text, data.reason);
+                if (screenshotDir && data.tag === "restore: browse") {
+                    wait(500);
+                    grabImage(cards.Overlay.overlay.parent).save(screenshotDir + "/step6-browse-card-restoring.png");
+                }
             } else {
                 wait(100);
-                compare(c.enabled, true, "the job's own card opens its page");
+                compare(c.enabled, true, "the job's own card opens its page, and a backup keeps reads open");
             }
             compare(card(other, data.title).enabled, true, "another stick's card stays open");
         } finally {

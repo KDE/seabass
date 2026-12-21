@@ -19,13 +19,21 @@ MessageDialog {
     property string stickLabel: ""
     // "direct" when a write was running, else "".
     property string pulledWrite: ""
+    // Not pulled: a restore onto the stick began (#342), and nothing on it
+    // is read until it is done. What happened, why and what next, as
+    // EditSessionRegistry.readRefusal(path, "leave") says it; empty for a
+    // stick that was pulled.
+    property string restoreSentence: ""
 
-    severity: SeabassDialog.Warning
+    severity: dialog.restoreSentence.length > 0 ? SeabassDialog.Info : SeabassDialog.Warning
     closePolicy: Popup.NoAutoClose
-    title: "USB stick removed"
-    headline: (dialog.stickLabel.length > 0 ? "USB stick " + dialog.stickLabel : "The USB stick")
+    title: dialog.restoreSentence.length > 0 ? "USB stick being restored" : "USB stick removed"
+    headline: dialog.restoreSentence.length > 0 ? dialog.restoreSentence
+        : (dialog.stickLabel.length > 0 ? "USB stick " + dialog.stickLabel : "The USB stick")
         + " this page is reading has been removed."
-    detailText: dialog.pulledWrite === "direct"
+    detailText: dialog.restoreSentence.length > 0
+        ? "The bar at the bottom of the window shows how far the restore has got."
+        : dialog.pulledWrite === "direct"
         ? "Seabass was writing to the stick when it was removed, so what it was writing may be incomplete. "
             + "Plug the stick back in, then open the page that was writing to it and run it again, or "
             + "check its result there."

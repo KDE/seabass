@@ -1475,6 +1475,32 @@ void PlaybackController::setWritePlaces(const QStringList &places)
     }
 }
 
+void PlaybackController::setReadRefusedPlaces(const QStringList &places)
+{
+    if (places == m_readRefusedPlaces) {
+        return;
+    }
+    const QStringList before = std::exchange(m_readRefusedPlaces, places);
+    emit readRefusedPlacesChanged();
+    if (!m_hasTrack) {
+        return;
+    }
+    const std::string file = m_currentFilePath.toStdString();
+    const std::string library = m_currentLibraryPath.toStdString();
+    for (const QString &place : places) {
+        if (place.isEmpty() || before.contains(place)) {
+            continue;
+        }
+        const std::string root = place.toStdString();
+        if ((!file.empty() && application::pathIsAtOrUnder(file, root))
+            || (!library.empty() && application::pathIsAtOrUnder(library, root))) {
+            stop();
+            emit stoppedByRestore(place);
+            return;
+        }
+    }
+}
+
 void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
 {
     // A write has just finished, and its library may now say something

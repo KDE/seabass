@@ -2242,6 +2242,10 @@ int main(int argc, char **argv)
         // One wording (#342): the click's refusal is the button's hover text.
         assert(ejectText == registry->jobRefusal(id, QStringLiteral("eject"), root));
         assert(registry->formatRefusal(root) == registry->jobRefusal(id, QStringLiteral("format"), root));
+        // A backup only reads its stick (#342): Browse and every read stay open.
+        assert(registry->readRefusedPlaces().isEmpty() && !StickJobGate::instance().readsRefused(stick));
+        assert(registry->jobRefusal(id, QStringLiteral("browse"), root).isEmpty());
+        assert(registry->readRefusal(root, QStringLiteral("leave")).isEmpty());
 
         // The repair's acquire, as library_consistency_controller makes it.
         Hold repair;
@@ -2339,7 +2343,25 @@ int main(int argc, char **argv)
                                      "when the restore is done."));
             assert(registry->ejectRefusal(targetRoot).startsWith(QStringLiteral("Seabass is restoring a "
                                                                               "backup to ")));
+            // Nothing on the target is read either (#342), its source stays
+            // readable: the hold refuses reads only on the stick restored to.
+            assert(registry->readRefusedPlaces() == QStringList{targetRoot});
+            assert(StickJobGate::instance().readsRefused(target / "PIONEER")
+                   && !StickJobGate::instance().readsRefused(source / "Seabass Backups"));
+            const QString browse = registry->jobRefusal(targetId, QStringLiteral("browse"), targetRoot);
+            if (!browse.endsWith(QStringLiteral(" right now. Browse it when the restore is done."))) {
+                std::cerr << "browse of the target said: " << browse.toStdString() << "\n";
+            }
+            assert(browse.startsWith(QStringLiteral("Seabass is restoring a backup to "))
+                   && browse.endsWith(QStringLiteral(" right now. Browse it when the restore is done.")));
+            assert(registry->jobRefusal(sourceId, QStringLiteral("browse"), sourceRoot).isEmpty()
+                   && "the source is browsed meanwhile");
+            assert(registry->readRefusal(sourceRoot, QStringLiteral("leave")).isEmpty());
+            const QString leave = registry->readRefusal(targetRoot + QStringLiteral("/PIONEER"), QStringLiteral("leave"));
+            assert(leave.startsWith(QStringLiteral("Seabass is restoring a backup to "))
+                   && leave.endsWith(QStringLiteral("so this page closes. Open it again when the restore is done.")));
             restore.release();
+            assert(registry->readRefusedPlaces().isEmpty() && registry->readRefusal(targetRoot, QStringLiteral("leave")).isEmpty());
             assert(registry->ejectRefusal(sourceRoot).isEmpty() && registry->ejectRefusal(targetRoot).isEmpty());
             fs::remove_all(target);
             fs::remove_all(source);

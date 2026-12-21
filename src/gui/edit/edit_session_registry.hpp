@@ -68,6 +68,10 @@ class EditSessionRegistry : public QObject
     // meaning for the whole window (quit and close, the DJ software
     // guard).
     Q_PROPERTY(QStringList writePlaces READ writePlaces NOTIFY stateChanged)
+    // The roots of the sticks a restore is replacing right now, where
+    // nothing is read either (#342, StickJobGate::Job::readsRefused): the
+    // player stops a track from one (PlaybackController::readRefusedPlaces).
+    Q_PROPERTY(QStringList readRefusedPlaces READ readRefusedPlaces NOTIFY stateChanged)
     // The kind of activity holding a library right now, which the process
     // guard's warning words itself by (DjSoftwareGuardController): "staged"
     // when a session has the user's changes staged (lock held or dirty),
@@ -109,6 +113,12 @@ public:
     // on: one of writePlaces covers it (writePlacesCover, write_places.hpp).
     // An empty path is covered only by a write that names no stick.
     Q_INVOKABLE bool writingAt(const QString &path) const;
+    QStringList readRefusedPlaces() const;
+    // Why `action` may not read the stick `path` is on now: a restore is
+    // replacing it (#342). What, why and what next, as jobRefusal() says
+    // it ("browse", "open", "play", "leave"); empty when reads of it are
+    // allowed.
+    Q_INVOKABLE QString readRefusal(const QString &path, const QString &action) const;
     bool stickJobRunning() const;
     // Why a backup or a restore may not start now: another one runs, in
     // this window (one at a time, #342). What, why and what next, as the
@@ -323,7 +333,10 @@ public:
     // for the refusal and for the padlock or the disabled card before it.
     // `action`: "save", "eject", "format", "repair", "restore" (onto it),
     // "clone" (a library copied onto it), "copyFrom" (a library copied
-    // from it), "freeUp", "speedTest" or "backup". The job is found by its
+    // from it), "freeUp", "speedTest" or "backup". The reads "browse",
+    // "open" (any other page about it), "play" and "leave" (a page open on
+    // it is closed) are refused only on a stick a restore is replacing
+    // (#342): empty for every other job. The job is found by its
     // hold of `libraryId`, or on the stick at `mountPoint` or under the
     // library's edit session (a stick with no library has none). Empty when no job has the stick, and for
     // the job's own action: its card opens the job's page.

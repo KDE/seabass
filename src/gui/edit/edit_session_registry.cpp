@@ -223,6 +223,27 @@ bool EditSessionRegistry::writingAt(const QString &path) const
     return writePlacesCover(writePlaces(), path);
 }
 
+QStringList EditSessionRegistry::readRefusedPlaces() const
+{
+    QStringList places;
+    for (const std::string &root : infrastructure::StickJobGate::instance().readRefusedRoots()) {
+        places.append(QString::fromUtf8(root.c_str()));
+    }
+    return places;
+}
+
+QString EditSessionRegistry::readRefusal(const QString &path, const QString &action) const
+{
+    if (path.isEmpty()) {
+        return {};
+    }
+    const auto root = infrastructure::StickJobGate::instance().readRefusedRoot(pathFromQString(path));
+    if (!root) {
+        return {};
+    }
+    return jobRefusalSentence(QStringLiteral("restore"), jobStickName(QString::fromUtf8(root->c_str())), action);
+}
+
 bool EditSessionRegistry::stickJobRunning() const
 {
     return infrastructure::StickJobGate::instance().firstJob().has_value();
@@ -947,9 +968,26 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
     if ((backup && action == QLatin1String("backup")) || (purpose == QLatin1String("restore") && action == QLatin1String("restore"))) {
         return {};
     }
+    // Reads are refused only by a restore onto the stick (#342): a backup
+    // only reads it, a restore's source is only read.
+    const bool read = action == QLatin1String("browse") || action == QLatin1String("open")
+        || action == QLatin1String("play") || action == QLatin1String("leave");
+    if (read && purpose != QLatin1String("restore")) {
+        return {};
+    }
     const QString when = jobDoneWhen(purpose);
     QString next;
-    if (action == QLatin1String("write")) {
+    if (action == QLatin1String("browse")) {
+        next = QStringLiteral("Browse it ");
+    } else if (action == QLatin1String("open")) {
+        next = QStringLiteral("Open it ");
+    } else if (action == QLatin1String("play")) {
+        next = QStringLiteral("Play its tracks ");
+    } else if (action == QLatin1String("leave")) {
+        // A page open on the stick when the restore began (Main.qml).
+        next = QStringLiteral("Nothing on the stick is read while its library is replaced, so this page closes. "
+                              "Open it again ");
+    } else if (action == QLatin1String("write")) {
         // A write refused outright, of no named action (DirectWriteHold).
         next = QStringLiteral("Nothing was written. Try again ");
     } else if (action == QLatin1String("import")) {

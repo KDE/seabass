@@ -37,6 +37,10 @@ ApplicationWindow {
         // library while it is being written; a write on one stick leaves
         // the others alone (a restore, #342).
         writePlaces: EditSessionRegistry.writePlaces
+        // A track from a stick a restore begins on stops, saying why (#342).
+        readRefusedPlaces: EditSessionRegistry.readRefusedPlaces
+        onStoppedByRestore: (place) => window.sayDone("The track stopped. "
+                                                      + EditSessionRegistry.readRefusal(place, "play"))
     }
     // A stick plugged in or taken out: what the player kept about tracks
     // under a mount path may now be about another stick's.
@@ -452,6 +456,25 @@ ApplicationWindow {
             return;
         }
         var path = window.currentPageStickPath();
+        // A restore onto the page's stick began (#342): nothing on it is
+        // read until it is done, so the page goes as for a pulled stick,
+        // in the restore's words. Once said, it stays until pressed, also
+        // when the restore ends meanwhile: the page shows the library the
+        // restore replaced.
+        if (path.length > 0 && stickGoneDialog.opened && stickGoneDialog.restoreSentence.length > 0) {
+            return;
+        }
+        const restoring = path.length > 0 ? EditSessionRegistry.readRefusal(path, "leave") : "";
+        if (restoring.length > 0) {
+            stickGoneDialog.pulledWrite = "";
+            stickGoneDialog.restoreSentence = restoring;
+            stickGoneDialog.open();
+            return;
+        }
+        if (stickGoneDialog.restoreSentence.length > 0) {
+            stickGoneDialog.close();
+            stickGoneDialog.restoreSentence = "";
+        }
         if (path.length === 0 || mediaCtrl.pathIsPresent(path)) {
             // Also the way out: plugging the stick back in closes this
             // by itself, rather than leaving a stale warning to dismiss.
@@ -499,6 +522,10 @@ ApplicationWindow {
             window.checkCurrentPageStick();
         }
     }
+    // A restore began or ended somewhere (#342): the page in front may be
+    // on its stick. A string, so only a change of the sticks asks.
+    readonly property string restoreTargets: EditSessionRegistry.readRefusedPlaces.join("\n")
+    onRestoreTargetsChanged: window.checkCurrentPageStick()
     Connections {
         target: stackView
         function onCurrentItemChanged() {
@@ -532,6 +559,7 @@ ApplicationWindow {
     function dismissStickGone() {
         EditSessionRegistry.dismissPulledWrite(window.stickGoneLibraryId);
         stickGoneDialog.pulledWrite = "";
+        stickGoneDialog.restoreSentence = "";
         stackView.pop(null);
     }
 

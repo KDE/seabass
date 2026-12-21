@@ -164,6 +164,13 @@ class PlaybackController : public QObject
     // way, each for its own library only: a restore onto one stick keeps
     // every other stick playing and drawn (#342).
     Q_PROPERTY(QStringList writePlaces READ writePlaces WRITE setWritePlaces NOTIFY writePlacesChanged)
+    // The roots of the sticks a restore is replacing (#342): Main.qml
+    // binds it to EditSessionRegistry.readRefusedPlaces. A track loaded
+    // from one, its audio or its library on it, stops when the restore
+    // starts, and stoppedByRestore() says so: its file is about to be
+    // overwritten under the decoder.
+    Q_PROPERTY(QStringList readRefusedPlaces READ readRefusedPlaces WRITE setReadRefusedPlaces NOTIFY
+                   readRefusedPlacesChanged)
     // As if every library were being written (tests, a stand-in): the
     // same holds as writePlaces, for every library at once.
     Q_PROPERTY(bool libraryBusy READ libraryBusy WRITE setLibraryBusy NOTIFY libraryBusyChanged)
@@ -243,6 +250,8 @@ public:
     void setLibraryBusy(bool busy);
     QStringList writePlaces() const { return m_writePlaces; }
     void setWritePlaces(const QStringList &places);
+    QStringList readRefusedPlaces() const { return m_readRefusedPlaces; }
+    void setReadRefusedPlaces(const QStringList &places);
     bool desktopMediaControls() const { return m_desktopMediaControls; }
     void setDesktopMediaControls(bool enabled);
     qreal levelLow() const { return m_levels.low; }
@@ -435,6 +444,10 @@ signals:
     void queueChanged();
     void libraryBusyChanged();
     void writePlacesChanged();
+    void readRefusedPlacesChanged();
+    // The loaded track was stopped: a restore onto the stick at `place`
+    // began (readRefusedPlaces).
+    void stoppedByRestore(const QString &place);
     void analysisRevisionChanged();
     void loadedAnalysisChanged();
     void liveLevelsChanged();
@@ -511,6 +524,7 @@ private:
     bool m_desktopMediaControls = false;
     bool m_libraryBusy = false;
     QStringList m_writePlaces;
+    QStringList m_readRefusedPlaces;
     // Whether the library at `libraryPath` is being written now: every
     // library while libraryBusy, else one under writePlaces.
     bool libraryBusyAt(const QString &libraryPath) const;

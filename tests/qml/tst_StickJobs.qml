@@ -21,6 +21,9 @@ import SeabassGui
 // - Closing the window asks: Close when done closes once the backup has
 //   ended and not before, Stop and close stops it and closes, Keep
 //   working leaves it running.
+// - A restore onto a stick closes a page open on it as for a pulled stick,
+//   in the restore's words, and stops a track playing from it (#342). A
+//   page or a track on another stick, or on a stick a backup has, stays.
 TestCase {
     id: testCase
     name: "StickJobs"
@@ -56,7 +59,9 @@ TestCase {
         controllerFixture.holdBackupRuns(false);
         tryVerify(() => !StickJobs.running, 30000, "every backup has ended");
         EditSessionRegistry.quitting = false;
+        browseFixture.restore();
     }
+    AppSettingsController { id: pageSettings }
 
     // The backup page of a new stick in the window, its preview back.
     function openBackupPage(win, label, refused) {
@@ -569,5 +574,97 @@ TestCase {
         compare(stopping.detailText, "The keep or discard that was chosen finishes first. The window closes by itself "
                 + "once it is done.", "said as it was when stopped");
         jobs.running = false;
+    }
+    // Browse on a stick, in the window, as Browse Library's card opens it:
+    // a library that reads with nothing in it (browseFixture).
+    // The stick is listed (an opened folder): a page on a stick that is not
+    // is one whose stick was pulled.
+    function openBrowse(win, label, stick) {
+        browseFixture.holdCues(0);
+        const media = EditSessionRegistry.mediaController;
+        compare(media.openFolder(stick), "", "the stick is listed");
+        verify(media.pathIsPresent(stick + "/PIONEER"));
+        const stackView = findChild(win, "stackView");
+        const page = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/ScanPage.qml",
+            {stickLabel: label, rekordboxPath: stick + "/PIONEER", enginePath: "",
+             playbackController: windowPlayer(win), appSettingsController: pageSettings}, StackView.Immediate);
+        verify(page !== null);
+        tryCompare(stackView, "currentItem", page, 5000);
+        return page;
+    }
+
+    function test_m_aRestoreClosesABrowsePageOnItsStick() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const stick = controllerFixture.jobStick("JOBBROWSE");
+        const other = controllerFixture.jobStick("JOBELSE");
+        const page = openBrowse(win, "JOBBROWSE", stick);
+        const dialog = findChild(win, "stickGoneDialog");
+        verify(dialog !== null);
+
+        // A restore onto another stick, and a backup of this one: the page stays.
+        verify(holdJob(other, "restore"), "the restore onto another stick has its hold");
+        wait(200);
+        compare(dialog.opened, false, "a restore elsewhere leaves the page alone");
+        controllerFixture.releaseStickJob(other);
+        verify(holdJob(stick, "backup"), "the backup has its hold");
+        wait(200);
+        compare(dialog.opened, false, "a backup only reads the stick: the page stays");
+        controllerFixture.releaseStickJob(stick);
+
+        verify(holdJob(stick, "restore"), "the restore onto the page's stick has its hold");
+        tryCompare(dialog, "opened", true, 5000, "the page goes, as for a pulled stick");
+        compare(dialog.title, "USB stick being restored");
+        compare(dialog.headline, "Seabass is restoring a backup to JOBSTICK right now. Nothing on the stick is read "
+                + "while its library is replaced, so this page closes. Open it again when the restore is done.");
+        compare(dialog.detailText, "The bar at the bottom of the window shows how far the restore has got.");
+        if (screenshotDir) {
+            wait(300);
+            grabImage(win.Overlay.overlay.parent).save(screenshotDir + "/step6-browse-page-leaves.png");
+        }
+        verify(dialog.headline.indexOf("\u2014") < 0 && dialog.headline.indexOf("--") < 0, "no dashes on screen");
+        // Said once, it stays until pressed, also when the restore ends.
+        controllerFixture.releaseStickJob(stick);
+        wait(200);
+        compare(dialog.opened, true, "still up once the restore is over: the page shows the old library");
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        tryCompare(dialog, "opened", false, 5000);
+        compare(dialog.restoreSentence, "", "the next notice is a pulled stick's again");
+        EditSessionRegistry.mediaController.closeFolder(stick);
+    }
+
+    function test_n_aRestoreStopsATrackFromItsStick() {
+        const win = makeWindow();
+        const player = windowPlayer(win);
+        const stick = controllerFixture.jobStick("JOBPLAY");
+        const other = controllerFixture.jobStick("JOBPLAYELSE");
+        const toast = findChild(win, "windowToast");
+
+        loadQueue(player, stick + "/PIONEER");
+        verify(player.hasTrack, "a track from the stick is loaded");
+        verify(holdJob(other, "restore"), "a restore onto another stick");
+        wait(100);
+        verify(player.hasTrack, "a restore elsewhere leaves it playing");
+        controllerFixture.releaseStickJob(other);
+        verify(holdJob(stick, "backup"), "a backup of its stick");
+        wait(100);
+        verify(player.hasTrack, "a backup only reads the stick: it plays on");
+        controllerFixture.releaseStickJob(stick);
+
+        toast.text = "";
+        verify(holdJob(stick, "restore"), "the restore onto its stick");
+        tryCompare(player, "hasTrack", false, 5000, "the track stops as the restore starts");
+        compare(toast.text, "The track stopped. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
+                + "when the restore is done.");
+        controllerFixture.releaseStickJob(stick);
+
+        // Its audio on the stick, its library elsewhere: stopped too.
+        player.stop();
+        player.load("rekordbox", "/lib", "a", stick + "/Contents/a.mp3", "Track a", "Artist", "", []);
+        verify(player.hasTrack);
+        verify(holdJob(stick, "restore"));
+        tryCompare(player, "hasTrack", false, 5000, "a track whose file is on the stick stops");
+        controllerFixture.releaseStickJob(stick);
     }
 }

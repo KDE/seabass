@@ -382,6 +382,11 @@ Item {
         const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
         return holds >= 0 ? reg.jobRefusal(root.libraryId, action, root.mountPoint) : "";
     }
+    // A restore onto this stick closes every card, Browse included (#342):
+    // nothing on the stick is read while it is being replaced. Empty for a
+    // backup, which only reads the stick, and for a restore's source.
+    readonly property string browseReason: root.jobReason("browse")
+    readonly property string restoreReason: root.jobReason("open")
 
     // The same for a stick a Clone or an Update would copy from (#342): a
     // backup or a restore that has it, or a restore reading a backup of
@@ -486,8 +491,8 @@ Item {
                                                        : "View tracks, playlists and cues"
                 cardIcon: "view-media-track"
                 visible: root.group === "explore" && root.showBrowse
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.browseReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.browseReason.length > 0 ? root.browseReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.browseRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -500,8 +505,8 @@ Item {
                 cardSubtitle: "Two playlists side by side: what one has that the other lacks"
                 cardIcon: "vcs-diff"
                 visible: root.group === "explore" && root.showCompare
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.playlistDiffRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -514,8 +519,8 @@ Item {
                 cardSubtitle: "Filesystem, library stats, and disk usage"
                 cardIcon: "office-chart-bar"
                 visible: root.group === "explore" && root.showStatistics
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.stickStatisticsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -530,8 +535,8 @@ Item {
                 cardSubtitle: qsTr("View this stick's saved %1 player settings").arg(FormatLabels.rekordbox)
                 cardIcon: "view-media-equalizer"
                 visible: root.group === "explore" && root.showDeviceProfile
-                enabled: root.hasRekordbox
-                disabledReason: root.hasRekordbox ? "" : "No rekordbox library on this stick"
+                enabled: root.restoreReason.length === 0 && root.hasRekordbox
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox ? "" : "No rekordbox library on this stick")
                 onClicked: root.settingsRequested(root.label, root.rekordboxPath)
             }
             ActionCard {
@@ -575,8 +580,8 @@ Item {
                 cardSubtitle: "Syncs cue points between Pioneer and Denon libraries"
                 cardIcon: "exchange-positions"
                 visible: root.group === "sync" && root.showSync
-                enabled: root.hasRekordbox && root.hasEngine
-                disabledReason: !root.hasRekordbox && !root.hasEngine ? root.noLibraryReason : (!root.hasEngine ? "No Engine library on this stick to sync with" : "No rekordbox library on this stick to sync with")
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox && root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (!root.hasRekordbox && !root.hasEngine ? root.noLibraryReason : (!root.hasEngine ? "No Engine library on this stick to sync with" : "No rekordbox library on this stick to sync with"))
                 onClicked: root.syncRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -594,6 +599,8 @@ Item {
                     .arg(FormatLabels.engineDjLibrary).arg(FormatLabels.rekordbox)
                 cardIcon: "document-import"
                 visible: root.group === "sync" && root.showRekordboxExportSync
+                enabled: root.restoreReason.length === 0
+                disabledReason: root.restoreReason
                 onClicked: root.rekordboxExportSyncRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -616,6 +623,8 @@ Item {
                 experimental: true
                 experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled
                 visible: root.group === "sync" && root.showBeatGrids
+                enabled: root.restoreReason.length === 0
+                disabledReason: root.restoreReason
                 onClicked: root.beatGridsWaveformsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -634,8 +643,8 @@ Item {
                 // the local store, so another session editing the library
                 // is no reason to refuse a copy of what is on it.
                 visible: root.group === "sync" && root.showMetadataBackup
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.metadataBackupRequested(root.label, root.rekordboxPath, root.enginePath, root.libraryId)
             }
             ActionCard {
@@ -652,8 +661,8 @@ Item {
                 cardSubtitle: "Put cues from this computer back on tracks that have lost them"
                 cardIcon: "document-import"
                 visible: root.group === "sync" && root.showRestoreMetadata
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.metadataRestoreRequested(root.label, root.rekordboxPath, root.enginePath, root.libraryId)
             }
             ActionCard {
@@ -671,8 +680,8 @@ Item {
                 cardIcon: "server-database"
                 // Graduated 2026-11-19 (docs/experimental-features.md).
                 visible: root.group === "sync" && root.showCreateEngine
-                enabled: root.hasRekordbox
-                disabledReason: root.hasRekordbox ? "" : "No rekordbox library on this stick to create it from"
+                enabled: root.restoreReason.length === 0 && root.hasRekordbox
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox ? "" : "No rekordbox library on this stick to create it from")
                 onClicked: root.engineLibraryCreatorRequested(root.label, root.rekordboxPath)
             }
 
@@ -799,6 +808,8 @@ Item {
                 // deletes files on this computer, and Home's menu offers
                 // it ungated too.
                 visible: root.group === "backup" && root.showManageBackups
+                enabled: root.restoreReason.length === 0
+                disabledReason: root.restoreReason
                 onClicked: root.manageBackupsRequested(root.label, root.currentArchivePath)
             }
             // Copying another mounted stick's live library onto this
@@ -882,8 +893,8 @@ Item {
                     + (root.hasOneLibrary ? " (also updates OneLibrary)" : "")
                 cardIcon: "edit-clear-all"
                 visible: root.group === "maintain" && root.showCleanUp
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.cleanupRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -900,8 +911,8 @@ Item {
                 cardSubtitle: "Copies of a track whose cues differ: level the cues and keep every copy"
                 cardIcon: "edit-duplicate"
                 visible: root.group === "maintain" && root.showCleanUp
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.duplicatesStatsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -918,8 +929,8 @@ Item {
                 cardSubtitle: "Remove cues sitting at 0:00, almost always accidental"
                 cardIcon: "draw-eraser"
                 visible: root.group === "maintain" && root.showCleanUp
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.junkCueCleanupRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -936,8 +947,8 @@ Item {
                 cardSubtitle: "Find cue points a little off the beat grid, and move them onto it"
                 cardIcon: "edit-find"
                 visible: root.group === "maintain" && root.showCleanUp
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: root.restoreReason.length === 0 && (root.hasRekordbox || root.hasEngine)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason)
                 onClicked: root.alignCuePointsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -954,8 +965,8 @@ Item {
                 cardSubtitle: root.recordingsSubtitle
                 cardIcon: "media-record"
                 visible: root.group === "maintain" && root.showCleanUp
-                enabled: (root.hasRekordbox || root.hasEngine) && root.recordingCount > 0
-                disabledReason: !(root.hasRekordbox || root.hasEngine) ? root.noLibraryReason : "No recordings on this stick"
+                enabled: root.restoreReason.length === 0 && ((root.hasRekordbox || root.hasEngine) && root.recordingCount > 0)
+                disabledReason: root.restoreReason.length > 0 ? root.restoreReason : (!(root.hasRekordbox || root.hasEngine) ? root.noLibraryReason : "No recordings on this stick")
                 onClicked: root.recordingsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
