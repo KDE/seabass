@@ -85,9 +85,9 @@ TestCase {
         wait(500);
         compare(dialog.opened, false, "no modal popup after the backup was saved");
         compare(win.said.length, 1, "one toast, not more: " + JSON.stringify(win.said));
-        verify(win.said[0].indexOf("tracks stored") > 0, win.said[0]);
+        verify(win.said[0].indexOf("tracks stored. ") > 0, win.said[0]);
         verify(win.said[0].indexOf("in the first second left out") > 0,
-               "the first-second-cues line rides the toast: " + win.said[0]);
+               "the first-second-cues line rides the toast as its own sentence: " + win.said[0]);
         // Let the re-read that follows the save finish, so nothing leaks.
         tryVerify(() => !progress.visible, 30000, "the re-read after the save is over");
     }

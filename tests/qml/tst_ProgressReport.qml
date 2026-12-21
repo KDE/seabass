@@ -20,6 +20,11 @@ TestCase {
     when: windowShown
 
     Component {
+        id: afterButtonComponent
+        Button { objectName: "afterButton"; text: "After" }
+    }
+
+    Component {
         id: reportComponent
         ProgressReport {
             phases: ["analyzing", "writing", "removing", "checking"]
@@ -107,5 +112,45 @@ TestCase {
         const plainCancel = findChild(plain, "cancelButton");
         compare(plainCancel.ToolTip.text, "");
         compare(plainCancel.Accessible.description, "");
+    }
+
+    // The tooltip is not only for the mouse: a keyboard user who Tabs
+    // onto Cancel must see what Cancel does too. A real Tab, not a forced
+    // focus, lands on the button; the tooltip shows while the button has
+    // keyboard focus, and hides again when the focus moves on.
+    function test_theCancelToolTipShowsOnKeyboardFocus() {
+        const report = createTemporaryObject(reportComponent, testCase,
+                                             {width: 400, phases: [], cancellable: true,
+                                              cancelToolTip: "Stops after the current file."});
+        verify(report);
+        waitForRendering(report);
+        // One more tabbable control after the report, so Shift+Tab has
+        // somewhere to go from Cancel.
+        const after = createTemporaryObject(afterButtonComponent, testCase);
+        verify(after, "the control after the report");
+        const cancel = findChild(report, "cancelButton");
+        verify(cancel, "the cancel button");
+        compare(cancel.ToolTip.visible, false, "no tooltip before any hover or focus");
+        // Hover still shows it, through the button's HoverHandler.
+        mouseMove(cancel);
+        tryVerify(() => cancel.ToolTip.visible, 3000, "the tooltip shows on hover");
+        mouseMove(after);
+        tryVerify(() => !cancel.ToolTip.visible, 3000, "and hides when the pointer leaves");
+        // Tab into the report from outside it, as a keyboard user does.
+        report.forceActiveFocus();
+        for (let i = 0; i < 6 && !cancel.activeFocus; ++i) {
+            keyClick(Qt.Key_Tab);
+        }
+        verify(cancel.activeFocus, "a real Tab lands on the Cancel button");
+        compare(cancel.visualFocus, true, "the focus came from the keyboard");
+        // The tooltip shows on keyboard focus too, not only on hover. Its
+        // visible follows the popup's delay, so wait for it.
+        tryVerify(() => cancel.ToolTip.visible, 3000,
+                  "the tooltip shows on keyboard focus, not only on hover");
+        compare(cancel.ToolTip.text, "Stops after the current file.");
+        // Shift+Tab moves the focus on, and the tooltip goes with it.
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+        verify(!cancel.activeFocus, "Shift+Tab moves the focus off Cancel");
+        tryVerify(() => !cancel.ToolTip.visible, 3000, "the tooltip hides when the focus leaves");
     }
 }

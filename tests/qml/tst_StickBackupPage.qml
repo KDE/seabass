@@ -296,7 +296,8 @@ TestCase {
 
     // What Cancel does ("Stops after the current file.") is on the button's
     // tooltip, so no width can cut it off: a tooltip never elides (#389).
-    // At the page's minimum width the button itself must still fit.
+    // At the page's minimum width the button itself must still fit, and no
+    // text the progress display shows may be cut off either.
     function test_runningBackupCancelTooltipIsWholeAtThePagesMinimumWidth() {
         var page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
                              filesDone: 441, filesTotal: 1161, bytesDone: 500, bytesTotal: 1000});
@@ -327,13 +328,29 @@ TestCase {
         verify(pageMin > 200, "the page has a minimum width above the probe width: " + pageMin);
         // At the page's minimum width -- the window cannot be narrower than
         // its layout's minimum, and this page's is part of it -- the whole
-        // bottom line fits and the tooltip's line is still whole.
+        // bottom line fits, no text in the progress display is cut off, and
+        // the tooltip's line is still whole.
         page.width = pageMin;
         waitForPolish(page);
         wait(50);
         verify(cancel.mapToItem(page, cancel.width, 0).x <= page.width + 1,
                "Cancel still fits at the minimum width: " + cancel.mapToItem(page, cancel.width, 0).x
                + " vs " + page.width);
+        // The truncation check the line beside Cancel used to have (#355),
+        // now over every text the progress display shows: at the minimum
+        // width none of them is elided.
+        var cutOff = [];
+        (function walk(item) {
+            if (item.visible && item.truncated !== undefined && item.truncated) {
+                cutOff.push(item.objectName !== undefined && item.objectName.length > 0
+                            ? item.objectName : String(item));
+            }
+            for (var i = 0; i < item.children.length; ++i) {
+                walk(item.children[i]);
+            }
+        })(progress);
+        compare(cutOff.length, 0,
+                "no text truncated at the minimum width " + pageMin + ": " + cutOff.join(", "));
         compare(cancel.ToolTip.text, "Stops after the current file.",
                "the tooltip keeps its whole text at the minimum width " + pageMin);
     }

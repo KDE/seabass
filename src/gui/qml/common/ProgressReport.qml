@@ -235,7 +235,13 @@ ColumnLayout {
             // The tooltip is also the accessible description, so the hint
             // is not lost to a screen reader with the text gone (#389).
             Accessible.description: report.cancelToolTip
-            ToolTip.visible: hovered && report.cancelToolTip.length > 0
+            // A HoverHandler rather than the Control's own hovered:
+            // hovered is false where Qt.styleHints.useHoverEffects is
+            // false, and the tooltip must show there too.
+            HoverHandler { id: cancelHover }
+            // Hover, and keyboard focus too: a tooltip that only the mouse
+            // can reach leaves a keyboard user without the hint.
+            ToolTip.visible: (cancelHover.hovered || visualFocus) && report.cancelToolTip.length > 0
             ToolTip.delay: 400
             ToolTip.text: report.cancelToolTip
             onClicked: report.cancelRequested()

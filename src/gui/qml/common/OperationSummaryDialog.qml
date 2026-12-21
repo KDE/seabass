@@ -196,9 +196,16 @@ SeabassDialog {
         && dialog.written === dialog.total
     // What the toast says: the headline when there is one, else what every
     // page's toast says for a whole save (SaveSummary.wholeSaveText), with
-    // the informational sentences after it.
-    readonly property string toastText: (dialog.headline.length > 0 ? dialog.headline : SaveSummary.wholeSaveText(dialog.summary))
-        + (dialog.info.length > 0 ? " " + dialog.info : "")
+    // the informational sentences after it. The two are two sentences, so
+    // they are separated with ". " ("5 tracks stored. 2 cues in the first
+    // second left out..."), not run together.
+    readonly property string toastText: {
+        const head = dialog.headline.length > 0 ? dialog.headline : SaveSummary.wholeSaveText(dialog.summary);
+        if (dialog.info.length === 0) {
+            return head;
+        }
+        return head + (head.endsWith(".") ? " " : ". ") + dialog.info;
+    }
 
     severity: dialog.error.length > 0 ? SeabassDialog.Error
         : ((dialog.warning.length > 0 || dialog.skipped > 0) && !dialog.cancelled) ? SeabassDialog.Warning

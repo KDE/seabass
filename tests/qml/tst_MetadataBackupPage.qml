@@ -1187,7 +1187,7 @@ TestCase {
             {tag: "allCurrent", change: {tracksAdded: 0, tracksUnchanged: 500, tracksSeen: 500}, said: 1, line: "",
              text: "All 500 already current"},
             {tag: "cuesLeftOut", change: {cuesAtStartLeftOut: 2}, said: 1, line: "",
-             text: "5 tracks stored 2 cues in the first second left out, as Preferences asks (Treat cues in the first second as accidental)."},
+             text: "5 tracks stored. 2 cues in the first second left out, as Preferences asks (Treat cues in the first second as accidental)."},
             {tag: "rerunWithLine", change: {tracksAdded: 3, tracksUnchanged: 497, tracksSeen: 500, tracksWithoutIdentity: 1},
              said: 0, line: "3 newly stored, 497 already current.", also: "1 track with too little to go on."},
             {tag: "cancelled", change: {tracksAdded: 3, tracksUnchanged: 100, tracksSeen: 500, cancelled: true},
