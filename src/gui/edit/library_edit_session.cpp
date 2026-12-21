@@ -41,6 +41,7 @@
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/stick_layout.hpp"
@@ -907,6 +908,26 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
     // restore, a clone, ...) keeps a save out too (#170).
     if (refusal.isEmpty()) {
         refusal = m_registry->directWriteHoldRefusal(m_libraryId);
+    }
+    // So does a backup or a restore that has the stick under another id,
+    // or under none (#402): its gate would only let SQLite say "unable to
+    // open database file" halfway through the save.
+    if (refusal.isEmpty()) {
+        QStringList places{stickRoot()};
+        for (const auto &change : changes) {
+            places.append(change->targetPaths());
+        }
+        for (const QString &place : places) {
+            if (place.isEmpty()) {
+                continue;
+            }
+            if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(place))) {
+                const QString purpose = QString::fromStdString(job->purpose);
+                const QString name = m_stickLabel.isEmpty() ? QStringLiteral("this stick") : m_stickLabel;
+                refusal = EditSessionRegistry::jobSentence(purpose, name) + EditSessionRegistry::jobNextStep(purpose);
+                break;
+            }
+        }
     }
     return refusal;
 }

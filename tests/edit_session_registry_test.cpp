@@ -56,7 +56,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -2363,6 +2363,43 @@ int main(int argc, char **argv)
                    && "granted once the restore is over");
             writer.release();
             fs::remove_all(blankDrive);
+        }
+        // A save of a library on a stick a restore has, though the
+        // restore holds no lock on its id: refused before anything is
+        // written, with the job's sentence, not SQLite's "unable to open
+        // database file" from the gate halfway through.
+        {
+            const fs::path held = scratch / "stick-held-unlocked";
+            fs::create_directories(held / "PIONEER");
+            const QString heldId = QStringLiteral("lib-held-unlocked");
+            LibraryEditSession *session =
+                registry->openSession(heldId, QStringLiteral("HU"), seabass::gui::pathToQString(held / "PIONEER"));
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:held-unlocked"))));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            {
+                const auto job = seabass::infrastructure::holdStickForJob(held, "restore");
+                session->save();
+                waitForSave(finished, session);
+                assert(finished.count() == 1);
+                const QVariantMap summary = finished.takeFirst().at(0).toMap();
+                const QString error = summary.value("error").toString();
+                if (error != QStringLiteral("Seabass is restoring a backup to HU right now. Nothing was written. Try "
+                                            "again when the restore is done.")) {
+                    std::cerr << "the save on the restored stick said: " << error.toStdString() << ", written "
+                              << summary.value("written").toInt() << "\n";
+                }
+                assert(error
+                       == QStringLiteral("Seabass is restoring a backup to HU right now. Nothing was written. Try again "
+                                         "when the restore is done."));
+                assert(summary.value("written").toInt() == 0 && session->pendingCount() == 1 && "nothing written");
+            }
+            session->save();
+            waitForSave(finished, session);
+            const QVariantMap after = finished.takeFirst().at(0).toMap();
+            assert(after.value("error").toString().isEmpty() && after.value("written").toInt() == 1
+                   && "saved once the restore is over");
+            registry->closeSession(heldId);
+            fs::remove_all(held);
         }
         fs::remove_all(stick);
         std::cout << "case 31 (#402: a backup or a restore keeps Eject and a repair out, and lets go however it ends) OK\n";
