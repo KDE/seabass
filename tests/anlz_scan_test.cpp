@@ -109,7 +109,9 @@ int main()
     oneLibrary[0].analysisFile = "/PIONEER/USBANLZ/other/ANLZ0000.DAT";
 
     readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
-        return path == pathToUtf8(stops) ? std::optional<std::size_t>(100) : std::nullopt;
+        // By path, not by spelling: the scan writes the separators the rows do.
+        return pathFromUtf8(path).lexically_normal() == stops.lexically_normal() ? std::optional<std::size_t>(100)
+                                                                                 : std::nullopt;
     };
     const std::string all = "empty dat: .DAT damaged; cut ext: .EXT damaged; rubbish 2ex: .2EX damaged; "
                             "all gone (no audio): .DAT missing; stops: .DAT unreadable; folder: .EXT unreadable; ";
