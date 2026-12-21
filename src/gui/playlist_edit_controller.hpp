@@ -310,9 +310,35 @@ public:
     // movePlaylist, with `onRefused` called wherever the move is refused,
     // at once or later in the lookup's callback: createFolderHolding uses
     // it to take the new folder back when the move into it is refused.
+    // `onStaged`, when given, runs with the move's change id once it is
+    // staged (movePlaylistInOrder stages the folder's new order then).
     bool movePlaylistWithRefusal(const QString &rekordboxPath, const QString &enginePath,
                                   const QStringList &playlistTitles, const QStringList &parentTitles,
-                                  const QString &beforeSibling, const std::function<void(const QString &)> &onRefused);
+                                  const QString &beforeSibling, const std::function<void(const QString &)> &onRefused,
+                                  const std::function<void(const QString &)> &onStaged = {});
+    // Puts the children of the folder `folderTitles` (titles from the top
+    // level down; empty: the top level) into the order `orderTitles` (the
+    // children's own titles, as Browse shows them after the drop) in every
+    // library on the stick (ReorderPlaylistsChange, #384). `draggedTitle`
+    // is the row dragged. One per folder: staged again, it replaces the
+    // earlier order. Refused at once for a title the order holds twice, a
+    // dragged row two playlists of one name could be, or a folder staged
+    // for delete; a rename or delete inside the folder staged after it is
+    // refused until it is saved or discarded (treeNameConflict).
+    Q_INVOKABLE bool reorderPlaylists(const QString &rekordboxPath, const QString &enginePath,
+                                      const QStringList &folderTitles, const QStringList &orderTitles,
+                                      const QString &draggedTitle);
+    bool reorderPlaylistsWithRefusal(const QString &rekordboxPath, const QString &enginePath,
+                                     const QStringList &folderTitles, const QStringList &orderTitles,
+                                     const QString &draggedTitle, const std::function<void(const QString &)> &onRefused);
+    // A drop between two rows of another folder (#384): the row moved in
+    // last (movePlaylist with no sibling, which no library can refuse for
+    // a sibling it lacks), then that folder put in `orderTitles` order
+    // (reorderPlaylists). A refused order takes the move back too, so a
+    // drop stages both or neither.
+    Q_INVOKABLE bool movePlaylistInOrder(const QString &rekordboxPath, const QString &enginePath,
+                                         const QStringList &playlistTitles, const QStringList &parentTitles,
+                                         const QStringList &orderTitles);
     // Creates an empty folder inside the folder `parentTitles` (titles from
     // the top level down, as movePlaylist's; empty: the top level), last
     // there (CreateFolderChange). The parent may be a folder staged before
@@ -338,8 +364,10 @@ public:
     // for the playlist list to show them before Save: {kind: "move",
     // titles, parent, before} (the titles of movePlaylist's arguments, as
     // lists) or {kind: "folder", name, parent} (parent: the titles of the
-    // folder it goes into, empty for the top level). Read again when pendingRevision
-    // moves.
+    // folder it goes into, empty for the top level) or {kind: "order",
+    // parent, order, dragged} (a folder's new order: its titles, its
+    // children's titles in the new order, the row dragged). Read again
+    // when pendingRevision moves.
     Q_INVOKABLE QVariantList stagedTreeEdits() const;
 
     // Deleting a folder: the folder `titles` names (from the top level

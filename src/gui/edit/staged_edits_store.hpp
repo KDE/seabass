@@ -18,7 +18,8 @@ namespace seabass::gui
 //
 //   kind: "create", "create-where-missing", "delete", "deleteWithTracks",
 //         "add", "add-where-missing", "remove", "move", "rename",
-//         "move-playlist", "create-folder" or "delete-folder"
+//         "move-playlist", "create-folder", "delete-folder" or
+//         "order-playlists"
 //   playlist: the playlist as the page named it; for a rename, the path
 //             the stick has; for "move-playlist", the moved node's titles
 //             joined by PlaylistFileSeparator, and `title` the target
@@ -29,7 +30,13 @@ namespace seabass::gui
 //             top level); for "delete-folder", the folder's titles
 //             joined by PlaylistFileSeparator, and `title` what it held
 //             when the user agreed to delete it: its folderEntries()
-//             joined by U+001E, so it is refused if that changed
+//             joined by U+001E, so it is refused if that changed; for
+//             "order-playlists" (#384), the folder's titles joined by
+//             PlaylistFileSeparator (empty: the top level), `title` its
+//             children's titles in the new order the same way, `newName`
+//             the row dragged, and `shown` the library Browse showed. An
+//             older build refuses the kind it does not know, one edit,
+//             and keeps the rest
 //   file: the track's file, absolute in memory, relative to the stick's
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"

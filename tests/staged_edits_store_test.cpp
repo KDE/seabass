@@ -264,6 +264,29 @@ int main()
     }
     }
 
+    {
+        // #384: a folder's new order, its titles and its children's apart
+        // by U+001F, a "/" inside a title kept whole, the top level empty.
+        const QChar sep(u'\x1f');
+        StagedEdits edits = batch(mount);
+        edits.libraryId = QStringLiteral("order-384");
+        edits.requests = {
+            {QStringLiteral("order-playlists"), QStringLiteral("Sets") + sep + QStringLiteral("AC/DC"), QString(),
+             QStringLiteral("Peak/Time") + sep + QStringLiteral("Warmup"), -1, QStringLiteral("Peak/Time"), false,
+             QString(), QStringLiteral("onelibrary")},
+            {QStringLiteral("order-playlists"), QString(), QString(), QStringLiteral("B") + sep + QStringLiteral("A"), -1,
+             QStringLiteral("B"), false, QString(), QStringLiteral("rekordbox")}};
+        assert(store.write(edits, mount));
+        const auto read = store.read(edits.libraryId, mount);
+        assert(read.has_value() && read->requests.size() == 2);
+        assert(read->requests[0] == edits.requests[0] && read->requests[1] == edits.requests[1]);
+        assert((read->requests[0].playlist.split(sep) == QStringList{QStringLiteral("Sets"), QStringLiteral("AC/DC")}));
+        assert((read->requests[0].title.split(sep) == QStringList{QStringLiteral("Peak/Time"), QStringLiteral("Warmup")}));
+        assert(read->requests[1].playlist.isEmpty() && read->requests[1].shown == QStringLiteral("rekordbox"));
+        store.remove(edits.libraryId);
+        std::cout << "case 11 (a folder's new order round-trips, titles whole) OK\n";
+    }
+
     fs::remove_all(scratch);
     std::cout << "staged_edits_store_test: all cases passed\n";
     return 0;
