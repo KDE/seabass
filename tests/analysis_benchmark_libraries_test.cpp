@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -73,6 +74,16 @@ std::map<std::string, std::string> snapshot(const fs::path &root)
         }
     }
     return files;
+}
+
+void setEnvironment(const char *name, const char *value)
+{
+    // An empty value is the hook off: the tool reads it as no mode.
+#if defined(_WIN32)
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
 }
 
 int runTool(const std::string &command)
@@ -269,6 +280,30 @@ int main(int argc, char **argv)
     check(std::abs(number(raw, "median_ms") - (ResidualMs - offsetMs)) <= 0.6,
           "without the audio: median " + std::to_string(number(raw, "median_ms")) + " is 2 ms less the offset");
     check(raw.count("agreed") && raw.at("agreed") == "no", "without the audio: not agreed");
+
+    // Where symlinks are refused (MinGW), the stick's other folders are hard
+    // linked; the hook makes every platform take that way, and then fail it.
+    setEnvironment("SEABASS_BENCHMARK_LINKS", "hardlink");
+    const fs::path tsvLinked = work / "out-linked.tsv";
+    const int statusLinked = runTool(quoted(tool) + " libraries " + quoted(pathToUtf8(stick)) + " --tsv "
+                                     + quoted(pathToUtf8(tsvLinked)) + " --scratch " + quoted(pathToUtf8(scratch)));
+    check(statusLinked == 0, "without symlinks: exits 0");
+    check(snapshot(stick) == before, "without symlinks: the stick is unchanged");
+    check(noScratchLeft(scratch), "without symlinks: no scratch copy left behind");
+    const auto linked = tsvRow(tsvLinked, rb->sourceId);
+    check(linked.count("timeline") && row.count("timeline") && linked.at("timeline") == row.at("timeline"),
+          "without symlinks: the same row");
+    check(number(linked, "shift_ms") == number(row, "shift_ms"), "without symlinks: the same shift");
+
+    // Neither way to link: the tool fails, and the catalogs it had copied
+    // are not left in the scratch folder.
+    setEnvironment("SEABASS_BENCHMARK_LINKS", "none");
+    const int statusNone = runTool(quoted(tool) + " libraries " + quoted(pathToUtf8(stick)) + " --tsv "
+                                   + quoted(pathToUtf8(work / "out-none.tsv")) + " --scratch " + quoted(pathToUtf8(scratch)));
+    check(statusNone != 0, "no way to link: exits with an error");
+    check(noScratchLeft(scratch), "no way to link: no scratch copy left behind");
+    check(snapshot(stick) == before, "no way to link: the stick is unchanged");
+    setEnvironment("SEABASS_BENCHMARK_LINKS", "");
 
     fs::remove_all(work);
     std::cout << (failures == 0 ? "PASS" : "FAIL") << "\n";

@@ -109,6 +109,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -208,7 +209,15 @@ public:
         if (m_root.empty()) {
             throw std::runtime_error("cannot make a scratch folder in " + pathToUtf8(parent));
         }
-        mirror(stick, m_root, 0);
+        try {
+            mirror(stick, m_root, 0);
+        } catch (...) {
+            // A constructor that throws runs no destructor: the folder, with
+            // the catalogs copied so far, would stay behind.
+            std::error_code ec;
+            fs::remove_all(m_root, ec);
+            throw;
+        }
     }
     ~ScratchRoot()
     {
@@ -239,8 +248,15 @@ private:
     // scratch on another volume), the first error stands.
     static void linkTo(const fs::path &original, const fs::path &link)
     {
+        // Test hook: SEABASS_BENCHMARK_LINKS=hardlink takes the symlinks as
+        // refused (what MinGW does), =none the hard links as well, so that
+        // the fallback and its failure run on every platform.
+        const char *hook = std::getenv("SEABASS_BENCHMARK_LINKS");
+        const std::string mode = hook != nullptr ? hook : "";
         std::error_code ec;
-        if (fs::is_directory(original)) {
+        if (!mode.empty()) {
+            ec = std::make_error_code(std::errc::function_not_supported);
+        } else if (fs::is_directory(original)) {
             fs::create_directory_symlink(original, link, ec);
         } else {
             fs::create_symlink(original, link, ec);
@@ -260,7 +276,11 @@ private:
             }
             return;
         }
-        fs::create_hard_link(original, link, ignored);
+        if (mode == "none") {
+            ignored = ec;
+        } else {
+            fs::create_hard_link(original, link, ignored);
+        }
         if (ignored) {
             throw fs::filesystem_error("cannot link", original, link, ec);
         }
