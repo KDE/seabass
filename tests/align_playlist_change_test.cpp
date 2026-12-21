@@ -431,7 +431,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(again.error.isEmpty() && again.skippedIds.size() == 1, "a: again is a skip");
         is(stick.inPdb(), made, "a: no second child");
         const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
-        check(undone.error.isEmpty() && undone.appliedIds.size() == 1, "a: Undo");
+        check(undone.error.isEmpty() && undone.appliedIds.size() == 1, "a: Undo: " + undone.error.toStdString());
         check(stick.bytesOf(stick.pdbFile()) == pdbBefore, "a: Undo puts export.pdb back byte for byte");
         is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 0}}, "a: Undo in OneLibrary");
         check(!fs::exists(stick.pairsFile()), "a: Undo removes the pairing file");
@@ -591,6 +591,16 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
 
 int main(int argc, char **argv)
 {
+    // A stick with room, whatever this computer's disk has: a save on a nearly full disk releases the
+    // automatic backups of earlier saves, and "the same change again" (case 11a) would take the very
+    // backup its Undo needs. A Mac with 1.5 GB free did exactly that.
+    {
+        seabass::infrastructure::backup::StickSpace roomy;
+        roomy.capacityBytes = std::uint64_t{32} << 30;
+        roomy.freeBytes = std::uint64_t{30} << 30;
+        roomy.worstCaseBackupBytes = std::uint64_t{64} << 20;
+        SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    }
     if (argc < 3) {
         std::cerr << "usage: align_playlist_change_test <pdb_playlist_tree dir> <onelibrary_playlist_tree dir>\n";
         return 2;
