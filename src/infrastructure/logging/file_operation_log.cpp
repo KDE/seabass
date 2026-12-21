@@ -82,8 +82,9 @@ void FileOperationLog::record(const std::string &message)
             paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec, &m_rootAsGiven);
         }
         m_out.open(file, std::ios::app);
-        if (m_out) {
+        if (m_out && !m_headed) {
             m_out << timestampNow() << "  " << writerLine() << "\n";
+            m_headed = true;
         }
     }
     if (!m_out) {
@@ -93,12 +94,15 @@ void FileOperationLog::record(const std::string &message)
     }
     m_out << timestampNow() << "  " << message << "\n";
     m_out.flush();
+}
+
+void FileOperationLog::release()
+{
 #ifdef _WIN32
     // An open file blocks renaming or deleting its folder on Windows: a
     // stick's log held open would keep the stick from being pulled (or
-    // its folder moved) while a save is still writing. Each line opens
-    // the file again; the folder is only made again while the stick's
-    // root is still there (above).
+    // its folder moved) between two steps of a save. The next line opens
+    // it again, through the folder check above.
     m_out.close();
 #endif
 }

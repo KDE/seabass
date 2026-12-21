@@ -18,6 +18,9 @@ class OperationLog
 public:
     virtual ~OperationLog() = default;
     virtual void record(const std::string &message) = 0;
+    // Between two steps of a work: a log that keeps a file open may let go of it (a stick's, on Windows, so
+    // the stick can be pulled). The next record() opens it again. Most logs have nothing to let go of.
+    virtual void release() {}
 };
 
 }  // namespace seabass::application

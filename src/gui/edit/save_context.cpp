@@ -89,6 +89,9 @@ SaveContext::EngineDbNotes::~EngineDbNotes()
 
 void SaveContext::status(const QString &text)
 {
+    if (m_log) {
+        m_log->release();  // a step ends here: the stick's log is not held open across it
+    }
     if (m_status) {
         m_status(text);
     }
