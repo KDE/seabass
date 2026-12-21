@@ -10,7 +10,10 @@
 #include "application/path_key.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -41,18 +44,25 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
     }
     // The list of files waiting to be deleted, as a record put it back:
     // an entry whose file is gone (deleted by the save being undone, which
-    // nothing can bring back) is left out. Only entries on this stick: one
-    // naming another place is not this stick's to judge.
+    // nothing can bring back) is left out. Only entries on this stick, by
+    // whole path components (isUnderStickRoot): one naming another place,
+    // a second stick of the same name mounted at "<root>1" among them, is
+    // not this stick's to judge. And only a file certainly gone: one the
+    // filesystem cannot answer for (an error, a refusal, a name too long)
+    // stays listed.
     if (!pendingPath.empty() && !stickRoot.empty() && restoredKeys.contains(application::normalizedPathKey(pendingPath))) {
         infrastructure::cleanup::PendingDeletionManifest manifest(pendingPath, stickRoot);
         std::vector<infrastructure::cleanup::PendingDeletion> entries;
         if (manifest.readAll(entries)) {
-            const std::string rootKey = application::normalizedPathKey(stickRoot);
             std::set<std::string> gone;
             for (const auto &entry : entries) {
-                const std::string key = application::normalizedPathKey(entry.filePath);
+                if (!infrastructure::cleanup::isUnderStickRoot(entry.filePath, stickRoot)) {
+                    continue;
+                }
                 std::error_code ec;
-                if (key.starts_with(rootKey) && !fs::exists(pathFromUtf8(entry.filePath), ec) && !ec) {
+                const bool there = infrastructure::existsAsWindowsSaysIt(
+                    infrastructure::longPathSafe(pathFromUtf8(entry.filePath)), ec);
+                if (!there && !ec) {
                     gone.insert(entry.filePath);
                 }
             }
@@ -84,8 +94,12 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
             if (entry.empty() || application::normalizedPathKey(pathToUtf8(record.parent_path())) != keptDirKey) {
                 continue;
             }
+            // Only when the analysis is certainly gone and the record there.
             std::error_code ec;
-            if (fs::exists(entry, ec) || ec || !fs::exists(record, ec)) {
+            if (infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(entry), ec) || ec) {
+                continue;
+            }
+            if (!infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(record), ec) || ec) {
                 continue;
             }
             std::string failure;

@@ -27,6 +27,8 @@
 //   kept analyses' records and another file: the other file comes back
 //   byte for byte; the list without the entry whose file is gone; the
 //   record whose kept analysis is gone left out, the other record back.
+//   An entry on a sibling mount ("<root>1", a second stick of the same
+//   name) and one the filesystem cannot answer for stay listed.
 // - case 7 (the save before): a Free Up Space save with the save before's
 //   record ticked for pruning leaves it whole and restorable; Undo Last
 //   Save then undoes the Free Up Space save. What the session allows: Undo
@@ -420,6 +422,15 @@ int main(int argc, char **argv)
         PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
         manifest.append(entryFor(goneFile));
         manifest.append(entryFor(hereFile));
+        // Not this stick's to judge: a second stick of the same name, which
+        // udisks mounts at "<root>1"; its file is not on this stick.
+        const std::string siblingFile =
+            seabass::pathToUtf8(fs::path(seabass::pathToUtf8(stick.root) + "1") / "Contents" / "theirs.mp3");
+        manifest.append(entryFor(siblingFile));
+        // One the filesystem cannot answer for (a name longer than any
+        // filesystem takes): unsure, so it stays listed.
+        const std::string unsureFile = seabass::pathToUtf8(stick.root / "Contents" / std::string(300, 'u'));
+        manifest.append(entryFor(unsureFile));
         seabass::infrastructure::backup::FilesystemBackupStore store(
             seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)));
         const std::string earlier = store.backup({seabass::pathToUtf8(other), seabass::pathToUtf8(stick.manifest),
@@ -443,7 +454,12 @@ int main(int argc, char **argv)
               "6: the record whose kept analysis is there comes back as backed up");
         check(!fs::exists(goneRecord) && !fs::exists(goneEntry),
               "6: the record whose kept analysis is gone is left out");
-        check(listed(stick) == std::set<std::string>{hereFile}, "6: the list comes back without the file already removed");
+        check(listed(stick).count(hereFile) == 1 && listed(stick).count(goneFile) == 0,
+              "6: the list comes back without the file already removed");
+        check(listed(stick).count(siblingFile) == 1,
+              "6: an entry on a sibling mount (<root>1) is not this stick's, and stays listed");
+        check(listed(stick).count(unsureFile) == 1, "6: an entry the filesystem cannot answer for stays listed");
+        check(listed(stick).size() == 3, "6: nothing else left out");
         check(undone.value("notes").toString().contains(QStringLiteral("2 entries for files already removed were left out.")),
               "6: the undo says how many: " + undone.value("notes").toString().toStdString());
         registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));

@@ -207,8 +207,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     // apart (the swap check lets it through) has its own list, or none,
     // and loose audio of its own at the same paths must never be deleted
     // for it. The same holds for a list that changed since the tick. A
-    // staged file is deleted only when the list names the same path, and
-    // the same size where both record one.
+    // staged file is deleted only when the list names the same path.
     infrastructure::cleanup::PendingDeletionManifest listOnStick(
         pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
     std::vector<infrastructure::cleanup::PendingDeletion> listed;
@@ -225,10 +224,7 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     int notListed = 0;
     for (const auto &staged : m_files) {
         const auto it = listedByPath.find(staged.filePath);
-        const bool sameSize = it != listedByPath.end()
-            && (it->second->fileSizeBytes == 0 || staged.fileSizeBytes == 0
-                || it->second->fileSizeBytes == staged.fileSizeBytes);
-        if (it == listedByPath.end() || !sameSize) {
+        if (it == listedByPath.end()) {
             ++notListed;
             ctx.log().record("cleanup: not on the stick's list of files waiting to be deleted any more, left alone -> "
                              + staged.filePath);
