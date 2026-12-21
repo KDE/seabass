@@ -8,9 +8,11 @@
 // that folder, a finished save leaves nothing there, and the sweep of a
 // crashed save's leftovers never touches a folder whose program is alive.
 
+#include <QStandardPaths>
 #include <QString>
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -120,20 +122,53 @@ int main()
     }
 
     // 3. The sweep of a crashed save's leftovers: a dead program's folder
-    //    goes, a living one's (a second Seabass) stays.
+    //    goes, a living one's (a second Seabass) stays, and so does a young
+    //    one (the cache folder may be shared by programs that cannot see
+    //    each other's process ids) or anything that is not a checkpoint folder.
     {
+        const auto longAgo = fs::file_time_type::clock::now() - std::chrono::hours(48);
         const fs::path dead = cache / "seabass-save-checkpoint-999999999-1-0";
-        fs::create_directories(dead);
-        writeFile(dead / "0", "x");
+        const fs::path deadChange = cache / "seabass-change-checkpoint-999999999-1-1";
+        for (const fs::path &folder : {dead, deadChange}) {
+            fs::create_directories(folder);
+            writeFile(folder / "0", "x");
+            fs::last_write_time(folder, longAgo);
+        }
+        const fs::path young = cache / "seabass-save-checkpoint-999999999-1-2";
+        fs::create_directories(young);
         const fs::path alive = seabass::infrastructure::makeOwnFolder(cache, "seabass-save-checkpoint-");
         writeFile(alive / "0", "x");
+        fs::last_write_time(alive, longAgo);
         const fs::path other = cache / "not-ours";
         fs::create_directories(other);
+        const fs::path aFile = cache / "seabass-save-checkpoint-999999999-1-3";
+        writeFile(aFile, "x");
+        fs::last_write_time(aFile, longAgo);
         SaveContext::removeStaleCheckpointFolders();
-        assert(!fs::exists(dead) && "a folder whose program is gone is removed");
+        assert(!fs::exists(dead) && !fs::exists(deadChange) && "a folder whose program is gone is removed");
+        assert(fs::exists(young) && "a young one stays");
         assert(fs::exists(alive / "0") && "a folder whose program is running stays");
         assert(fs::exists(other) && "so does anything that is not a checkpoint folder");
-        std::cout << "case 3 (the sweep spares a living program's folders) OK\n";
+        assert(fs::exists(aFile) && "and a file with such a name");
+        std::cout << "case 3 (the sweep spares a living program's and a young folders) OK\n";
+    }
+
+    // 4. Where the folder is when nothing is set: the cache folder, and the
+    //    temporary one when that cannot be made.
+    {
+        SaveContext::setCheckpointFolderForTesting({});
+        QStandardPaths::setTestModeEnabled(true);
+        const fs::path produced = SaveContext::checkpointFolder();
+        assert(produced.filename() == "checkpoints" && produced.parent_path().filename() == "seabass");
+        assert(fs::is_directory(produced));
+        fs::remove_all(produced.parent_path());
+        QStandardPaths::setTestModeEnabled(false);
+        const fs::path aFile = root / "a-file";
+        writeFile(aFile, "x");
+        SaveContext::setCheckpointFolderForTesting(aFile / "below");
+        assert(SaveContext::checkpointFolder() == fs::temp_directory_path() && "no folder to be had: temp");
+        SaveContext::setCheckpointFolderForTesting(cache);
+        std::cout << "case 4 (the cache folder, and temp when it cannot be made) OK\n";
     }
 
     backup::spaceMeterForTesting() = nullptr;

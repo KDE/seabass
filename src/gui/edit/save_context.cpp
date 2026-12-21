@@ -15,6 +15,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <system_error>
 #include <thread>
@@ -249,6 +250,14 @@ void SaveContext::removeStaleCheckpointFolders() noexcept
                          || infrastructure::ownerIsGone(name, ChangeCheckpointPrefix))) {
                     continue;
                 }
+                // Not one a day old or younger either: the cache folder can be shared by programs that
+                // cannot see each other's process ids (a Flatpak's own pid namespace, a home folder on
+                // the network), and then a living save's folder looks like a dead one's.
+                std::error_code timeEc;
+                const auto written = entry.last_write_time(timeEc);
+                if (!timeEc && fs::file_time_type::clock::now() - written < std::chrono::hours(24)) {
+                    continue;
+                }
                 std::error_code removeEc;
                 fs::remove_all(entry.path(), removeEc);
             }
@@ -257,6 +266,7 @@ void SaveContext::removeStaleCheckpointFolders() noexcept
     }
 }
 
+// Set before any save starts: protectFile() reads it from the save's thread.
 void SaveContext::setCheckpointFolderForTesting(const std::filesystem::path &folder)
 {
     checkpointFolderForTesting() = folder;
