@@ -5211,6 +5211,11 @@ if(TARGET seabass_edit)
             tests/track_import_controller_test.cpp
         )
         target_include_directories(track_import_controller_test PRIVATE src tests)
+        if(MSVC)
+            # More sections than a plain object file holds (C1128) in an
+            # optimised build.
+            target_compile_options(track_import_controller_test PRIVATE /bigobj)
+        endif()
         target_link_libraries(track_import_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
             seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
         if(TARGET seabass_audio_qt)
