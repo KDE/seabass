@@ -904,6 +904,69 @@ int main()
     }
 #endif
 
+    // #402: a catalog file can change after the check that follows its
+    // own read, while the rest of the stick is copied (a save, a player).
+    // The archive then holds a library the stick no longer has, and must
+    // not call itself complete. The end-of-backup check names the file.
+    const auto saysChangedDuringBackup = [](const BackupStickOutcome &outcome, const std::string &path) {
+        for (const std::string &warning : outcome.warnings) {
+            if (warning == path + ": changed during the backup; back up again") {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Case 19: export.pdb, copied whole, then changed while the database
+    // is captured.
+    {
+        Fixture f("changed-after-read");
+        const fs::path pdb = f.stick / "PIONEER" / "rekordbox" / "export.pdb";
+        BackupStickOptions options = f.options;
+        bool changed = false;
+        options.onProgress = [&](const BackupProgress &progress) {
+            if (!changed && progress.phase == BackupProgress::Phase::Database) {
+                writeFile(pdb, pseudoRandom(5000, 9), 1'700'000'100);
+                changed = true;
+            }
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(options);
+        assert(changed && "the database was captured after export.pdb was read");
+        for (const std::string &warning : outcome.warnings) {
+            assert(warning.find("changed while it was being read") == std::string::npos
+                   && "the check after its own read saw nothing: this is the end-of-backup check's to find");
+        }
+        assert(saysChangedDuringBackup(outcome, "PIONEER/rekordbox/export.pdb") && "the file is named");
+        assert(f.manifest().status == BackupStatus::PartialSkipped && "and the backup is not complete");
+        std::cout << "case 19 (#402: a catalog file changed after its read makes the backup incomplete) OK\n";
+    }
+    // Case 20: an update, where the catalogs are carried from the last
+    // backup. Unchanged, they raise nothing; changed during the run, the
+    // carried export.pdb is named.
+    {
+        Fixture f("changed-carried");
+        assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
+        writeFile(f.stick / "Contents" / "a.mp3", pseudoRandom(100'000, 11), 1'700'000'200);
+        const BackupStickOutcome quiet = BackupStick::execute(f.options);
+        assert(quiet.status == BackupOutcomeStatus::Complete && quiet.updatedBackup);
+        assert(f.manifest().status == BackupStatus::Complete && "carried catalogs that did not change raise nothing");
+
+        writeFile(f.stick / "Contents" / "a.mp3", pseudoRandom(100'000, 12), 1'700'000'300);
+        const fs::path pdb = f.stick / "PIONEER" / "rekordbox" / "export.pdb";
+        bool changed = false;
+        archiveWriteForTesting = [&] {
+            if (!changed) {
+                writeFile(pdb, pseudoRandom(4096, 13), 1'700'000'400);
+                changed = true;
+            }
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        archiveWriteForTesting = nullptr;
+        assert(changed);
+        assert(saysChangedDuringBackup(outcome, "PIONEER/rekordbox/export.pdb") && "the carried file is named");
+        assert(f.manifest().status == BackupStatus::PartialSkipped);
+        std::cout << "case 20 (#402: a carried catalog file changed during an update is caught too) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

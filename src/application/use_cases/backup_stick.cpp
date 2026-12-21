@@ -1532,6 +1532,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     }
 
     std::size_t filesDone = 0;
+    // What this run copied whole, by path: checked against the stick once
+    // more at the end (#402).
+    std::set<std::string> copiedThisRun;
     for (std::size_t index = 0; index <= plan.filesToRead.size(); ++index) {
         if (index == plan.independentFiles) {
             try {
@@ -1641,6 +1644,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             outcome.warnings.push_back(file->relativePath + ": could not be read in full, left for the next run");
         } else {
             manifest.rows.push_back(rowForEntry(*file, &*appended));
+            copiedThisRun.insert(file->relativePath);
         }
         if (index < plan.independentFiles && !manifest.rows.empty() && manifest.rows.back().path == file->relativePath) {
             impl->keepMark = updater.mark();
@@ -1734,6 +1738,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                     if (i == 0) {
                         row.extra = capture.fingerprint.toHex();
                     }
+                    if (row.salvagedFromSize == 0) {
+                        copiedThisRun.insert(row.path);
+                    }
                     manifest.rows.push_back(row);
                 }
             } else {
@@ -1826,6 +1833,62 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             }
         } catch (const std::exception &e) {
             return impl->rollBack(e);
+        }
+    }
+
+    // The catalogs once more, now that everything is read (#402): a file
+    // the check after its own read found unchanged can still have changed
+    // since, by a save or a player while the rest was copied. The archive
+    // then holds a library the stick no longer has, a mix of before and
+    // after, and must not call itself complete. Every catalog file this
+    // run copied or carried, and a -wal or -journal that has appeared
+    // beside a database since, is compared with what the archive holds.
+    // Not on a read-only stick, which cannot change, nor when the stick
+    // went or DJ software started: that is said already.
+    if (!options.sourceReadOnly && !gone && !conflict) {
+        std::set<std::string> checked = copiedThisRun;
+        for (const TreeEntry *entry : plan.carried) {
+            checked.insert(entry->relativePath);
+        }
+        std::set<std::string> inArchive;
+        for (const ManifestRow &row : manifest.rows) {
+            inArchive.insert(row.path);
+        }
+        const auto isCatalog = [](const std::string &path) {
+            return path.starts_with("PIONEER/") || path.starts_with("Engine Library/");
+        };
+        std::vector<std::string> changedSince;
+        for (const ManifestRow &row : manifest.rows) {
+            if (row.kind != ManifestRow::Kind::File || !isCatalog(row.path) || checked.count(row.path) == 0) {
+                continue;
+            }
+            const fs::path onStick = options.stickRoot / seabass::pathFromUtf8(row.path);
+            const std::uint64_t expectedSize = row.stickSize != 0 ? row.stickSize : row.size;
+            const std::int64_t expectedMtime = row.stickSize != 0 ? row.stickMtimeUnix : row.mtimeUnix;
+            std::error_code ec;
+            const std::uint64_t sizeNow = fs::file_size(onStick, ec);
+            const std::int64_t mtimeNow = ec ? 0 : toUnixSeconds(fs::last_write_time(onStick, ec));
+            if (ec || sizeNow != expectedSize || mtimeNow != expectedMtime) {
+                changedSince.push_back(row.path);
+            }
+            if (!engine::isSqliteDatabaseFile(row.path)) {
+                continue;
+            }
+            for (const char *suffix : {"-wal", "-journal"}) {
+                const std::string sidecar = row.path + suffix;
+                if (inArchive.count(sidecar) != 0) {
+                    continue;  // a member of the set: compared as a row of its own
+                }
+                std::error_code sidecarEc;
+                const fs::path sidecarOnStick = options.stickRoot / seabass::pathFromUtf8(sidecar);
+                if (fs::is_regular_file(sidecarOnStick, sidecarEc) && fs::file_size(sidecarOnStick, sidecarEc) > 0
+                    && !sidecarEc) {
+                    changedSince.push_back(sidecar);
+                }
+            }
+        }
+        for (const std::string &path : changedSince) {
+            outcome.warnings.push_back(path + ": changed during the backup; back up again");
         }
     }
 
