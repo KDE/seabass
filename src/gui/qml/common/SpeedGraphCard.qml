@@ -100,25 +100,22 @@ ColumnLayout {
         series: root.series
     }
 
-    // One swatch per port, in the graph's colours.
+    // What the colours and marks mean, and which dashes are which port.
     Flow {
         objectName: "speedLegend"
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
-        visible: root.ports.length > 1 && root.series.scope === "all"
+        visible: root.lines.length > 0
+        Label { objectName: "speedLegendReads"; text: "\u25CF Reads"; color: graph.colourOfKind(false); font.pointSize: Theme.fontSmall }
+        Label { objectName: "speedLegendWrites"; text: "\u25A0 Writes"; color: graph.colourOfKind(true); font.pointSize: Theme.fontSmall }
         Repeater {
-            model: root.ports
-            delegate: Row {
+            model: root.ports.length > 1 && root.series.scope === "all" ? root.ports : []
+            delegate: Label {
                 required property string modelData
-                spacing: Theme.tightSpacing
-                Rectangle {
-                    width: Theme.scaled(10)
-                    height: width
-                    radius: width / 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: graph.colourOfPort(modelData)
-                }
-                Label { text: "Port " + modelData; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                required property int index
+                text: ["\u2500\u2500\u2500", "\u2504\u2504\u2504", "\u00B7 \u00B7 \u00B7", "\u2500 \u00B7 \u2500"][index % 4] + " Port " + modelData
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
             }
         }
     }

@@ -76,11 +76,17 @@ Item {
     function yOf(mbps) {
         return root.topMargin + root.plotHeight * (1 - mbps / Math.max(1, root.extent.top));
     }
-    // One colour per port, the same order as the legend.
-    function colourOfPort(port) {
-        const palette = [Theme.accent, Theme.good, Theme.warnIcon, Theme.info, Theme.conflictText, Theme.danger];
+    // Reads blue, writes green: two colours that read well on dark and apart
+    // from the amber band. The round and square marks say the same without colour.
+    function colourOfKind(write) {
+        return write ? Theme.good : Theme.info;
+    }
+    // With several ports in one graph a port is told by its dashes: the first is
+    // solid, the next ones dashed in a pattern each of their own.
+    function dashOfPort(port) {
+        const patterns = [[], [6, 4], [2, 3], [8, 3, 2, 3]];
         const at = root.ports.indexOf(port);
-        return palette[(at < 0 ? 0 : at) % palette.length];
+        return patterns[(at < 0 ? 0 : at) % patterns.length];
     }
     function dateText(isoStamp) {
         return Qt.formatDate(new Date(isoStamp), "d MMM");
@@ -210,15 +216,17 @@ Item {
             }
             // The lines: reads round, writes square.
             for (const line of root.lines) {
-                ctx.strokeStyle = root.colourOfPort(line.port);
-                ctx.fillStyle = root.colourOfPort(line.port);
+                ctx.strokeStyle = root.colourOfKind(line.write);
+                ctx.fillStyle = root.colourOfKind(line.write);
                 ctx.lineWidth = 1.5;
+                ctx.setLineDash(root.dashOfPort(line.port));
                 ctx.beginPath();
                 line.points.forEach((p, i) => {
                     const x = root.xOf(p.atUtc), y = root.yOf(p.mbps);
                     if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
                 });
                 ctx.stroke();
+                ctx.setLineDash([]);
                 for (const p of line.points) {
                     const x = root.xOf(p.atUtc), y = root.yOf(p.mbps);
                     if (line.write) {

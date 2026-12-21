@@ -141,6 +141,23 @@ TestCase {
         verify(diff(image.pixel(slowX, Math.round(graph.yOf(70))), ground) > 0.3, "the line where it got slower");
     }
 
+    // Reads and writes have their own colours (the marks stay round and square for those who see none).
+    function test_readsAndWritesHaveTheirOwnColours() {
+        const c = card(series({slowSinceUtc: "", bandBelowMbps: -1, usualWriteMbps: -1}));
+        const graph = findChild(c, "speedGraph");
+        verify(graph.colourOfKind(false) !== graph.colourOfKind(true), "two colours");
+        compare(findChild(c, "speedLegendReads").color, graph.colourOfKind(false));
+        compare(findChild(c, "speedLegendWrites").color, graph.colourOfKind(true));
+        tryVerify(() => graph.width > 0 && findChild(graph, "speedCanvas").paintedCount > 0, 3000);
+        wait(150);
+        const image = grabImage(graph);
+        const ground = image.pixel(Math.round(graph.width / 2), Math.round(graph.height - 2));
+        function near(a, b) { return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.25; }
+        const w = graph.marks.filter(p => p.write)[0], r = graph.marks.filter(p => !p.write)[0];
+        verify(near(image.pixel(Math.round(w.x), Math.round(w.y)), graph.colourOfKind(true)), "a write mark in the write colour");
+        verify(near(image.pixel(Math.round(r.x), Math.round(r.y)), graph.colourOfKind(false)), "a read mark in the read colour");
+    }
+
     // Hovering a point names it.
     function test_hoveringAPointNamesIt() {
         const c = card(series());
