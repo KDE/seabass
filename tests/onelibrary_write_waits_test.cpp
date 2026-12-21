@@ -19,6 +19,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -60,11 +61,36 @@ int main(int argc, char **argv)
         error = e.what();
     }
     release.join();
-    fs::remove_all(scratch, ec);
     if (deleted <= 0) {
+        fs::remove_all(scratch, ec);
         std::cerr << "FAIL: the playlist was not deleted: " << (error.empty() ? "not there" : error) << "\n";
         return 1;
     }
+
+    // #402: while a restore (or a backup) has the stick, OneLibrary is not
+    // opened for writing, and the refusal says why; a read still opens.
+    {
+        const auto job = infrastructure::StickJobGate::instance().hold(scratch, "restore");
+        std::string refused;
+        try {
+            SqlCipherDb writer(lib, file, /*readOnly=*/false);
+        } catch (const std::exception &e) {
+            refused = e.what();
+        }
+        if (refused.find("Seabass is restoring a backup to this stick right now") == std::string::npos) {
+            fs::remove_all(scratch, ec);
+            std::cerr << "FAIL: an open for writing during a restore gave: \"" << refused << "\"\n";
+            return 1;
+        }
+        try {
+            SqlCipherDb reader(lib, file, /*readOnly=*/true);
+        } catch (const std::exception &e) {
+            fs::remove_all(scratch, ec);
+            std::cerr << "FAIL: a read was refused too: " << e.what() << "\n";
+            return 1;
+        }
+    }
+    fs::remove_all(scratch, ec);
     std::cout << "all passed\n";
     return 0;
 }

@@ -19,6 +19,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
@@ -173,20 +174,24 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     const std::string mount = mountPoint.toStdString();
     // A backup or a restore reads or writes the whole stick (#402): pulled
     // away from under it, the backup is cut short or the stick left half
-    // restored.
-    for (const auto &[id, holds] : m_directHolds) {
-        if (holds.writes == 0 || holds.purpose.isEmpty() || holds.jobRoot.isEmpty()
-            || !application::samePath(holds.jobRoot.toStdString(), mount)) {
-            continue;
+    // restored. Its hold put the stick in StickJobGate, a blank drive with
+    // no library too; the hold of its library, when it has one, names it.
+    if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint))) {
+        QString name;
+        for (const auto &[id, holds] : m_directHolds) {
+            if (holds.writes > 0 && !holds.purpose.isEmpty()
+                && application::samePath(holds.jobRoot.toStdString(), mount)) {
+                name = stickNameFor(id, holds.jobLabel);
+                break;
+            }
         }
-        QString name = stickNameFor(id, holds.jobLabel);
         if (name.isEmpty()) {
-            name = pathToQString(pathFromQString(holds.jobRoot).filename());
+            name = pathToQString(pathFromQString(mountPoint).filename());
         }
         if (name.isEmpty()) {
             name = QStringLiteral("this stick");
         }
-        if (holds.purpose == QLatin1String("restore")) {
+        if (job->purpose == "restore") {
             return QStringLiteral("Not ejected: Seabass is restoring a backup to %1. Eject it when the restore is done.")
                 .arg(name);
         }

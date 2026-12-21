@@ -35,15 +35,16 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             return Refusal{Refusal::Kind::NotTheStick, {}, why};
         }
     }
-    for (const QString &id : libraryIds) {
+    for (int index = 0; index < libraryIds.size(); ++index) {
+        const QString &id = libraryIds[index];
         if (id.isEmpty() || m_held.contains(id)) {
             continue;
         }
         const bool readOnly = readOnlyIds.contains(id);
         const bool hadMark = !registry->writeWhenPulled(id).isEmpty();
-        // The job's purpose goes with the stick it has, not with a library
-        // it only reads (a restore's archive on another stick).
-        const bool jobsStick = !readOnly && !purpose.isEmpty();
+        // The job's purpose goes with the library of the stick it has, the
+        // first, not with another it reads (a restore's archive).
+        const bool jobsStick = index == 0 && !purpose.isEmpty();
         if (auto refusal = kind == Kind::Shared
                 ? registry->enterSharedHold(id, stickLabel)
                 : registry->enterDirectWrite(id, stickLabel, kind, !readOnly, jobsStick ? purpose : QString(),

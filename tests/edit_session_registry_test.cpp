@@ -2222,8 +2222,10 @@ int main(int argc, char **argv)
         QSignalSpy refusedSpy(registry, &EditSessionRegistry::directWriteRefused);
         assert(registry->ejectRefusal(root).isEmpty() && "nothing has the stick yet");
 
+        // As StickBackupController::backUp() takes it with the archive on
+        // the computer: the stick's library is then one it only reads.
         Hold backup;
-        assert(!backup.acquire({id}, QStringLiteral("BJ"), {}, {root}, {QString()}, Hold::Kind::ExclusiveOfWrites, {},
+        assert(!backup.acquire({id}, QStringLiteral("BJ"), {}, {root}, {QString()}, Hold::Kind::ExclusiveOfWrites, {id},
                                QStringLiteral("backup"), root)
                     .has_value());
         assert(backup.holdsStickJob() && StickJobGate::instance().holds(stick / "Seabass" / "caches"));
@@ -2272,6 +2274,18 @@ int main(int argc, char **argv)
                                      "the restore is done."));
         }
         assert(!StickJobGate::instance().holds(stick) && "the hold destroyed, the stick is free");
+        assert(registry->ejectRefusal(root).isEmpty());
+        // A restore to a blank drive: no library, so no lock, and Eject is
+        // refused all the same.
+        {
+            Hold blank;
+            assert(!blank.acquire({QString()}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                  QStringLiteral("restore"), root)
+                        .has_value());
+            assert(registry->ejectRefusal(root)
+                   == QStringLiteral("Not ejected: Seabass is restoring a backup to stick-backup-job. Eject it when "
+                                     "the restore is done."));
+        }
         assert(registry->ejectRefusal(root).isEmpty());
         fs::remove_all(stick);
         std::cout << "case 31 (#402: a backup or a restore keeps Eject and a repair out, and lets go however it ends) OK\n";

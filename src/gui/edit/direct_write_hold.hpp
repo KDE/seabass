@@ -65,7 +65,8 @@ public:
     // source, a stick whose backup archive is on the host): locked, but a
     // pull of that stick during the run is not reported as a pulled write.
     // `purpose` ("backup" or "restore") and `jobRoot`, the stick the job
-    // has (#402): for as long as this holds, the stick is in StickJobGate,
+    // has, whose library is the first of `libraryIds` (empty for a blank
+    // drive) (#402): for as long as this holds, the stick is in StickJobGate,
     // so no cache, journal rollback or open for writing of this process
     // writes to it, and Eject of it is refused. Let go of with the locks,
     // also when the hold is destroyed (a throw, a cancel, a page closed).
