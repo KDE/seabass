@@ -681,6 +681,26 @@ int main()
     }
 #endif
 
+    // ---- the long-path decision and spelling, as text: the same on every platform, so Linux and macOS run it too ----
+    {
+        const std::wstring tail = L"\\" + std::wstring(100, L'a') + L"\\" + std::wstring(100, L'b') + L"\\" + std::wstring(60, L'c') + L"\\t.mp3";
+        // A long share is \\?\UNC\server\share\..., not \\?\\server\share\...
+        assert(needsLongPathForm(L"\\\\server\\share" + tail));
+        assert(longPathForm(L"\\\\server\\share" + tail) == L"\\\\?\\UNC\\server\\share" + tail);
+        // A long drive path gets the plain prefix.
+        assert(needsLongPathForm(L"C:" + tail));
+        assert(longPathForm(L"C:" + tail) == L"\\\\?\\C:" + tail);
+        // Already in the form: left alone, share or drive.
+        assert(!needsLongPathForm(L"\\\\?\\UNC\\server\\share" + tail));
+        assert(!needsLongPathForm(L"\\\\?\\C:" + tail));
+        // Short ones are left alone, and the limit is the one longPathSafe works to (240).
+        assert(!needsLongPathForm(L"\\\\server\\share\\t.mp3"));
+        assert(!needsLongPathForm(L"C:\\t.mp3"));
+        assert(!needsLongPathForm(std::wstring(240, L'x')));
+        assert(needsLongPathForm(std::wstring(241, L'x')));
+        std::cout << "case 9c (the long-path decision and spelling, as text, on every platform) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

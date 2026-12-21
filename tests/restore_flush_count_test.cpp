@@ -272,6 +272,10 @@ int main()
     }
 
     // ---- The drive goes before the last flush returns: that is the drive gone, not a restore with problems ----
+#if !defined(_WIN32)
+    // Linux and macOS only, on purpose: the stick leaves by its folder being removed while the flush runs, and
+    // Windows cannot remove a folder that has a file open in it, which the flush has. The mid-run drive-gone
+    // path is covered on Windows by backup_restore_test's drive-removed case.
     {
         Fixture f("final-flush-drive-gone", 20, 10);
         assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
@@ -292,15 +296,13 @@ int main()
         const RestoreSummary summary = RestoreStickBackup::execute(options);
         seabass::infrastructure::setDurableStepFailureForTests({});
         std::error_code ec;
-        if (fs::exists(f.target, ec)) {
-            std::cout << "case final-flush-drive-gone not run here (the folder cannot be removed with a file open)\n";
-        } else {
-            assert(summary.status == RestoreSummary::Status::Failed && "a last flush that fails with the drive gone is the drive gone");
-            assert(summary.driveRemoved);
-            assert(summary.message.find("not confirmed") != std::string::npos && "and the files whose flush failed are not told as complete");
-            std::cout << "case final-flush-drive-gone OK\n";
-        }
+        assert(!fs::exists(f.target, ec) && "the stick is gone");
+        assert(summary.status == RestoreSummary::Status::Failed && "a last flush that fails with the drive gone is the drive gone");
+        assert(summary.driveRemoved);
+        assert(summary.message.find("not confirmed") != std::string::npos && "and the files whose flush failed are not told as complete");
+        std::cout << "case final-flush-drive-gone OK\n";
     }
+#endif
 
     // ---- Files replaced: only the backup's bytes, whatever was there ----
     {

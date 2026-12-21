@@ -14,6 +14,26 @@
 namespace seabass::infrastructure
 {
 
+// The decision longPathSafe() makes, as text only: the same on every platform, so a
+// test can run it anywhere. A Windows path of this spelling needs the long-path form
+// when it is longer than the limit longPathSafe() works to and is not already in it.
+inline bool needsLongPathForm(const std::wstring &native)
+{
+    return native.size() > 240 && native.rfind(L"\\\\?\\", 0) != 0;
+}
+
+// The long-path form of an absolute Windows path that has been through
+// lexically_normal(): \\?\C:\... for a drive path, and \\?\UNC\server\share\... for a
+// share (\\server\share\...), which the plain prefix in front of the share's own two
+// backslashes would not reach. Text only, like needsLongPathForm().
+inline std::wstring longPathForm(const std::wstring &normal)
+{
+    if (normal.size() > 2 && normal[0] == L'\\' && normal[1] == L'\\') {
+        return L"\\\\?\\UNC\\" + normal.substr(2);
+    }
+    return L"\\\\?\\" + normal;
+}
+
 // On Windows, paths longer than the classic MAX_PATH (260) need the \\?\
 // prefix to be reached at all, and long artist/album/title paths get
 // there easily. Identity elsewhere.
@@ -27,14 +47,9 @@ namespace seabass::infrastructure
 inline std::filesystem::path longPathSafe(const std::filesystem::path &absolute)
 {
 #if defined(_WIN32)
-    std::wstring native = absolute.native();
-    if (native.size() > 240 && native.rfind(L"\\\\?\\", 0) != 0) {
-        const std::wstring normal = std::filesystem::path(native).lexically_normal().native();
-        // A share, \\server\share\..., is \\?\UNC\server\share\... with the prefix, not \\?\\server\share.
-        if (normal.size() > 2 && normal[0] == L'\\' && normal[1] == L'\\') {
-            return std::filesystem::path(L"\\\\?\\UNC\\" + normal.substr(2));
-        }
-        return std::filesystem::path(L"\\\\?\\" + normal);
+    const std::wstring native = absolute.native();
+    if (needsLongPathForm(native)) {
+        return std::filesystem::path(longPathForm(std::filesystem::path(native).lexically_normal().native()));
     }
 #endif
     return absolute;
