@@ -41,8 +41,10 @@
 //    again in it: the kept store and the files as before. Undo Last Save
 //    of Analyse again takes away what it kept.
 // 9. Free Up Space lists the kept originals with their sizes, every group
-//    unticked (those of a track gone too), removes them, and the restore
-//    is no longer offered for those tracks.
+//    unticked (those of a track gone too); a tick stages the removal in
+//    the stick's session and Save removes them (#388), not on another
+//    stick put in at the same place (#383); the restore is no longer
+//    offered for those tracks.
 // 10. A five-minute track: what is kept of it, for the size it takes.
 // 12. A track whose export.pdb row spells its file "//Contents/..." (#152),
 //     made rekordbox's as "k three" is: Analyse again gives that row the
@@ -1036,8 +1038,7 @@ int main(int argc, char **argv)
         goneRecord.pathKey = gone.pathKey;
         local::StickKeptRekordboxAnalysisStore(stick.root).keep(gone, goneRecord);
         KeptAnalysisSpaceController space;
-        QSignalSpy removed(&space, &KeptAnalysisSpaceController::removeFinished);
-        // #383: the page reads stick "one"; a swap before Remove is refused further down.
+        // #383: the page reads stick "one"; a swap before Save is refused further down.
         EditSessionRegistry::setStickIdentityProbeForTesting(
             [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
         space.refresh(pioneer, engine);
@@ -1073,29 +1074,40 @@ int main(int argc, char **argv)
                 "9: the one of a track not on the stick under its name unticked too");
         std::cerr << "  Free Up Space: " << space.totalCount() << " kept, " << space.totalBytesHuman().toStdString()
                   << std::endl;
+        // #388: a tick stages the group's removal in the stick's session;
+        // nothing is removed before Save.
+        require(registry->sessionFor(registry->libraryIdForPath(engine)) == session,
+                "9: the page stages in the stick's session");
         for (int i = 0; i < groups.size(); ++i) {
-            space.setIncluded(i, true);
+            require(space.setIncluded(i, true), "9: a tick stages");
         }
-        // #383: another stick at the same place between the read and Remove: refused, nothing removed.
+        require(space.includedCount() == 5 && session->hasChange(QStringLiteral("free-up-space:kept"))
+                    && fs::exists(keptFile("k one.wav")) && fs::exists(keptEngineFile("k one.wav")),
+                "9: all three groups staged, nothing removed yet");
+        require(space.setIncluded(0, false) && space.includedCount() < 5 && space.setIncluded(0, true)
+                    && space.includedCount() == 5,
+                "9: untick unstages, tick stages again");
+        // #383: another stick at the same place between the read and Save: refused, nothing removed;
+        // and a tick on it is refused too.
         EditSessionRegistry::setStickIdentityProbeForTesting(
             [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("two"), true}; });
-        space.removeIncluded();
-        QCoreApplication::processEvents();
-        require(removed.count() == 0 && !space.removing()
-                    && space.errorMessage().contains(QStringLiteral("not the one this page read"))
-                    && fs::exists(keptFile("k one.wav")) && fs::exists(keptEngineFile("k one.wav"))
+        require(!space.setIncluded(0, false) && space.errorMessage().contains(QStringLiteral("not the one this page read")),
+                "9: a tick on a different stick at the place is refused (#383)");
+        const QVariantMap refusedSave = saveNow();
+        require(!refusedSave.value("error").toString().isEmpty() && fs::exists(keptFile("k one.wav"))
+                    && fs::exists(keptEngineFile("k one.wav"))
                     && fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey)),
-                "9: Remove refuses a different stick at the place, and removes nothing (#383)");
+                "9: Save refuses a different stick at the place, and removes nothing (#383)");
         EditSessionRegistry::setStickIdentityProbeForTesting(
             [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
-        space.removeIncluded();
+        const QVariantMap summary = saveNow();
         EditSessionRegistry::setStickIdentityProbeForTesting({});
-        require(waitFor(&space, &KeptAnalysisSpaceController::removeFinished, [&] { return removed.count() > 0; }),
-                "9: removed");
-        const QVariantMap summary = removed.at(0).at(0).toMap();
-        require(summary.value("written").toInt() == 5 && summary.value("total").toInt() == 5
-                    && summary.value("warning").toString().isEmpty(),
-                "9: all five removed");
+        require(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 5
+                    && summary.value("total").toInt() == 5 && summary.value("owner").toString() == "free-up-space",
+                "9: all five removed by Free Up Space's Save");
+        require(summary.value("notes").toString().contains(QStringLiteral("5 kept original analyses, "))
+                    && summary.value("notes").toString().contains(QStringLiteral(" removed for good.")),
+                "9: the summary says what went for good");
         require(!fs::exists(keptFile("k one.wav")) && !fs::exists(keptEngineFile("k one.wav"))
                     && !fs::exists(keptRecordFile("k one.wav"))
                     && !fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))

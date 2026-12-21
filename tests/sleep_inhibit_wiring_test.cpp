@@ -42,7 +42,6 @@ const Site kSites[] = {
     {"src/gui/clone_stick_controller.cpp", "m_runWatcher.setFuture", "a stick copy"},
     {"src/gui/format_usb_controller.cpp", "m_watcher.setFuture", "a format"},
     {"src/gui/metadata_backup_controller.cpp", "m_saveWatcher.setFuture", "a metadata backup"},
-    {"src/gui/cleanup_controller.cpp", "m_pendingWriteWatcher.setFuture", "deleting files from a stick"},
     {"src/gui/engine_library_creator_controller.cpp", "m_watcher.setFuture", "creating an Engine library"},
     {"src/gui/stick_performance_controller.cpp", "m_writeWatcher.setFuture", "the write speed test"},
 };

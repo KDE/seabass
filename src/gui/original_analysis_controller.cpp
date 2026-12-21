@@ -7,6 +7,7 @@
 #include <QThread>
 #include <QtConcurrent>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -18,7 +19,9 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/analysis_settings.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
+#include "gui/edit/changes/remove_unused_files_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/future_result.hpp"
@@ -649,41 +652,13 @@ std::uint64_t KeptAnalysisSpaceController::Group::bytes() const
 KeptAnalysisSpaceController::KeptAnalysisSpaceController(QObject *parent) : QObject(parent)
 {
     connect(&m_listWatcher, &QFutureWatcher<Listing>::finished, this, &KeptAnalysisSpaceController::onListed);
-    connect(&m_removeWatcher, &QFutureWatcher<Removal>::finished, this, &KeptAnalysisSpaceController::onRemoved);
 }
 
 KeptAnalysisSpaceController::~KeptAnalysisSpaceController()
 {
     waitBriefly(m_listWatcher);
-    // A removal runs to its end: it holds the lock, and a file is either
-    // removed or not.
-    awaitQuietly(m_removeWatcher);
     disconnect(&m_listWatcher, nullptr, this, nullptr);
-    disconnect(&m_removeWatcher, nullptr, this, nullptr);
 }
-
-namespace
-{
-
-bool rekordboxTrackGone(const infrastructure::local::KeptAnalysisFileInfo &info, const fs::path &root)
-{
-    if (!info.readable || info.trackFile.size() < 2 || info.trackFile.front() != '/') {
-        return true;
-    }
-    std::error_code ec;
-    return !fs::is_regular_file(root / pathFromUtf8(info.trackFile.substr(1)), ec);
-}
-
-bool engineTrackGone(const infrastructure::local::KeptAnalysisFileInfo &info, const fs::path &engineLibrary)
-{
-    if (!info.readable || info.trackFile.empty()) {
-        return true;
-    }
-    std::error_code ec;
-    return !fs::is_regular_file((engineLibrary / pathFromUtf8(info.trackFile)).lexically_normal(), ec);
-}
-
-}  // namespace
 
 KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const std::string &stickRoot,
                                                                            const std::string &enginePath)
@@ -712,7 +687,7 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     std::set<std::string> analysedAgain;
     for (auto &info : infrastructure::local::listKeptRekordboxAnalyses(root, &error)) {
         analysedAgain.insert(stemOf(info.file));
-        const bool gone = rekordboxTrackGone(info, root);
+        const bool gone = keptAnalysisTrackGone(QStringLiteral("rekordbox"), info, root, engineLibrary);
         (info.originKnown ? (gone ? rekordboxGone : rekordbox) : (gone ? earlierGone : earlier))
             .files.push_back(std::move(info));
     }
@@ -729,7 +704,8 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     for (auto &info : analysedAgain.empty() ? std::vector<infrastructure::local::KeptAnalysisFileInfo>{}
                                             : infrastructure::local::listKeptEngineAnalyses(root, &engineError,
                                                                                             ofAnalysedAgain)) {
-        (engineTrackGone(info, engineLibrary) ? engineGone : engine).files.push_back(std::move(info));
+        (keptAnalysisTrackGone(QStringLiteral("engine"), info, root, engineLibrary) ? engineGone : engine)
+            .files.push_back(std::move(info));
     }
     const std::string both = error.empty() ? engineError : engineError.empty() ? error : error + "; " + engineError;
     listing.error = QString::fromStdString(both);
@@ -784,11 +760,16 @@ int KeptAnalysisSpaceController::includedCount() const
 
 QString KeptAnalysisSpaceController::includedBytesHuman() const
 {
+    return humanSize(static_cast<std::uint64_t>(includedBytes()));
+}
+
+qlonglong KeptAnalysisSpaceController::includedBytes() const
+{
     std::uint64_t sum = 0;
     for (const Group &group : m_groups) {
         sum += group.included ? group.bytes() : 0;
     }
-    return humanSize(sum);
+    return static_cast<qlonglong>(sum);
 }
 
 void KeptAnalysisSpaceController::refresh(const QString &rekordboxPath, const QString &enginePath)
@@ -819,119 +800,140 @@ void KeptAnalysisSpaceController::onListed()
     m_listing = false;
     m_groups = std::move(listing.groups);
     m_error = thrown.isEmpty() ? listing.error : thrown;
+    attachSession();
+    syncTicksFromSession();
     emit busyChanged();
     emit groupsChanged();
 }
 
-void KeptAnalysisSpaceController::setIncluded(int index, bool included)
+void KeptAnalysisSpaceController::attachSession()
 {
-    if (busy() || index < 0 || index >= static_cast<int>(m_groups.size())) {
-        return;
-    }
-    m_groups[static_cast<std::size_t>(index)].included = included;
-    emit groupsChanged();
-}
-
-void KeptAnalysisSpaceController::removeIncluded()
-{
-    if (busy() || includedCount() == 0) {
-        return;
-    }
-    // The stick's lock by the path the page's other removals take it by
-    // (PendingDeletionsPage: Engine's first), and named in the refusal, so
-    // the locked dialog and Remove Lock speak of the lock that refused.
+    auto *registry = EditSessionRegistry::instance();
     const QString path = lockPath();
-    const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(path);
-    if (auto refusal = m_writeHold.acquire({libraryId}, QString(), {}, {path}, {m_strongIdAtRead})) {
-        if (refusal->showsLockedDialog()) {
-            emit lockRefused(refusal->holder, libraryId);
-        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
-            m_error = refusal->message;
-            emit groupsChanged();
-        }
+    LibraryEditSession *session = path.isEmpty() ? nullptr : registry->sessionFor(registry->libraryIdForPath(path));
+    if (session == m_session) {
         return;
     }
-    std::vector<Group> chosen;
-    for (const Group &group : m_groups) {
-        if (group.included) {
-            chosen.push_back(group);
-        }
+    if (m_session) {
+        disconnect(m_session, nullptr, this, nullptr);
     }
-    m_error.clear();
-    m_removing = true;
-    emit busyChanged();
-    emit groupsChanged();
-    const fs::path root = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(path.toStdString()));
-    const fs::path engineLibrary = m_enginePath.isEmpty() ? root / "Engine Library" : pathFromUtf8(m_enginePath.toStdString());
-    auto keepAwake = SleepInhibitor::hold(QStringLiteral("Removing kept analyses from a USB stick"));
-    m_removeWatcher.setFuture(QtConcurrent::run([keepAwake, chosen = std::move(chosen), root, engineLibrary]() {
-        Removal removal;
-        for (const Group &group : chosen) {
-            for (const auto &info : group.files) {
-                ++removal.total;
-                // A track gone when the page listed it may be back: its
-                // kept analysis is then one to restore from, not to lose.
-                if (group.gone && !(group.kind != QLatin1String("engine") ? rekordboxTrackGone(info, root)
-                                                                          : engineTrackGone(info, engineLibrary))) {
-                    ++removal.failed;
-                    continue;
-                }
-                // The entry first, then its record: an entry is never left
-                // with a record that no longer describes it.
-                std::string failure;
-                removal.touched.insert(info.file);
-                bool removed = infrastructure::removeEntry(pathFromUtf8(info.file), failure);
-                if (removed && !info.record.empty()) {
-                    removal.touched.insert(info.record);
-                    removed = infrastructure::removeEntry(pathFromUtf8(info.record), failure);
-                }
-                if (removed) {
-                    infrastructure::fsyncDirectoryContaining(info.file);
-                    ++removal.removed;
-                } else {
-                    ++removal.failed;
-                    if (removal.error.isEmpty()) {
-                        removal.error = QString::fromStdString(failure);
-                    }
+    m_session = session;
+    if (!m_session) {
+        return;
+    }
+    if (m_enginePath.isEmpty()) {
+        m_session->setLibraryPaths(m_rekordboxPath, QString());
+    } else {
+        m_session->setLibraryPaths(m_rekordboxPath, m_enginePath);
+    }
+    connect(m_session, &LibraryEditSession::pendingChanged, this, [this]() {
+        syncTicksFromSession();
+        emit groupsChanged();
+    });
+    connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
+        // What was removed is gone, and what was left alone is listed again.
+        if (summary.value(QStringLiteral("owner")).toString() == FreeUpSpaceOwner
+            || summary.value(QStringLiteral("undo")).toBool()) {
+            refresh(m_rekordboxPath, m_enginePath);
+        }
+    });
+}
+
+void KeptAnalysisSpaceController::syncTicksFromSession()
+{
+    std::set<std::string> staged;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            if (const auto *kept = dynamic_cast<const RemoveKeptAnalysisChange *>(change.get())) {
+                for (const auto &entry : kept->entries()) {
+                    staged.insert(entry.info.file);
                 }
             }
         }
-        // The playlist and row menus go by the kept folders' names and
-        // records: told here, on the worker, which reads the records the
-        // removal touched (and stats each file).
-        noteKeptAnalysisFilesChanged(root, removal.touched);
-        return removal;
-    }));
+    }
+    for (Group &group : m_groups) {
+        group.included = std::any_of(group.files.begin(), group.files.end(),
+                                     [&](const auto &file) { return staged.count(file.file) > 0; });
+    }
+}
+
+bool KeptAnalysisSpaceController::restage()
+{
+    attachSession();
+    const auto refuse = [this](const QString &message) {
+        m_error = message;
+        syncTicksFromSession();
+        emit groupsChanged();
+        return false;
+    };
+    if (!m_session) {
+        return refuse(QStringLiteral("This stick's library could not be identified, so nothing was staged. Open the "
+                                     "stick again from the stick list."));
+    }
+    if (m_session->writing()) {
+        return refuse(QStringLiteral("A save is running. Tick more once it has finished."));
+    }
+    // Only for the stick this listing is of (#383), not another stick put
+    // in its place since.
+    if (!m_strongIdAtRead.isEmpty()) {
+        auto *registry = EditSessionRegistry::instance();
+        const QString there = registry->strongStickIdentityAt(registry->mountPointForPath(lockPath()));
+        if (!there.isEmpty() && there != m_strongIdAtRead) {
+            return refuse(QStringLiteral("The stick at this place is not the one this page read: another stick is "
+                                         "there now. Nothing was staged. Go back and open the stick that is there "
+                                         "from the stick list."));
+        }
+    }
+    std::vector<KeptAnalysisToRemove> entries;
+    for (const Group &group : m_groups) {
+        if (!group.included) {
+            continue;
+        }
+        for (const auto &file : group.files) {
+            entries.push_back({group.kind, group.gone, file});
+        }
+    }
+    // The removal of unused files (#385) saves on its own, so nothing is
+    // staged beside it.
+    if (!entries.empty() && m_session->hasChange(RemoveUnusedFilesChange::changeId())) {
+        return refuse(QStringLiteral("The removal of unused files is staged and saves on its own: save it or take "
+                                     "it back first."));
+    }
+    m_error.clear();
+    bool ok = true;
+    if (entries.empty()) {
+        m_session->unstage(RemoveKeptAnalysisChange::changeId());
+    } else {
+        ok = m_session->stage(std::make_unique<RemoveKeptAnalysisChange>(lockPath(), m_enginePath, std::move(entries)));
+    }
+    syncTicksFromSession();
+    emit groupsChanged();
+    return ok;
+}
+
+bool KeptAnalysisSpaceController::setIncluded(int index, bool included)
+{
+    if (busy() || index < 0 || index >= static_cast<int>(m_groups.size())) {
+        return false;
+    }
+    m_groups[static_cast<std::size_t>(index)].included = included;
+    return restage();
+}
+
+bool KeptAnalysisSpaceController::setAllIncluded(bool included)
+{
+    if (busy() || m_groups.empty()) {
+        return false;
+    }
+    for (Group &group : m_groups) {
+        group.included = included;
+    }
+    return restage();
 }
 
 QString KeptAnalysisSpaceController::lockPath() const
 {
     return m_enginePath.isEmpty() ? m_rekordboxPath : m_enginePath;
-}
-
-void KeptAnalysisSpaceController::onRemoved()
-{
-    QString thrown;
-    const Removal removal = takeResult(m_removeWatcher, &thrown);
-    m_writeHold.release(thrown.isEmpty() && removal.failed == 0);
-    m_removing = false;
-    emit busyChanged();
-    QVariantMap summary{
-        {QStringLiteral("written"), removal.removed},
-        {QStringLiteral("total"), removal.total},
-        {QStringLiteral("unit"), QStringLiteral("kept analyses")},
-        {QStringLiteral("verb"), QStringLiteral("removed")},
-        {QStringLiteral("cancelled"), false},
-        {QStringLiteral("error"), thrown},
-    };
-    if (removal.failed > 0) {
-        summary.insert(QStringLiteral("warning"),
-                       QStringLiteral("%1 kept analyses were not removed and are still on the stick%2.")
-                           .arg(removal.failed)
-                           .arg(removal.error.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(removal.error)));
-    }
-    emit removeFinished(summary);
-    refresh(m_rekordboxPath, m_enginePath);
 }
 
 }  // namespace seabass::gui

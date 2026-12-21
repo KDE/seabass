@@ -210,6 +210,10 @@ ApplicationWindow {
         title: "Unsaved changes"
         message: "You have made changes to your library that are not saved to the USB stick yet."
                  + (EditSessionRegistry.queuedImports > 0 ? " " + window.queuedImportsText() : "")
+                 // A page whose Save removes something for good says what
+                 // here too: this Save does not ask again.
+                 + ((StackLeave.hostOf(stackView.currentItem)?.asksBeforeSave ?? false)
+                    ? " Save means: " + StackLeave.hostOf(stackView.currentItem).saveConfirmText : "")
         saveText: "Save"
         discardText: "Discard Changes"
         goOnText: "Close Seabass"

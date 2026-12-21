@@ -23,7 +23,6 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/analysis_restore_prepare.hpp"
-#include "gui/edit/direct_write_hold.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 
 namespace seabass::gui
@@ -189,26 +188,28 @@ private:
 
 // Free Up Space's kept original analyses: rekordbox's kept by Analyse
 // again, and the player's of the same tracks (one Beat Grids & Waveforms
-// kept alone is not listed: it is that page's), in four groups:
-// of tracks on the stick and of tracks gone from it, for each. Removing a
-// group deletes its files for good, a direct write under the stick's
-// edit lock, as the page's other removals are, taken by the same path
-// (Engine's first). Every group starts unticked: deleting is always the
-// person's choice, and of a track not on the stick under its name all
-// that is known is that, not that it was deleted.
+// kept alone is not listed: it is that page's), in groups: of tracks on
+// the stick and of tracks gone from it, for each. Ticking a group stages
+// the removal of its files (#388): every ticked group's files are one
+// RemoveKeptAnalysisChange in the stick's edit session, which the page's
+// Save writes, as it writes the page's other removals. Every group starts
+// unticked: deleting is always the person's choice, and of a track not on
+// the stick under its name all that is known is that, not that it was
+// deleted. A tick is what the session holds staged.
 class KeptAnalysisSpaceController : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
-    // [{kind: "rekordbox" | "engine", gone, count, bytes, sizeHuman,
-    // included}], in that order: rekordbox, the player, then the gone.
+    // [{kind: "rekordbox" | "earlier" | "engine", gone, count, bytes,
+    // sizeHuman, included}], in that order: rekordbox, the player, then
+    // the gone.
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY groupsChanged)
     Q_PROPERTY(QString totalBytesHuman READ totalBytesHuman NOTIFY groupsChanged)
     Q_PROPERTY(int includedCount READ includedCount NOTIFY groupsChanged)
     Q_PROPERTY(QString includedBytesHuman READ includedBytesHuman NOTIFY groupsChanged)
+    Q_PROPERTY(qlonglong includedBytes READ includedBytes NOTIFY groupsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(bool removing READ removing NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY groupsChanged)
 
 public:
@@ -228,15 +229,6 @@ public:
         std::vector<Group> groups;
         QString error;
     };
-    struct Removal
-    {
-        int removed = 0;
-        int failed = 0;
-        int total = 0;
-        QString error;
-        // Every kept file the removal took away or tried to.
-        std::set<std::string> touched;
-    };
     // The listing as a worker makes it; public for a test.
     static Listing listKept(const std::string &stickRoot, const std::string &enginePath);
 
@@ -245,42 +237,43 @@ public:
     QString totalBytesHuman() const;
     int includedCount() const;
     QString includedBytesHuman() const;
-    bool busy() const { return m_listing || m_removing; }
-    bool removing() const { return m_removing; }
+    qlonglong includedBytes() const;
+    bool busy() const { return m_listing; }
     QString errorMessage() const { return m_error; }
 
     Q_INVOKABLE void refresh(const QString &rekordboxPath, const QString &enginePath);
-    Q_INVOKABLE void setIncluded(int index, bool included);
-    // Deletes every file of the ticked groups; removeFinished() carries
-    // the OperationSummaryDialog shape.
-    Q_INVOKABLE void removeIncluded();
+    // Ticks or unticks a group, which stages or unstages its removal.
+    // False when the session would not take it (it said why: the lock,
+    // another page's edits, a save running, another stick at the place);
+    // the ticks are then as the session has them.
+    Q_INVOKABLE bool setIncluded(int index, bool included);
+    Q_INVOKABLE bool setAllIncluded(bool included);
 
 signals:
     void groupsChanged();
     void busyChanged();
-    void removeFinished(const QVariantMap &summary);
-    // The lock of `libraryId` is held elsewhere: the id the removal asked
-    // for, for the locked dialog and its Remove Lock.
-    void lockRefused(const QVariantMap &holder, const QString &libraryId);
 
 private:
     void onListed();
-    void onRemoved();
-    // The catalog path the stick's lock is taken by.
+    // The catalog path the stick's session is found by.
     QString lockPath() const;
+    void attachSession();
+    // Stages every ticked group's files as one change, or unstages it.
+    bool restage();
+    // The ticks as the session's staged change has them.
+    void syncTicksFromSession();
 
     QFutureWatcher<Listing> m_listWatcher;
-    QFutureWatcher<Removal> m_removeWatcher;
-    DirectWriteHold m_writeHold;
+    QPointer<LibraryEditSession> m_session;
     std::vector<Group> m_groups;
     QString m_error;
     QString m_rekordboxPath;
     QString m_enginePath;
     // The strong id of the stick refresh() listed (empty when it had
-    // none): removeIncluded() writes only to that stick (#383).
+    // none): a tick stages only for that stick (#383), and the session's
+    // own check refuses a save to another.
     QString m_strongIdAtRead;
     bool m_listing = false;
-    bool m_removing = false;
 };
 
 }  // namespace seabass::gui

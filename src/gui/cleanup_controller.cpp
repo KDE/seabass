@@ -76,6 +76,7 @@
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/remove_unused_files_change.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/playlist_scope.hpp"
 #include "gui/qt_path.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
@@ -673,7 +674,7 @@ void PendingDeletionListModel::setEntries(std::vector<infrastructure::cleanup::P
 {
     beginResetModel();
     m_entries = std::move(entries);
-    m_included.assign(m_entries.size(), true);
+    m_included.assign(m_entries.size(), false);
     endResetModel();
 }
 
@@ -722,165 +723,32 @@ void PendingDeletionListModel::setAllIncluded(bool included)
     emit dataChanged(index(0), index(static_cast<int>(m_included.size()) - 1), {IncludedRole});
 }
 
+void PendingDeletionListModel::setIncludedPaths(const std::set<std::string> &paths)
+{
+    std::vector<bool> flags(m_entries.size(), false);
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        flags[i] = paths.count(m_entries[i].filePath) > 0;
+    }
+    setIncludedFlags(flags);
+}
+
+void PendingDeletionListModel::setIncludedFlags(const std::vector<bool> &flags)
+{
+    if (flags.size() != m_included.size() || flags == m_included) {
+        return;
+    }
+    m_included = flags;
+    emit dataChanged(index(0), index(static_cast<int>(m_included.size()) - 1), {IncludedRole});
+}
+
 namespace
 {
-
-// Runs entirely on a background thread (see CleanupController::
-// deleteSelectedPendingFiles()). Re-scans the library fresh, never
-// trusts the manifest alone, see resolvePendingDeletions()'s own doc
-// comment, deletes every `selected` entry resolvePendingDeletions()
-// confirms is genuinely orphaned, and clears exactly those from the
-// pending-deletions manifest. Entries still referenced are left
-// untouched on disk and in the manifest either way.
-PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
-                                                 std::vector<infrastructure::cleanup::PendingDeletion> selected,
-                                                 std::shared_ptr<QtProgressReporter> reporter,
-                                                 application::CancellationToken cancel)
-{
-    PendingDeletionApplyResult result;
-    QString refusal = refuseIfDjSoftwareRunning();
-    if (!refusal.isEmpty()) {
-        result.errorMessage = refusal;
-        return result;
-    }
-    try {
-        fs::path stickRoot = pathFromQString(path).parent_path();
-        // The same lock file every other writer takes (stick_locks.hpp),
-        // not a spelling of its own: a CLI sync or a save from another
-        // Seabass instance must contend with this deletion.
-        infrastructure::backup::StickWriteLock lock(pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(
-            infrastructure::backup::backupDirForStickRoot(pathToUtf8(stickRoot)))));
-        infrastructure::cleanup::PendingDeletionManifest manifest(
-            pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
-        infrastructure::logging::FileOperationLog log(pathToUtf8(infrastructure::paths::stickOperationLog(stickRoot)), pathToUtf8(stickRoot));
-
-        // Every catalog on the stick, not just the one this page is
-        // working in. The same audio file routinely lives in rekordbox,
-        // Engine and OneLibrary at once, and a file orphaned by a
-        // cleanup in one of them can still be played from the other two
-        // -- deleting it on one catalog's say-so is unrecoverable.
-        // One bar (#58): the catalog reads the cache still has to make,
-        // then one unit per file to delete.
-        const auto readUnits = plannedUnitsForAllStickCatalogs(path.toStdString(), cancel);
-        application::PhasedProgress progress(*reporter, "Deleting files",
-                                             readUnits ? *readUnits + selected.size() : 0);
-        auto stickCatalogs = readAllStickCatalogs(path.toStdString(), progress, cancel);
-        if (!stickCatalogs.failed.empty()) {
-            result.errorMessage =
-                QString("Can't safely delete: this stick has a %1 library that could not be read, so there is no "
-                        "way to tell whether it still needs these files. Nothing was deleted.")
-                    .arg(QString::fromStdString(stickCatalogs.failed.front()));
-            return result;
-        }
-
-        const std::string deletionRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
-        auto resolution = infrastructure::cleanup::resolvePendingDeletions(selected, stickCatalogs.catalogs, deletionRoot);
-        for (const auto &entry : resolution.notOnThisStick) {
-            log.record("cleanup: pending deletion is not on this stick, left alone -> " + entry.filePath);
-        }
-        result.total = static_cast<int>(resolution.safeToDelete.size());
-
-        // The actual deletion (the one place in the app that
-        // permanently destroys real audio file content) lives in
-        // infrastructure/cleanup/pending_deletion_applier.cpp, Qt-free
-        // and unit-tested there -- this just logs/formats its result.
-        progress.start("Deleting files", resolution.safeToDelete.size());
-        std::string manifestNotUpdated;
-        auto outcomes = infrastructure::cleanup::applyPendingDeletions(
-            resolution.safeToDelete, deletionRoot, manifest, cancel, [&progress](size_t done) { progress.tick(done); },
-            &manifestNotUpdated);
-        progress.finish();
-        result.cancelled = cancel.cancelled() && outcomes.size() < resolution.safeToDelete.size();
-
-        int deleted = 0;
-        int failed = 0;
-        using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
-        for (const auto &outcome : outcomes) {
-            switch (outcome.status) {
-                case Status::AlreadyAbsent:
-                    deleted++;
-                    log.record("cleanup: pending deletion already absent from disk, clearing from manifest -> " +
-                                outcome.entry.filePath);
-                    break;
-                case Status::Deleted:
-                    deleted++;
-                    // Names the backup for what it is. "deleted ...
-                    // (backup <id>)" reads as "a copy of this file is in
-                    // that backup", and no backup holds audio: the
-                    // archives cover the library databases, and the file
-                    // itself is gone for good, which is what the
-                    // confirmation dialog says too.
-                    log.record("cleanup: permanently deleted orphaned duplicate file -> " + outcome.entry.filePath
-                                + " (no copy kept; backup " + outcome.entry.backupId
-                                + " holds the library edit that orphaned it, not the file)");
-                    break;
-                case Status::Failed:
-                    failed++;
-                    log.record("cleanup: failed to delete orphaned duplicate file -> " + outcome.entry.filePath +
-                                " (" + outcome.failureReason + ")");
-                    break;
-            }
-        }
-
-        result.deleted = deleted;
-        result.failed = failed;
-        // Said out loud rather than folded into the count: the files are
-        // gone and the list of what was waiting still names them, so the
-        // next pass will offer them again and find nothing there. Silence
-        // here would read as a clean run.
-        if (!manifestNotUpdated.empty()) {
-            log.record("cleanup: files were deleted but " + manifestNotUpdated);
-        }
-        QStringList parts;
-        parts << QString("deleted %1 file(s) from disk").arg(deleted);
-        if (!resolution.stillReferenced.empty()) {
-            parts << QString("%1 file(s) still referenced by a current track, left alone, not deleted")
-                         .arg(static_cast<int>(resolution.stillReferenced.size()));
-        }
-        if (failed > 0) {
-            parts << QString("%1 failed to delete").arg(failed);
-        }
-        result.statusMessage = parts.join("; ");
-        if (!manifestNotUpdated.empty()) {
-            // The counts go in front, not instead: the page shows the
-            // error message OR the status message, never both, and
-            // "still referenced, left alone" and "failed to delete" are
-            // exactly what a person needs after a run that went partly
-            // wrong.
-            QString summary = result.statusMessage;
-            if (!summary.isEmpty()) {
-                summary[0] = summary[0].toUpper();
-            }
-            result.errorMessage = QString("%1. The list of files waiting to be deleted could not be updated, so "
-                                          "they may be offered again on the next pass; nothing else was lost.")
-                                      .arg(summary);
-        }
-    } catch (const application::OperationCancelled &) {
-        // Stopped while the catalogs were counted or read: before any
-        // file was touched.
-        result.cancelled = true;
-        result.statusMessage = QStringLiteral("Stopped. Nothing was deleted.");
-    } catch (const std::exception &e) {
-        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
-    }
-    return result;
-}
 
 // The backup directory of the stick whose catalog `path` is.
 std::string backupDirForCatalog(const QString &path)
 {
     return infrastructure::backup::backupDirForStickRoot(
         infrastructure::paths::stickRootForCatalogPath(path.toStdString()));
-}
-
-// What Undo Last Save could still use: the session's records, passed in
-// from the GUI thread, and the ones an interrupted save's note names.
-std::set<std::string> undoableIds(const std::string &backupDir, std::set<std::string> keep)
-{
-    for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
-        keep.insert(id);
-    }
-    return keep;
 }
 
 // A record id starts with the UTC time it was made, "YYYYMMDDTHHMMSS",
@@ -906,61 +774,13 @@ StaleBackupsListResult runListStaleBackupsTask(std::string backupDir, std::set<s
         return result;
     }
     infrastructure::backup::FilesystemBackupStore store(backupDir);
-    for (const auto &record : store.staleAutomaticRecords(undoableIds(backupDir, std::move(keep)))) {
+    for (const auto &record : store.staleAutomaticRecords(undoableBackupIds(backupDir, std::move(keep)))) {
         StaleBackup backup;
         backup.id = QString::fromStdString(record.id);
         backup.label = QString::fromStdString(record.label);
         backup.when = backupWhen(backup.id);
         backup.bytes = record.sizeBytes;
         result.backups.push_back(std::move(backup));
-    }
-    return result;
-}
-
-// Runs on a worker thread (see CleanupController::pruneStaleBackups()).
-// `shown` is what the page listed and the user agreed to delete; of
-// those, only the ones still stale now, with the interrupted-save note
-// read again under the lock, are removed.
-StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::string> keep,
-                                                 std::set<std::string> shown,
-                                                 application::CancellationToken cancel)
-{
-    StaleBackupsPruneResult result;
-    try {
-        const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
-        const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot);
-        // The same lock every other writer takes: a save from another
-        // Seabass makes and reads records in this folder.
-        infrastructure::backup::StickWriteLock lock(
-            pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(backupDir)));
-        infrastructure::logging::FileOperationLog log(
-            pathToUtf8(infrastructure::paths::stickOperationLog(pathFromUtf8(stickRoot))), stickRoot);
-        infrastructure::backup::FilesystemBackupStore store(backupDir);
-
-        std::vector<application::BackupRecord> stale;
-        for (auto &record : store.staleAutomaticRecords(undoableIds(backupDir, std::move(keep)))) {
-            if (shown.count(record.id) > 0) {
-                stale.push_back(std::move(record));
-            }
-        }
-        result.total = static_cast<int>(stale.size());
-        for (const auto &record : stale) {  // oldest first
-            if (cancel.cancelled()) {
-                result.cancelled = true;
-                break;
-            }
-            if (store.remove(record.id)) {
-                result.removed++;
-                log.record("cleanup: deleted backup from an earlier save, no longer needed for undo -> " + record.id);
-            } else {
-                result.failed++;
-                log.record("cleanup: failed to delete backup from an earlier save -> " + record.id);
-            }
-        }
-    } catch (const infrastructure::backup::StickBusyError &e) {
-        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
-    } catch (const std::exception &e) {
-        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
     }
     return result;
 }
@@ -1258,33 +1078,11 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
 
 }  // namespace
 
-CleanupController::~CleanupController()
-{
-    // There was no destructor: a page left mid-scan kept reading and
-    // probing audio for nobody, and one left mid-delete (the stick-gone
-    // dialog pops past the disabled Back button) never gave the library's
-    // lock back. The scan is m_scan's to cancel. The delete is a write:
-    // asked to stop between files, as its own Cancel does, and then
-    // watched from the application, which gives the lock back when it
-    // returns, rather than waited for here, where a delete stuck on a
-    // stick that is gone would freeze the window.
-    if (m_deleting) {
-        m_pendingDeleteCancel.cancel();
-        if (m_pruning) {
-            finishWriteDetached(m_pruneWatcher.future(), m_writeHold.handOver());
-        } else {
-            finishWriteDetached(m_pendingWriteWatcher.future(), m_writeHold.handOver());
-        }
-    }
-}
+// The scan is m_scan's to cancel; Free Up Space's writes are the
+// session's saves, which outlive the page.
+CleanupController::~CleanupController() = default;
 
-CleanupController::CleanupController(QObject *parent) : QObject(parent)
-{
-    connect(&m_pendingWriteWatcher, &QFutureWatcher<PendingDeletionApplyResult>::finished, this,
-            &CleanupController::onDeletePendingFinished);
-    connect(&m_pruneWatcher, &QFutureWatcher<StaleBackupsPruneResult>::finished, this,
-            &CleanupController::onPruneFinished);
-}
+CleanupController::CleanupController(QObject *parent) : QObject(parent) {}
 
 QString CleanupController::totalWastedBytesHuman() const
 {
@@ -1349,6 +1147,7 @@ void CleanupController::scan(const QString &format, const QString &path, const Q
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
     m_playlistName = playlistName;
     m_searchQuery = searchQuery;
+    m_pendingOnly = false;
     attachSession();
     rescan();
 }
@@ -1363,6 +1162,7 @@ void CleanupController::loadPendingDeletionsOnly(const QString &format, const QS
     m_format = format;
     m_path = path;
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
+    m_pendingOnly = true;
     attachSession();
     refreshPendingDeletions();  // which lists the stale backups too
 }
@@ -1370,9 +1170,6 @@ void CleanupController::loadPendingDeletionsOnly(const QString &format, const QS
 void CleanupController::planManualMerge(const QString &format, const QString &path, const QString &sourceIdA,
                                          const QString &sourceIdB)
 {
-    if (m_deleting) {
-        return;
-    }
     // A plan for another pair supersedes one still being worked out: the
     // Resolve popup used to open on pair Y while the dropped request left
     // pair X's plan to land under Y's names. The same pair again is
@@ -1384,6 +1181,7 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
     m_format = format;
     m_path = path;
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
+    m_pendingOnly = false;
     attachSession();
     setErrorMessage({});
     // Also cleared here (unlike rescan(), which never needs to): a
@@ -1401,12 +1199,6 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
 
 void CleanupController::rescan(bool restart)
 {
-    if (m_deleting) {
-        // Reading while files are deleted would list what is about to
-        // go. Asked for again once the write is over, never dropped.
-        m_rescanAfterWrite = true;
-        return;
-    }
     const QString format = m_format;
     const QString path = m_path;
     const QString playlist = m_playlistName;
@@ -1586,7 +1378,7 @@ QString CleanupController::writingRefusalText() const
 
 bool CleanupController::writing() const
 {
-    return m_writing || (m_session && m_session->writing());
+    return m_session && m_session->writing();
 }
 
 bool CleanupController::canUndo() const
@@ -1622,7 +1414,11 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::canUndoChanged, this, &CleanupController::canUndoChanged);
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
-                    rescan(true);  // prior file bytes are back; the plan list is stale
+                    if (m_pendingOnly) {
+                        refreshPendingDeletions();  // the lists are back as they were
+                    } else {
+                        rescan(true);  // prior file bytes are back; the plan list is stale
+                    }
                     refreshUnusedFiles(m_unusedLibraryPath);  // and so may be files that were removed
                     return;
                 }
@@ -1660,6 +1456,16 @@ void CleanupController::attachSession()
                 clearStagedStatusIfNothingStaged();
                 emit plansChanged();
                 emit includedChanged();
+            });
+            // Free Up Space's ticks are what the session holds: a discard,
+            // a save, a stage from elsewhere put them where it is.
+            connect(m_session, &LibraryEditSession::pendingChanged, this, &CleanupController::syncTicksFromSession);
+            connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
+                // What the save removed is gone from the lists, and what it
+                // left alone is listed again, from the stick.
+                if (summary.value(QStringLiteral("owner")).toString() == FreeUpSpaceOwner) {
+                    refreshPendingDeletions();
+                }
             });
         }
     }
@@ -1858,12 +1664,14 @@ void CleanupController::refreshPendingDeletions()
         // doc comment). Stat it fresh here so "how much space would
         // deleting this free up" reflects the file's real current size,
         // not a guess. 0 if the file's already gone; still worth listing
-        // (deleteSelectedPendingFiles() clears an already-absent entry
+        // (Free Up Space's save clears an already-absent entry
         // from the manifest instead of erroring).
         entry.fileSizeBytes = application::fileSizeOnDisk(entry.filePath).value_or(0);
         filtered.push_back(std::move(entry));
     }
     m_pendingModel.setEntries(std::move(filtered));
+    // Every row comes unticked: a tick is what the session holds staged.
+    syncTicksFromSession();
     emit pendingDeletionsChanged();
     refreshStaleBackups();
 }
@@ -1904,6 +1712,7 @@ void CleanupController::refreshStaleBackups()
         }
         m_staleBackups = std::move(result.backups);
         m_listingStaleBackups = false;
+        syncTicksFromSession();
         emit staleBackupsChanged();
     });
     watcher->setFuture(QtConcurrent::run(
@@ -2117,6 +1926,7 @@ QVariantList CleanupController::staleBackups() const
             {"when", backup.when},
             {"sizeHuman", humanSize(backup.bytes)},
             {"bytes", static_cast<qulonglong>(backup.bytes)},
+            {"included", m_staleIncluded.count(backup.id) > 0},
         };
     }
     return list;
@@ -2131,79 +1941,6 @@ QString CleanupController::staleBackupBytesHuman() const
     return humanSize(total);
 }
 
-void CleanupController::pruneStaleBackups()
-{
-    if (busy() || m_staleBackups.empty()) {
-        return;
-    }
-    // Locked on the key the library's edit session uses; checked against
-    // the stick that was read, not whichever one is at m_path now.
-    const QString libraryId = m_session ? m_session->libraryId()
-                                        : EditSessionRegistry::instance()->libraryIdForPath(m_path);
-    if (auto refusal = m_writeHold.acquire({libraryId}, QString(), {}, {m_path}, {m_pathStrongId})) {
-        if (refusal->showsLockedDialog()) {
-            emit lockRefused(refusal->holder);
-        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
-            setErrorMessage(refusal->message);
-        }
-        return;
-    }
-
-    std::set<std::string> shown;
-    for (const auto &backup : m_staleBackups) {
-        shown.insert(backup.id.toStdString());
-    }
-    setErrorMessage({});
-    setStatusMessage({});
-    setScanProgress(0, 0);
-    m_pendingDeleteCancel = application::CancellationToken();
-    m_pruning = true;
-    setDeleting(true);
-    setWriting(true);
-
-    auto keepAwake = SleepInhibitor::hold(QStringLiteral("Deleting backups from a USB stick"));
-    // The keep set is worked out now, right before the write, not taken
-    // from the listing: a save since then has records Undo needs.
-    m_pruneWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, path = m_path, keep = sessionBackupIds(), shown = std::move(shown),
-         cancel = m_pendingDeleteCancel]() mutable {
-            return runPruneStaleBackupsTask(path, std::move(keep), std::move(shown), cancel);
-        }));
-}
-
-void CleanupController::onPruneFinished()
-{
-    QString thrown;
-    StaleBackupsPruneResult result = takeResult(m_pruneWatcher, &thrown);
-    if (!thrown.isEmpty()) {
-        result.errorMessage = thrown;
-    }
-    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty() && result.failed == 0 && !result.cancelled);
-    m_pruning = false;
-    setDeleting(false);
-    setWriting(false);
-
-    QVariantMap summary{
-        {"written", result.removed},
-        {"total", result.total},
-        {"unit", QStringLiteral("backups")},
-        {"verb", QStringLiteral("deleted")},
-        {"cancelled", result.cancelled},
-        {"error", result.errorMessage},
-    };
-    if (result.failed > 0 && result.errorMessage.isEmpty()) {
-        summary.insert(QStringLiteral("warning"),
-                       QStringLiteral("%1 backup(s) could not be deleted and are still on the stick.")
-                           .arg(result.failed));
-    }
-    emit staleBackupsPruneFinished(summary);
-    refreshStaleBackups();
-    if (m_rescanAfterWrite) {
-        m_rescanAfterWrite = false;
-        rescan(true);
-    }
-}
-
 QString CleanupController::totalPendingBytesHuman() const
 {
     return humanSize(m_pendingModel.totalBytes());
@@ -2214,117 +1951,188 @@ QString CleanupController::includedPendingBytesHuman() const
     return humanSize(m_pendingModel.includedBytes());
 }
 
-void CleanupController::setPendingDeletionIncluded(int index, bool included)
+LibraryEditSession *CleanupController::sessionToStageIn()
 {
-    m_pendingModel.setData(m_pendingModel.index(index), included, PendingDeletionListModel::IncludedRole);
-    emit pendingDeletionsChanged();
-}
-
-void CleanupController::setAllPendingDeletionIncluded(bool included)
-{
-    m_pendingModel.setAllIncluded(included);
-    emit pendingDeletionsChanged();
-}
-
-void CleanupController::deleteSelectedPendingFiles()
-{
-    if (busy()) {
-        return;
+    if (!m_session) {
+        attachSession();
     }
-    auto selected = m_pendingModel.includedEntries();
-    if (selected.empty()) {
-        return;
+    if (!m_session) {
+        setErrorMessage(QStringLiteral("This stick's library could not be identified, so nothing was staged. Open "
+                                       "the stick again from the stick list."));
+        return nullptr;
     }
-
-    // A direct write on the library: same lock the staged edits take,
-    // held for exactly this run.
-    // Locked on the key the library's edit session uses; checked against
-    // the stick that was read, not whichever one is at m_path now.
-    const QString libraryId = m_session ? m_session->libraryId()
-                                        : EditSessionRegistry::instance()->libraryIdForPath(m_path);
-    if (auto refusal = m_writeHold.acquire({libraryId}, QString(), {}, {m_path}, {m_pathStrongId})) {
-        if (refusal->showsLockedDialog()) {
-            emit lockRefused(refusal->holder);
-        } else if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
-            setErrorMessage(refusal->message);
+    if (m_session->writing()) {
+        setErrorMessage(QStringLiteral("A save is running. Tick more once it has finished."));
+        return nullptr;
+    }
+    // The stick at the place is still the one this page read (#383): a
+    // different one put in meanwhile is not staged for.
+    if (!m_pathStrongId.isEmpty()) {
+        auto *registry = EditSessionRegistry::instance();
+        const QString there = registry->strongStickIdentityAt(registry->mountPointForPath(m_path));
+        if (!there.isEmpty() && there != m_pathStrongId) {
+            setErrorMessage(QStringLiteral("The stick at this place is not the one this page read: another stick is "
+                                           "there now. Nothing was staged. Go back and open the stick that is there "
+                                           "from the stick list."));
+            return nullptr;
         }
-        return;
     }
-
-    setErrorMessage({});
-    setStatusMessage({});
-    setScanProgress(0, 0);
-    m_pendingDeleteCancel = application::CancellationToken();
-    setDeleting(true);
-    setWriting(true);
-
-    // Awake while files are deleted from the stick: see SleepInhibitor.
-    auto keepAwake = SleepInhibitor::hold(QStringLiteral("Deleting files from a USB stick"));
-    m_pendingWriteWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, format = m_format, path = m_path, selected = std::move(selected), reporter = makeReporter([] { return true; }),
-         cancel = m_pendingDeleteCancel]() mutable {
-            return runDeletePendingTask(format, path, std::move(selected), reporter, cancel);
-        }));
+    // The removal of unused files (#385) saves on its own, so nothing is
+    // staged beside it.
+    if (unusedFilesStaged()) {
+        setErrorMessage(QStringLiteral("The removal of unused files is staged and saves on its own: save it or take "
+                                       "it back first."));
+        return nullptr;
+    }
+    return m_session;
 }
 
-void CleanupController::cancelWrite()
+bool CleanupController::restagePendingFiles()
 {
-    if (!writeCancellable()) {
-        return;
+    LibraryEditSession *session = sessionToStageIn();
+    if (!session) {
+        syncTicksFromSession();
+        return false;
     }
-    m_pendingDeleteCancel.cancel();
-    emit writingChanged();  // writeCancellable flipped
-}
-
-void CleanupController::onDeletePendingFinished()
-{
-    QString thrown;
-    PendingDeletionApplyResult result = takeResult(m_pendingWriteWatcher, &thrown);
-    if (!thrown.isEmpty()) {
-        result.errorMessage = thrown;
-    }
-    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty() && result.failed == 0 && !result.cancelled);
-
-    if (!result.errorMessage.isEmpty()) {
-        setErrorMessage(result.errorMessage);
+    auto files = m_pendingModel.includedEntries();
+    bool ok = true;
+    if (files.empty()) {
+        session->unstage(DeletePendingFilesChange::changeId());
     } else {
-        setStatusMessage(result.statusMessage);
+        ok = session->stage(std::make_unique<DeletePendingFilesChange>(m_path, std::move(files)));
     }
-    setDeleting(false);
-    setWriting(false);
-    refreshPendingDeletions();
-    if (m_rescanAfterWrite) {
-        // Asked for while the files went; what a scan would have read
-        // then is gone now, so this one starts afresh.
-        m_rescanAfterWrite = false;
-        rescan(true);
-    }
-    emit pendingDeletionsWriteFinished(QVariantMap{
-        {"written", result.deleted},
-        {"total", result.total},
-        {"unit", QStringLiteral("files")},
-        {"verb", QStringLiteral("deleted")},
-        {"cancelled", result.cancelled},
-        {"error", result.errorMessage},
-    });
+    syncTicksFromSession();
+    return ok;
 }
 
-void CleanupController::setDeleting(bool deleting)
+bool CleanupController::setPendingDeletionIncluded(int index, bool included)
 {
-    if (m_deleting == deleting) {
-        return;
+    if (index < 0 || index >= m_pendingModel.rowCount()) {
+        return false;
     }
-    m_deleting = deleting;
-    emit busyChanged();
+    setErrorMessage({});
+    m_pendingModel.setData(m_pendingModel.index(index), included, PendingDeletionListModel::IncludedRole);
+    return restagePendingFiles();
 }
 
-void CleanupController::setWriting(bool writing)
+bool CleanupController::setAllPendingDeletionIncluded(bool included)
 {
-    if (m_writing == writing) {
-        return;
+    setErrorMessage({});
+    m_pendingModel.setAllIncluded(included);
+    return restagePendingFiles();
+}
+
+int CleanupController::staleBackupsIncludedCount() const
+{
+    int n = 0;
+    for (const auto &backup : m_staleBackups) {
+        n += m_staleIncluded.count(backup.id) > 0 ? 1 : 0;
     }
-    m_writing = writing;
-    emit writingChanged();
+    return n;
+}
+
+bool CleanupController::restageStaleBackups()
+{
+    LibraryEditSession *session = sessionToStageIn();
+    if (!session) {
+        syncTicksFromSession();
+        return false;
+    }
+    std::vector<std::string> ids;
+    std::uint64_t bytes = 0;
+    for (const auto &backup : m_staleBackups) {  // oldest first
+        if (m_staleIncluded.count(backup.id) > 0) {
+            ids.push_back(backup.id.toStdString());
+            bytes += backup.bytes;
+        }
+    }
+    bool ok = true;
+    if (ids.empty()) {
+        session->unstage(PruneStaleBackupsChange::changeId());
+    } else {
+        ok = session->stage(std::make_unique<PruneStaleBackupsChange>(m_path, std::move(ids), bytes, sessionBackupIds()));
+    }
+    syncTicksFromSession();
+    // The list's rows carry "included": a tick the session took leaves
+    // m_staleIncluded as the tick set it, so syncTicksFromSession() saw no
+    // move, and the rows must still be told.
+    emit staleBackupsChanged();
+    return ok;
+}
+
+bool CleanupController::setStaleBackupIncluded(int index, bool included)
+{
+    if (index < 0 || index >= static_cast<int>(m_staleBackups.size())) {
+        return false;
+    }
+    setErrorMessage({});
+    const QString &id = m_staleBackups[static_cast<size_t>(index)].id;
+    if (included) {
+        m_staleIncluded.insert(id);
+    } else {
+        m_staleIncluded.erase(id);
+    }
+    return restageStaleBackups();
+}
+
+bool CleanupController::setAllStaleBackupsIncluded(bool included)
+{
+    setErrorMessage({});
+    m_staleIncluded.clear();
+    if (included) {
+        for (const auto &backup : m_staleBackups) {
+            m_staleIncluded.insert(backup.id);
+        }
+    }
+    return restageStaleBackups();
+}
+
+void CleanupController::syncTicksFromSession()
+{
+    const DeletePendingFilesChange *files = nullptr;
+    const PruneStaleBackupsChange *backups = nullptr;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            if (!files) {
+                files = dynamic_cast<const DeletePendingFilesChange *>(change.get());
+            }
+            if (!backups) {
+                backups = dynamic_cast<const PruneStaleBackupsChange *>(change.get());
+            }
+        }
+    }
+    std::set<std::string> paths;
+    if (files) {
+        for (const auto &file : files->files()) {
+            paths.insert(file.filePath);
+        }
+    }
+    m_pendingModel.setIncludedPaths(paths);
+    std::set<QString> ids;
+    if (backups) {
+        for (const std::string &id : backups->ids()) {
+            ids.insert(QString::fromStdString(id));
+        }
+    }
+    const bool backupsMoved = ids != m_staleIncluded;
+    m_staleIncluded = std::move(ids);
+    emit pendingDeletionsChanged();
+    if (backupsMoved) {
+        emit staleBackupsChanged();
+    }
+}
+
+QStringList CleanupController::cannotBeUndone(int keptCount, qlonglong keptBytes) const
+{
+    std::uint64_t backupBytes = 0;
+    for (const auto &backup : m_staleBackups) {
+        if (m_staleIncluded.count(backup.id) > 0) {
+            backupBytes += backup.bytes;
+        }
+    }
+    return freeUpSpaceCannotBeUndone(m_pendingModel.includedCount(), m_pendingModel.includedBytes(),
+                                     staleBackupsIncludedCount(), backupBytes, keptCount,
+                                     static_cast<std::uint64_t>(std::max<qlonglong>(0, keptBytes)));
 }
 
 void CleanupController::setScanProgress(int current, int total)

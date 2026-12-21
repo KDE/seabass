@@ -60,6 +60,18 @@ Item {
     property string saveBlockedText: ""
     // No save for the moment: see SaveOverlayButton.held.
     property bool saveHeld: false
+    // A page whose Save removes something for good says what, in a few
+    // sentences ("3 files, 1.2 GB, removed for good."). While it is set
+    // and the page owns what is staged, every Save from here asks first,
+    // naming it: the button, Ctrl+S and the unsaved-changes dialog's Save.
+    // Nothing is written unless the question is accepted. The window's
+    // quit question names it too (Main.qml).
+    property string saveConfirmText: ""
+    // More about it, under the sentences, and the question's own words.
+    property string saveConfirmDetail: ""
+    property string saveConfirmTitle: "Save?"
+    property string saveConfirmAccept: "Save"
+    readonly property bool asksBeforeSave: host.saveConfirmText.length > 0 && host.ownsStagedChanges
     signal saveBlockedClicked()
     // How much room the floating Save button takes out of the bottom of
     // the page, gap included. A list gives itself this much bottomMargin so
@@ -425,7 +437,12 @@ Item {
         savesInBackground: host.savesInBackground
         blockedText: host.saveBlockedText
         held: host.saveHeld
+        asksFirst: host.asksBeforeSave
         onBlockedClicked: host.saveBlockedClicked()
+        onSaveAsked: {
+            saveConfirmDialog.leaving = false;
+            saveConfirmDialog.open();
+        }
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 24
@@ -520,11 +537,49 @@ Item {
                 return;
             }
             internal.leaveAfterSave = true;
+            if (host.asksBeforeSave) {
+                saveConfirmDialog.leaving = true;
+                saveConfirmDialog.open();
+                return;
+            }
             host.session.save();
         }
         onDiscardRequested: {
             host.session.discard();
             internal.runPendingLeave();
+        }
+    }
+
+    // What the page's Save removes for good, asked before it writes
+    // (saveConfirmText). Declined, nothing is written and the changes stay
+    // staged; a leave that waited for the save stays where it is.
+    MessageDialog {
+        id: saveConfirmDialog
+        objectName: "saveConfirmDialog"
+        property bool leaving: false
+        severity: SeabassDialog.Warning
+        destructive: true
+        title: host.saveConfirmTitle
+        headline: host.saveConfirmText
+        detailText: host.saveConfirmDetail
+        acceptText: host.saveConfirmAccept
+        acceptObjectName: "confirmSaveButton"
+        rejectText: "Keep editing"
+        rejectObjectName: "keepEditingBeforeSaveButton"
+        onAccepted: {
+            if (!host.session || host.writing) {
+                return;
+            }
+            if (saveConfirmDialog.leaving) {
+                host.session.save();
+            } else {
+                saveOverlayButton.saveNow();
+            }
+        }
+        onRejected: {
+            if (saveConfirmDialog.leaving) {
+                internal.dropPendingLeave();
+            }
         }
     }
 
@@ -686,6 +741,7 @@ Item {
         case "addcue": return "Browse Library";
         case "align-cues": return "Align Cue Points";
         case "cue-origins": return "Cue Points Seabass Moved";
+        case "free-up-space": return "Free Up Space";
         default: return "another page";
         }
     }

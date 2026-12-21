@@ -7,11 +7,17 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
 
-// Moved out of CleanupPage.qml into its own page (was an embedded panel
-// there, competing for space with the actual duplicate-group list it sat
-// above) -- this is a distinct concern from finding/consolidating
-// duplicates: reviewing and actually deleting the audio files earlier
-// cleanups' database edits orphaned but never touched on disk.
+// Free Up Space: the audio files earlier cleanups orphaned and left on
+// the stick, the backups of earlier saves nothing can restore from any
+// more, and the original analyses Seabass kept. It saves as every other
+// saving page does (#388): a tick stages, untick unstages, Select All and
+// Select None tick or untick everything, and Save in the corner writes
+// what is ticked, backed up first, with Undo Last Save after. Before Save
+// writes it asks, naming what cannot come back: the backup holds the
+// lists Seabass keeps (freeUpSpaceBackupSet()), not the files, old
+// backups or kept analyses themselves. The session takes the lock, asks
+// when leaving or quitting with something staged, and refuses a save to
+// another stick put in at the same place (#383).
 Page {
     id: root
     required property string stickLabel
@@ -21,7 +27,7 @@ Page {
     readonly property bool hasRekordbox: rekordboxPath.length > 0
     readonly property bool hasEngine: enginePath.length > 0
     // The page works on the stick, not on one of its catalogs: a file is
-    // listed whichever cleanup orphaned it, and the deletion reads every
+    // listed whichever cleanup orphaned it, and the save reads every
     // catalog before it removes anything. The controller still wants a
     // catalog path to find the stick by; either will do.
     readonly property string format: hasEngine ? "engine" : "rekordbox"
@@ -32,6 +38,10 @@ Page {
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
     }
+    // A value that is not there shows as "-".
+    function shown(text) {
+        return text && text.length > 0 ? text : "-";
+    }
 
     CleanupController {
         id: ownCleanupController
@@ -40,11 +50,79 @@ Page {
     property QtObject controllerForTesting: null
     readonly property QtObject cleanupController: root.controllerForTesting !== null
         ? root.controllerForTesting : ownCleanupController
+    readonly property QtObject keptController: keptAnalysisSection.controller
 
-    // loadPendingDeletionsOnly(), not scan() -- this page only ever shows
+    // Nothing can be ticked while a save writes, or while another page
+    // holds this library's staged edits.
+    readonly property bool canTick: !editHost.writing && !editHost.blockedByOtherPage
+    readonly property int stagedCount: (root.cleanupController.pendingDeletionsIncludedCount ?? 0)
+        + (root.cleanupController.staleBackupsIncludedCount ?? 0) + (root.keptController.includedCount ?? 0)
+    readonly property int tickableCount: pendingListView.count + staleBackupsListView.count
+        + (root.keptController.groups ? root.keptController.groups.length : 0)
+
+    // What Save removes for good, as the confirmation and the summary
+    // both say it.
+    readonly property var cannotBeUndone: {
+        void root.stagedCount;
+        void root.keptController.includedBytes;
+        return typeof root.cleanupController.cannotBeUndone === "function"
+            ? root.cleanupController.cannotBeUndone(root.keptController.includedCount ?? 0,
+                                                    root.keptController.includedBytes ?? 0)
+            : [];
+    }
+
+    // Select All and Select None: every list at once. Stops at the first
+    // one the session would not take; it said why.
+    function tickAll(ticked) {
+        if (!root.canTick) {
+            return;
+        }
+        if (pendingListView.count > 0 && !root.cleanupController.setAllPendingDeletionIncluded(ticked)) {
+            return;
+        }
+        if (staleBackupsListView.count > 0 && !root.cleanupController.setAllStaleBackupsIncluded(ticked)) {
+            return;
+        }
+        if (root.keptController.totalCount > 0) {
+            root.keptController.setAllIncluded(ticked);
+        }
+    }
+
+    // loadPendingDeletionsOnly(), not scan(): this page only ever shows
     // the pending-deletions list, so there's no reason to pay for a full
     // whole-library duplicate-group rescan just to get here.
     Component.onCompleted: cleanupController.loadPendingDeletionsOnly(root.format, root.currentPath())
+
+    EditSessionHost {
+        id: editHost
+        objectName: "editHost"
+        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
+        feature: "free-up-space"
+        saveLabel: "Free Up Space"
+        anchors.fill: parent
+        libraryId: typeof EditSessionRegistry !== "undefined"
+            ? EditSessionRegistry.libraryIdForPath(root.currentPath()) : ""
+        stickLabel: root.stickLabel
+        rekordboxPath: root.rekordboxPath
+        enginePath: root.enginePath
+        saveConfirmTitle: "Remove for good?"
+        saveConfirmAccept: "Remove"
+        saveConfirmText: root.cannotBeUndone.join(" ")
+        saveConfirmDetail: {
+            const parts = [];
+            parts.push("Undo Last Save cannot bring these back. It puts back the lists Seabass keeps of what waits "
+                       + "to be deleted and what is kept, not the files themselves.");
+            if ((root.cleanupController.pendingDeletionsIncludedCount ?? 0) > 0) {
+                parts.push("Each file is checked against every library on the stick right before it goes. One "
+                           + "that a track uses again is left alone, and the summary names it.");
+            }
+            const kept = keptAnalysisSection.consequences();
+            if (kept.length > 0) {
+                parts.push(kept);
+            }
+            return parts.join("\n\n");
+        }
+    }
 
     header: ToolBar {
         // Every side zeroed so the header's inset is Theme.pageMargin
@@ -56,7 +134,7 @@ Page {
         rightPadding: 0
         topPadding: 0
         bottomPadding: Theme.headerBottomPadding
-        // Opaque background override -- see AppSettingsPage.qml's header
+        // Opaque background override: see AppSettingsPage.qml's header
         // for why (KDE's Breeze style bleeds the window behind Seabass
         // through an unstyled ToolBar).
         background: Rectangle { color: Theme.surface }
@@ -68,124 +146,27 @@ Page {
             BackBreadcrumb {
                 stack: root.StackView.view
                 stickLabel: root.stickLabel
-                                title: "Free Up Space"
-                backEnabled: !cleanupController.writing
+                title: "Free Up Space"
+                backEnabled: !editHost.writing
                 backWhileBackgroundSave: EditSessionRegistry.backgroundSaveLibraryIds.indexOf(EditSessionRegistry.libraryIdForPath(root.hasEngine ? root.enginePath : root.rekordboxPath)) >= 0 && !cleanupController.busy
-                onHomeRequested: root.StackView.view.pop(null)
-                onBackRequested: root.StackView.view.pop()
+                onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
+                onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }
         }
-    }
-
-    MessageDialog {
-        id: confirmDeletePendingDialog
-        severity: SeabassDialog.Warning
-        destructive: true
-        title: "Delete " + root.plural(cleanupController.pendingDeletionsIncludedCount, "File", "Files") + " From Disk?"
-        headline: "This frees " + cleanupController.includedPendingBytesHuman + ". Each selected file is "
-            + "re-verified against the current library right before deletion: if anything still "
-            + "references it, it's left alone and reported instead of deleted."
-        detailText: "This step is irreversible: a deleted file is gone. The library-database edit that "
-            + "originally orphaned it was already backed up separately, when the duplicate was first "
-            + "cleaned up; that backup restores the database entry, not this file."
-        acceptText: "Delete"
-        onAccepted: {
-            root.refusedAction = "delete";
-            cleanupController.deleteSelectedPendingFiles();
-        }
-    }
-
-    MessageDialog {
-        id: confirmPruneBackupsDialog
-        objectName: "confirmPruneBackupsDialog"
-        severity: SeabassDialog.Warning
-        destructive: true
-        title: "Delete " + root.plural(cleanupController.staleBackupCount, "Backup", "Backups") + " From Earlier Saves?"
-        headline: "This frees " + cleanupController.staleBackupBytesHuman + ". Seabass made these backups "
-            + "before earlier saves, and nothing in Seabass can restore from them any more."
-        detailText: "Backups you asked for yourself are kept, and so are the ones Undo Last Save still needs. "
-            + "The stick's library is not touched."
-        acceptText: "Delete"
-        onAccepted: {
-            root.refusedAction = "prune";
-            cleanupController.pruneStaleBackups();
-        }
-    }
-
-    // Which write the lock refusal stopped, so Remove Lock retries that one.
-    property string refusedAction: "delete"
-
-    // A prune that removed every backup it set out to is said in a toast
-    // that goes by itself; anything less opens the summary dialog.
-    ConfirmationToast {
-        id: prunedToast
-        objectName: "prunedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
-    function afterPrune(summary) {
-        const whole = summary.written > 0
-            && !(summary.error && summary.error.length > 0)
-            && !(summary.warning && summary.warning.length > 0) && summary.cancelled !== true
-            && !(summary.skipped > 0) && summary.written === summary.total;
-        if (whole) {
-            prunedToast.show(summary.written === 1 ? "1 backup deleted" : summary.written + " backups deleted");
-        } else {
-            summaryDialog.show(summary);
-        }
-    }
-
-    // Write mode: the lock refusal, the summary (OK goes back after a
-    // cancelled run, stays after a completed one).
-    LockedLibraryDialog {
-        id: lockedDialog
-        objectName: "lockedDialog"
-        onRemoveLockRequested: {
-            EditSessionRegistry.removeLock(lockedDialog.libraryId);
-            if (root.refusedAction === "prune") {
-                cleanupController.pruneStaleBackups();
-            } else if (root.refusedAction === "kept") {
-                keptAnalysisSection.controller.removeIncluded();
-            } else {
-                cleanupController.deleteSelectedPendingFiles();
-            }
-        }
-    }
-    OperationSummaryDialog {
-        id: summaryDialog
-        objectName: "summaryDialog"
-        onAccepted: {
-            if (summaryDialog.cancelled) {
-                root.StackView.view.pop();
-            }
-        }
-    }
-    Connections {
-        target: cleanupController
-        function onLockRefused(holder) {
-            lockedDialog.openFor(EditSessionRegistry.libraryIdForPath(root.hasEngine ? root.enginePath : root.rekordboxPath), holder);
-        }
-        function onPendingDeletionsWriteFinished(summary) { summaryDialog.show(summary); }
-        function onStaleBackupsPruneFinished(summary) { root.afterPrune(summary); }
     }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
+        anchors.bottomMargin: editHost.saveClearance
         spacing: 8
 
         Label {
-            visible: cleanupController.errorMessage.length > 0
-            text: cleanupController.errorMessage
+            objectName: "errorLabel"
+            visible: text.length > 0
+            text: root.cleanupController.errorMessage.length > 0 ? root.cleanupController.errorMessage
+                : (root.keptController.errorMessage ?? "")
             color: Theme.danger
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-        }
-        Label {
-            visible: cleanupController.statusMessage.length > 0
-            text: cleanupController.statusMessage
-            color: Theme.good
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
@@ -194,37 +175,55 @@ Page {
             Layout.fillWidth: true
             spacing: 12
             Label {
+                objectName: "freeUpSpaceIntro"
+                text: "Tick what to remove, then press Free Up Space. Nothing is removed before that."
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            Button {
+                objectName: "selectAllButton"
+                text: "Select All"
+                enabled: root.canTick && !root.cleanupController.busy && root.stagedCount < root.tickableCount
+                HoverHandler { id: selectAllHover }
+                ToolTip.visible: selectAllHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: "Tick everything on this page. Free Up Space removes it, after asking."
+                onClicked: root.tickAll(true)
+            }
+            Button {
+                objectName: "selectNoneButton"
+                text: "Select None"
+                enabled: root.canTick && root.stagedCount > 0
+                HoverHandler { id: selectNoneHover }
+                ToolTip.visible: selectNoneHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: "Untick everything. Nothing was removed."
+                onClicked: root.tickAll(false)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Label {
+                objectName: "pendingCountLabel"
                 text: root.plural(pendingListView.count, "file from earlier cleanups is orphaned but still on disk",
                                   "files from earlier cleanups are orphaned but still on disk")
                 font.bold: true
             }
             Label {
                 visible: pendingListView.count > 0
-                text: "(" + cleanupController.totalPendingBytesHuman + " total)"
+                text: "(" + root.cleanupController.totalPendingBytesHuman + " total)"
                 color: Theme.textMuted
             }
             Item { Layout.fillWidth: true }
             Label {
-                visible: cleanupController.pendingDeletionsIncludedCount > 0
-                text: cleanupController.pendingDeletionsIncludedCount + " selected ("
-                    + cleanupController.includedPendingBytesHuman + ")"
+                objectName: "pendingSelectedLabel"
+                visible: root.cleanupController.pendingDeletionsIncludedCount > 0
+                text: root.cleanupController.pendingDeletionsIncludedCount + " selected ("
+                    + root.cleanupController.includedPendingBytesHuman + ")"
                 color: Theme.textMuted
-            }
-            Button {
-                text: "Select All"
-                enabled: !cleanupController.busy && pendingListView.count > 0
-                onClicked: cleanupController.setAllPendingDeletionIncluded(true)
-            }
-            Button {
-                text: "Deselect All"
-                enabled: !cleanupController.busy && pendingListView.count > 0
-                onClicked: cleanupController.setAllPendingDeletionIncluded(false)
-            }
-            Button {
-                objectName: "deleteSelectedButton"
-                text: "Delete Selected Files"
-                enabled: !cleanupController.busy && cleanupController.pendingDeletionsIncludedCount > 0
-                onClicked: confirmDeletePendingDialog.open()
             }
         }
 
@@ -236,7 +235,7 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: cleanupController.pendingDeletions
+            model: root.cleanupController.pendingDeletions
             spacing: 2
 
             ScrollBar.vertical: BigScrollBar {}
@@ -265,22 +264,28 @@ Page {
                         Keys.onTabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, 1)
                         Keys.onBacktabPressed: (event) => event.accepted = pendingListView.focusNextBox(pendingDelegate.index, -1)
                         checked: pendingDelegate.included
-                        onToggled: cleanupController.setPendingDeletionIncluded(pendingDelegate.index, checked)
+                        enabled: root.canTick
+                        onToggled: {
+                            root.cleanupController.setPendingDeletionIncluded(pendingDelegate.index, checked);
+                            // The session may have refused: the tick shows what is staged.
+                            checked = Qt.binding(() => pendingDelegate.included);
+                        }
                         ToolTip.visible: hovered
-                        ToolTip.text: "Include this file in the next deletion"
+                        ToolTip.text: "Delete this file when you press Free Up Space"
                     }
                     Label {
-                        text: pendingDelegate.title + " - " + pendingDelegate.artist
+                        text: pendingDelegate.title.length > 0 || pendingDelegate.artist.length > 0
+                            ? root.shown(pendingDelegate.title) + ", " + root.shown(pendingDelegate.artist) : "-"
                         elide: Text.ElideRight
                         Layout.preferredWidth: 260
                     }
                     Label {
-                        text: pendingDelegate.filePath
+                        text: root.shown(pendingDelegate.filePath)
                         elide: Text.ElideMiddle
                         color: Theme.textMuted
                         Layout.fillWidth: true
                     }
-                    // Which catalog's cleanup orphaned it; the deletion
+                    // Which catalog's cleanup orphaned it; the save
                     // checks every catalog regardless.
                     Label {
                         objectName: "orphanedByLabel"
@@ -289,7 +294,7 @@ Page {
                         Layout.preferredWidth: 120
                     }
                     Label {
-                        text: pendingDelegate.sizeHuman
+                        text: root.shown(pendingDelegate.sizeHuman)
                         color: Theme.textMuted
                         Layout.preferredWidth: 70
                         horizontalAlignment: Text.AlignRight
@@ -298,7 +303,7 @@ Page {
             }
 
             EmptyState {
-                visible: pendingListView.count === 0 && !cleanupController.busy
+                visible: pendingListView.count === 0 && !root.cleanupController.busy
                 tone: "good"
                 iconName: "checkmark"
                 text: "Nothing orphaned."
@@ -312,22 +317,16 @@ Page {
             spacing: 12
             Label {
                 objectName: "staleBackupCountLabel"
-                text: root.plural(cleanupController.staleBackupCount, "backup from earlier saves is no longer needed",
+                text: root.plural(root.cleanupController.staleBackupCount, "backup from earlier saves is no longer needed",
                                   "backups from earlier saves are no longer needed")
                 font.bold: true
             }
             Label {
-                visible: cleanupController.staleBackupCount > 0
-                text: "(" + cleanupController.staleBackupBytesHuman + " total)"
+                visible: root.cleanupController.staleBackupCount > 0
+                text: "(" + root.cleanupController.staleBackupBytesHuman + " total)"
                 color: Theme.textMuted
             }
             Item { Layout.fillWidth: true }
-            Button {
-                objectName: "pruneBackupsButton"
-                text: "Prune Backups"
-                enabled: !cleanupController.busy && cleanupController.staleBackupCount > 0
-                onClicked: confirmPruneBackupsDialog.open()
-            }
         }
         Label {
             text: "Seabass backs up the files it is about to change before every save. Only the latest save "
@@ -349,7 +348,7 @@ Page {
             Layout.preferredHeight: 180
             Layout.minimumHeight: 100
             clip: true
-            model: cleanupController.staleBackups
+            model: root.cleanupController.staleBackups
             spacing: 2
 
             ScrollBar.vertical: BigScrollBar {}
@@ -360,22 +359,35 @@ Page {
                 hoverEnabled: false
 
                 required property var modelData
+                required property int index
 
                 contentItem: RowLayout {
                     spacing: 8
+                    SeabassCheckBox {
+                        objectName: "backupTick"
+                        checked: backupDelegate.modelData.included === true
+                        enabled: root.canTick
+                        onToggled: {
+                            root.cleanupController.setStaleBackupIncluded(backupDelegate.index, checked);
+                            checked = Qt.binding(() => backupDelegate.modelData.included === true);
+                        }
+                        HoverHandler { id: backupTickHover }
+                        ToolTip.visible: backupTickHover.hovered
+                        ToolTip.text: "Delete this backup when you press Free Up Space"
+                    }
                     Label {
-                        text: backupDelegate.modelData.when
+                        text: root.shown(backupDelegate.modelData.when)
                         elide: Text.ElideRight
                         Layout.preferredWidth: 260
                     }
                     Label {
-                        text: backupDelegate.modelData.label
+                        text: root.shown(backupDelegate.modelData.label)
                         elide: Text.ElideMiddle
                         color: Theme.textMuted
                         Layout.fillWidth: true
                     }
                     Label {
-                        text: backupDelegate.modelData.sizeHuman
+                        text: root.shown(backupDelegate.modelData.sizeHuman)
                         color: Theme.textMuted
                         Layout.preferredWidth: 70
                         horizontalAlignment: Text.AlignRight
@@ -385,8 +397,8 @@ Page {
 
             EmptyState {
                 objectName: "staleBackupsEmptyState"
-                visible: staleBackupsListView.count === 0 && !cleanupController.busy
-                    && !cleanupController.listingStaleBackups
+                visible: staleBackupsListView.count === 0 && !root.cleanupController.busy
+                    && !root.cleanupController.listingStaleBackups
                 tone: "good"
                 iconName: "checkmark"
                 text: "No old backups."
@@ -401,24 +413,15 @@ Page {
             Layout.fillWidth: true
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath
-            onSummaryReady: summary => summaryDialog.show(summary)
-            // The library the removal asked the lock of, so Remove Lock
-            // removes the lock that refused.
-            onLockRefused: (holder, libraryId) => {
-                root.refusedAction = "kept";
-                lockedDialog.openFor(libraryId, holder);
-            }
+            canTick: root.canTick
         }
     }
 
     BusyOverlay {
         anchors.fill: parent
-        busy: cleanupController.busy
-        current: cleanupController.scanCurrent
-        total: cleanupController.scanTotal
-        label: cleanupController.pruningBackups ? "Deleting backups. Do not remove your USB stick."
-            : cleanupController.writing ? "Deleting files. Do not remove your USB stick." : "Loading..."
-        cancellable: cleanupController.writeCancellable
-        onCancelRequested: cleanupController.cancelWrite()
+        busy: root.cleanupController.busy
+        current: root.cleanupController.scanCurrent
+        total: root.cleanupController.scanTotal
+        label: "Loading..."
     }
 }

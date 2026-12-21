@@ -322,6 +322,16 @@ public:
     // The id of the backup this save made for `file` (empty if none yet),
     // for records that want to name it (the pending-deletion manifest).
     std::string backupIdOf(const std::string &file) const;
+    // The ids of the backup records this save has made so far: what a
+    // prune of old backups inside this very save must leave alone.
+    std::vector<std::string> backupIdsOfThisSave() const
+    {
+        std::vector<std::string> ids;
+        for (const UndoableBackup &backup : m_backups) {
+            ids.push_back(backup.id.toStdString());
+        }
+        return ids;
+    }
     // Notes, in this save's record under `label`, that the change about to
     // run moves the file at `from` to `to` (#103), so that Undo moves it
     // back (FilesystemBackupStore::recordMoved) and so that a change or a

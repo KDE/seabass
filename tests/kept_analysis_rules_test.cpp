@@ -46,8 +46,9 @@
 //     the reason in the result.
 // 11. Two changes of one save that record the same track in a ledger: the
 //     one applied later wins, whatever their ids.
-// 12. Free Up Space: every group unticked; a held lock is reported for the
-//     library the removal asked it of, and nothing is removed.
+// 12. Free Up Space: every group unticked; while another instance holds
+//     the stick's lock a tick is refused, the session says who holds it,
+//     and nothing is staged or removed (#388).
 // 13. Restore moves back only the cue points Analyse again moved, to where
 //     they were, and only those still where it put them: declined at
 //     Analyse again, nothing moves (the cue lists byte for byte); moved,
@@ -2401,8 +2402,8 @@ int main(int argc, char **argv)
         std::cout << "case 26 (a damaged analysis file is made new and never kept as rekordbox's original) OK\n";
     }
 
-    // 12. Free Up Space: unticked; the lock. Last: it takes the stick's
-    //     lock away from the session.
+    // 12. Free Up Space: unticked; another instance's lock refuses a tick.
+    //     Last: it takes the stick's lock away from the session.
     if (runs(12)) {
         exportOver("s one.wav", 25);
         analyseAgainStaged(QStringLiteral("Seq1"), "Analyse again of " + std::string("Seq1"));
@@ -2420,27 +2421,27 @@ int main(int argc, char **argv)
             require(!g.toMap().value("included").toBool(), "12: every group starts unticked");
         }
         require(sawGone && space.includedCount() == 0, "12: a group of a track not on the stick, unticked");
-        for (int i = 0; i < space.groups().size(); ++i) {
-            space.setIncluded(i, true);
-        }
-        // Another instance holds the stick's lock.
+        // Another instance holds the stick's lock: a tick stages in the
+        // stick's session (#388), which takes the lock with its first
+        // change, so the tick is refused and the session says who holds it.
         const QString libraryId = registry->libraryIdForPath(engine);
+        require(session->pendingChanges().empty(), "12: nothing staged before");
         application::LibraryEditLock other =
             registry->lockTemplate(libraryId, QStringLiteral("TEST"), pathToQString(stick.root));
         other.instanceId = "another-seabass";
         other.pid = static_cast<std::int64_t>(QCoreApplication::applicationPid());
         registry->lockStore().forceRemove(libraryId.toStdString());
         require(registry->lockStore().tryAcquire(other), "12: the other instance takes the lock");
-        QSignalSpy refused(&space, &KeptAnalysisSpaceController::lockRefused);
+        QSignalSpy refused(session, &LibraryEditSession::lockRefused);
         const auto filesBefore = KeptAnalysisSpaceController::listKept(stickRoot, stick.engineUtf8()).groups.size();
-        space.removeIncluded();
-        require(refused.count() == 1 && refused.at(0).at(1).toString() == libraryId,
-                "12: the held lock is reported for the library the removal asked it of");
-        require(!space.removing() && fs::exists(keptFile(gone.pathKey))
+        require(!space.setIncluded(0, true), "12: the tick is refused");
+        require(refused.count() == 1 && refused.at(0).at(0).toMap().value("instanceId").toString() == "another-seabass",
+                "12: the held lock is reported, with who holds it");
+        require(space.includedCount() == 0 && session->pendingChanges().empty() && fs::exists(keptFile(gone.pathKey))
                     && KeptAnalysisSpaceController::listKept(stickRoot, stick.engineUtf8()).groups.size() == filesBefore,
-                "12: nothing removed");
+                "12: nothing staged, nothing removed");
         registry->lockStore().forceRemove(libraryId.toStdString());
-        std::cout << "case 12 (Free Up Space: every group unticked; a held lock reported for its library) OK\n";
+        std::cout << "case 12 (Free Up Space: every group unticked; a held lock refuses the tick and is reported) OK\n";
     }
 
     std::cout << "kept_analysis_rules_test: all cases passed\n";

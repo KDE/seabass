@@ -13,19 +13,19 @@ import SeabassGui
 // groups with their size: of tracks on the stick, and of tracks not on it
 // under the name they were kept for, every group unticked: deleting is
 // the person's choice, and a track not there under its name may have been
-// moved or renamed outside Seabass. Removing is a direct write after a
-// confirmation that says what is lost; the page shows the summary and a
-// lock refusal (summaryReady, lockRefused with the lock's library).
-// Hidden, taking no room, while nothing is kept.
+// moved or renamed outside Seabass. A tick stages the group's removal,
+// which the page's Save writes (#388); the page's confirmation says what
+// is lost, in consequences()'s words. Hidden, taking no room, while
+// nothing is kept.
 ColumnLayout {
     id: section
     objectName: "keptAnalysisSection"
 
     required property string rekordboxPath
     required property string enginePath
-
-    signal summaryReady(var summary)
-    signal lockRefused(var holder, string libraryId)
+    // The page's word: nothing is ticked while a save writes or another
+    // page holds the library's staged edits.
+    property bool canTick: true
 
     readonly property alias controller: keptController
 
@@ -34,7 +34,7 @@ ColumnLayout {
     // other lists keep their height.
     visible: keptController.totalCount > 0
     // The tracks of the ticked groups that are on the stick: what the
-    // confirmation warns about.
+    // page's confirmation warns about.
     readonly property int includedOnStick: includedWhere(group => !group.gone)
     // The ticked tracks not on the stick under their name, and the ticked
     // player's analyses (Restore Engine's Analysis goes with them).
@@ -57,11 +57,6 @@ ColumnLayout {
         id: keptController
     }
     Component.onCompleted: keptController.refresh(section.rekordboxPath, section.enginePath)
-    Connections {
-        target: keptController
-        function onRemoveFinished(summary) { section.summaryReady(summary); }
-        function onLockRefused(holder, libraryId) { section.lockRefused(holder, libraryId); }
-    }
 
     // "earlier": kept where Seabass's record of its own analyses had been
     // lost, so who made it is not known.
@@ -88,41 +83,26 @@ ColumnLayout {
             : qsTr("rekordbox's analysis of %1 on the stick").arg(tracks);
     }
 
-    MessageDialog {
-        id: confirmRemoveDialog
-        objectName: "confirmRemoveKeptDialog"
-        severity: SeabassDialog.Warning
-        destructive: true
-        title: keptController.includedCount === 1 ? qsTr("Remove the Original Analysis of 1 Track?")
-            : qsTr("Remove the Original Analysis of %n Tracks?", "", keptController.includedCount)
-        headline: keptController.includedCount === 1
-            ? qsTr("This frees %1. The grid and waveform rekordbox or the player made for 1 track, "
-                   + "before Seabass analysed it again, are removed for good.")
-                .arg(keptController.includedBytesHuman)
-            : qsTr("This frees %1. The grids and waveforms rekordbox or the player made for %n tracks, "
-                   + "before Seabass analysed them again, are removed for good.", "", keptController.includedCount)
-                .arg(keptController.includedBytesHuman)
-        detailText: {
-            const parts = [];
-            if (section.includedOnStick > 0) {
-                parts.push(qsTr("Seabass's analysis stays on the stick and the tracks play as they do now. "
-                                + "\"Restore original analysis\" will no longer be possible for %1.")
-                    .arg(trackCountText(section.includedOnStick)));
-            }
-            if (section.includedEngine > 0) {
-                parts.push(qsTr("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will no longer be "
-                                + "possible for the %1 whose player's analysis is removed.")
-                    .arg(trackCountText(section.includedEngine)));
-            }
-            if (section.includedGone > 0) {
-                parts.push(qsTr("%n of them are not on the stick under the name they were kept for any more. If a "
-                                + "track was moved or renamed outside Seabass, its original analysis is lost too.",
-                                "", section.includedGone));
-            }
-            return parts.join("\n\n");
+    // What removing the ticked groups means beyond the space, for the
+    // page's confirmation before Save: empty while none is ticked.
+    function consequences() {
+        const parts = [];
+        if (section.includedOnStick > 0) {
+            parts.push(qsTr("Seabass's analysis stays on the stick and the tracks play as they do now. "
+                            + "\"Restore original analysis\" will no longer be possible for %1.")
+                .arg(trackCountText(section.includedOnStick)));
         }
-        acceptText: qsTr("Remove")
-        onAccepted: keptController.removeIncluded()
+        if (section.includedEngine > 0) {
+            parts.push(qsTr("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will no longer be "
+                            + "possible for the %1 whose player's analysis is removed.")
+                .arg(trackCountText(section.includedEngine)));
+        }
+        if (section.includedGone > 0) {
+            parts.push(qsTr("%n of the kept original analyses are of tracks not on the stick under the name they "
+                            + "were kept for any more. If a track was moved or renamed outside Seabass, its original "
+                            + "analysis is lost too.", "", section.includedGone));
+        }
+        return parts.join("\n\n");
     }
 
     RowLayout {
@@ -141,11 +121,11 @@ ColumnLayout {
             color: Theme.textMuted
         }
         Item { Layout.fillWidth: true }
-        Button {
-            objectName: "removeKeptAnalysisButton"
-            text: qsTr("Remove Selected")
-            enabled: !keptController.busy && keptController.includedCount > 0
-            onClicked: confirmRemoveDialog.open()
+        Label {
+            objectName: "keptAnalysisSelectedLabel"
+            visible: keptController.includedCount > 0
+            text: qsTr("%1 selected (%2)").arg(keptController.includedCount).arg(keptController.includedBytesHuman)
+            color: Theme.textMuted
         }
     }
     Label {
@@ -154,7 +134,7 @@ ColumnLayout {
                    + "them for good: Seabass's analysis stays on the stick and the tracks play as they do now, but "
                    + "their original analysis can no longer be restored. Some may be kept for tracks that are not "
                    + "on the stick under that name any more: the track was removed, or moved or renamed outside "
-                   + "Seabass. Nothing is removed unless you select it.")
+                   + "Seabass. Nothing is removed unless you tick it and press Free Up Space.")
         color: Theme.textMuted
         wrapMode: Text.WordWrap
         Layout.fillWidth: true
@@ -178,8 +158,12 @@ ColumnLayout {
             SeabassCheckBox {
                 objectName: "keptAnalysisGroupCheck"
                 checked: groupRow.modelData.included
-                enabled: !keptController.busy
-                onToggled: keptController.setIncluded(groupRow.index, checked)
+                enabled: !keptController.busy && section.canTick
+                onToggled: {
+                    keptController.setIncluded(groupRow.index, checked);
+                    // The session may have refused: the tick shows what is staged.
+                    checked = Qt.binding(() => groupRow.modelData.included);
+                }
             }
             Label {
                 text: section.groupText(groupRow.modelData)

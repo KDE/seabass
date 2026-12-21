@@ -2,35 +2,33 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Free Up Space's old backups through CleanupController, against a stick
-// built in scratch with records FilesystemBackupStore itself made: the
-// staleBackups listing, pruneStaleBackups() run end to end on the worker,
-// its cancel between two records, a record the filesystem will not
-// delete, the summary the page shows for each, and the stick's log.
+// Free Up Space's old backups through CleanupController and the stick's
+// real edit session (#388), against a stick built in scratch with records
+// FilesystemBackupStore itself made: the staleBackups listing, a tick
+// staging PruneStaleBackupsChange and Save writing it, a cancel between
+// two records, a record the filesystem will not delete, the summary for
+// each, and the stick's log.
 //
 // The live session is a real LibraryEditSession whose last save is two
 // records: opened over an interrupted save's note naming them, which it
 // adopts the way it does after a pull, and the note then cleared, as a
-// save that finishes clears it. From there only the session keeps them,
-// which is the state after any finished save.
+// save that finishes clears it.
 //
 // - case 1 (listing): every automatic record of an earlier save, oldest
 //   first; not the user's own, not the live session's.
-// - case 2 (removal): exactly the listed ones go, one log line each,
-//   none for anything else, and the list is empty afterwards.
-// - case 3 (cancel, POSIX only): the worker is held inside the first log
-//   line, a FIFO whose buffer the test filled, until the cancel has been
-//   asked for; the first record goes and the rest stay whole.
+// - case 2 (removal): the ticked ones go at Save, one log line each,
+//   none for the others; the save's own backup holds the list of files
+//   waiting to be deleted, so the live session's two records are the
+//   save before the last now, and listed.
+// - case 3 (cancel): a cancel asked for as the first record goes stops
+//   before the second: one gone, the rest whole and counted skipped.
 // - case 4 (refusal): a record the filesystem will not delete is counted
-//   failed, logged, and left listed; the record after it still goes. On
-//   POSIX the record's directory is read-only; on Windows its files are
-//   held open with no sharing, the sharing violation a real stick gives
-//   when an archiver or a preview pane has the zip open.
+//   skipped with a note, logged, and left listed; the record after it
+//   still goes. On POSIX the record's directory is read-only; on Windows
+//   its files are held open with no sharing.
 // - case 5 (#79): the session is closed, as leaving its page does, and
 //   its last save's records are still neither listed nor deleted.
-//
-// Windows runs cases 1, 2 and 4. Holding the worker between two records
-// without a sleep needs the FIFO, which Windows has no equivalent of.
+// - case 6: an unreadable list of files waiting to be deleted is said.
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -40,9 +38,12 @@
 #include <QTemporaryDir>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <cassert>
+#include <set>
 #include <cerrno>
 #include <cstdlib>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -63,7 +64,12 @@
 
 #include "application/ports/backup_store.hpp"
 #include "gui/cleanup_controller.hpp"
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
@@ -77,6 +83,8 @@
 using seabass::application::BackupOrigin;
 using seabass::gui::CleanupController;
 using seabass::gui::EditSessionRegistry;
+using seabass::gui::LibraryEditSession;
+using seabass::gui::PruneStaleBackupsChange;
 using seabass::gui::pathFromQString;
 using seabass::gui::pathToQString;
 using seabass::infrastructure::backup::FilesystemBackupStore;
@@ -175,13 +183,13 @@ void waitForListing(CleanupController &controller, QSignalSpy &listed)
     }
 }
 
-QVariantMap waitForPrune(QSignalSpy &finished)
+QVariantMap waitForSave(QSignalSpy &finished)
 {
-    for (int i = 0; i < 300 && finished.count() == 0; ++i) {
+    for (int i = 0; i < 600 && finished.count() == 0; ++i) {
         finished.wait(100);
     }
     if (finished.count() != 1) {
-        fail("pruneStaleBackups() never finished");
+        fail("the save never finished");
     }
     return finished.takeFirst().at(0).toMap();
 }
@@ -218,6 +226,16 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSeabassHome(scratch / "home");
     seabass::testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // A stick with room, whatever this computer's disk has: a save on a
+    // nearly full disk releases automatic backups, which these cases count.
+    {
+        seabass::infrastructure::backup::StickSpace roomy;
+        roomy.capacityBytes = std::uint64_t{32} << 30;
+        roomy.freeBytes = std::uint64_t{30} << 30;
+        roomy.worstCaseBackupBytes = std::uint64_t{64} << 20;
+        LibraryEditSession::setStickSpaceMeasureForTesting([roomy](const fs::path &) { return roomy; });
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    }
 
     QTemporaryDir stickDir(pathToQString(scratch / "STICK-XXXXXX"));
     assert(stickDir.isValid());
@@ -270,7 +288,6 @@ int main(int argc, char **argv)
 
     CleanupController controller;
     QSignalSpy listed(&controller, &CleanupController::staleBackupsChanged);
-    QSignalSpy finished(&controller, &CleanupController::staleBackupsPruneFinished);
 
     // Act
     controller.loadPendingDeletionsOnly(QStringLiteral("engine"), pathToQString(engine));
@@ -282,23 +299,32 @@ int main(int argc, char **argv)
     std::cout << "case 1 (staleBackups lists the earlier saves' automatic records, oldest first; "
                  "not the user's, not the live session's) OK\n";
 
-    // Case 2: the removal.
+    // Case 2: the removal, ticked and saved.
     // Arrange
     const std::string logBefore = read(logPath);
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
 
     // Act
-    controller.pruneStaleBackups();
-    assert(controller.pruningBackups());
-    const QVariantMap removed = waitForPrune(finished);
+    if (!controller.setAllStaleBackupsIncluded(true) || controller.staleBackupsIncludedCount() != 3) {
+        fail("case 2: ticking every old backup did not stage them");
+    }
+    if (!session->hasChange(PruneStaleBackupsChange::changeId())) {
+        fail("case 2: the ticks staged nothing");
+    }
+    session->save();
+    const QVariantMap removed = waitForSave(saved);
 
     // Assert
     assert(removed.value("error").toString().isEmpty());
     assert(removed.value("written").toInt() == 3);
     assert(removed.value("total").toInt() == 3);
-    assert(removed.value("unit").toString() == "backups");
-    assert(removed.value("verb").toString() == "deleted");
+    assert(removed.value("skipped").toInt() == 0);
+    assert(removed.value("owner").toString() == "free-up-space");
     assert(!removed.value("cancelled").toBool());
-    assert(!removed.contains("warning"));
+    if (!removed.value("notes").toString().contains("3 backups from earlier saves, ")
+        || !removed.value("notes").toString().contains(" removed for good.")) {
+        fail("case 2: the summary does not say what went for good: " + removed.value("notes").toString().toStdString());
+    }
     for (const auto &id : {a1, a2, a3}) {
         if (!gone(backups, id)) {
             fail("case 2: " + id + " is still on the stick");
@@ -322,105 +348,88 @@ int main(int argc, char **argv)
             fail("case 2: the log names " + id + ", which was not deleted");
         }
     }
-    assert(lines.size() == 3);
-    // The run says once, before its first line, which Seabass it is.
-    const std::string added = logAfter.substr(logBefore.size());
-    const std::string writer = "  " + seabass::infrastructure::logging::writerLine();
-    const size_t said = added.find(writer);
-    assert(said != std::string::npos && said < added.find(DeletedLine));
-    assert(added.find(writer, said + 1) == std::string::npos);
+    const QStringList lastSave = session->lastSaveBackupIds();
+    if (lastSave.isEmpty()) {
+        fail("case 2: the save made no backup, so Undo Last Save has nothing");
+    }
+    // The ticks follow the session: nothing is staged any more.
     waitForListing(controller, listed);
-    expectList(controller, {}, "case 2, afterwards");
-    std::cout << "case 2 (pruneStaleBackups removes exactly the listed records, one log line each) OK\n";
+    if (controller.staleBackupsIncludedCount() != 0) {
+        fail("case 2: ticks are left after the save");
+    }
+    // The live session's last save is this one now: the two records of the
+    // save before are of no use to Undo any more.
+    expectList(controller, {l1, l2}, "case 2, afterwards");
+    std::cout << "case 2 (ticked records go at Save, one log line each; the save before it is old now) OK\n";
 
-    // Case 3: cancelled after the first record. POSIX only, see the top.
-    // Arrange: three more, listed (two on Windows, which goes straight to
-    // case 4 with them).
-#if !defined(_WIN32)
-    const std::string c1 = automatic("later-a");
-#endif
-    const std::string c2 = automatic("later-b");
-    const std::string c3 = automatic("later-c");
+    // Case 3: cancelled as the first record goes.
+    // Arrange: three more; the change written by the save loop itself,
+    // with a context whose status sink asks for the cancel.
+    const std::string c1 = automatic("next-a");
+    const std::string c2 = automatic("next-b");
+    const std::string c3 = automatic("next-c");
     controller.refreshStaleBackups();
     waitForListing(controller, listed);
-#if defined(_WIN32)
-    expectList(controller, {c2, c3}, "case 4, before");
-#else
-    expectList(controller, {c1, c2, c3}, "case 3, before");
-
-    // The stick's log becomes a FIFO whose buffer is full: the worker's
-    // first line, written after the first record is removed and before
-    // the cancel is read for the second, blocks until the test drains it.
-    const fs::path logAside = logPath.parent_path() / "seabass.log.case2";
-    fs::rename(logPath, logAside);
-    if (::mkfifo(logPath.c_str(), 0600) != 0) {
-        fail("case 3: no FIFO for the stick log");
-    }
-    const int fifo = ::open(logPath.c_str(), O_RDWR | O_NONBLOCK);
-    if (fifo < 0) {
-        fail("case 3: the FIFO did not open");
+    expectList(controller, {l1, l2, c1, c2, c3}, "case 3, before");
+    // The records this save loop makes itself, outside any session: old
+    // as soon as it is done.
+    std::vector<std::string> case3Records;
+    std::set<std::string> keep;
+    for (const QString &id : lastSave) {
+        keep.insert(id.toStdString());
     }
     {
-        const std::string filler(4096, '\n');
-        while (::write(fifo, filler.data(), filler.size()) > 0) {
-        }
-        while (::write(fifo, "\n", 1) > 0) {
-        }
-        if (errno != EAGAIN) {
-            fail("case 3: the FIFO did not fill");
-        }
-    }
-    std::string piped;
-    auto drain = [&]() {
-        char buffer[65536];
-        ssize_t n = 0;
-        while ((n = ::read(fifo, buffer, sizeof buffer)) > 0) {
-            piped.append(buffer, static_cast<size_t>(n));
-        }
-    };
-    QFileSystemWatcher watcher({pathToQString(backups)});
-    QSignalSpy backupsChanged(&watcher, &QFileSystemWatcher::directoryChanged);
+        auto change = std::make_shared<PruneStaleBackupsChange>(pathToQString(engine), std::vector<std::string>{c1, c2, c3},
+                                                                0, keep);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet,
+                                      [&token](const QString &status) {
+                                          if (status.startsWith(QStringLiteral("Deleting backup 1 of"))) {
+                                              token.cancel();
+                                          }
+                                      },
+                                      pathToQString(pioneer), pathToQString(engine));
 
-    // Act
-    controller.pruneStaleBackups();
-    for (int i = 0; i < 300 && !gone(backups, c1); ++i) {
-        backupsChanged.wait(100);
-    }
-    if (!gone(backups, c1)) {
-        fail("case 3: the first record was never removed");
-    }
-    assert(controller.writeCancellable());
-    controller.cancelWrite();
-    for (int i = 0; i < 300 && finished.count() == 0; ++i) {
-        drain();
-        finished.wait(20);
-    }
-    drain();
-    const QVariantMap stopped = waitForPrune(finished);
-    ::close(fifo);
-    fs::remove(logPath);
-    fs::rename(logAside, logPath);
+        // Act
+        auto result = seabass::gui::runSaveLoop({change}, ctx);
+        for (const auto &backup : result.backups) {
+            case3Records.push_back(backup.id.toStdString());
+        }
+        // As the save worker does once a save is done: the note naming
+        // this save's records goes.
+        seabass::infrastructure::backup::clearSaveInProgress(seabass::pathToUtf8(backups));
 
-    // Assert
-    assert(stopped.value("error").toString().isEmpty());
-    if (!stopped.value("cancelled").toBool()) {
-        fail("case 3: the summary does not say cancelled");
-    }
-    assert(stopped.value("written").toInt() == 1);
-    assert(stopped.value("total").toInt() == 3);
-    assert(!stopped.contains("warning"));
-    for (const auto &id : {c2, c3}) {
-        if (!whole(backups, id)) {
-            fail("case 3: " + id + " is not whole after the cancel");
+        // Assert
+        assert(result.error.isEmpty());
+        if (!gone(backups, c1)) {
+            fail("case 3: the first record was not removed");
+        }
+        for (const auto &id : {c2, c3}) {
+            if (!whole(backups, id)) {
+                fail("case 3: " + id + " is not whole after the cancel");
+            }
+        }
+        if (change->unitsSkipped() != 2) {
+            fail("case 3: the two not reached are not counted skipped");
+        }
+        if (!result.notes.join(QLatin1Char(' ')).contains("Stopped at your request: 2 backups were not deleted.")) {
+            fail("case 3: the note does not say the cancel left two: " + result.notes.join(QLatin1Char(' ')).toStdString());
         }
     }
-    const auto pipedLines = messages(piped);
-    assert(pipedLines.size() == 1);
-    assert(countOf(pipedLines, DeletedLine + c1) == 1);
+    controller.refreshStaleBackups();
     waitForListing(controller, listed);
-    expectList(controller, {c2, c3}, "case 3, afterwards");
-    std::cout << "case 3 (cancelled after the first record: 1 of 3 deleted, the rest whole and still listed) OK\n";
-#endif
+    {
+        std::vector<std::string> expected3{l1, l2, c2, c3};
+        expected3.insert(expected3.end(), case3Records.begin(), case3Records.end());
+        std::sort(expected3.begin(), expected3.end());
+        auto listedNow = listedIds(controller);
+        std::sort(listedNow.begin(), listedNow.end());
+        if (listedNow != expected3) {
+            fail("case 3, afterwards: listed " + join(listedNow) + ", expected " + join(expected3));
+        }
+    }
+    std::cout << "case 3 (cancelled after the first record: the rest whole, counted skipped) OK\n";
 
     // Case 4: a record that will not delete.
     // Arrange: nothing inside c2 can be unlinked, so remove_all() destroys
@@ -429,13 +438,6 @@ int main(int argc, char **argv)
     // half-emptied record behind the refusal.
     const fs::path lockedDir = backups / seabass::pathFromUtf8(c2);
 #if defined(_WIN32)
-    // Each file held open with read sharing only: the sharing violation a
-    // real stick gives when an archiver or a preview pane has the zip
-    // open, which is the Windows case of #10. Reads stay allowed on
-    // purpose: with no sharing at all the listing could not read the
-    // manifest either, left the record out of the plan, and there was
-    // nothing to refuse (total 1, seen on the Windows shakedown). Without
-    // FILE_SHARE_DELETE the delete is still refused.
     const fs::path heldFiles[2] = {lockedDir / ".manifest", lockedDir / "backup.zip"};
     HANDLE held[2] = {INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
     for (int i = 0; i < 2; ++i) {
@@ -451,9 +453,8 @@ int main(int argc, char **argv)
         }
     };
 #else
-    // The record's directory read-only (case 8 of
-    // filesystem_backup_store_test). Root ignores the bits, and a run
-    // that cannot refuse proves nothing: a failure, not a skip.
+    // Root ignores the bits, and a run that cannot refuse proves nothing:
+    // a failure, not a skip.
     if (::geteuid() == 0) {
         fail("case 4: running as root, a read-only record cannot refuse a delete");
     }
@@ -463,9 +464,17 @@ int main(int argc, char **argv)
 #endif
     const std::string logBeforeRefusal = read(logPath);
 
-    // Act
-    controller.pruneStaleBackups();
-    const QVariantMap refused = waitForPrune(finished);
+    // Act: c2 and c3 ticked, saved.
+    {
+        const auto rows = listedIds(controller);
+        for (int row = 0; row < static_cast<int>(rows.size()); ++row) {
+            if ((rows[row] == c2 || rows[row] == c3) && !controller.setStaleBackupIncluded(row, true)) {
+                fail("case 4: the ticks were not staged");
+            }
+        }
+    }
+    session->save();
+    const QVariantMap refused = waitForSave(saved);
     waitForListing(controller, listed);
     releaseHold();
 
@@ -474,9 +483,9 @@ int main(int argc, char **argv)
     assert(!refused.value("cancelled").toBool());
     assert(refused.value("written").toInt() == 1);
     assert(refused.value("total").toInt() == 2);
-    if (refused.value("warning").toString()
-        != QStringLiteral("1 backup(s) could not be deleted and are still on the stick.")) {
-        fail("case 4: the summary does not count the one that failed");
+    assert(refused.value("skipped").toInt() == 1);
+    if (!refused.value("notes").toString().contains("1 backup could not be deleted and is still on the stick.")) {
+        fail("case 4: the summary does not say which one failed: " + refused.value("notes").toString().toStdString());
     }
     if (!whole(backups, c2)) {
         fail("case 4: the refused record is not whole");
@@ -485,11 +494,23 @@ int main(int argc, char **argv)
         fail("case 4: the record after the refused one was not deleted");
     }
     const auto refusalLines = messages(read(logPath).substr(logBeforeRefusal.size()));
-    assert(refusalLines.size() == 2);
     assert(countOf(refusalLines, FailedLine + c2) == 1);
     assert(countOf(refusalLines, DeletedLine + c3) == 1);
-    expectList(controller, {c2}, "case 4, afterwards");
-    std::cout << "case 4 (a record the filesystem refuses is counted failed, logged, and stays listed) OK\n";
+    const QStringList case4Save = session->lastSaveBackupIds();
+    // The save before this one (case 2's) is old now, beside the refused c2.
+    std::vector<std::string> expected4{l1, l2};
+    for (const QString &id : lastSave) {
+        expected4.push_back(id.toStdString());
+    }
+    expected4.push_back(c2);
+    expected4.insert(expected4.end(), case3Records.begin(), case3Records.end());
+    std::sort(expected4.begin(), expected4.end());
+    auto listedNow = listedIds(controller);
+    std::sort(listedNow.begin(), listedNow.end());
+    if (listedNow != expected4) {
+        fail("case 4, afterwards: listed " + join(listedNow) + ", expected " + join(expected4));
+    }
+    std::cout << "case 4 (a record the filesystem refuses is counted skipped, logged, and stays listed) OK\n";
 
     // Case 5 (#79): the session goes, as it does when the page that saved
     // is left, and its last save's records are still not old.
@@ -499,29 +520,35 @@ int main(int argc, char **argv)
     if (registry->hasSession(libraryId)) {
         fail("case 5: the session outlived its close, so this case proves nothing");
     }
-    const std::string logBeforeLeaving = read(logPath);
 
     // Act
     controller.refreshStaleBackups();
     waitForListing(controller, listed);
-    expectList(controller, {c2}, "case 5, after the session went");
-    controller.pruneStaleBackups();
-    const QVariantMap afterLeaving = waitForPrune(finished);
+    for (const QString &id : case4Save) {
+        for (const auto &shown : listedIds(controller)) {
+            if (shown == id.toStdString()) {
+                fail("case 5: " + shown + ", the last save's, is listed once its session went");
+            }
+        }
+    }
+    if (!controller.setAllStaleBackupsIncluded(true)) {
+        fail("case 5: the ticks were not staged");
+    }
+    LibraryEditSession *again = registry->sessionFor(libraryId);
+    QSignalSpy savedAgain(again, &LibraryEditSession::saveFinished);
+    again->save();
+    const QVariantMap afterLeaving = waitForSave(savedAgain);
 
     // Assert
     assert(afterLeaving.value("error").toString().isEmpty());
-    assert(afterLeaving.value("written").toInt() == 1);
     if (!gone(backups, c2)) {
         fail("case 5: the earlier record was not deleted");
     }
-    for (const auto &id : {l1, l2}) {
-        if (!whole(backups, id)) {
-            fail("case 5: " + id + ", the last save's, was deleted once its session went");
+    for (const QString &id : case4Save) {
+        if (!whole(backups, id.toStdString())) {
+            fail("case 5: " + id.toStdString() + ", the last save's, was deleted once its session went");
         }
     }
-    const auto leavingLines = messages(read(logPath).substr(logBeforeLeaving.size()));
-    assert(leavingLines.size() == 1);
-    assert(countOf(leavingLines, DeletedLine + c2) == 1);
     std::cout << "case 5 (the last save's records are kept once its session has gone) OK\n";
 
     // Case 6: a list of files waiting to be deleted that is there and cannot be read is not an empty list.

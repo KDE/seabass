@@ -197,5 +197,7 @@ TestCase {
             verify(name !== "another page", "owner " + owners[i] + " has no page name");
         }
         compare(t.host.pageNameFor("something-new"), "another page");
+        // Free Up Space's Save (#388), by the name on its breadcrumb.
+        compare(t.host.pageNameFor("free-up-space"), "Free Up Space");
     }
 }

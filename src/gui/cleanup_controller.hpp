@@ -23,7 +23,6 @@
 #include "infrastructure/audio/alignment_probe_factory.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
-#include "gui/edit/direct_write_hold.hpp"
 #include "application/use_cases/real_file_sizes.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -155,9 +154,9 @@ private:
 
 // Read-only Qt list model over the audio files a past cleanup's DB edit
 // orphaned but hasn't deleted from disk yet (see PendingDeletionManifest's
-// own class comment). Mirrors CleanupPlanListModel's included/excluded
-// per-row selection pattern exactly, for the same reason: "act on
-// everything found" is rarely what you want to click through blind.
+// own class comment). A row's tick is whether its file is staged for
+// deletion (#388): every row starts unticked, as nothing is staged when
+// the page opens, and CleanupController keeps the ticks with the session.
 class PendingDeletionListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -184,11 +183,16 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setEntries(std::vector<infrastructure::cleanup::PendingDeletion> entries);
-    // Only the rows currently checked, what deleteSelectedPendingFiles() acts on.
+    // Only the rows currently checked: what is staged for deletion.
     std::vector<infrastructure::cleanup::PendingDeletion> includedEntries() const;
     int includedCount() const;
-    // Sets every row's included flag at once (select all / deselect all).
+    // Sets every row's included flag at once (select all / select none).
     void setAllIncluded(bool included);
+    // Ticks exactly the rows whose filePath is in `paths`.
+    void setIncludedPaths(const std::set<std::string> &paths);
+    // The ticks as they are, to put back after a refused stage.
+    std::vector<bool> includedFlags() const { return m_included; }
+    void setIncludedFlags(const std::vector<bool> &flags);
     // Sum of every listed entry's fileSizeBytes, and just the checked
     // ones, "how much space is here" vs "how much would this delete
     // free up right now."
@@ -197,10 +201,8 @@ public:
 
 private:
     std::vector<infrastructure::cleanup::PendingDeletion> m_entries;
-    // Parallel to m_entries, default true (everything selected), same
-    // default-selected convention as CleanupPlanListModel except when a
-    // plan `differs` (there's no equivalent ambiguity here to default
-    // away from).
+    // Parallel to m_entries, default false: nothing is staged until the
+    // person ticks it.
     std::vector<bool> m_included;
 };
 
@@ -297,21 +299,6 @@ struct CleanupTaskResult
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 
-// Result of a background pending-deletion apply task, see
-// CleanupController::deleteSelectedPendingFiles(). There's nothing here to undo (a deleted audio file
-// is gone, the DB edit that orphaned it was already backed up
-// separately, back when it was first removed from the library), so
-// there's no UndoableBackup list.
-struct PendingDeletionApplyResult
-{
-    QString errorMessage;
-    QString statusMessage;
-    int deleted = 0;  // gone from disk (or found already gone)
-    int failed = 0;   // still on disk after a delete was tried
-    int total = 0;    // files the fresh scan confirmed safe to delete
-    bool cancelled = false;
-};
-
 // One automatic backup record nothing in Seabass can restore from any
 // more, as the Free Up Space page lists it. See
 // CleanupController::refreshStaleBackups().
@@ -341,16 +328,6 @@ struct UnusedFilesTaskResult
     int generation = 0;
 };
 
-// Result of a background prune, see CleanupController::pruneStaleBackups().
-struct StaleBackupsPruneResult
-{
-    QString errorMessage;
-    int removed = 0;
-    int failed = 0;
-    int total = 0;
-    bool cancelled = false;
-};
-
 // Wraps DuplicateCleanupPlanner + both formats' LibraryCleanupWriter
 // implementations for QML: scans a library, finds duplicate groups,
 // plans a survivor for each, and (for included groups) removes every
@@ -366,8 +343,13 @@ struct StaleBackupsPruneResult
 // Clean-ups are staged, not written: apply() stages one CleanupGroupChange
 // per included group in the library's LibraryEditSession (the first one
 // takes the edit lock), rows show it, and the page's Save writes them; a
-// group whose change reached the stick disappears. deleteSelectedPendingFiles()
-// stays a direct write (it deletes files, there is nothing to stage).
+// group whose change reached the stick disappears.
+//
+// Free Up Space stages through it too (#388): a ticked orphaned file or old
+// backup is staged as DeletePendingFilesChange / PruneStaleBackupsChange in
+// the same session, and the page's Save writes them. A tick is what is
+// staged: it follows the session, so a save, a discard or Undo puts the
+// ticks where the stick and the session are.
 class CleanupController : public QObject
 {
     Q_OBJECT
@@ -379,9 +361,6 @@ class CleanupController : public QObject
     // scanCancelled() fires.
     Q_PROPERTY(bool scanCancellable READ scanCancellable NOTIFY busyChanged)
     Q_PROPERTY(bool writing READ writing NOTIFY writingChanged)
-    // A pending-file deletion is running and can still be stopped
-    // between two files (see cancelWrite()).
-    Q_PROPERTY(bool writeCancellable READ writeCancellable NOTIFY writingChanged)
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY plansChanged)
     Q_PROPERTY(int scanCurrent READ scanCurrent NOTIFY scanProgressChanged)
     Q_PROPERTY(int scanTotal READ scanTotal NOTIFY scanProgressChanged)
@@ -435,18 +414,19 @@ class CleanupController : public QObject
     // The removal is staged and waits for Save.
     Q_PROPERTY(bool unusedFilesStaged READ unusedFilesStaged NOTIFY unusedFilesChanged)
     Q_PROPERTY(seabass::gui::PendingDeletionListModel *pendingDeletions READ pendingDeletionsModel CONSTANT)
+    // Every file listed, ticked or not (the Maintain card's count).
+    Q_PROPERTY(int pendingDeletionsCount READ pendingDeletionsCount NOTIFY pendingDeletionsChanged)
+    // The ticked ones: what is staged for Save.
     Q_PROPERTY(int pendingDeletionsIncludedCount READ pendingDeletionsIncludedCount NOTIFY pendingDeletionsChanged)
     Q_PROPERTY(QString totalPendingBytesHuman READ totalPendingBytesHuman NOTIFY pendingDeletionsChanged)
     Q_PROPERTY(QString includedPendingBytesHuman READ includedPendingBytesHuman NOTIFY pendingDeletionsChanged)
     // The automatic backups from earlier saves that nothing in Seabass can
     // restore from any more (see refreshStaleBackups()), oldest first, each
-    // {id, label, when, sizeHuman, bytes}.
+    // {id, label, when, sizeHuman, bytes, included}.
     Q_PROPERTY(QVariantList staleBackups READ staleBackups NOTIFY staleBackupsChanged)
     Q_PROPERTY(int staleBackupCount READ staleBackupCount NOTIFY staleBackupsChanged)
     Q_PROPERTY(QString staleBackupBytesHuman READ staleBackupBytesHuman NOTIFY staleBackupsChanged)
-    // The write running is pruneStaleBackups(), not the file deletion, so
-    // the page can say which it is.
-    Q_PROPERTY(bool pruningBackups READ pruningBackups NOTIFY writingChanged)
+    Q_PROPERTY(int staleBackupsIncludedCount READ staleBackupsIncludedCount NOTIFY staleBackupsChanged)
     // True from a refreshStaleBackups() until its answer lands, so the page
     // does not say "no old backups" about a stick it has not looked at yet.
     Q_PROPERTY(bool listingStaleBackups READ listingStaleBackups NOTIFY staleBackupsChanged)
@@ -456,9 +436,8 @@ public:
     ~CleanupController() override;
 
     CleanupPlanListModel *plansModel() { return &m_model; }
-    // A scan or merge plan outstanding (docs/async-requests.md), or the
-    // pending-deletion write running.
-    bool busy() const { return m_scan.busy() || m_deleting; }
+    // A scan or merge plan outstanding (docs/async-requests.md).
+    bool busy() const { return m_scan.busy(); }
     bool writing() const;
     QString writingRefusalText() const;
     int stagedCount() const { return static_cast<int>(m_stagedBySurvivor.size()); }
@@ -482,13 +461,14 @@ public:
     QVariantList unusedFilesList() const;
     bool unusedFilesStaged() const;
     PendingDeletionListModel *pendingDeletionsModel() { return &m_pendingModel; }
+    int pendingDeletionsCount() const { return m_pendingModel.rowCount(); }
     int pendingDeletionsIncludedCount() const { return m_pendingModel.includedCount(); }
     QString totalPendingBytesHuman() const;
     QString includedPendingBytesHuman() const;
     QVariantList staleBackups() const;
     int staleBackupCount() const { return static_cast<int>(m_staleBackups.size()); }
     QString staleBackupBytesHuman() const;
-    bool pruningBackups() const { return m_pruning; }
+    int staleBackupsIncludedCount() const;
     bool listingStaleBackups() const { return m_listingStaleBackups; }
 
     // format is "rekordbox" or "engine"; path is the corresponding
@@ -561,23 +541,21 @@ public:
     // manifest file would be a pointless wait.
     Q_INVOKABLE void loadPendingDeletionsOnly(const QString &format, const QString &path);
 
-    Q_INVOKABLE void setPendingDeletionIncluded(int index, bool included);
-    Q_INVOKABLE void setAllPendingDeletionIncluded(bool included);
-
-    // For every currently-checked pendingDeletions entry: re-scans the
-    // library fresh and, ONLY for entries resolvePendingDeletions()
-    // confirms are genuinely no longer referenced by any current track,
-    // deletes the file from disk and clears it from the manifest.
-    // Entries still referenced (by anything, whether checked or not) are
-    // never deleted no matter what the manifest said, see
-    // resolvePendingDeletions()'s own doc comment for why the manifest
-    // alone is never trusted. Irreversible: unlike apply(), there is no
-    // undo for an actual file deletion.
-    Q_INVOKABLE void deleteSelectedPendingFiles();
-    // Stops deleteSelectedPendingFiles() after the file being deleted
-    // right now; pendingDeletionsWriteFinished() then says how many went.
-    Q_INVOKABLE void cancelWrite();
-    bool writeCancellable() const { return m_writing && !m_pendingDeleteCancel.cancelled(); }
+    // A tick stages: every ticked file is in one DeletePendingFilesChange
+    // (the files deleted at Save after every catalog is read again; see
+    // free_up_space_changes.hpp), unticking the last unstages it. False
+    // when the session would not take it (it said why: the lock, another
+    // page's edits, a save running); the ticks are then as they were.
+    Q_INVOKABLE bool setPendingDeletionIncluded(int index, bool included);
+    Q_INVOKABLE bool setAllPendingDeletionIncluded(bool included);
+    // The same for the old backups (PruneStaleBackupsChange).
+    Q_INVOKABLE bool setStaleBackupIncluded(int index, bool included);
+    Q_INVOKABLE bool setAllStaleBackupsIncluded(bool included);
+    // What the staged files and backups, with `keptCount` kept analyses of
+    // `keptBytes` (KeptAnalysisSpaceController's ticks), remove for good:
+    // the sentences the confirmation before Save names, one each
+    // (freeUpSpaceCannotBeUndone()).
+    Q_INVOKABLE QStringList cannotBeUndone(int keptCount, qlonglong keptBytes) const;
 
     // Lists, on a worker thread, the automatic backup records on this
     // stick that Undo Last Save cannot use: every one except those the
@@ -595,12 +573,6 @@ public:
     // room to back every file up for Undo. False when nothing was staged.
     Q_INVOKABLE bool stageUnusedFilesRemoval();
     Q_INVOKABLE void unstageUnusedFilesRemoval();
-    // Deletes the listed stale backups, oldest first, under the stick's
-    // write lock, cancellable between two records like
-    // deleteSelectedPendingFiles(). What Undo needs is worked out again
-    // right before it starts, and only records that are still stale then
-    // go. staleBackupsPruneFinished() carries the summary.
-    Q_INVOKABLE void pruneStaleBackups();
 
     bool scanCancellable() const { return m_scan.busy() && !writing(); }
     Q_INVOKABLE void cancelScan();
@@ -616,15 +588,8 @@ signals:
     void plansChanged();
     void includedChanged();
     void pendingDeletionsChanged();
-    // After deleteSelectedPendingFiles(): {written, total, unit, verb,
-    // cancelled, error}, the OperationSummaryDialog shape.
-    void pendingDeletionsWriteFinished(const QVariantMap &summary);
     void staleBackupsChanged();
     void unusedFilesChanged();
-    // After pruneStaleBackups(): the same OperationSummaryDialog shape.
-    void staleBackupsPruneFinished(const QVariantMap &summary);
-    // Another instance is editing this library; no file was deleted.
-    void lockRefused(const QVariantMap &holder);
 
 private:
     // restart: supersede even a scan of the same scope, because what it
@@ -632,8 +597,14 @@ private:
     void rescan(bool restart = false);
     void startScanRequest(const QString &key, bool restart, AsyncRequest<CleanupTaskResult>::Work work);
     void onRescanFinished(CleanupTaskResult &&result);
-    void onDeletePendingFinished();
-    void onPruneFinished();
+    // Stages the ticked files (or backups) as one change, or unstages it
+    // when none is ticked. False when the session refused; the ticks are
+    // then put back as the session has them.
+    bool restagePendingFiles();
+    bool restageStaleBackups();
+    // The ticks as the session's staged Free Up Space changes have them.
+    void syncTicksFromSession();
+    LibraryEditSession *sessionToStageIn();
     // The backup records Undo Last Save could still use that the GUI
     // thread knows of: the open session's, or the one the registry kept
     // when that session went. The interrupted-save note is
@@ -643,8 +614,6 @@ private:
     void stagePlan(size_t rawIndex);
     int cleanupItemCountHint() const;
     int indexOfSurvivor(const std::string &survivorSourceId) const;
-    void setDeleting(bool deleting);
-    void setWriting(bool writing);
     void setScanProgress(int current, int total);
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
@@ -661,14 +630,6 @@ private:
     CleanupPlanListModel m_model;
     PendingDeletionListModel m_pendingModel;
     StrayFileSummary m_strays;
-    application::CancellationToken m_pendingDeleteCancel;  // fresh per deleteSelectedPendingFiles()
-    // The library's lock for the pending-deletion write, released by the
-    // write's own ending or, whatever happens to that, by this going away.
-    // It names the library it took, so a scope change mid-write cannot
-    // make it give back another one's.
-    DirectWriteHold m_writeHold;
-    // A scan asked for while the write ran, answered once it is over.
-    bool m_rescanAfterWrite = false;
     QPointer<LibraryEditSession> m_session;
     struct StagedInfo
     {
@@ -676,9 +637,9 @@ private:
         QString description;
     };
     std::map<std::string, StagedInfo> m_stagedBySurvivor;  // survivor sourceId -> what is staged
-    QFutureWatcher<PendingDeletionApplyResult> m_pendingWriteWatcher;
-    QFutureWatcher<StaleBackupsPruneResult> m_pruneWatcher;
     std::vector<StaleBackup> m_staleBackups;
+    // The ticked old backups, by id.
+    std::set<QString> m_staleIncluded;
     int m_staleGeneration = 0;
     int m_unusedGeneration = 0;
     bool m_unusedScanning = false;
@@ -686,8 +647,10 @@ private:
     infrastructure::cleanup::UnusedFilesScan m_unusedFiles;
     QString m_unusedError;
     QString m_unusedLibraryPath;
-    bool m_pruning = false;
     bool m_listingStaleBackups = false;
+    // Opened by loadPendingDeletionsOnly() (Free Up Space): there is no
+    // duplicate scan to run again after an undo, only the lists.
+    bool m_pendingOnly = false;
     QString m_format;
     QString m_playlistName;
     QStringList m_playlistNames;
@@ -695,8 +658,6 @@ private:
     QString m_searchQuery;
     QString m_path;
     QString m_pathStrongId;  // strongStickIdentityAt(m_path's stick) when it was read
-    bool m_deleting = false;
-    bool m_writing = false;
     int m_scanCurrent = 0;
     int m_scanTotal = 0;
     QString m_errorMessage;

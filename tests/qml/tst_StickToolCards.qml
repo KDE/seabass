@@ -1013,11 +1013,11 @@ TestCase {
         id: pendingProbeComponent
         QtObject {
             property int perFormat: 0
-            property int pendingDeletionsIncludedCount: 0
+            property int pendingDeletionsCount: 0
             // The real probe lists these on a worker after the load, so a
             // test sets the count after the cards are made, as it arrives.
             property int staleBackupCount: 0
-            function loadPendingDeletionsOnly(format, path) { pendingDeletionsIncludedCount = perFormat; }
+            function loadPendingDeletionsOnly(format, path) { pendingDeletionsCount = perFormat; }
             function hasOneLibrary(path) { return false; }
         }
     }

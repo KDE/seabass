@@ -291,6 +291,8 @@ set(SEABASS_GUI_SOURCES
     duplicates_controller.cpp
     cleanup_controller.hpp
     cleanup_controller.cpp
+    edit/changes/free_up_space_changes.hpp
+    edit/changes/free_up_space_changes.cpp
     recordings_controller.hpp
     recordings_controller.cpp
     recordings_changes.hpp

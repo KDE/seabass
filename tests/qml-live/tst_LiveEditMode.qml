@@ -50,9 +50,15 @@ TestCase {
     Component {
         id: pendingRowsComponent
         Instantiator {
+            id: rowsInstantiator
+            // A tick stages in the stick's session (#388), as the page's
+            // does: through the controller, not the model.
+            property var controller: null
             delegate: QtObject {
+                required property int index
+                required property var model
                 readonly property string path: model.filePath
-                function include(on) { model.included = on; }
+                function include(on) { rowsInstantiator.controller.setPendingDeletionIncluded(index, on); }
             }
         }
     }
@@ -455,7 +461,7 @@ TestCase {
         var pendingBefore = ctrl.pendingDeletions.rowCount();
         // Files other saves already listed, on this stick's own list.
         var listedBefore = {};
-        var rowsBeforeSave = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions});
+        var rowsBeforeSave = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions, controller: ctrl});
         for (var b = 0; b < rowsBeforeSave.count; ++b) {
             listedBefore[rowsBeforeSave.objectAt(b).path] = true;
         }
@@ -502,7 +508,7 @@ TestCase {
             // other saves listed, which are still orphaned: the delete
             // removed them for real and the check below then failed.
             ctrl.setAllPendingDeletionIncluded(false);
-            var rowsAfterUndo = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions});
+            var rowsAfterUndo = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions, controller: ctrl});
             var ticked = 0;
             for (var r = 0; r < rowsAfterUndo.count; ++r) {
                 var row = rowsAfterUndo.objectAt(r);
@@ -512,10 +518,8 @@ TestCase {
                 }
             }
             compare(ticked, listed - pendingBefore, "every file this save listed, and no other");
-            var spy = createTemporaryObject(spyComponent, testCase, {target: ctrl, signalName: "pendingDeletionsWriteFinished"});
-            ctrl.deleteSelectedPendingFiles();
-            tryVerify(function() { return spy.count > 0; }, 300000);
-            var deletion = spy.signalArguments[0][0];
+            // The ticks are staged in the session (#388): its Save deletes.
+            var deletion = saveAndWait(false);
             console.log("  delete after undo: " + Live.summaryLine(deletion));
             waitIdle(ctrl, 300000);
             compare(deletion.written, 0, "no file a catalog references again is deleted");
@@ -546,7 +550,7 @@ TestCase {
         // can have left entries behind, and counting alone cannot tell
         // those from the ones this run is about to make.
         var listedBefore = {};
-        var before = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions});
+        var before = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions, controller: cleanup});
         for (var b = 0; b < before.count; ++b) {
             listedBefore[before.objectAt(b).path] = true;
         }
@@ -578,7 +582,7 @@ TestCase {
         // The list has to have gained a file this save orphaned; a group
         // whose copies were already removed adds nothing, and a check that
         // accepted that would be testing the previous run's leftovers.
-        var afterSave = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions});
+        var afterSave = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions, controller: cleanup});
         var planted = 0;
         for (var a = 0; a < afterSave.count; ++a) {
             if (!listedBefore[afterSave.objectAt(a).path]) {
@@ -607,7 +611,7 @@ TestCase {
         // file it usually is -- so a finished run is accepted below rather
         // than demanded to be still writing here.
         cleanup.setAllPendingDeletionIncluded(false);
-        var toDelete = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions});
+        var toDelete = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions, controller: cleanup});
         var doomed = [];
         for (var t = 0; t < toDelete.count; ++t) {
             var row = toDelete.objectAt(t);
@@ -617,14 +621,14 @@ TestCase {
             }
         }
         compare(doomed.length, planted);
-        var cancelSpy = createTemporaryObject(spyComponent, testCase,
-                                              {target: cleanup, signalName: "pendingDeletionsWriteFinished"});
-        cleanup.deleteSelectedPendingFiles();
-        // Proof it started: deleteSelectedPendingFiles() also returns in
-        // silence when the edit lock is refused, and cancelWrite() is then
-        // a no-op -- a clear failure here beats a five-minute timeout.
-        verify(cleanup.writing === true || cancelSpy.count > 0, "the delete started");
-        cleanup.cancelWrite();
+        // The ticks are staged in the session (#388): its Save deletes,
+        // and its Cancel stops between two files.
+        var deleting = session();
+        compare(deleting.pendingCount, 1, "the ticked files are staged");
+        var cancelSpy = createTemporaryObject(spyComponent, testCase, {target: deleting, signalName: "saveFinished"});
+        deleting.save();
+        verify(deleting.writing === true || cancelSpy.count > 0, "the delete started");
+        deleting.cancelWrite();
         tryVerify(function() { return cancelSpy.count > 0; }, 300000);
         var cancelled = cancelSpy.signalArguments[0][0];
         console.log("  cancelled delete: " + Live.summaryLine(cancelled));
@@ -635,8 +639,12 @@ TestCase {
         // Either it stopped in time, or it was already through -- with one
         // or two files the worker often is. Both are fine; silently
         // deleting more than was ticked is not.
-        verify(cancelled.cancelled === true || cancelled.error.length > 0 || cancelled.written === doomed.length,
+        // A cancel inside the delete is said in a note: the files not
+        // reached are counted skipped and stay listed.
+        verify(cancelled.cancelled === true || cancelled.written === doomed.length
+                   || (cancelled.notes || "").indexOf("Stopped at your request") >= 0,
                "a stopped delete says it stopped, or had already finished");
+        compare(cancelled.error, "", "a cancel is not an error");
         verify(cancelled.written <= doomed.length, "it never deletes more than was ticked");
         waitIdle(cleanup, 300000);
         cleanup.refreshPendingDeletions();
@@ -650,7 +658,7 @@ TestCase {
         // everything would sweep up entries other saves left listed, which
         // are still orphaned and are not this check's to delete.
         cleanup.setAllPendingDeletionIncluded(false);
-        var remaining = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions});
+        var remaining = createTemporaryObject(pendingRowsComponent, testCase, {model: cleanup.pendingDeletions, controller: cleanup});
         var stillDoomed = [];
         for (var i = 0; i < remaining.count; ++i) {
             var left = remaining.objectAt(i);
@@ -677,11 +685,7 @@ TestCase {
             skip("the cancel came too late: all " + doomed.length + " files had gone, so the "
                  + "resume-and-finish half never ran");
         }
-        var finishSpy = createTemporaryObject(spyComponent, testCase,
-                                              {target: cleanup, signalName: "pendingDeletionsWriteFinished"});
-        cleanup.deleteSelectedPendingFiles();
-        tryVerify(function() { return finishSpy.count > 0; }, 600000);
-        var finished = finishSpy.signalArguments[0][0];
+        var finished = saveAndWait(false);
         console.log("  completed delete: " + Live.summaryLine(finished));
         compare(finished.error, "");
         compare(finished.written, stillDoomed.length);
@@ -1018,7 +1022,7 @@ TestCase {
         waitIdle(ctrl);
         var count = ctrl.pendingDeletions.rowCount();
         console.log("  pending deletions listed: " + count);
-        var atStart = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions});
+        var atStart = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions, controller: ctrl});
         for (var b = 0; b < atStart.count; ++b) {
             listedAtStart[atStart.objectAt(b).path] = true;
         }
@@ -1084,7 +1088,7 @@ TestCase {
                 if (count > 0) {
                     plantedGroups = 1;
                     console.log("  planted with group " + attempt + ", pending deletions listed: " + count);
-                    var afterPlant = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions});
+                    var afterPlant = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions, controller: ctrl});
                     for (var a = 0; a < afterPlant.count; ++a) {
                         var plantedPath = afterPlant.objectAt(a).path;
                         if (!listedAtStart[plantedPath]) {
@@ -1127,7 +1131,7 @@ TestCase {
         // lists is gone. Ticking row 0 risked exactly that on a stick that
         // already carried orphans.
         ctrl.setAllPendingDeletionIncluded(false);
-        var rows = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions});
+        var rows = createTemporaryObject(pendingRowsComponent, testCase, {model: ctrl.pendingDeletions, controller: ctrl});
         var ticked = 0;
         for (var r = 0; r < rows.count && ticked < 1; ++r) {
             var candidate = rows.objectAt(r);
@@ -1141,15 +1145,17 @@ TestCase {
             // one of those risks real audio for nothing.
             skip("no pending deletion this check planted, so none it may safely cancel");
         }
-        var spy = createTemporaryObject(spyComponent, testCase, {target: ctrl, signalName: "pendingDeletionsWriteFinished"});
-        ctrl.deleteSelectedPendingFiles();
-        compare(ctrl.writing, true);
-        ctrl.cancelWrite();
-        compare(ctrl.writeCancellable, false);
+        // The tick is staged in the session (#388): its Save deletes, its
+        // Cancel stops between two files.
+        var deleting = session();
+        var spy = createTemporaryObject(spyComponent, testCase, {target: deleting, signalName: "saveFinished"});
+        deleting.save();
+        compare(deleting.writing, true);
+        deleting.cancelWrite();
         tryVerify(function() { return spy.count > 0; }, 300000);
         var summary = spy.signalArguments[0][0];
         console.log("  delete: " + Live.summaryLine(summary));
-        compare(summary.unit, "files");
+        compare(summary.owner, "free-up-space");
         // Not compare(error, ""): the worker raises OperationCancelled, so a
         // cancel that lands before the first file is written comes back as
         // 0 of 0 with "operation cancelled" on it. That was invisible while
@@ -1162,7 +1168,7 @@ TestCase {
         // a bare error.length check and hide exactly what this is here to
         // catch.
         verify(summary.cancelled === true
-                   || summary.error.indexOf("cancel") >= 0
+                   || (summary.notes || "").indexOf("Stopped at your request") >= 0
                    || summary.written === summary.total,
                "a stopped delete says it stopped, or had already finished (got: " + summary.error + ")");
         verify(summary.written <= summary.total, "it never deletes more than was ticked");

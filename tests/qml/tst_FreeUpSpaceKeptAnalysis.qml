@@ -10,10 +10,10 @@ import SeabassGui
 // entries planted: two of rekordbox's of tracks on the stick, one of a
 // track not on it under its name, the player's of one of those, and the
 // player's of another track alone (Beat Grids & Waveforms', not listed). The section
-// lists them in groups with their size, every group unticked; the
-// confirmation says what removing them means (Restore Engine's Analysis
-// too, for the player's); Remove deletes the ticked group's file and
-// nothing else.
+// lists them in groups with their size, every group unticked; a tick
+// stages (#388) and the page's question before Save says what removing
+// them means (Restore Engine's Analysis too, for the player's); Save
+// deletes the ticked group's file and nothing else.
 TestCase {
     id: testCase
     name: "FreeUpSpaceKeptAnalysis"
@@ -98,33 +98,36 @@ TestCase {
                 "The analysis that was on the stick before, kept for 1 track not on the stick under that name any "
                 + "more");
         compare(section.groupText(groups[0]), "rekordbox's analysis of 2 tracks on the stick");
-        const button = findChild(page, "removeKeptAnalysisButton");
-        compare(button.enabled, false, "nothing to remove until something is ticked");
+        verify(!findChild(page, "saveButton").visible, "nothing to save until something is ticked");
 
-        // The confirmation says what is lost, and what is known.
-        const dialog = findChild(page, "confirmRemoveKeptDialog");
-        verify(dialog !== null);
-        section.controller.setIncluded(2, true);
-        verify(dialog.headline.indexOf("removed for good") >= 0, dialog.headline);
-        verify(dialog.detailText.indexOf("not on the stick under the name they were kept for any more") >= 0,
-               dialog.detailText);
-        verify(dialog.detailText.indexOf("safe") < 0, "nothing is called safe to remove: " + dialog.detailText);
+        // The question before Save says what is lost, and what is known.
+        const host = findChild(page, "editHost");
+        verify(host !== null);
+        verify(section.controller.setIncluded(2, true), "a tick stages");
+        verify(/^1 kept original analysis, .+, removed for good\.$/.test(host.saveConfirmText), host.saveConfirmText);
+        verify(host.saveConfirmDetail.indexOf("not on the stick under the name they were kept for any more") >= 0,
+               host.saveConfirmDetail);
+        verify(host.saveConfirmDetail.indexOf("safe") < 0, "nothing is called safe to remove: " + host.saveConfirmDetail);
         section.controller.setIncluded(0, true);
-        verify(dialog.detailText.indexOf("\"Restore original analysis\" will no longer be possible") >= 0,
-               dialog.detailText);
-        verify(dialog.detailText.indexOf("Seabass's analysis stays on the stick") >= 0, dialog.detailText);
-        verify(dialog.detailText.indexOf("Restore Engine's Analysis") < 0, "no Engine entry ticked yet");
+        verify(host.saveConfirmDetail.indexOf("\"Restore original analysis\" will no longer be possible") >= 0,
+               host.saveConfirmDetail);
+        verify(host.saveConfirmDetail.indexOf("Seabass's analysis stays on the stick") >= 0, host.saveConfirmDetail);
+        verify(host.saveConfirmDetail.indexOf("Restore Engine's Analysis") < 0, "no Engine entry ticked yet");
         section.controller.setIncluded(1, true);
-        verify(dialog.detailText.indexOf("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will no "
-                                         + "longer be possible for the 1 track") >= 0, dialog.detailText);
+        verify(host.saveConfirmDetail.indexOf("\"Restore Engine's Analysis\" on the Beat Grids & Waveforms page will "
+                                              + "no longer be possible for the 1 track") >= 0, host.saveConfirmDetail);
         section.controller.setIncluded(0, false);
         section.controller.setIncluded(1, false);
+        verify(stickFixture.fileExists(kept[2]), "a tick removes nothing");
 
-        tryVerify(() => button.enabled, 5000);
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
         mouseClick(button);
+        const dialog = findChild(page, "saveConfirmDialog");
         tryVerify(() => dialog.opened, 5000);
-        dialog.accept();
-        tryCompare(section.controller, "totalCount", 3, 10000);
+        verify(dialog.headline.indexOf("removed for good") >= 0, dialog.headline);
+        mouseClick(findChild(dialog, "confirmSaveButton"));
+        tryCompare(section.controller, "totalCount", 3, 30000);
         verify(stickFixture.fileExists(kept[0]) && stickFixture.fileExists(kept[1]) && stickFixture.fileExists(keptEngine),
                "the kept of tracks on the stick stay");
         verify(stickFixture.fileExists(engineAlone), "the player's analysis kept alone is not Free Up Space's");

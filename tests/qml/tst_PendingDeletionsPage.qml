@@ -8,10 +8,14 @@ import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
 
-// Free Up Space' old backups, on a real stick copy with real
-// records: the page lists the automatic backups nothing in Seabass can
-// restore from, never one Undo still needs or one the user made, and its
-// prune deletes exactly those.
+// Free Up Space, on a real stick copy with real records and orphaned
+// files: the page lists the automatic backups nothing in Seabass can
+// restore from, never one Undo still needs or one the user made, and the
+// files earlier cleanups left. It saves as the other saving pages do
+// (#388): a tick stages, untick unstages, Select All and Select None tick
+// or untick everything, and Save writes what is ticked, after a question
+// naming what cannot be undone. Leaving with something staged asks; a
+// stick swapped before Save has nothing written to it (#383).
 TestCase {
     id: testCase
     name: "PendingDeletionsPage"
@@ -53,6 +57,44 @@ TestCase {
         return page;
     }
 
+    // A save on a nearly full disk releases automatic backups, which these
+    // tests count: every save finds the stick roomy.
+    function init() {
+        stickFixture.setSavesFindTheStickRoomy();
+    }
+    function cleanup() {
+        stickFixture.setSavesFindTheStickTight(false);
+        controllerFixture.restoreStickIdentityProbe();
+    }
+
+    function sessionOf(page) {
+        const host = findChild(page, "editHost");
+        verify(host !== null && host.libraryId.length > 0, "the page knows its library");
+        const session = EditSessionRegistry.sessionFor(host.libraryId);
+        verify(session !== null, "the stick has an edit session");
+        return session;
+    }
+
+    // Presses the floating Save, answers the question with Remove, and
+    // waits for the save. Returns {question, summary}.
+    function saveFromThePage(page) {
+        const session = sessionOf(page);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000, "Save is offered");
+        mouseClick(button);
+        const confirm = findChild(page, "saveConfirmDialog");
+        tryVerify(() => confirm.opened, 5000, "Save asks first");
+        compare(summary, null, "nothing is written before the answer");
+        const question = confirm.headline;
+        mouseClick(findChild(confirm, "confirmSaveButton"));
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        return {question: question, summary: summary};
+    }
+
     function listedIds(list) {
         const ids = [];
         for (const entry of list.model) {
@@ -74,35 +116,188 @@ TestCase {
         verify(ids.indexOf(s.planted.automatic[0]) < 0, "the one the interrupted save names is not");
         verify(ids.indexOf(s.planted.user[0]) < 0, "the user's own backup is not");
         verify(!findChild(page, "staleBackupsEmptyState").visible);
-        tryVerify(() => findChild(page, "pruneBackupsButton").enabled, 10000);
+        // Nothing ticked: nothing staged, Select All offered.
+        for (let r = 0; r < list.count; ++r) {
+            compare(findChild(list.itemAtIndex(r), "backupTick").checked, false, "row " + r + " starts unticked");
+        }
+        tryVerify(() => findChild(page, "selectAllButton").enabled, 10000);
+        verify(!findChild(page, "selectNoneButton").enabled, "nothing to untick");
+        verify(!findChild(page, "saveButton").visible, "nothing to save");
     }
 
-    function test_b_pruneDeletesExactlyTheStaleOnes() {
+    // Ticking stages, Save asks, naming what goes for good, and writes:
+    // exactly the stale ones are deleted.
+    function test_b_tickedBackupsGoAtSave() {
         const s = plantedStick();
         const page = makePage(s.stick);
         const list = findChild(page, "staleBackupsList");
         tryCompare(list, "count", 2, 10000);
-        const button = findChild(page, "pruneBackupsButton");
-        tryVerify(() => button.enabled, 10000);
+        // The list is made again on every tick: each row looked up afresh.
+        const tickOf = (r) => findChild(list.itemAtIndex(r), "backupTick");
+        for (let r = 0; r < 2; ++r) {
+            tryVerify(() => tickOf(r) !== null && tickOf(r).enabled, 5000);
+            mouseClick(tickOf(r));
+            tryVerify(() => tickOf(r) !== null && tickOf(r).checked, 2000,
+                      "row " + r + " ticked: " + page.cleanupController.errorMessage);
+        }
+        compare(page.cleanupController.staleBackupsIncludedCount, 2);
+        compare(sessionOf(page).pendingCount, 1, "the ticks are staged, as one change");
+        compare(sessionOf(page).editorOwner, "free-up-space");
+        verify(backupFixture.recordExists(s.stick, s.planted.automatic[1]), "nothing deleted by a tick");
 
-        mouseClick(button);
-        const confirm = findChild(page, "confirmPruneBackupsDialog");
-        tryVerify(() => confirm.opened, 5000, "the prune asks first");
-        confirm.accept();
-
-        const toast = findChild(page, "prunedToast");
-        tryVerify(() => toast.showing, 30000, "a whole prune is said in the toast");
-        compare(findChild(toast, "confirmationToastLabel").text, "2 backups deleted");
-        verify(!findChild(page, "summaryDialog").opened, "and no summary dialog opens");
+        const result = saveFromThePage(page);
+        verify(/^2 backups from earlier saves, .+, removed for good\.$/.test(result.question), result.question);
+        compare(result.summary.error, "", JSON.stringify(result.summary));
+        compare(result.summary.written, 2);
+        verify(result.summary.notes.indexOf("2 backups from earlier saves, ") >= 0
+               && result.summary.notes.indexOf("removed for good.") >= 0,
+               "the summary says the same: " + result.summary.notes);
 
         verify(!backupFixture.recordExists(s.stick, s.planted.automatic[1]), "the middle one is gone");
         verify(!backupFixture.recordExists(s.stick, s.planted.automatic[2]), "the oldest one is gone");
         verify(backupFixture.recordExists(s.stick, s.planted.automatic[0]), "the noted one is still there");
         verify(backupFixture.recordExists(s.stick, s.planted.user[0]), "the user's is still there");
+        tryVerify(() => listedIds(list).indexOf(s.planted.automatic[1]) < 0
+                  && listedIds(list).indexOf(s.planted.automatic[2]) < 0, 10000, "and no longer listed");
+    }
 
-        tryCompare(list, "count", 0, 10000);
-        tryVerify(() => findChild(page, "staleBackupsEmptyState").visible, 10000);
-        verify(!button.enabled);
+    // Untick unstages; Select All and Select None are alike and tick or
+    // untick everything on the page.
+    function test_e_selectAllAndNone() {
+        const s = plantedStick();
+        verify(backupFixture.orphanFile(s.stick, "rekordbox", "Contents/orphan-rb.mp3", "Left Behind", "RB"));
+        const page = makePage(s.stick);
+        const files = findChild(page, "pendingListView");
+        const backups = findChild(page, "staleBackupsList");
+        tryCompare(files, "count", 1, 10000);
+        tryCompare(backups, "count", 2, 10000);
+        const all = findChild(page, "selectAllButton");
+        const none = findChild(page, "selectNoneButton");
+        compare(all.flat, none.flat, "the two buttons look alike");
+        compare(all.highlighted, none.highlighted, "the two buttons look alike");
+        compare(all.implicitHeight, none.implicitHeight);
+        tryVerify(() => all.enabled, 5000);
+        mouseClick(all);
+        tryCompare(page, "stagedCount", 3, 5000, "every file and backup ticked");
+        verify(findChild(files.itemAtIndex(0), "includeTick").checked);
+        compare(sessionOf(page).pendingCount, 2, "the files' change and the backups' change");
+        verify(!all.enabled, "nothing left to tick");
+        const tick = findChild(files.itemAtIndex(0), "includeTick");
+        mouseClick(tick);
+        tryCompare(page, "stagedCount", 2, 5000, "untick unstages");
+        compare(sessionOf(page).pendingCount, 1, "the file's change is gone");
+        mouseClick(none);
+        tryCompare(page, "stagedCount", 0, 5000);
+        compare(sessionOf(page).pendingCount, 0, "nothing staged");
+        verify(stickFixture.fileExists(s.stick + "/Contents/orphan-rb.mp3"), "nothing deleted");
+    }
+
+    // A ticked file goes at Save; the question names how many files and
+    // how much, removed for good, before anything is written.
+    function test_f_tickedFilesGoAtSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        verify(backupFixture.orphanFile(stick, "engine", "Music/orphan-b.mp3", "Left Behind Too", "EN"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 2, 10000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 2, 5000);
+
+        // Declined: nothing written, still staged.
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        mouseClick(button);
+        const confirm = findChild(page, "saveConfirmDialog");
+        tryVerify(() => confirm.opened, 5000);
+        mouseClick(findChild(confirm, "keepEditingBeforeSaveButton"));
+        tryVerify(() => !confirm.visible, 5000, "the question is gone, its closing too");
+        verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "declined: nothing deleted");
+        compare(sessionOf(page).pendingCount, 1, "declined: still staged");
+
+        const result = saveFromThePage(page);
+        verify(/^2 files, .+, removed for good\.$/.test(result.question), result.question);
+        compare(result.summary.error, "", JSON.stringify(result.summary));
+        compare(result.summary.written, 2);
+        verify(result.summary.notes.indexOf("2 files, ") >= 0 && result.summary.notes.indexOf("removed for good.") >= 0,
+               result.summary.notes);
+        verify(!stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "the first file is deleted");
+        verify(!stickFixture.fileExists(stick + "/Music/orphan-b.mp3"), "the second file is deleted");
+        tryCompare(list, "count", 0, 10000, "and no longer listed");
+        verify(sessionOf(page).canUndo, "Undo Last Save puts the list back");
+    }
+
+    // Leaving with something staged asks, and does not leave.
+    function test_g_leavingWithSomethingStagedAsks() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        mouseClick(findChild(list.itemAtIndex(0), "includeTick"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        let left = false;
+        findChild(page, "editHost").requestLeave(() => { left = true; });
+        const dialog = findChild(page, "unsavedDialog");
+        tryVerify(() => dialog.opened, 5000, "leaving asks");
+        verify(!left, "and does not leave");
+        // Its Save asks the same question before it writes.
+        dialog.saveRequested();
+        const confirm = findChild(page, "saveConfirmDialog");
+        tryVerify(() => confirm.opened, 5000, "the dialog's Save asks first too");
+        verify(/^1 file, .+, removed for good\.$/.test(confirm.headline), confirm.headline);
+        mouseClick(findChild(confirm, "keepEditingBeforeSaveButton"));
+        tryVerify(() => !confirm.visible, 5000, "the question is gone, its closing too");
+        verify(!left, "declined: still here");
+        verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "and nothing deleted");
+        sessionOf(page).discard();
+    }
+
+    // Closing the window with something staged: the question's Save does
+    // not ask again, so the question itself names what goes for good.
+    function test_i_quitQuestionNamesWhatGoesForGood() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+        compare(comp.status, Component.Ready, comp.errorString());
+        const win = createTemporaryObject(comp, null, {});
+        verify(win !== null);
+        const page = findChild(win, "stackView").push("qrc:/qt/qml/SeabassGui/src/gui/qml/PendingDeletionsPage.qml",
+            {stickLabel: "TESTSTICK", rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
+            StackView.Immediate);
+        verify(page !== null);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        const dialog = findChild(win, "quitDialog");
+        verify(dialog.message.indexOf("removed for good") < 0, "nothing staged, nothing named: " + dialog.message);
+        verify(page.cleanupController.setPendingDeletionIncluded(0, true));
+        verify(/Save means: 1 file, .+, removed for good\./.test(dialog.message), dialog.message);
+        sessionOf(page).discard();
+        win.close();
+    }
+
+    // #383: another stick at the same place between the read and Save:
+    // nothing is written to it.
+    function test_h_swappedStickBeforeSaveWritesNothing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        controllerFixture.setStickStrongIdAt(stick, "uuid-A");
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        mouseClick(findChild(list.itemAtIndex(0), "includeTick"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        controllerFixture.setStickStrongIdAt(stick, "uuid-B");
+        // A tick on the other stick is refused, and says why.
+        verify(!page.cleanupController.setPendingDeletionIncluded(0, false), "the untick is refused");
+        verify(page.cleanupController.errorMessage.indexOf("another stick is there now") >= 0,
+               page.cleanupController.errorMessage);
+        compare(page.cleanupController.pendingDeletionsIncludedCount, 1, "the tick shows what is staged");
+        const result = saveFromThePage(page);
+        controllerFixture.restoreStickIdentityProbe();
+        verify(result.summary.error.indexOf("another stick is there now") >= 0, JSON.stringify(result.summary));
+        verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "nothing deleted on the other stick");
+        sessionOf(page).discard();
     }
 
     // The list is the stick's: a file orphaned by a rekordbox cleanup and
@@ -133,7 +328,7 @@ TestCase {
         const list = findChild(page, "staleBackupsList");
         tryVerify(() => findChild(page, "staleBackupsEmptyState").visible, 10000);
         compare(list.count, 0);
-        verify(!findChild(page, "pruneBackupsButton").enabled);
+        verify(!findChild(page, "selectAllButton").enabled, "nothing to tick");
         compare(findChild(page, "staleBackupCountLabel").text,
                 "0 backups from earlier saves are no longer needed");
     }
@@ -144,29 +339,27 @@ TestCase {
         QtObject {
             property bool busy: false
             property bool writing: false
-            property bool writeCancellable: false
             property bool listingStaleBackups: false
-            property bool pruningBackups: false
             property int scanCurrent: 0
             property int scanTotal: 0
+            property int pendingDeletionsCount: 0
             property int pendingDeletionsIncludedCount: 0
             property int staleBackupCount: 0
+            property int staleBackupsIncludedCount: 0
             property string includedPendingBytesHuman: "0 B"
             property string totalPendingBytesHuman: "0 B"
             property string staleBackupBytesHuman: "0 B"
             property string errorMessage: ""
             property string statusMessage: ""
             property var pendingDeletions: ListModel {}
-            property var staleBackups: ListModel {}
-            signal lockRefused(var holder)
-            signal pendingDeletionsWriteFinished(var summary)
-            signal staleBackupsPruneFinished(var summary)
+            property var staleBackups: [{id: "b1", when: "Yesterday", label: "save", sizeHuman: "1 MB",
+                                         included: false}]
             function loadPendingDeletionsOnly(format, path) {}
-            function setPendingDeletionIncluded(i, s) {}
-            function setAllPendingDeletionIncluded(s) {}
-            function deleteSelectedPendingFiles() {}
-            function pruneStaleBackups() {}
-            function cancelWrite() {}
+            function setPendingDeletionIncluded(i, s) { return true; }
+            function setAllPendingDeletionIncluded(s) { return true; }
+            function setStaleBackupIncluded(i, s) { return true; }
+            function setAllStaleBackupsIncluded(s) { return true; }
+            function cannotBeUndone(keptCount, keptBytes) { return []; }
         }
     }
 
@@ -213,7 +406,6 @@ TestCase {
                                           included: false, format: "engine"});
         }
         fake.staleBackupCount = 1;
-        fake.pendingDeletionsIncludedCount = 1;
         const page = createTemporaryObject(pageComponent, testCase,
                                            {controllerForTesting: fake,
                                             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
@@ -223,9 +415,11 @@ TestCase {
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
         tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
-        const above = TabWalk.findButton(page, "Delete Selected Files");
+        const above = findChild(page, "selectAllButton");
         verify(above !== null && above.visible && above.enabled, "the control above the list");
-        const below = findChild(page, "pruneBackupsButton");
+        const backups = findChild(page, "staleBackupsList");
+        tryVerify(() => backups.itemAtIndex(0) !== null, 2000, "the backup row is made");
+        const below = findChild(backups.itemAtIndex(0), "backupTick");
         verify(below !== null && below.visible && below.enabled, "the control below the list");
         const firstBox = () => findChild(list.itemAtIndex(0), "includeTick");
         const lastBox = () => findChild(list.itemAtIndex(59), "includeTick");

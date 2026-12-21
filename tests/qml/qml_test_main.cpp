@@ -1532,6 +1532,18 @@ public:
         seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
     }
 
+    // Every save from now on finds the stick with room to spare, whatever
+    // this computer's disk has, and so releases no automatic backup: for a
+    // test that counts the records a save leaves. setSavesFindTheStickTight
+    // (false) measures the disk again.
+    Q_INVOKABLE void setSavesFindTheStickRoomy()
+    {
+        seabass::infrastructure::backup::StickSpace space;
+        space.capacityBytes = std::uint64_t{64} << 30;
+        space.freeBytes = std::uint64_t{60} << 30;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+    }
+
     // Removes a file (or an empty folder), for a test that breaks a stick
     // copy on purpose. True when the path is gone afterwards.
     Q_INVOKABLE bool removePath(const QString &path)

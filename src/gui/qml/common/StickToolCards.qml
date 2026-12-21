@@ -328,13 +328,13 @@ Item {
         }
         // The list is the stick's, whichever catalog's cleanup orphaned a
         // file, so one load through either path counts it all; right after
-        // loading every entry is included, so the included count is the total.
+        // loading nothing is ticked, so the count is of the whole list.
         if (root.hasEngine) {
             root.pendingProbe.loadPendingDeletionsOnly("engine", root.enginePath);
         } else {
             root.pendingProbe.loadPendingDeletionsOnly("rekordbox", root.rekordboxPath);
         }
-        root.pendingCount = root.pendingProbe.pendingDeletionsIncludedCount;
+        root.pendingCount = root.pendingProbe.pendingDeletionsCount;
         root.hasOneLibrary = root.hasRekordbox && root.pendingProbe.hasOneLibrary(root.rekordboxPath);
         root.recordingsSummary = root.recordingsProbe.summarize(root.rekordboxPath, root.enginePath);
     }

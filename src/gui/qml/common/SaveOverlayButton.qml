@@ -28,7 +28,20 @@ Item {
     // background (LibraryEditSession::saveInBackground) with no modal
     // dialog over the page. See EditSessionHost.savesInBackground.
     property bool savesInBackground: false
+    // The page asks before its Save writes (EditSessionHost.saveConfirmText:
+    // a save that removes something for good). A click, or Ctrl+S, then
+    // says saveAsked() and writes nothing; the page calls saveNow() once
+    // the question is answered.
+    property bool asksFirst: false
+    signal saveAsked()
     function save() {
+        if (root.asksFirst) {
+            root.saveAsked();
+            return;
+        }
+        root.saveNow();
+    }
+    function saveNow() {
         if (root.savesInBackground) {
             root.session.saveInBackground();
         } else {

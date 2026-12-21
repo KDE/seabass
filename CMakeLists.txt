@@ -4822,12 +4822,29 @@ if(TARGET seabass_edit)
     # and a record that will not delete, against a stick in scratch.
     add_executable(cleanup_prune_stale_backups_test
         src/gui/cleanup_controller.cpp
+        src/gui/edit/changes/free_up_space_changes.cpp
         src/gui/stick_catalogs.cpp
         tests/cleanup_prune_stale_backups_test.cpp
     )
     target_include_directories(cleanup_prune_stale_backups_test PRIVATE src tests)
     target_link_libraries(cleanup_prune_stale_backups_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME cleanup_prune_stale_backups_test COMMAND cleanup_prune_stale_backups_test)
+
+    # Free Up Space's orphaned files through the real edit session (#388):
+    # deleted at Save, the list updated, a file in use again left alone and
+    # reported, Undo putting the list back, a cancel between two files and
+    # a stick swapped before Save, against a fixture copy in scratch.
+    add_executable(free_up_space_save_test
+        src/gui/edit/changes/free_up_space_changes.cpp
+        src/gui/stick_catalogs.cpp
+        tests/free_up_space_save_test.cpp
+    )
+    target_include_directories(free_up_space_save_test PRIVATE src tests)
+    target_compile_definitions(free_up_space_save_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(free_up_space_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME free_up_space_save_test COMMAND free_up_space_save_test)
+    set_tests_properties(free_up_space_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
     # The replug finds the interrupted save (#48): the real session adopts the note's records and Undo works.
     add_executable(adopt_interrupted_save_test tests/adopt_interrupted_save_test.cpp)
     target_include_directories(adopt_interrupted_save_test PRIVATE src tests)
@@ -5267,6 +5284,7 @@ if(TARGET seabass_edit)
         # playlists that read the same.
         add_executable(playlist_scope_twins_test
             src/gui/cleanup_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             src/gui/stick_catalogs.cpp
             src/gui/staged_cue_edit_controller.cpp
             src/gui/sync_plan_list_model.cpp
@@ -5308,6 +5326,7 @@ if(TARGET seabass_edit)
             src/gui/edit/analysis_restore_prepare.cpp
             src/gui/original_analysis_controller.hpp
             src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             src/gui/stick_catalogs.cpp
             src/gui/damaged_audio_view.hpp
             src/gui/damaged_audio_view.cpp
@@ -5341,6 +5360,7 @@ if(TARGET seabass_edit)
             src/gui/edit/analysis_restore_prepare.cpp
             src/gui/original_analysis_controller.hpp
             src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             src/gui/original_analysis_view.hpp
             src/gui/original_analysis_view.cpp
             src/gui/beat_grid_display.cpp
@@ -5368,6 +5388,7 @@ if(TARGET seabass_edit)
             src/gui/edit/analysis_restore_prepare.cpp
             src/gui/original_analysis_controller.hpp
             src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             src/gui/stick_catalogs.cpp
             tests/original_analysis_quit_test.cpp
         )
@@ -5390,6 +5411,7 @@ if(TARGET seabass_edit)
             src/gui/edit/analysis_restore_prepare.cpp
             src/gui/original_analysis_controller.hpp
             src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
             src/gui/stick_catalogs.cpp
             tests/kept_analysis_rules_test.cpp
         )
@@ -8089,6 +8111,7 @@ if(TARGET seabass_gui_edit_session_testing AND TARGET seabass_taglib)
         src/gui/edit/analysis_restore_prepare.cpp
         src/gui/original_analysis_controller.hpp
         src/gui/original_analysis_controller.cpp
+        src/gui/edit/changes/free_up_space_changes.cpp
         src/gui/cue_alignment_controller.hpp
         src/gui/cue_alignment_controller.cpp
         src/gui/cue_origins_controller.hpp
