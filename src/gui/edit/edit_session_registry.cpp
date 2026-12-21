@@ -181,6 +181,11 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
         }
         const QString label = session->stickLabel();
         const QString name = label.isEmpty() ? QStringLiteral("The stick") : QStringLiteral("USB Stick ") + label;
+        if (session->writingPassively() && session->runningBackgroundTag() == QLatin1String("dedup")) {
+            return QStringLiteral("%1 is not ejected: Seabass is cleaning up duplicates on it. Eject it when it is "
+                                  "done, or cancel the clean-up first.")
+                .arg(name);
+        }
         if (session->writingPassively()) {
             return QStringLiteral("%1 is not ejected: Seabass is copying tracks to it. Eject it when the copy is "
                                   "done, or cancel the copy first.")

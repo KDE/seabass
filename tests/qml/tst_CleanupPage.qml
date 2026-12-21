@@ -707,6 +707,45 @@ TestCase {
     }
 
 
+    // #387: Save on a page with only duplicate groups staged runs in the
+    // background, tagged for the window to report: the page stays free
+    // (Back works while it writes), and says nothing itself when it lands.
+    function test_aDuplicateSaveRunsInTheBackgroundAndTheWindowSaysIt() {
+        const t = stagedPage();
+        tryVerify(() => t.session.pendingCount > 0, 5000, "precondition: staged");
+        let summary = null;
+        let passiveWhileWriting = false;
+        let backBlockedWhileWriting = false;
+        const back = findChild(t.page, "backButton");
+        verify(back !== null, "the page has its Back button");
+        const seen = () => {
+            if (t.session.writing && t.session.writingPassively) {
+                passiveWhileWriting = true;
+                if (!back.enabled) {
+                    backBlockedWhileWriting = true;
+                }
+            }
+        };
+        t.session.stateChanged.connect(seen);
+        const done = (result) => { summary = result; };
+        t.session.saveFinished.connect(done);
+        const overlay = findChild(t.page, "saveOverlay");
+        verify(overlay !== null, "the page has its Save button");
+        overlay.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        t.session.saveFinished.disconnect(done);
+        t.session.stateChanged.disconnect(seen);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(passiveWhileWriting, "it ran in the background");
+        compare(summary.backgroundTag, "dedup", "tagged for the window");
+        verify(!backBlockedWhileWriting, "the page could be left meanwhile");
+        wait(100);
+        const toast = findChild(t.page, "savedToast");
+        verify(toast === null || !toast.showing, "the window says it, not the page");
+        const dialog = findChild(t.page, "summaryDialog");
+        verify(dialog === null || !dialog.visible, "and no summary of the page's own");
+    }
+
     // Only what the page reads, for a long list of groups to tab through.
     Component {
         id: fakeControllerComponent

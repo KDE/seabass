@@ -755,6 +755,11 @@ QString LibraryEditSession::stickName() const
 
 QString LibraryEditSession::writeRefusalText() const
 {
+    if (m_writingPassively && m_savingTag == QLatin1String("dedup")) {
+        return QStringLiteral("Not changed: Seabass is cleaning up duplicates on %1 and does one clean-up at a time. "
+                              "Try again when it is done, or cancel it.")
+            .arg(stickName());
+    }
     if (m_writingPassively) {
         return QStringLiteral("Not changed: Seabass is copying tracks to %1 and writes one change at a time. Try "
                               "again when the copy is done, or cancel the copy.")

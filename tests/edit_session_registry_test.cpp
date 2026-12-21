@@ -1690,6 +1690,77 @@ int main(int argc, char **argv)
         std::cout << "case 24 (a background save: passive throughout, refusals, no eject, closes drained) OK\n";
     }
 
+    // Case 24b (#387): a background save the page tags "dedup" (Clean Up
+    // Duplicates). The window's close text and the eject and stage refusals
+    // name it; the save goes on when its page is gone (the session is let go
+    // of while it writes); its summary carries the tag for the window to
+    // report; the stick is found again by its library id; and a later
+    // untagged background save carries none.
+    {
+        const fs::path stick = scratch / "stick-dedup";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P003";
+        fs::create_directories(anlz);
+        seabass::gui::MediaController media;
+        seabass::application::DetectedStick fake;
+        fake.devicePath = "/dev/seabass-test-none2";
+        fake.mountPoint = seabass::pathToUtf8(stick);
+        fake.label = "DEDUP";
+        fake.identity.hardwareSerial = "DEDUPSERIAL1";
+        fake.identity.label = "DEDUP";
+        fake.mounted = true;
+        fake.rekordboxPath = seabass::pathToUtf8(stick);
+        media.sticksModel()->setSticks({fake});
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const QString id = QStringLiteral("lib-dedup");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("DEDUP"), seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(registry.mountedStickFor(QStringLiteral("no-such-id")).isEmpty() && "an id nobody has finds nothing");
+        {
+            const QString realId = registry.libraryIdForPath(seabass::gui::pathToQString(stick));
+            assert(!realId.isEmpty());
+            const QVariantMap found = registry.mountedStickFor(realId);
+            assert(found.value("stickLabel").toString() == "DEDUP" && "found by its id, not by a path");
+            assert(found.value("rekordboxPath").toString() == seabass::gui::pathToQString(stick));
+        }
+        std::atomic<bool> release{false};
+        assert(session->stage(std::make_unique<DurableWriteChange>(QStringLiteral("test:dedup"), anlz, &release)));
+        session->setBackgroundTag(QStringLiteral("dedup"));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        session->setBackgroundTag({});  // the page is gone: what it said at the start is what counts
+        assert(session->writing() && session->writingPassively());
+        assert(registry.passiveWriteCloseText()
+               == "Seabass is cleaning up duplicates on USB Stick DEDUP. The window stays open until it is done. "
+                  "Close it then, or cancel the clean-up first.");
+        assert(registry.ejectRefusal(seabass::gui::pathToQString(stick)).contains("cleaning up duplicates"));
+        QSignalSpy refused(session, &LibraryEditSession::writeRefused);
+        assert(!session->stage(std::make_unique<NoopChange>(QStringLiteral("test:second"))));
+        assert(refused.count() == 1 && refused.at(0).at(0).toString().contains("does one clean-up at a time")
+               && "a second one is refused with a message");
+        registry.closeSession(id);  // the page leaves while it writes
+        assert(registry.hasSession(id) && session->writing() && "the save does not end with its page");
+        release = true;
+        waitForSave(finished, session);
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty());
+        assert(summary.value("backgroundTag").toString() == "dedup" && "the summary says what was saved");
+        assert(registry.passiveWriteCloseText().isEmpty());
+
+        std::atomic<bool> releaseAgain{false};
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:untagged"), &releaseAgain)));
+        session->saveInBackground();
+        releaseAgain = true;
+        waitForSave(finished, session);
+        assert(finished.count() == 1);
+        assert(finished.takeFirst().at(0).toMap().value("backgroundTag").toString().isEmpty()
+               && "a background save nobody tagged carries none");
+        registry.setMediaController(nullptr);
+        std::cout << "case 24b (a tagged background save: named in the close and refusals, outlives its page) OK\n";
+    }
+
     // Case 25: a background save meets a change staged without the user
     // (a prepare that finished, a setting reconciled): refused, and no
     // writeRefused, so no page opens a dialog nobody asked for. Then the

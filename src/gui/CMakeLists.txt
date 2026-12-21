@@ -83,6 +83,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/DamagedAudioBadge.qml
     qml/common/DamagedWaveformBadge.qml
     qml/common/MessageDialog.qml
+    qml/common/DedupSaveReport.qml
     qml/common/MetadataListToolbar.qml
     qml/common/MetadataTrackDelegate.qml
     qml/common/PlayableCover.qml
