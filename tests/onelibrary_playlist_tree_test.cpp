@@ -11,8 +11,10 @@
 // snapshots: path, sequenceNo, folder, content ids). Two differences are
 // deliberate: reordering Q1 leaves Q1 where it is (rekordbox also moved
 // it to the top of the level), and deleting a playlist leaves its tracks
-// (rekordbox deleted those no other playlist held).
+// (rekordbox deleted those no other playlist held). Step 4b puts the top
+// level into a new order and back (#384, reorderPlaylistLevel).
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
@@ -209,6 +211,63 @@ int main(int argc, char **argv)
         assert(!q1Line.empty() && mine == q1Line);
     }
     std::cout << "step 4 (reordering, as rekordbox did) OK\n";
+
+    // 4b. The top level put into a new order and back (#384):
+    //     reorderPlaylistLevel numbers the level from 0 in the order asked,
+    //     paths, folders and content as they were; the same order again
+    //     writes nothing; anything but exactly the level is refused.
+    {
+        const auto topLevel = [&] {
+            std::vector<std::pair<int64_t, int64_t>> sorted;
+            for (const auto &n : w.playlistTree()) {
+                if (n.parentId == 0) {
+                    sorted.emplace_back(n.sequenceNo, n.id);
+                }
+            }
+            std::sort(sorted.begin(), sorted.end());
+            std::vector<int64_t> ids;
+            for (size_t i = 0; i < sorted.size(); ++i) {
+                assert(sorted[i].first == static_cast<int64_t>(i) && "sequenceNo runs 0..n-1");
+                ids.push_back(sorted[i].second);
+            }
+            return ids;
+        };
+        // describe() without the sequence numbers, sorted.
+        const auto shape = [&] {
+            std::vector<std::string> lines;
+            for (const auto &l : describe(w)) {
+                const size_t a = l.find('\t');
+                const size_t b = l.find('\t', a + 1);
+                lines.push_back(l.substr(0, a) + l.substr(b));
+            }
+            std::sort(lines.begin(), lines.end());
+            return lines;
+        };
+        const std::vector<int64_t> original = topLevel();
+        assert(original.size() == 3);
+        const auto before = shape();
+        const auto described = describe(w);
+        std::vector<int64_t> reversed(original.rbegin(), original.rend());
+        assert(w.reorderPlaylistLevel(0, reversed) && "a new order is written");
+        assert(topLevel() == reversed && "the level reads back in the new order");
+        assert(shape() == before && "paths, folders and content as they were");
+        assert(!w.reorderPlaylistLevel(0, reversed) && "the order is that already");
+        for (const std::vector<int64_t> &wrong : {std::vector<int64_t>{reversed[0], reversed[1]},
+                                                  std::vector<int64_t>{reversed[0], reversed[1], reversed[2], 999},
+                                                  std::vector<int64_t>{reversed[0], reversed[0], reversed[1]}}) {
+            bool refused = false;
+            try {
+                w.reorderPlaylistLevel(0, wrong);
+            } catch (const std::invalid_argument &) {
+                refused = true;
+            }
+            assert(refused && "an order that is not exactly the level is refused");
+        }
+        assert(topLevel() == reversed && "a refused order changes nothing");
+        assert(w.reorderPlaylistLevel(0, original));
+        assert(describe(w) == described && "back in the old order, as it was");
+    }
+    std::cout << "step 4b (a level put into a new order) OK\n";
 
     // 5. Deleting Q1; its tracks stay.
     assert(w.deletePlaylist("Q1") == 1);

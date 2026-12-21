@@ -1898,6 +1898,91 @@ bool moveEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t p
     return true;
 }
 
+std::optional<std::vector<EngineSibling>> engineChildrenInOrder(const std::string &engineLibraryPath,
+                                                                std::int64_t parentId)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    std::map<std::int64_t, std::int64_t> nextOf;
+    for (const auto &[id, row] : tree.rows) {
+        if (row.parent == parentId) {
+            nextOf[id] = row.next;
+        }
+    }
+    const auto order = walkChain(nextOf);
+    if (!order) {
+        return std::nullopt;
+    }
+    std::vector<EngineSibling> out;
+    out.reserve(order->size());
+    for (const std::int64_t id : *order) {
+        out.push_back({id, tree.rows.at(id).title});
+    }
+    return out;
+}
+
+bool reorderEnginePlaylistSiblings(const std::string &engineLibraryPath, std::int64_t parentId,
+                                   const std::vector<std::int64_t> &orderedIds)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    // Throws on a chain that does not walk, before anything is written.
+    const std::vector<std::int64_t> now = siblingsInOrder(tree, parentId);
+    std::vector<std::int64_t> sortedNow = now;
+    std::vector<std::int64_t> sortedWanted = orderedIds;
+    std::sort(sortedNow.begin(), sortedNow.end());
+    std::sort(sortedWanted.begin(), sortedWanted.end());
+    if (sortedNow != sortedWanted) {
+        throw std::invalid_argument("engine: a new order must hold every playlist under parent id="
+                                    + std::to_string(parentId) + " once, and nothing else");
+    }
+    if (now == orderedIds) {
+        return false;
+    }
+    std::map<std::int64_t, std::optional<std::vector<std::int64_t>>> entriesBefore;
+    for (const std::int64_t id : now) {
+        entriesBefore[id] = listInOrder(listEntries(db, id));
+    }
+    int step = 0;
+    const auto stepDone = [&step] {
+        ++step;
+        if (const auto &hook = engineRelinkStepForTesting()) {
+            hook(step);
+        }
+    };
+    // Every link of the level detached first: -(1 + next) keeps them
+    // apart from each other (0 becomes -1, an id -(1 + id)) and from every
+    // link set below, so the UNIQUE (parentListId, nextListId) holds at
+    // each statement.
+    db.run("UPDATE Playlist SET nextListId = -(1 + nextListId) WHERE parentListId = ?;", {parentId});
+    stepDone();
+    const std::string editTime = engineEditTime();
+    for (std::size_t i = 0; i < orderedIds.size(); ++i) {
+        const std::int64_t id = orderedIds[i];
+        const std::int64_t next = i + 1 < orderedIds.size() ? orderedIds[i + 1] : 0;
+        if (tree.rows.at(id).next == next) {
+            db.run("UPDATE Playlist SET nextListId = ? WHERE id = ?;", {next, id});
+        } else {
+            db.run("UPDATE Playlist SET nextListId = ?, lastEditTime = ? WHERE id = ?;", {next, editTime, id});
+        }
+        stepDone();
+    }
+    const PlaylistTree after = readPlaylistTree(db);
+    if (siblingsInOrder(after, parentId) != orderedIds) {
+        throw std::runtime_error("engine: the playlists under parent id=" + std::to_string(parentId)
+                                 + " do not read back in their new order");
+    }
+    for (const std::int64_t id : orderedIds) {
+        if (after.rows.at(id).parent != parentId || after.rows.at(id).title != tree.rows.at(id).title
+            || listInOrder(listEntries(db, id)) != entriesBefore.at(id)) {
+            throw std::runtime_error("engine: \"" + spelledPathOfId(after, id)
+                                     + "\" changed beyond its place while reordering its folder");
+        }
+    }
+    db.commit();
+    return true;
+}
+
 namespace
 {
 

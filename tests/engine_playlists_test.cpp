@@ -41,12 +41,21 @@
 //   playlist moved out of the middle of its siblings out of the new
 //   folder's children: pinned, because the header says why rename does
 //   not use it.
+// - reorderEnginePlaylistSiblings (#384), on a fresh library: relinks one
+//   level in the order asked, every entry and the other level as they
+//   were; the same order again writes nothing; an order that is not
+//   exactly the level is refused, nothing written; a failure injected at
+//   any step of the relink leaves m.db byte for byte as it was, its chain
+//   walking; a broken chain is refused before anything is written, and
+//   engineChildrenInOrder says it does not walk.
 
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -1376,6 +1385,123 @@ int main(int argc, char **argv)
         assert((local::readEngineFolderMarks(v1stick, uuid1)
                 == std::set<local::EngineFolderMark>{local::EngineFolderMark{uuid1, twoId, 0, "Two"}})
                && "the read did not write the store");
+    }
+
+    // #384: one level's chain relinked in one transaction.
+    {
+        const fs::path freshPath = scratch / "reorder" / "Engine Library";
+        fs::create_directories(freshPath.parent_path());
+        const std::string fresh = pathToUtf8(freshPath);
+        const std::string fdb = pathToUtf8(freshPath / "Database2" / "m.db");
+        {
+            auto made = djinterop::engine::create_database(fresh);
+            auto f = made.create_root_playlist("F");
+            auto a = f.create_sub_playlist("A");
+            auto b = f.create_sub_playlist("B/slash");
+            auto c = f.create_sub_playlist("C");
+            made.create_root_playlist("Top");
+            djinterop::track_snapshot s;
+            s.relative_path = "../Contents/x.mp3";
+            const auto x = made.create_track(s);
+            s.relative_path = "../Contents/y.mp3";
+            const auto y = made.create_track(s);
+            a.add_track_back(x);
+            a.add_track_back(y);
+            c.add_track_back(y);
+        }
+        const auto idOf = [&](const std::vector<std::string> &titles) {
+            const auto ids = enginePlaylistIdsByTitles(fresh, titles);
+            assert(ids.size() == 1);
+            return ids.front();
+        };
+        const std::int64_t fId = idOf({"F"});
+        const std::int64_t aId = idOf({"F", "A"});
+        const std::int64_t bId = idOf({"F", "B/slash"});
+        const std::int64_t cId = idOf({"F", "C"});
+        const std::int64_t topId = idOf({"Top"});
+        const auto order = [&](std::int64_t parent) {
+            std::vector<std::int64_t> ids;
+            const auto children = engineChildrenInOrder(fresh, parent);
+            assert(children && "the chain walks");
+            for (const auto &child : *children) {
+                ids.push_back(child.id);
+            }
+            return ids;
+        };
+        const auto bytes = [&] {
+            std::ifstream in(freshPath / "Database2" / "m.db", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        assert((order(fId) == std::vector<std::int64_t>{aId, bId, cId}));
+        assert((order(0) == std::vector<std::int64_t>{fId, topId}));
+        const auto entriesBefore = entryChains(fdb);
+
+        assert(reorderEnginePlaylistSiblings(fresh, fId, {cId, aId, bId}) && "a new order is written");
+        assert((order(fId) == std::vector<std::int64_t>{cId, aId, bId}) && "the level reads back in the new order");
+        assert((order(0) == std::vector<std::int64_t>{fId, topId}) && "the other level is as it was");
+        assert(entryChains(fdb) == entriesBefore && "no entry moved");
+        assert(text(fdb, "PRAGMA integrity_check;") == "ok");
+        assert(scalar(fdb, "SELECT count(*) FROM Playlist WHERE nextListId < 0;") == 0);
+        const auto titlesOfB = enginePlaylistTitlesOfId(fresh, bId);
+        assert((titlesOfB == std::vector<std::string>{"F", "B/slash"}) && "titles and parent stay");
+
+        // The same order again: nothing written.
+        const std::string written = bytes();
+        assert(!reorderEnginePlaylistSiblings(fresh, fId, {cId, aId, bId}) && "already that order");
+        assert(bytes() == written && "nothing written for an order that is that already");
+
+        // Anything but exactly the level: refused, nothing written.
+        for (const std::vector<std::int64_t> &wrong : {std::vector<std::int64_t>{cId, aId},
+                                                       std::vector<std::int64_t>{cId, aId, bId, topId},
+                                                       std::vector<std::int64_t>{cId, aId, aId}}) {
+            bool refused = false;
+            try {
+                reorderEnginePlaylistSiblings(fresh, fId, wrong);
+            } catch (const std::invalid_argument &) {
+                refused = true;
+            }
+            assert(refused && "an order that is not exactly the level is refused");
+            assert(bytes() == written && "a refused order writes nothing");
+        }
+
+        // A failure at each step of the relink (1: every link detached, 2
+        // to 4: each link set): the whole relink goes back, m.db is byte
+        // for byte as it was and its chain walks.
+        for (int failAt = 1; failAt <= 4; ++failAt) {
+            int reached = 0;
+            engineRelinkStepForTesting() = [&](int step) {
+                reached = step;
+                if (step == failAt) {
+                    throw std::runtime_error("injected failure");
+                }
+            };
+            bool failed = false;
+            try {
+                reorderEnginePlaylistSiblings(fresh, fId, {bId, cId, aId});
+            } catch (const std::runtime_error &e) {
+                failed = std::string(e.what()) == "injected failure";
+            }
+            engineRelinkStepForTesting() = nullptr;
+            assert(failed && reached == failAt && "the injected failure stops the relink at its step");
+            assert(bytes() == written && "a relink that fails halfway leaves m.db as it was");
+            assert((order(fId) == std::vector<std::int64_t>{cId, aId, bId}) && "the chain still walks, in its old order");
+        }
+
+        // A broken chain: C points at itself, so A heads a chain that
+        // never reaches C.
+        assert(exec(fdb, "UPDATE Playlist SET nextListId = " + std::to_string(cId) + " WHERE id = "
+                             + std::to_string(cId) + ";"));
+        assert(!engineChildrenInOrder(fresh, fId) && "a chain with a loop does not walk");
+        const std::string broken = bytes();
+        bool threw = false;
+        try {
+            reorderEnginePlaylistSiblings(fresh, fId, {aId, bId, cId});
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        assert(threw && "a broken chain is refused");
+        assert(bytes() == broken && "nothing is written over a broken chain");
+        std::cout << "reorderEnginePlaylistSiblings: relinked, refused, rolled back" << std::endl;
     }
 
     std::cout << "engine_playlists_test: all passed\n";

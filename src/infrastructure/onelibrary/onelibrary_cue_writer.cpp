@@ -3051,6 +3051,54 @@ bool OneLibraryCueWriter::movePlaylistUnder(int64_t id, int64_t newParentId, std
     return true;
 }
 
+bool OneLibraryCueWriter::reorderPlaylistLevel(int64_t parentId, const std::vector<int64_t> &ids)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    const std::vector<int64_t> now = levelIds(playlistRows(db), parentId);
+    std::vector<int64_t> a = now;
+    std::vector<int64_t> b = ids;
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    if (a != b) {
+        throw std::invalid_argument("onelibrary: a new order must hold every playlist of the level once, and nothing "
+                                    "else");
+    }
+    if (now == ids) {
+        return false;
+    }
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        numberPlaylistLevel(db, ids);
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+    (void)runReadBack([&] {
+        ReadBackStatement read(readBackConnection(),
+                               "SELECT playlist_id, sequenceNo FROM playlist WHERE coalesce(playlist_id_parent, 0) = ? "
+                               "ORDER BY sequenceNo, playlist_id");
+        read.bindInt64(1, parentId);
+        std::vector<int64_t> got;
+        while (read.step()) {
+            if (read.columnInt64(1) != static_cast<int64_t>(got.size())) {
+                throw std::runtime_error("onelibrary: post-write verification failed, a level is not numbered from 0");
+            }
+            got.push_back(read.columnInt64(0));
+        }
+        if (got != ids) {
+            throw std::runtime_error("onelibrary: post-write verification failed, the level under "
+                                     + std::to_string(parentId) + " is not in its new order");
+        }
+    });
+    refreshStalenessBaseline();
+    return true;
+}
+
 size_t OneLibraryCueWriter::deletePlaylist(const std::string &path)
 {
     checkNotStale();

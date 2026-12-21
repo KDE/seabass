@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -511,5 +512,44 @@ std::vector<std::string> enginePlaylistPathsBelowId(const std::string &engineLib
 // path that another playlist already spells. False when already there.
 bool moveEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t newParentId,
                             std::optional<std::int64_t> beforeId = std::nullopt);
+
+// One child of a playlist (or of the top level) as Engine keeps it: its
+// id and its own title.
+struct EngineSibling
+{
+    std::int64_t id = 0;
+    std::string title;
+};
+
+// The children of the playlist `parentId` (0: the top level) in Engine's
+// order, their nextListId chain walked from its head. Nullopt when that
+// chain does not walk (two heads, a loop, a link out of the level): the
+// order the players show there is not known. Needs a write root, as
+// enginePlaylistIdsByTitles does.
+std::optional<std::vector<EngineSibling>> engineChildrenInOrder(const std::string &engineLibraryPath,
+                                                                std::int64_t parentId);
+
+// Puts the children of `parentId` (0: the top level) into the order of
+// `orderedIds`, which must be exactly those children, each once
+// (std::invalid_argument otherwise, nothing written). One transaction:
+// every child's nextListId flipped negative (clear of the UNIQUE
+// (parentListId, nextListId)), then each pointed at the next in the new
+// order, then read back (the chain walks in the new order, no child's
+// entries changed) before the commit. A failure at any step rolls the
+// whole relink back, so m.db reads as it did. Throws std::runtime_error,
+// writing nothing, when the chain does not walk now. Titles and parents
+// stay, so folder marks and smart playlists filed by path are not
+// touched. False, writing nothing, when the order is that already.
+bool reorderEnginePlaylistSiblings(const std::string &engineLibraryPath, std::int64_t parentId,
+                                   const std::vector<std::int64_t> &orderedIds);
+
+// Test hook: called after each step of reorderEnginePlaylistSiblings's
+// relink, before its commit, with the step's number from 1. A throw from
+// it fails the relink there, as a write that fails halfway would.
+inline std::function<void(int step)> &engineRelinkStepForTesting()
+{
+    static std::function<void(int)> hook;
+    return hook;
+}
 
 }  // namespace seabass::infrastructure::engine

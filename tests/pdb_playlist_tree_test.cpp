@@ -9,6 +9,7 @@
 // choice of page varies from step to step, so each later step is compared
 // by what it holds: the tree (ids, parents, sort orders, folders, names),
 // every playlist's entries in order, and the encoded rows themselves.
+// Case 10 puts a level into a new order (#384, reorderPlaylistLevel).
 
 #include <algorithm>
 #include <cassert>
@@ -383,6 +384,86 @@ int main(int argc, char **argv)
         assert(nameOf(dc) == std::make_tuple(folder, std::string("DC")));
     }
     std::cout << "case 9 (AC/DC beside DC in AC: only the one addressed changes) OK\n";
+
+    // 10. A level put into a new order (#384): reorderPlaylistLevel
+    //     rewrites the level sort_order 0 on in the order asked, ids,
+    //     names, parents and entries as they were; the same order again
+    //     writes nothing; anything but exactly the level is refused.
+    {
+        uint32_t folder = 0;
+        for (const auto &n : PdbRowWriter(path).playlistTree()) {
+            folder = n.parentId == 0 && n.name == "AC" && n.isFolder ? n.id : folder;
+        }
+        assert(folder != 0);
+        // A level's ids in sort_order.
+        const auto level = [&](uint32_t parent) {
+            std::vector<std::pair<uint32_t, uint32_t>> sorted;
+            for (const auto &n : PdbRowWriter(path).playlistTree()) {
+                if (n.parentId == parent) {
+                    sorted.emplace_back(n.sortOrder, n.id);
+                }
+            }
+            std::sort(sorted.begin(), sorted.end());
+            std::vector<uint32_t> ids;
+            for (size_t i = 0; i < sorted.size(); ++i) {
+                assert(sorted[i].first == i && "sort_order runs 0..n-1");
+                ids.push_back(sorted[i].second);
+            }
+            return ids;
+        };
+        // Everything but the sort orders: ids, parents, folders, names.
+        const auto shape = [&] {
+            Tree t = treeOf(path);
+            for (auto &row : t) {
+                std::get<2>(row) = 0;
+            }
+            return t;
+        };
+        const auto inFolder = level(folder);
+        assert(inFolder.size() == 2);
+        const std::vector<uint32_t> swapped{inFolder[1], inFolder[0]};
+        const Tree shapeBefore = shape();
+        const auto entriesBefore = entriesOf(readFile(path));
+        {
+            PdbRowWriter w(path);
+            assert(w.reorderPlaylistLevel(folder, swapped) && "a new order is written");
+            assert(w.commit());
+        }
+        assert(level(folder) == swapped && "the folder's level reads back in the new order");
+        assert(shape() == shapeBefore && "ids, parents, folders and names as they were");
+        assert(entriesOf(readFile(path)) == entriesBefore && "every playlist's entries as they were");
+
+        std::vector<uint32_t> top = level(0);
+        std::reverse(top.begin(), top.end());
+        {
+            PdbRowWriter w(path);
+            assert(w.reorderPlaylistLevel(0, top) && "the top level takes a new order too");
+            assert(w.commit());
+        }
+        assert(level(0) == top && level(folder) == swapped);
+        assert(shape() == shapeBefore && entriesOf(readFile(path)) == entriesBefore);
+
+        const std::string written = readFile(path);
+        {
+            PdbRowWriter w(path);
+            assert(!w.reorderPlaylistLevel(0, top) && "the order is that already");
+            assert(!w.commit() && "nothing was edited");
+            for (const std::vector<uint32_t> &wrong : {std::vector<uint32_t>{swapped[0]},
+                                                       std::vector<uint32_t>{swapped[0], swapped[1], top[0]},
+                                                       std::vector<uint32_t>{swapped[0], swapped[0]}}) {
+                bool refused = false;
+                try {
+                    w.reorderPlaylistLevel(folder, wrong);
+                } catch (const std::invalid_argument &) {
+                    refused = true;
+                }
+                assert(refused && "an order that is not exactly the level is refused");
+            }
+            assert(!w.commit() && "a refused order edits nothing");
+        }
+        assert(readFile(path) == written && "nothing written");
+    }
+    std::cout << "case 10 (a level put into a new order) OK\n";
 
     fs::remove_all(dir);
     std::cout << "pdb_playlist_tree_test: all cases passed\n";

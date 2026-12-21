@@ -4496,6 +4496,35 @@ bool PdbRowWriter::movePlaylist(uint32_t id, uint32_t newParentId, std::optional
     return true;
 }
 
+bool PdbRowWriter::reorderPlaylistLevel(uint32_t parentId, const std::vector<uint32_t> &ids)
+{
+    if (m_format != Format::Export) {
+        throw std::logic_error("playlists live in export.pdb");
+    }
+    const std::vector<TreeRowSlot> level = siblingsOf(m_buffer, parentId);
+    std::vector<uint32_t> now;
+    for (const auto &slot : level) {
+        now.push_back(slot.id);
+    }
+    std::vector<uint32_t> a = now;
+    std::vector<uint32_t> b = ids;
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    if (a != b) {
+        throw std::invalid_argument("a new order must hold every playlist of the level once, and nothing else");
+    }
+    if (now == ids) {
+        return false;
+    }
+    std::vector<TreeRowSlot> reordered;
+    reordered.reserve(level.size());
+    for (const uint32_t id : ids) {
+        reordered.push_back(*std::find_if(level.begin(), level.end(), [&](const auto &slot) { return slot.id == id; }));
+    }
+    rewriteTreeLevel(parentId, reordered);
+    return true;
+}
+
 size_t PdbRowWriter::deletePlaylist(uint32_t id)
 {
     const auto tree = treeRowsOf(m_buffer);

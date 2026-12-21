@@ -703,6 +703,14 @@ public:
     // in the new level; PdbPageFull when the rows cannot be placed.
     // Returns false when the node is there already.
     bool movePlaylist(uint32_t id, uint32_t newParentId, std::optional<uint32_t> beforeId = std::nullopt);
+    // Puts the children of the folder parentId (0: the top level) into
+    // the order of ids, which must be exactly the ids of that level, each
+    // once (std::invalid_argument otherwise, nothing changed). The level
+    // is deleted and written again, sort_order 0 on, as rekordbox writes
+    // every change of a level (#62); ids, names, parents and entries
+    // stay. Returns false, writing nothing, when the order is that
+    // already; PdbPageFull when the rows cannot be placed.
+    bool reorderPlaylistLevel(uint32_t parentId, const std::vector<uint32_t> &ids);
 
     // Puts playlistId's entries in the order of trackIds, which must hold
     // exactly the tracks it has (std::invalid_argument otherwise): the

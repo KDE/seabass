@@ -728,6 +728,14 @@ public:
     // beforeId not in the new level. Verified on a fresh connection.
     // Returns false when it is there already.
     bool movePlaylistUnder(int64_t id, int64_t newParentId, std::optional<int64_t> beforeId = std::nullopt);
+    // Puts the children of the folder parentId (0: the top level) into
+    // the order of ids, which must be exactly the ids of that level, each
+    // once (std::invalid_argument otherwise, nothing changed). One
+    // transaction numbers the level's sequenceNo from 0 in that order;
+    // parents, names and playlist_content stay. Verified on a fresh
+    // connection. Returns false, writing nothing, when the order is that
+    // already.
+    bool reorderPlaylistLevel(int64_t parentId, const std::vector<int64_t> &ids);
     // Puts the playlist's rows in the order of filePaths, which must be
     // exactly the files it holds; sequenceNo from 1. Returns false when
     // the order is already that.
