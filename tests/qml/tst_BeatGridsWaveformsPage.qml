@@ -315,7 +315,8 @@ TestCase {
                 {tag: "both, Engine DJ's copy playing", loaded: "engine", view: "both", plays: true}];
     }
     function test_openingOnTheOtherCopyKeepsThePlace(data) {
-        const o = openOn(t73(), {playbackController: realPlayback});
+        const stick = t73();
+        const o = openOn(stick, {playbackController: realPlayback});
         waitSettled(o.c);
         let id = "";
         for (let i = 0; i < o.c.tracks.count && id === ""; ++i) {
@@ -328,6 +329,9 @@ TestCase {
         verify(id !== "", "a track both libraries have");
         const rekordbox = o.c.zoomTrack(id);
         const engine = o.c.engineZoomTrack(id);
+        // Written over only in this test's stick copy, never the fixture.
+        verify(rekordbox.filePath.startsWith(stick + "/") && engine.filePath.startsWith(stick + "/"),
+               "the copies' files are in the stick copy: " + rekordbox.filePath + ", " + engine.filePath);
         // The fixture's audio is only the files' first bytes: a minute
         // that plays, in place of each copy's file.
         verify(artworkFixture.writeBeatWav(rekordbox.filePath, 60, 120));
