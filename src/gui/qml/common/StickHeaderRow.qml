@@ -49,6 +49,7 @@ Rectangle {
     }
     readonly property string ejectRefusal: root.stickJob.length > 0
         ? root.editRegistry.jobRefusal(String(root.row.libraryId || ""), "eject", root.mountPoint) : ""
+    readonly property bool ejectWaits: root.mounted && root.ejectRefusal.length > 0
     // What the eject button says on hover.
     readonly property string ejectToolTip: root.mounted && root.ejectRefusal.length > 0 ? root.ejectRefusal
         : root.mounted ? "Eject " + root.label : "Mount " + root.label
@@ -556,7 +557,10 @@ Rectangle {
                 // Not disabled while a job has the stick: the reason shows
                 // on hover, and a click ejects nothing.
                 enabled: true
-                opacity: root.mounted && root.ejectRefusal.length > 0 ? 0.4 : 1
+                // Off while a job has the stick: the look of a disabled
+                // ActionCard (its content at 0.4, its icon darkened).
+                opacity: root.ejectWaits ? 0.4 : 1
+                iconColor: root.ejectWaits ? Qt.darker(Theme.textMuted, 1.6) : Theme.text
                 Accessible.description: root.mounted ? root.ejectRefusal : ""
                 text: root.mounted ? "Eject" : "Mount"
                 iconName: "media-eject"

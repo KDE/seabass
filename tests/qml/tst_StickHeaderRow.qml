@@ -687,6 +687,9 @@ TestCase {
             const eject = named(row, "ejectButton");
             compare(row.ejectToolTip, data.reason, "said on hover");
             compare(row.ejectRefusal, data.reason);
+            // The disabled look of a greyed card.
+            compare(eject.opacity, 0.4, "Eject reads as off");
+            verify(Qt.colorEqual(eject.iconColor, Qt.darker(Theme.textMuted, 1.6)), "its icon darkened: " + eject.iconColor);
             eject.clicked();
             compare(JSON.stringify(row.mediaController.calls), "[]", "nothing is ejected");
             named(other, "ejectButton").clicked();
@@ -697,5 +700,7 @@ TestCase {
         }
         tryCompare(badge, "visible", false, 5000, "gone with the job");
         compare(row.ejectToolTip, "Eject ROWJOB");
+        compare(named(row, "ejectButton").opacity, 1, "Eject on again");
+        verify(Qt.colorEqual(named(row, "ejectButton").iconColor, Theme.text), "its normal icon");
     }
 }
