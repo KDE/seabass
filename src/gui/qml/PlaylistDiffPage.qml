@@ -37,7 +37,23 @@ Page {
     // A catalog switch per side only where there is a choice to make.
     readonly property bool showSourceToggles: (root.hasRekordbox ? 1 : 0) + (root.hasEngine ? 1 : 0)
         + (root.hasOneLibrary ? 1 : 0) > 1
-    Component.onCompleted: controller.scan(root.rekordboxPath, root.enginePath)
+    // Opened on two playlists already (Browse's "Compare to...", #396):
+    // both sides in the catalog `initialFormat`, A and B by their names
+    // there. Empty: the page picks them (chooseDefaults).
+    property string initialFormat: ""
+    property string initialPlaylistA: ""
+    property string initialPlaylistB: ""
+    Component.onCompleted: {
+        if (root.initialFormat.length > 0) {
+            controller.formatA = root.initialFormat;
+            controller.formatB = root.initialFormat;
+        }
+        if (root.initialPlaylistA.length > 0 && root.initialPlaylistB.length > 0) {
+            controller.playlistA = root.initialPlaylistA;
+            controller.playlistB = root.initialPlaylistB;
+        }
+        controller.scan(root.rekordboxPath, root.enginePath);
+    }
 
     readonly property string keyNotation: root.appSettingsController && root.appSettingsController.keyNotation
         ? root.appSettingsController.keyNotation : "camelot"

@@ -43,6 +43,11 @@ Page {
     // called on screen (exportSticks()).
     signal exportPlaylistRequested(string playlist, string targetLabel, string targetRekordboxPath,
                                    string targetEnginePath, string targetName, string targetLibraryId)
+    // "Compare to..." in a playlist's menu (#396): Compare Playlists of
+    // this stick, `playlistA` (the playlist the menu is for) against
+    // `playlistB`, both by their names on the stick, in the library
+    // `format` shown here.
+    signal playlistCompareRequested(string format, string playlistA, string playlistB)
 
     // The window's MediaController, whose sticks a playlist can be exported
     // to; null: no other stick is offered.
@@ -2121,6 +2126,7 @@ Page {
             playlistMenu.exportRefusals = sticks.filter(other => other.refusal.length > 0)
                 .map(other => other.refusal).join("\n");
             playlistMenu.exportTargets = sticks.filter(other => other.refusal.length === 0);
+            playlistMenu.syncCompareMenu();
         }
         // Tracks of this playlist waiting for Save with a new analysis.
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0 && playlist.length > 0
@@ -2143,6 +2149,139 @@ Page {
             height: visible ? implicitHeight : 0
             text: qsTr("Open playlist as popup")
             onTriggered: root.openPlaylistPopup(playlistMenu.playlist)
+        }
+        // "Compare to..." (#396): the stick's other playlists as its tree,
+        // each folder a submenu of its own; one picked opens Compare
+        // Playlists with this playlist as A and that one as B. Built as
+        // the menu opens (syncCompareMenu), and only for a playlist the
+        // stick has with tracks in it, while it has another one.
+        Menu {
+            id: compareMenu
+            objectName: "compareToMenu"
+            title: qsTr("Compare to...")
+        }
+        // The playlists of this menu's tree as the stick has them (a
+        // staged move or new folder is not on it yet), each by the name
+        // it has there: {name, path, playlist, enabled, children}. The
+        // menu's own playlist is left out, and so is a folder with no
+        // other playlist under it. One without tracks is shown greyed
+        // out: Compare Playlists only lists playlists with tracks.
+        function compareTree() {
+            const list = playlistSidebarList;
+            const rows = list.stickRows;
+            const shown = playlistMenu.treeIndex >= 0 && playlistMenu.treeIndex < list.treeRows.length
+                ? list.treeRows[playlistMenu.treeIndex] : undefined;
+            // By its place on the stick: two rows may share a path (#324).
+            const own = shown !== undefined && shown.path === playlistMenu.playlist && shown.stickIndex !== undefined
+                ? shown.stickIndex : rows.findIndex(r => r.path === playlistMenu.playlist && r.playlist);
+            const counts = scanController.playlistTrackCounts || {};
+            const roots = [];
+            const stack = [];
+            for (let i = 0; i < rows.length; ++i) {
+                const row = rows[i];
+                const node = {name: row.name, path: row.path, playlist: row.playlist === true && i !== own,
+                              enabled: (counts[row.path] ?? 0) > 0, children: []};
+                stack.length = Math.min(stack.length, row.depth);
+                (stack.length > 0 ? stack[stack.length - 1].children : roots).push(node);
+                stack.push(node);
+            }
+            const prune = nodes => nodes.filter(node => {
+                node.children = prune(node.children);
+                return node.playlist || node.children.length > 0;
+            });
+            return prune(roots);
+        }
+        // Its entries by where they stand in the tree, made once and then
+        // only shown, hidden and moved, never taken out or destroyed (the
+        // styles' menu lists keep the entries they have shown: see
+        // addToMenu).
+        property var compareEntries: new Map()
+        function syncCompareMenu() {
+            const offered = playlistMenu.playlist.length > 0 && !playlistMenu.isNew && !playlistMenu.staged
+                && ((scanController.playlistTrackCounts || {})[playlistMenu.playlist] ?? 0) > 0;
+            const tree = offered ? playlistMenu.compareTree() : [];
+            playlistMenu.syncCompareLevel(compareMenu, tree, "");
+            const item = playlistMenu.wrapperOf(playlistMenu, compareMenu);
+            const pickable = tree.some(node => playlistMenu.anyEnabled(node));
+            playlistMenu.showEntry(item, pickable, pickable);
+        }
+        function anyEnabled(node) {
+            return (node.playlist && node.enabled) || node.children.some(child => playlistMenu.anyEnabled(child));
+        }
+        // The item a menu shows for one of its submenus.
+        function wrapperOf(menu, submenu) {
+            for (let i = 0; i < menu.count; ++i) {
+                if (menu.menuAt(i) === submenu) {
+                    return menu.itemAt(i);
+                }
+            }
+            return null;
+        }
+        // Shown and enabled, or hidden: a hidden entry is disabled too, so
+        // the menu's keys pass over it. One shown is greyed out when
+        // there is nothing to pick in it.
+        function showEntry(item, shown, pickable) {
+            item.visible = shown;
+            item.enabled = shown && pickable;
+            item.height = shown ? item.implicitHeight : 0;
+        }
+        function syncCompareLevel(menu, nodes, prefix) {
+            const wanted = [];
+            const seen = new Map();
+            for (const node of nodes) {
+                // A playlist that holds others (Engine's) is a submenu of
+                // its own, itself the first entry in it.
+                const folder = node.children.length > 0;
+                const kind = (folder ? "f:" : "p:") + node.name;
+                const twin = seen.get(kind) ?? 0;
+                seen.set(kind, twin + 1);
+                const key = prefix + "\u001f" + kind + "#" + twin;
+                let entry = playlistMenu.compareEntries.get(key);
+                if (entry === undefined) {
+                    if (folder) {
+                        entry = compareFolderComponent.createObject(compareEntryHome, {title: node.name});
+                        menu.addMenu(entry);
+                    } else {
+                        entry = compareEntryComponent.createObject(compareEntryHome, {text: node.name});
+                        menu.addItem(entry);
+                    }
+                    playlistMenu.compareEntries.set(key, entry);
+                }
+                let item = entry;
+                let pickable = node.enabled;
+                if (folder) {
+                    const inside = node.playlist
+                        ? [{name: node.name, path: node.path, playlist: true, enabled: node.enabled, children: []}]
+                            .concat(node.children)
+                        : node.children;
+                    playlistMenu.syncCompareLevel(entry, inside, key);
+                    item = playlistMenu.wrapperOf(menu, entry);
+                    pickable = inside.some(child => playlistMenu.anyEnabled(child));
+                } else {
+                    entry.playlist = node.path;
+                }
+                wanted.push({item: item, pickable: pickable});
+            }
+            for (let i = 0; i < wanted.length; ++i) {
+                let at = -1;
+                for (let j = 0; j < menu.count; ++j) {
+                    if (menu.itemAt(j) === wanted[i].item) {
+                        at = j;
+                        break;
+                    }
+                }
+                if (at !== i) {
+                    menu.moveItem(at, i);
+                }
+                playlistMenu.showEntry(wanted[i].item, true, wanted[i].pickable);
+            }
+            for (let i = wanted.length; i < menu.count; ++i) {
+                playlistMenu.showEntry(menu.itemAt(i), false, false);
+            }
+            // As wide as its longest name needs: a playlist is told from
+            // another by its name, never cut off.
+            menu.width = Math.min(root.width, wanted.reduce((widest, entry) => Math.max(widest,
+                entry.item.implicitWidth + menu.leftPadding + menu.rightPadding), menu.implicitWidth));
         }
         MenuSeparator {
             objectName: "playlistPopupSeparator"
@@ -3194,6 +3333,28 @@ Page {
         id: addToEntryHome
         visible: false
     }
+    // "Compare to..."'s entries are made here, as the Add To entries are
+    // (playlistMenu.syncCompareLevel), and never destroyed.
+    Item {
+        id: compareEntryHome
+        visible: false
+    }
+    Component {
+        id: compareEntryComponent
+        MenuItem {
+            // The playlist as the sidebar shows it; compared by the name
+            // the stick has for it (comparePlaylists).
+            property string playlist: ""
+            objectName: "compareTo_" + playlist
+            onTriggered: root.comparePlaylists(playlistMenu.playlist, playlist)
+        }
+    }
+    Component {
+        id: compareFolderComponent
+        Menu {
+            objectName: "compareFolder_" + title
+        }
+    }
     Menu {
         id: addToMenu
         objectName: "addToMenu"
@@ -3503,6 +3664,17 @@ Page {
     readonly property var pendingRenames: ("pendingRenames" in root.playlistEditController)
         ? root.playlistEditController.pendingRenames : ({})
     onPendingRenamesChanged: scanController.setPlaylistAliases(root.pendingRenames)
+
+    // Compare Playlists of `a` against `b`, both as the sidebar shows
+    // them: a playlist staged to be renamed is still its old name on the
+    // stick, which is what Compare Playlists reads.
+    function comparePlaylists(a, b) {
+        const onStick = name => {
+            const old = ("pendingRenames" in root.playlistEditController) ? root.oldPlaylistName(name) : "";
+            return old.length > 0 ? old : name;
+        };
+        root.playlistCompareRequested(root.format, onStick(a), onStick(b));
+    }
 
     function openPlaylistMenu(name, row) {
         playlistMenu.playlist = name;

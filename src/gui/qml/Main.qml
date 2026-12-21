@@ -859,6 +859,15 @@ ApplicationWindow {
             keepController: recordingsKeepCtrl
             // The sticks a playlist can be exported to (#347).
             mediaController: mediaCtrl
+            // "Compare to..." in a playlist's menu (#396).
+            onPlaylistCompareRequested: (format, playlistA, playlistB) => stackView.push(playlistDiffPageComponent, {
+                stickLabel: scanPage.stickLabel,
+                rekordboxPath: scanPage.rekordboxPath,
+                enginePath: scanPage.enginePath,
+                initialFormat: format,
+                initialPlaylistA: playlistA,
+                initialPlaylistB: playlistB,
+            })
             onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath, targetName,
                                        targetLibraryId) =>
                 stackView.push(exportPlaylistPageComponent, {
