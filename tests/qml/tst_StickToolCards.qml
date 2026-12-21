@@ -1321,4 +1321,46 @@ TestCase {
         }
         tryCompare(c, "enabled", true, 5000);
     }
+
+    // A job on the stick a Clone or an Update would copy from closes that
+    // card too, on the stick copied to (#342): the copy reads the source
+    // first, and would be refused at the click.
+    function test_zz_aStickJobOnTheSourceClosesCopyFromIt_data() {
+        const when = " when the backup is done, or cancel the backup.";
+        return [
+            {tag: "update from it", title: "Update Stick", blank: false,
+             reason: "Seabass is backing up JOBSTICK right now. Copy from it" + when},
+            {tag: "clone from it", title: "Create Backup USB Stick", blank: true,
+             reason: "Seabass is backing up JOBSTICK right now. Copy from it" + when},
+        ];
+    }
+    function test_zz_aStickJobOnTheSourceClosesCopyFromIt(data) {
+        const source = jobRow("CARDSOURCE");
+        const target = data.blank
+            ? jobRow("CARDCOPYTO", {hasRekordbox: false, hasEngine: false, rekordboxPath: "", enginePath: "",
+                                    libraryId: ""})
+            : jobRow("CARDCOPYTO");
+        const from = {kind: "stick", label: "CARDSOURCE", mountPoint: source.mountPoint, backupPath: "",
+                      modifiedAt: "2026-09-06T10:00:00", enoughSpace: true, detail: "Copy from CARDSOURCE.",
+                      rekordboxPath: source.rekordboxPath, enginePath: source.enginePath};
+        const advice = {};
+        advice[target.mountPoint] = makeAdvice({state: "current", backupPath: "/b/CARDCOPYTO.zip",
+                                                matchedBy: "fingerprint", updateSource: from,
+                                                cloneSource: from, cloneSources: [from]});
+        const cards = makeCards(target, "backup", advice,
+                                {editRegistry: EditSessionRegistry,
+                                 recordingsProbe: createTemporaryObject(recordingsProbeComponent, testCase),
+                                 pendingProbe: createTemporaryObject(pendingProbeComponent, testCase, {perFormat: 1})});
+        const c = card(cards, data.title);
+        verify(c !== null && c.visible, data.title + " is shown");
+        compare(c.enabled, true, "open before the job");
+        verify(controllerFixture.holdStickJob(source.mountPoint, "backup"), "a backup holds the source");
+        try {
+            tryCompare(c, "enabled", false, 5000, "closed while the source is backed up");
+            compare(c.disabledReason, data.reason);
+        } finally {
+            controllerFixture.releaseStickJob(source.mountPoint);
+        }
+        tryCompare(c, "enabled", true, 5000, "open again once the backup is done");
+    }
 }

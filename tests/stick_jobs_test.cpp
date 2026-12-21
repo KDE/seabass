@@ -20,10 +20,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
+#include "gui/clone_stick_controller.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/dj_software_guard_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -33,6 +36,7 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_jobs.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
@@ -815,9 +819,10 @@ void closeSessions(std::initializer_list<const fs::path *> sticks)
     }
 }
 
-// A backup of stick A on the computer, whose archive carries stick A's
-// library id as the registry knows it (the stick list's id, in the app).
-fs::path backUpStickAToTheComputer(Fixture &f)
+// A backup of a fixture stick on the computer, whose archive carries the
+// stick's library id as the registry knows it (the stick list's id, in
+// the app).
+fs::path backUpToTheComputer(Fixture &f, const fs::path &stick, const char *label)
 {
     StickBackupController::setStickReaderForTesting([](const QString &stickRoot) {
         seabass::infrastructure::system::StickHardwareInfo info;
@@ -826,19 +831,37 @@ fs::path backUpStickAToTheComputer(Fixture &f)
     });
     StickJobs *jobs = StickJobs::instance();
     letGo = true;
-    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    StickBackupController *backup = f.open(stick, label);
     backup->backUp();
     spinUntil([&] { return !backup->busy() && !jobs->running(); });
     jobs->close(backup);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
     if (jobs->countForTesting() != 0) {
-        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        auto *seeing = jobs->openBackup(f.pioneer(stick), {});
         jobs->takeUnseen(seeing);
         jobs->close(seeing);
         spinUntil([jobs] { return jobs->countForTesting() == 0; });
     }
     letGo = false;
-    return f.backups / "STICKA.zip";
+    return f.backups / (std::string(label) + ".zip");
+}
+
+fs::path backUpStickAToTheComputer(Fixture &f)
+{
+    return backUpToTheComputer(f, f.stickA, "STICKA");
+}
+
+// That backup moved into `folder`, with whatever lies beside it.
+fs::path moveBackupInto(const fs::path &archive, const fs::path &folder)
+{
+    fs::create_directories(folder);
+    const std::string stem = seabass::pathToUtf8(archive.filename());
+    for (const auto &entry : fs::directory_iterator(archive.parent_path())) {
+        if (seabass::pathToUtf8(entry.path().filename()).rfind(stem, 0) == 0) {
+            fs::rename(entry.path(), folder / entry.path().filename());
+        }
+    }
+    return folder / archive.filename();
 }
 
 // The restore of `archive` onto `target`, held at its first step.
@@ -914,6 +937,154 @@ void aRestoreKeepsOnlyItsStickFromSaving()
         expect(padlockOf(f.stickA) == errorA, "its padlock says why", padlockOf(f.stickA).toStdString());
         endTheRestore(controller);
         closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
+// The sticks a test lists, for where a backup lies: a folder under one of
+// them is on that stick, any other on the computer's own disk
+// (EditSessionRegistry::setStickRootOfFolderForTesting).
+void listTheSticks(const std::vector<fs::path> &sticks)
+{
+    QStringList roots;
+    for (const fs::path &stick : sticks) {
+        roots << pathToQString(stick);
+    }
+    EditSessionRegistry::setStickRootOfFolderForTesting([roots](const QString &folder) {
+        for (const QString &root : roots) {
+            if (folder == root || folder.startsWith(root + QLatin1Char('/'))) {
+                return root;
+            }
+        }
+        return QString();
+    });
+}
+
+// A Clone of `source` onto `target`, configured as its page does, its
+// preview back.
+std::unique_ptr<seabass::gui::CloneStickController> configureAClone(Fixture &f, const fs::path &source,
+                                                                    const char *sourceLabel, const fs::path &target,
+                                                                    const char *targetLabel)
+{
+    auto clone = std::make_unique<seabass::gui::CloneStickController>();
+    clone->configure(QString::fromLatin1(sourceLabel), f.pioneer(source), QString(), pathToQString(target),
+                     QString::fromLatin1(targetLabel), pathToQString(f.backups));
+    spinUntil([&] { return !clone->busy(); });
+    return clone;
+}
+
+void makeStick(const fs::path &stick)
+{
+    writeFile(stick / "Contents" / "a.mp3", std::string(300'000, 'a'));
+    writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
+}
+
+// A restore reading stick A's backup from the computer leaves stick A free
+// to save, but a Clone or an Update from stick A would back it up into
+// that very backup first: refused at once, with what, why and what next,
+// as the card says it, and not halfway with words about a lock.
+void aCopyFromAStickWaitsForARestoreOfItsBackup()
+{
+    Fixture f;
+    const fs::path stickC = f.root / "STICKC";
+    makeStick(stickC);
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const fs::path archive = backUpStickAToTheComputer(f);
+    std::unique_ptr<seabass::gui::CloneStickController> clone =
+        configureAClone(f, f.stickA, "STICKA", stickC, "STICKC");
+    expect(registry->copyFromRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA)).isEmpty(),
+           "nothing runs: a copy from stick A may start");
+    QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickB);
+    expect(restoreHeld.load() && controller && controller->restoring(), "stick A's backup is restored onto stick B");
+    const QString sentence = QStringLiteral(
+        "Seabass is restoring a backup of STICKA right now. A copy from STICKA first brings that backup up to date. "
+        "Copy from it when the restore is done.");
+    const QString said = registry->copyFromRefusal(QString(), pathToQString(f.stickA));
+    expect(said == sentence, "the card on the stick copied to says why it waits", said.toStdString());
+    QSignalSpy refused(registry, &EditSessionRegistry::directWriteRefused);
+    clone->start(false);
+    spinABit();
+    expect(!clone->cloning(), "a copy from stick A does not start");
+    expect(refused.count() == 1 && refused.front().at(1).toString() == sentence,
+           "refused at once with the same sentence",
+           refused.isEmpty() ? std::string() : refused.front().at(1).toString().toStdString());
+    spinUntil([&] { return !clone->busy(); });
+    expect(registry->copyFromRefusal(libraryIdOf(stickC), pathToQString(stickC)).isEmpty(),
+           "a copy from another stick may start");
+    endTheRestore(controller);
+    expect(registry->copyFromRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA)).isEmpty(),
+           "the restore done: a copy from stick A may start");
+    clone.reset();
+}
+
+// Where the backup lies decides what the restore holds, through the
+// controller: a backup on its own stick is written there (its journal,
+// its lock), so that stick waits too; one on a third stick holds that
+// stick as the restore's source; the stick it is a backup of saves.
+void aBackupOnAStickKeepsThatStickFromSaving()
+{
+    // Stick B's backup on stick B, restored onto stick A.
+    {
+        Fixture f;
+        listTheSticks({f.stickA, f.stickB});
+        const fs::path archive =
+            moveBackupInto(backUpToTheComputer(f, f.stickB, "STICKB"), f.stickB / "Seabass Backups");
+        expect(fs::exists(archive), "a backup of stick B on stick B");
+        QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickA);
+        expect(restoreHeld.load() && controller && controller->restoring(), "the restore onto stick A runs");
+        // Its library's lock, which another Seabass and the command line
+        // keep off it by, not only this window's hold of the stick.
+        expect(EditSessionRegistry::instance()->hasDirectHold(libraryIdOf(f.stickB)),
+               "the restore holds stick B's library: it writes the backup's journal and lock there");
+        const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+        expect(errorB == QStringLiteral("Seabass is restoring a backup from STICKB right now. Your changes stay "
+                                        "staged; press Save when the restore is done.")
+                   && writtenB == 0,
+               "stick B, which holds the backup, does not save", errorB.toStdString());
+        expect(padlockOf(f.stickB) == errorB, "its padlock says why", padlockOf(f.stickB).toStdString());
+        const auto [errorA, writtenA] = stageAndSave(f.stickA, "STICKA", QStringLiteral("test:save-a"));
+        expect(errorA.startsWith(QStringLiteral("Seabass is restoring a backup to ")) && writtenA == 0,
+               "stick A, restored to, does not", errorA.toStdString());
+        const QString copyFromB = EditSessionRegistry::instance()->copyFromRefusal(libraryIdOf(f.stickB),
+                                                                                   pathToQString(f.stickB));
+        expect(copyFromB == QStringLiteral("Seabass is restoring a backup from STICKB right now. Copy from it when "
+                                           "the restore is done."),
+               "a copy from stick B waits", copyFromB.toStdString());
+        endTheRestore(controller);
+        closeSessions({&f.stickA, &f.stickB});
+        EditSessionRegistry::setStickRootOfFolderForTesting({});
+    }
+    // Stick B's backup on stick C, restored onto stick A.
+    {
+        Fixture f;
+        const fs::path stickC = f.root / "STICKC";
+        makeStick(stickC);
+        listTheSticks({f.stickA, f.stickB, stickC});
+        const fs::path archive =
+            moveBackupInto(backUpToTheComputer(f, f.stickB, "STICKB"), stickC / "Seabass Backups");
+        expect(fs::exists(archive), "a backup of stick B on stick C");
+        QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickA);
+        expect(restoreHeld.load() && controller && controller->restoring(), "the restore onto stick A runs");
+        expect(!EditSessionRegistry::instance()->hasDirectHold(libraryIdOf(f.stickB)),
+               "stick B's library is not held: nothing of it is written");
+        const auto [errorC, writtenC] = stageAndSave(stickC, "STICKC", QStringLiteral("test:save-c"));
+        expect(errorC == QStringLiteral("Seabass is restoring a backup from STICKC right now. Your changes stay "
+                                        "staged; press Save when the restore is done.")
+                   && writtenC == 0,
+               "stick C, which holds the backup, does not save", errorC.toStdString());
+        expect(padlockOf(stickC) == errorC, "its padlock says why", padlockOf(stickC).toStdString());
+        expect(padlockOf(f.stickB).isEmpty(), "no padlock on stick B's Save", padlockOf(f.stickB).toStdString());
+        const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+        expect(errorB.isEmpty() && writtenB == 1, "stick B, whose backup it is, saves", errorB.toStdString());
+        const auto [errorA, writtenA] = stageAndSave(f.stickA, "STICKA", QStringLiteral("test:save-a"));
+        expect(errorA.startsWith(QStringLiteral("Seabass is restoring a backup to ")) && writtenA == 0,
+               "stick A, restored to, does not", errorA.toStdString());
+        const QString copyFromB = EditSessionRegistry::instance()->copyFromRefusal(libraryIdOf(f.stickB),
+                                                                                   pathToQString(f.stickB));
+        expect(copyFromB.startsWith(QStringLiteral("Seabass is restoring a backup of STICKB right now.")),
+               "a copy from stick B waits for the restore of its backup", copyFromB.toStdString());
+        endTheRestore(controller);
+        closeSessions({&f.stickA, &f.stickB, &stickC});
+        EditSessionRegistry::setStickRootOfFolderForTesting({});
     }
 }
 
@@ -996,6 +1167,8 @@ int main(int argc, char **argv)
     aJobWaitsForAnImport();
     aRestoreKeepsOnlyItsStickFromSaving();
     aBackupKeepsOnlyItsStickFromSaving();
+    aCopyFromAStickWaitsForARestoreOfItsBackup();
+    aBackupOnAStickKeepsThatStickFromSaving();
     theDjSoftwareGuardWatchesDuringABackup();
 
     fs::remove_all(sandbox, ec);

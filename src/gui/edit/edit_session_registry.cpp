@@ -619,6 +619,12 @@ EditSessionRegistry::StickIdentityProbe &stickIdentityProbe()
     static EditSessionRegistry::StickIdentityProbe probe;
     return probe;
 }
+
+EditSessionRegistry::StickRootOfFolder &stickRootOfFolder()
+{
+    static EditSessionRegistry::StickRootOfFolder lookup;
+    return lookup;
+}
 }  // namespace
 
 void EditSessionRegistry::setStickIdentityProbeForTesting(StickIdentityProbe probe)
@@ -743,6 +749,10 @@ QString EditSessionRegistry::libraryIdReadFromMount(const QString &mountPoint)
 
 QString EditSessionRegistry::libraryIdOfDriveHolding(const QString &folder)
 {
+    if (const auto &lookup = stickRootOfFolder()) {
+        const QString root = lookup(folder);
+        return root.isEmpty() ? QString() : libraryIdForPath(root);
+    }
     const QStorageInfo storage(folder);
     if (!storage.isValid() || !storage.isReady()) {
         return {};
@@ -856,6 +866,9 @@ QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &
     if (purpose == QLatin1String("restore-source")) {
         return QStringLiteral("Seabass is restoring a backup from %1 right now.").arg(name);
     }
+    if (purpose == QLatin1String("restore-archive")) {
+        return QStringLiteral("Seabass is restoring a backup of %1 right now.").arg(name);
+    }
     return QStringLiteral("Seabass is backing up %1 right now.").arg(name);
 }
 
@@ -945,6 +958,11 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
         next = QStringLiteral("Restore a backup onto it ");
     } else if (action == QLatin1String("clone")) {
         next = QStringLiteral("Copy a library onto it ");
+    } else if (action == QLatin1String("copyFrom") && purpose == QLatin1String("restore-archive")) {
+        // Nothing holds the stick itself: say why a copy from it waits.
+        next = QStringLiteral("A copy from %1 first brings that backup up to date. Copy from it ").arg(name);
+    } else if (action == QLatin1String("copyFrom")) {
+        next = QStringLiteral("Copy from it ");
     } else if (action == QLatin1String("freeUp")) {
         next = QStringLiteral("Free up space on it ");
     } else if (action == QLatin1String("speedTest")) {
@@ -970,8 +988,64 @@ QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
     return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint), QStringLiteral("format"));
 }
 
+void EditSessionRegistry::setStickRootOfFolderForTesting(StickRootOfFolder lookup)
+{
+    stickRootOfFolder() = std::move(lookup);
+}
+
+std::shared_ptr<void> EditSessionRegistry::holdArchiveRead(const QString &libraryId, const QString &stickLabel)
+{
+    if (libraryId.isEmpty()) {
+        return {};
+    }
+    ArchiveReads &reads = m_archiveReads[libraryId];
+    ++reads.count;
+    reads.stickLabel = stickLabel;
+    emit stateChanged();
+    QPointer<EditSessionRegistry> self(this);
+    return std::shared_ptr<void>(nullptr, [self, libraryId](void *) {
+        if (!self) {
+            return;
+        }
+        const auto it = self->m_archiveReads.find(libraryId);
+        if (it != self->m_archiveReads.end() && --it->second.count <= 0) {
+            self->m_archiveReads.erase(it);
+        }
+        emit self->stateChanged();
+    });
+}
+
+QString EditSessionRegistry::copyFromRefusal(const QString &libraryId, const QString &mountPoint) const
+{
+    if (QString held = jobRefusal(libraryId, QStringLiteral("copyFrom"), mountPoint); !held.isEmpty()) {
+        return held;
+    }
+    if (m_archiveReads.empty()) {
+        return {};
+    }
+    QString id = libraryId;
+    if (id.isEmpty() && !mountPoint.isEmpty()) {
+        id = m_mediaController ? m_mediaController->libraryIdForMountPoint(mountPoint) : QString();
+        if (id.isEmpty()) {
+            id = libraryIdReadFromMount(mountPoint);
+        }
+    }
+    const auto it = id.isEmpty() ? m_archiveReads.end() : m_archiveReads.find(id);
+    if (it == m_archiveReads.end()) {
+        return {};
+    }
+    QString name = stickNameFor(id, it->second.stickLabel);
+    if (name.isEmpty()) {
+        name = QStringLiteral("this stick");
+    }
+    return jobRefusalSentence(QStringLiteral("restore-archive"), name, QStringLiteral("copyFrom"));
+}
+
 QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const
 {
+    if (const auto &lookup = stickRootOfFolder(); lookup && !folder.isEmpty()) {
+        return lookup(folder);
+    }
     if (folder.isEmpty() || !m_mediaController) {
         return {};
     }

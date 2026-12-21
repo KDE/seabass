@@ -322,10 +322,10 @@ public:
     // (#342): what holds the stick, and when to try again. One sentence
     // for the refusal and for the padlock or the disabled card before it.
     // `action`: "save", "eject", "format", "repair", "restore" (onto it),
-    // "clone" (a library copied onto it), "freeUp", "speedTest" or
-    // "backup". The job is found by its hold of `libraryId`, or on the
-    // stick at `mountPoint` or under the library's edit session (a stick
-    // with no library has none). Empty when no job has the stick, and for
+    // "clone" (a library copied onto it), "copyFrom" (a library copied
+    // from it), "freeUp", "speedTest" or "backup". The job is found by its
+    // hold of `libraryId`, or on the stick at `mountPoint` or under the
+    // library's edit session (a stick with no library has none). Empty when no job has the stick, and for
     // the job's own action: its card opens the job's page.
     Q_INVOKABLE QString jobRefusal(const QString &libraryId, const QString &action,
                                    const QString &mountPoint = QString()) const;
@@ -341,6 +341,26 @@ public:
     // The root of the stick in the stick list `folder` is on, or empty when
     // it is on none (the computer's own disk).
     QString listedStickRootHolding(const QString &folder) const;
+    // Tests: the root of the listed stick `folder` is on, empty for the
+    // computer's own disk, in place of the drive the folder is really on
+    // and the stick list (listedStickRootHolding, libraryIdOfDriveHolding).
+    // A test's sticks are folders on the developer's disk. Empty restores
+    // the real lookup.
+    using StickRootOfFolder = std::function<QString(const QString &folder)>;
+    static void setStickRootOfFolderForTesting(StickRootOfFolder lookup);
+    // A restore reads a backup of this library from a file its own stick
+    // does not hold (on the computer, or on another stick), #342. The
+    // library is not held for that: its saves go on. Only a Clone or an
+    // Update from its stick waits (copyFromRefusal), since that backs the
+    // stick up first, into the very backup the restore reads. Given back
+    // when the returned token goes.
+    std::shared_ptr<void> holdArchiveRead(const QString &libraryId, const QString &stickLabel);
+    // Why a Clone or an Update from the stick with this library (or at
+    // `mountPoint`) may not start now, as jobRefusal() says it with
+    // "copyFrom": a backup or a restore has that stick, or a restore reads
+    // a backup of it (holdArchiveRead). Empty when it may. The card says
+    // it before the click, CloneStickController::start() refuses with it.
+    Q_INVOKABLE QString copyFromRefusal(const QString &libraryId, const QString &mountPoint = QString()) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has
@@ -486,6 +506,14 @@ private:
     std::map<QString, DirectHolds> m_directHolds;
     // library id -> "direct" while a direct write has the library or has just ended, see writeWhenPulled().
     std::map<QString, QString> m_pulledWrites;
+    // library id -> the restores reading a backup of it, and its stick's
+    // name as the backup says it (holdArchiveRead).
+    struct ArchiveReads
+    {
+        int count = 0;
+        QString stickLabel;
+    };
+    std::map<QString, ArchiveReads> m_archiveReads;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;

@@ -604,6 +604,11 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         }
         return;
     }
+    // The backup's library is free all the same, but a copy from its stick
+    // would back that stick up into this very backup first.
+    if (!archiveId.isEmpty() && archiveId != targetId && !archiveOnItsStick) {
+        m_archiveRead = EditSessionRegistry::instance()->holdArchiveRead(archiveId, m_archiveInfo.value("label").toString());
+    }
     setErrorMessage({});
     setStatusMessage({});
     m_result.clear();
@@ -731,6 +736,7 @@ void RestoreStickBackupController::onRestoreFinished()
     } else {
         m_writeHold.release(thrown.isEmpty() && result && result->summary.status == RestoreSummary::Status::Restored);
     }
+    m_archiveRead.reset();
     m_restoring = false;
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);

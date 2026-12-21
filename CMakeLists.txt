@@ -4931,6 +4931,7 @@ if(TARGET seabass_edit)
     # go of an idle one, and refuses a second job with its sentence.
     add_executable(stick_jobs_test
         src/gui/stick_jobs.cpp
+        src/gui/clone_stick_controller.cpp
         src/gui/stick_backup_controller.cpp
         src/gui/restore_stick_backup_controller.cpp
         src/gui/backup_changelog_text.cpp

@@ -388,6 +388,15 @@ void CloneStickController::start(bool exact)
     auto *registry = EditSessionRegistry::instance();
     const QString sourceId = registry->libraryIdForPath(m_sourceRoot);
     const QString targetId = registry->libraryIdForPath(m_targetRoot);
+    // A backup or a restore that has the source, or a restore reading a
+    // backup of it (#342): refused before anything starts, as the card
+    // says it. The copy backs the source up first, and a restore may be
+    // reading that very backup; its lock would only refuse the copy
+    // halfway, in words about a stick being written.
+    if (const QString busySource = registry->copyFromRefusal(sourceId, m_sourceRoot); !busySource.isEmpty()) {
+        emit registry->directWriteRefused(sourceId, busySource, QStringLiteral("held"));
+        return;
+    }
     const QString archiveDir = QFileInfo(m_archivePath).absolutePath();
     m_archiveOnSource = archiveDirIsOnStick(archiveDir, m_sourceRoot);
     m_archiveOnTarget = archiveDirIsOnStick(archiveDir, m_targetRoot);

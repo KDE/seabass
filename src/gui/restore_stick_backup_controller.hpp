@@ -213,6 +213,10 @@ private:
     // Set by restoreAnyway() for exactly one restore() call.
     bool m_targetChangeConfirmed = false;
     DirectWriteHold m_writeHold;
+    // While a restore reads a backup whose library it does not hold (the
+    // backup is not on that library's stick): a Clone or an Update from
+    // that stick waits for it (EditSessionRegistry::holdArchiveRead).
+    std::shared_ptr<void> m_archiveRead;
     bool m_mounting = false;
     QString m_phase;
     qlonglong m_filesDone = 0;

@@ -195,12 +195,14 @@ Item {
                     required property int index
                     objectName: "cloneSourceChoice_" + index
                     Layout.fillWidth: true
-                    enabled: modelData.enoughSpace !== false
+                    readonly property string busyReason: root.sourceReason(modelData)
+                    enabled: modelData.enoughSpace !== false && busyReason.length === 0
                     text: modelData.label
                         + (modelData.modifiedAt && modelData.modifiedAt.length > 0
                            ? ", last written " + modelData.modifiedAt.replace("T", " ").substring(0, 16) : "")
                         + (modelData.usedBytes > 0 ? ", " + Theme.humanBytes(modelData.usedBytes) : "")
                         + (modelData.enoughSpace === false ? " (does not fit)" : "")
+                        + (busyReason.length > 0 ? " (wait for the backup or restore)" : "")
                     onClicked: {
                         root.requestClone(sourceChoice.modelData);
                         cloneSourceDialog.close();
@@ -380,6 +382,24 @@ Item {
         const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
         return holds >= 0 ? reg.jobRefusal(root.libraryId, action, root.mountPoint) : "";
     }
+
+    // The same for a stick a Clone or an Update would copy from (#342): a
+    // backup or a restore that has it, or a restore reading a backup of
+    // it, which the copy would bring up to date first
+    // (EditSessionRegistry.copyFromRefusal, the sentence the copy itself
+    // is refused with).
+    function sourceReason(source) {
+        const reg = root.editRegistry;
+        if (!source || !source.mountPoint || reg === null || reg === undefined
+                || typeof reg.copyFromRefusal !== "function") {
+            return "";
+        }
+        // Read again whenever a job's hold comes or goes.
+        const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
+        return holds >= 0 ? reg.copyFromRefusal("", String(source.mountPoint)) : "";
+    }
+    readonly property string updateSourceReason: root.updateSource !== null && root.updateSource.kind === "stick"
+        ? root.sourceReason(root.updateSource) : ""
 
     // A writing card clicked while it is read-only: a stick mounted
     // read-only goes to Library Health, which can repair it; a library
@@ -705,8 +725,9 @@ Item {
                 cardIcon: "view-refresh"
                 visible: root.group === "backup" && root.showUpdateStick
                 enabled: root.updateSource !== null && root.updateSource.enoughSpace !== false
-                    && root.jobReason("clone").length === 0
+                    && root.jobReason("clone").length === 0 && root.updateSourceReason.length === 0
                 disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone")
+                    : root.updateSourceReason.length > 0 ? root.updateSourceReason
                     : root.updateSource === null ? "Nothing to update it from" : "Not enough free space on this stick for the update"
                 onClicked: {
                     if (root.updateSource.kind === "stick") {
@@ -797,6 +818,10 @@ Item {
                 // click asks which (cloneSourceDialog).
                 readonly property bool severalSources: root.cloneSources.length > 1
                 readonly property bool anySourceFits: root.cloneSources.some((source) => source.enoughSpace !== false)
+                // Every stick to copy from waits for a backup or a restore
+                // (#342): the first one's reason says which and until when.
+                readonly property bool allSourcesBusy: root.cloneSources.length > 0
+                    && root.cloneSources.every((source) => root.sourceReason(source).length > 0)
                 cardSubtitle: severalSources
                     ? root.cloneSources.length + " sticks to copy from: "
                       + root.cloneSources.map((source) => source.label).join(", ") + "."
@@ -807,8 +832,9 @@ Item {
                 // being non-null already implies (peers are only ever
                 // mounted sticks).
                 enabled: !root.thisRowBusy && root.cloneSource !== null && root.mounted && anySourceFits
-                    && root.jobReason("clone").length === 0
-                disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone") : root.thisRowBusy ? "Wait until the stick has finished mounting or ejecting" : !root.mounted ? "Mount the stick first" : root.cloneSource === null ? "Plug in the stick to copy from" : "Not enough free space on this stick for the copy"
+                    && root.jobReason("clone").length === 0 && !allSourcesBusy
+                disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone")
+                    : allSourcesBusy ? root.sourceReason(root.cloneSources[0]) : root.thisRowBusy ? "Wait until the stick has finished mounting or ejecting" : !root.mounted ? "Mount the stick first" : root.cloneSource === null ? "Plug in the stick to copy from" : "Not enough free space on this stick for the copy"
                 onClicked: {
                     if (severalSources) {
                         cloneSourceDialog.open();
