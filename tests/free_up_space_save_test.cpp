@@ -37,6 +37,7 @@
 //   before stays on the stick for a restore by hand.
 
 #include <QCoreApplication>
+#include <cctype>
 #include <QSignalSpy>
 #include <QVariantMap>
 
@@ -431,6 +432,21 @@ int main(int argc, char **argv)
         // filesystem takes): unsure, so it stays listed.
         const std::string unsureFile = seabass::pathToUtf8(stick.root / "Contents" / std::string(300, 'u'));
         manifest.append(entryFor(unsureFile));
+        // Stored while the stick's label had another case: the folder
+        // under that spelling is not there on Linux, but that does not
+        // make the file certainly gone, so it stays listed.
+        std::string otherCase;
+        {
+            std::string name = seabass::pathToUtf8(stick.root.filename());
+            for (char &c : name) {
+                c = static_cast<char>(std::islower(static_cast<unsigned char>(c)) ? std::toupper(static_cast<unsigned char>(c))
+                                                                                  : std::tolower(static_cast<unsigned char>(c)));
+            }
+            otherCase = seabass::pathToUtf8(stick.root.parent_path() / seabass::pathFromUtf8(name) / "Contents" / "here.mp3");
+        }
+#ifndef _WIN32
+        manifest.append(entryFor(otherCase));
+#endif
         seabass::infrastructure::backup::FilesystemBackupStore store(
             seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)));
         const std::string earlier = store.backup({seabass::pathToUtf8(other), seabass::pathToUtf8(stick.manifest),
@@ -459,7 +475,12 @@ int main(int argc, char **argv)
         check(listed(stick).count(siblingFile) == 1,
               "6: an entry on a sibling mount (<root>1) is not this stick's, and stays listed");
         check(listed(stick).count(unsureFile) == 1, "6: an entry the filesystem cannot answer for stays listed");
+#ifndef _WIN32
+        check(listed(stick).count(otherCase) == 1, "6: an entry stored under the label in another case stays listed");
+        check(listed(stick).size() == 4, "6: nothing else left out");
+#else
         check(listed(stick).size() == 3, "6: nothing else left out");
+#endif
         check(undone.value("notes").toString().contains(QStringLiteral("2 entries for files already removed were left out.")),
               "6: the undo says how many: " + undone.value("notes").toString().toStdString());
         registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));

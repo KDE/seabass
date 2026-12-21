@@ -59,6 +59,10 @@ int main()
     assert(isUnderStickRoot("/MEDIA/rv2/CONTENTS/Track.mp3", "/media/RV2"));
     assert(isUnderStickRoot("D:\\Contents\\track.mp3", "d:/contents"));
     assert(isUnderStickRoot("D:/Contents/track.mp3", "D:\\Contents"));
+    // A stick at a drive's root: "E:\" holds everything on E:.
+    assert(isUnderStickRoot("E:\\Music\\x.mp3", "E:\\"));
+    assert(isUnderStickRoot("E:/Music/x.mp3", "E:/"));
+    assert(!isUnderStickRoot("F:\\Music\\x.mp3", "E:\\"));
     // Still case-insensitively wrong about a different stick.
     assert(!isUnderStickRoot("/media/rv22/Contents/track.mp3", "/media/RV2"));
 

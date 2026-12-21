@@ -38,6 +38,15 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
 {
     namespace fs = std::filesystem;
     int leftOut = 0;
+#ifndef _WIN32
+    // Whether `path` begins with `root` byte for byte, then a separator.
+    const auto spelledUnder = [](const std::string &path, std::string root) {
+        while (root.size() > 1 && root.back() == '/') {
+            root.pop_back();
+        }
+        return path.size() > root.size() && path.compare(0, root.size(), root) == 0 && path[root.size()] == '/';
+    };
+#endif
     std::set<std::string> restoredKeys;
     for (const std::string &file : restoredFiles) {
         restoredKeys.insert(application::normalizedPathKey(file));
@@ -59,6 +68,15 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
                 if (!infrastructure::cleanup::isUnderStickRoot(entry.filePath, stickRoot)) {
                     continue;
                 }
+#ifndef _WIN32
+                // isUnderStickRoot folds case, the filesystem here does
+                // not: an entry stored while the stick's label was spelt
+                // "dj" reads as absent under "DJ". Not certainly gone, so
+                // it stays listed.
+                if (!spelledUnder(entry.filePath, stickRoot)) {
+                    continue;
+                }
+#endif
                 std::error_code ec;
                 const bool there = infrastructure::existsAsWindowsSaysIt(
                     infrastructure::longPathSafe(pathFromUtf8(entry.filePath)), ec);
