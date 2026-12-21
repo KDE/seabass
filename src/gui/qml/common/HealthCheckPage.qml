@@ -183,7 +183,7 @@ Page {
                 middleLabel: root.hubLabel
                 title: root.checkTitle
                 backEnabled: !consistencyController?.writing
-                backWhileBackgroundSave: true
+                backWhileBackgroundSave: editHost.backgroundSaveRunning && !(consistencyController?.busy ?? false)
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

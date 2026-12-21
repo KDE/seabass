@@ -216,7 +216,7 @@ Page {
                 middleLabel: "Browse"
                 title: "Export to " + root.targetName
                 backEnabled: !(editHost.session?.writing ?? false)
-                backWhileBackgroundSave: true
+                backWhileBackgroundSave: editHost.backgroundSaveRunning
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

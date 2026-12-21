@@ -145,7 +145,7 @@ Page {
                 middleLabel: root.hubLabel
                 title: "Align Cue Points"
                 backEnabled: !root.controller.writing
-                backWhileBackgroundSave: true
+                backWhileBackgroundSave: editHost.backgroundSaveRunning && !(root.controller?.busy ?? false)
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

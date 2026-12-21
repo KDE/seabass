@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 
@@ -232,5 +233,34 @@ TestCase {
         controller.busy = false;
         controller.outdated = false;
         compare(note.text, "");
+    }
+
+    // #387: a clean-up saving in the background on this page's stick does not
+    // hold the page: a real click on Back leaves it at once, nothing staged.
+    Component {
+        id: stackComponent
+        StackView { width: 1000; height: 800 }
+    }
+    function test_zBackLeavesAtOnceDuringABackgroundCleanUp() {
+        const stick = stickFixture.stickCopy(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
+                                             .replace(/^file:\/\//, ""));
+        verify(stick.length > 0);
+        const controller = createTemporaryObject(fakeController, testCase);
+        const view = createTemporaryObject(stackComponent, testCase);
+        view.push(pageComponent, {sharedController: controller, rekordboxPath: stick + "/PIONEER"}, StackView.Immediate);
+        const page = view.push(pageComponent, {sharedController: controller, rekordboxPath: stick + "/PIONEER"},
+                               StackView.Immediate);
+        waitForRendering(page);
+        const back = findChild(page, "backButton");
+        verify(back !== null);
+        verify(stickFixture.holdBackgroundSave(stick), "the clean-up is saving in the background");
+        try {
+            tryVerify(() => back.enabled, 5000, "Back is usable while it saves");
+            compare(view.depth, 2);
+            mouseClick(back);
+            tryCompare(view, "depth", 1, 5000, "the click went back, with no answer to wait for");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
     }
 }

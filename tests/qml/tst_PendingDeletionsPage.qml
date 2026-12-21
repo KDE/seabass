@@ -271,7 +271,37 @@ TestCase {
             mouseClick(back);
             tryCompare(view, "depth", 1, 5000, "a real click on Back went back");
         } finally {
-            stickFixture.releaseBackgroundSave();
+            stickFixture.releaseBackgroundSave(s.stick);
+        }
+    }
+
+    // Back is freed only by a clean-up saving on the page's OWN stick: another
+    // stick's does not free it, and a page that is itself writing keeps it
+    // shut. Stick B's page is writing (a held save of its own); stick A is the
+    // one cleaning up. Space and Enter on Back do nothing.
+    function test_z_anotherSticksCleanUpDoesNotFreeBack() {
+        const a = plantedStick();
+        const b = plantedStick();
+        const view = createTemporaryObject(stackComponent, testCase);
+        view.push(pageComponent, {rekordboxPath: b.stick + "/PIONEER", enginePath: b.stick + "/Engine Library"},
+                  StackView.Immediate);
+        const page = view.push(pageComponent, {rekordboxPath: b.stick + "/PIONEER", enginePath: b.stick + "/Engine Library"},
+                               StackView.Immediate);
+        waitForRendering(page);
+        const back = findChild(page, "backButton");
+        verify(back !== null);
+        try {
+            verify(stickFixture.holdBackgroundSave(b.stick, false), "stick B is writing on its own");
+            verify(stickFixture.holdBackgroundSave(a.stick), "stick A is cleaning up");
+            wait(100);
+            verify(!back.enabled, "A's clean-up does not free B's page");
+            back.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            keyClick(Qt.Key_Return);
+            wait(100);
+            compare(view.depth, 2, "Space and Enter did nothing");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
         }
     }
 }

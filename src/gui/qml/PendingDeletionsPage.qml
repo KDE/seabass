@@ -70,7 +70,7 @@ Page {
                 stickLabel: root.stickLabel
                                 title: "Free Up Space"
                 backEnabled: !cleanupController.writing
-                backWhileBackgroundSave: true
+                backWhileBackgroundSave: EditSessionRegistry.backgroundSaveLibraryIds.indexOf(EditSessionRegistry.libraryIdForPath(root.hasEngine ? root.enginePath : root.rekordboxPath)) >= 0 && !cleanupController.busy
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }

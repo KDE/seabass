@@ -781,34 +781,50 @@ public:
     }
 
 
-    // A background save tagged as Clean Up Duplicates' (#387) that stays
-    // running on this stick until releaseBackgroundSave(): what the stick's
-    // other pages see while a clean-up writes. False when it did not start.
-    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot)
+    // A background save on this stick that stays running until
+    // releaseBackgroundSave(): what the stick's pages see while a save
+    // writes. `tagged` makes it Clean Up Duplicates' (#387), the window's to
+    // report; untagged it is an import's copy. Several sticks can hold one.
+    // False when it did not start.
+    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot, bool tagged = true)
     {
         auto *registry = seabass::gui::EditSessionRegistry::instance();
         const QString catalog = stickRoot + QStringLiteral("/PIONEER");
-        m_heldId = registry->libraryIdForPath(catalog);
-        m_heldRelease = false;
-        m_held = registry->openSession(m_heldId, QStringLiteral("TESTSTICK"), catalog);
-        if (!m_held || !m_held->stage(std::make_unique<HeldChange>(&m_heldRelease))) {
+        Held &held = m_held[stickRoot];
+        held.id = registry->libraryIdForPath(catalog);
+        held.release = std::make_unique<std::atomic<bool>>(false);
+        held.session = registry->openSession(held.id, QStringLiteral("TESTSTICK"), catalog);
+        if (!held.session || !held.session->stage(std::make_unique<HeldChange>(held.release.get()))) {
             return false;
         }
-        m_held->setBackgroundTag(QStringLiteral("dedup"));
-        m_held->saveInBackground();
-        return m_held->writing() && m_held->writingPassively();
+        held.session->setBackgroundTag(tagged ? QStringLiteral("dedup") : QString());
+        held.session->saveInBackground();
+        return held.session->writing() && held.session->writingPassively();
     }
-    Q_INVOKABLE void releaseBackgroundSave()
+    Q_INVOKABLE void releaseBackgroundSave(const QString &stickRoot)
     {
-        m_heldRelease = true;
-        if (m_held) {
-            for (int i = 0; i < 2000 && m_held->writing(); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            m_held->setBackgroundTag({});
-            seabass::gui::EditSessionRegistry::instance()->closeSession(m_heldId);
-            m_held = nullptr;
+        const auto it = m_held.find(stickRoot);
+        if (it == m_held.end()) {
+            return;
+        }
+        Held &held = it->second;
+        held.release->store(true);
+        for (int i = 0; i < 2000 && held.session->writing(); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        held.session->setBackgroundTag({});
+        seabass::gui::EditSessionRegistry::instance()->closeSession(held.id);
+        m_held.erase(it);
+    }
+    Q_INVOKABLE void releaseAllBackgroundSaves()
+    {
+        std::vector<QString> roots;
+        for (const auto &entry : m_held) {
+            roots.push_back(entry.first);
+        }
+        for (const QString &root : roots) {
+            releaseBackgroundSave(root);
         }
     }
 
@@ -3002,9 +3018,13 @@ private:
     }
 
     QStringList m_roots;
-    QString m_heldId;
-    seabass::gui::LibraryEditSession *m_held = nullptr;
-    std::atomic<bool> m_heldRelease{false};
+    struct Held
+    {
+        QString id;
+        seabass::gui::LibraryEditSession *session = nullptr;
+        std::unique_ptr<std::atomic<bool>> release;
+    };
+    std::map<QString, Held> m_held;
 };
 
 // Browse's two phases without a stick. While held, every ScanController

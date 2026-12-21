@@ -146,38 +146,22 @@ TestCase {
         compare(findByObjectName(t.host, "unsavedDialog").opened, false);
     }
 
-    // #387: a background save the window owns (Clean Up Duplicates). The page
-    // that started it leaves at once; another page of the stick says why it
-    // stays, at once, and queues no leave that would be dropped unsaid.
-    function test_aBackgroundCleanUpIsLeftByItsPageAtOnce() {
-        var t = makeHost();
-        t.host.leaveDuringBackgroundSave = true;
-        t.session.writing = true;
-        t.session.writingPassively = true;
-        t.session.backgroundSaveTag = "dedup";
-        var left = 0;
-        t.host.requestLeave(function() { left++; });
-        compare(left, 1, "the page that started it goes");
-    }
-    function test_anotherPageSaysWhyItStaysDuringABackgroundCleanUp() {
+    // #387: a background save the window owns (Clean Up Duplicates) writes
+    // this stick and stages nothing but its own groups: every hosted page of
+    // the stick is left at once, the one that started it and the others.
+    function test_aBackgroundCleanUpDoesNotHoldThePagesOfItsStick() {
         var t = makeHost();
         t.session.writing = true;
         t.session.writingPassively = true;
         t.session.backgroundSaveTag = "dedup";
+        verify(t.host.backgroundSaveRunning);
         var left = 0;
         t.host.requestLeave(function() { left++; });
-        compare(left, 0, "it does not leave");
-        var dialog = findByObjectName(t.host, "writingRefusedDialog");
-        tryCompare(dialog, "opened", true, 5000, "and says so at once");
-        verify(dialog.headline.indexOf("cleaning up duplicates") >= 0, dialog.headline);
-        verify(dialog.headline.indexOf("Cancel") >= 0, dialog.headline);
-        dialog.close();
-        // Nothing was queued: the end of the save does not walk away from the page.
-        t.session.writing = false;
-        t.session.writingPassively = false;
+        compare(left, 1, "it goes at once");
+        compare(findByObjectName(t.host, "writingRefusedDialog").opened, false, "with nothing said that it waits");
         t.session.saveFinished({written: 1, total: 1, error: "", backgroundTag: "dedup"});
         wait(50);
-        compare(left, 0, "no leave was queued to be dropped unsaid");
+        compare(left, 1, "and no second leave comes with the end of the save");
     }
     // An import's background copy keeps its way: the leave waits for the save.
     function test_anUntaggedBackgroundSaveStillQueuesTheLeave() {

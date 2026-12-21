@@ -200,7 +200,7 @@ Page {
                     stickLabel: root.stickLabel
                                         title: "Cues on Duplicate Copies"
                     backEnabled: !duplicatesController.writing
-                    backWhileBackgroundSave: true
+                    backWhileBackgroundSave: editHost.backgroundSaveRunning && !(duplicatesController?.busy ?? false)
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
                 }

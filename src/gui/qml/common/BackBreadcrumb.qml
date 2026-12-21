@@ -41,13 +41,11 @@ RowLayout {
     required property string title
     property bool backEnabled: true
     // The page greys Back and Home while the stick is written, which a
-    // clean-up saving in the background (#387) does too: where this is set,
-    // they stay usable during that save, and the click leaves the page or
-    // says why it cannot (EditSessionHost.requestLeave).
+    // clean-up saving in the background (#387) does too. The page says
+    // when that is the only thing writing ITS stick, and they stay usable
+    // meanwhile: the click leaves the page (EditSessionHost.requestLeave).
     property bool backWhileBackgroundSave: false
-    readonly property bool backgroundSaveRunning: typeof EditSessionRegistry !== "undefined"
-        && EditSessionRegistry.backgroundSaves.length > 0
-    readonly property bool leaveEnabled: root.backEnabled || (root.backWhileBackgroundSave && root.backgroundSaveRunning)
+    readonly property bool leaveEnabled: root.backEnabled || root.backWhileBackgroundSave
     property string backDisabledTooltip: "Wait for the write to finish before leaving this page"
     // The page's own StackView, handed in as `stack: root.StackView.view`
     // (the attached property exists on the pushed page, not on anything

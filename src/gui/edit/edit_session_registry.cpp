@@ -209,6 +209,17 @@ QVariantList EditSessionRegistry::backgroundSaves() const
     return saves;
 }
 
+QStringList EditSessionRegistry::backgroundSaveLibraryIds() const
+{
+    QStringList ids;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->writing() && !session->runningBackgroundTag().isEmpty()) {
+            ids << id;
+        }
+    }
+    return ids;
+}
+
 QString EditSessionRegistry::passiveWriteCloseText() const
 {
     for (const auto &[id, session] : m_sessions) {

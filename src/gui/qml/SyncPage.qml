@@ -532,7 +532,7 @@ Page {
                 middleLabel: root.hubLabel
                 title: "Sync Cue Points"
                 backEnabled: !syncController.writing
-                backWhileBackgroundSave: true
+                backWhileBackgroundSave: editHost.backgroundSaveRunning && !(syncController?.busy ?? false)
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

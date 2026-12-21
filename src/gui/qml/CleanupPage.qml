@@ -77,7 +77,6 @@ Page {
         // DJ is free to leave, and the window says when it is done (#387).
         // Anything else staged with them keeps the modal save.
         savesInBackground: root.dedupOnlyStaged
-        leaveDuringBackgroundSave: true
         // "Save" is right on a page that edits one thing; here the
         // button is the moment a stack of removals becomes real, and
         // saying so is worth more than consistency with pages whose

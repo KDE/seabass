@@ -101,6 +101,9 @@ public:
     // Cancel (BackgroundSaveBar.qml).
     Q_PROPERTY(QVariantList backgroundSaves READ backgroundSaves NOTIFY stateChanged)
     QVariantList backgroundSaves() const;
+    // The library ids of those: a page asks whether the save is on ITS stick.
+    Q_PROPERTY(QStringList backgroundSaveLibraryIds READ backgroundSaveLibraryIds NOTIFY stateChanged)
+    QStringList backgroundSaveLibraryIds() const;
     int queuedImports() const;
     // `owner`'s queue holds `count` imports now; 0 forgets it.
     void setQueuedImports(const QObject *owner, int count);

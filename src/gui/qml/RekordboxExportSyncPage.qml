@@ -436,7 +436,7 @@ Page {
                     stickLabel: root.stickLabel
                     title: qsTr("Sync after %1 Export").arg(FormatLabels.rekordbox)
                     backEnabled: !root.controller.writing
-                    backWhileBackgroundSave: true
+                    backWhileBackgroundSave: editHost.backgroundSaveRunning && !(root.controller?.busy ?? false)
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
                 }
