@@ -3476,7 +3476,9 @@ void engineRecordedFirst(const std::string &path)
 // the same cues, one of them a millisecond earlier, in Engine's
 // colours and with Engine's labels or none. rekordbox's stored names stay,
 // as they do for a cue at the very same place; the colour is the plan's.
-// A pad holding another cue altogether takes no name from the one it had.
+// An entry rekordbox does not hold as its own cue, a pad new in rekordbox
+// or one holding another cue altogether, is written as a new entry, and
+// since #335 that new entry gets Engine's name and colour with it.
 void keepsEngineCues()
 {
     const Stick stick = freshStick("keeps_engine_cues");
@@ -3499,10 +3501,12 @@ void keepsEngineCues()
           "a millisecond away, recoloured: the name stays, the colour is Engine's: " + describe(stored));
     check(now[4].comment == LoopName && now[4].color == "#00FF00" && now[4].loopEndMs == 5007.0,
           "at its very place, recoloured: the loop's name stays: " + describe({now[4]}));
-    check(now[2].comment.empty() && now[2].positionMs == 60000.0, "another cue on pad 2: no name: " + describe({now[2]}));
+    check(now[2].comment == "elsewhere" && now[2].positionMs == 60000.0 && now[2].color == "#112233",
+          "another cue on pad 2, written as a new entry: Engine's name and colour: " + describe({now[2]}));
     check(now[5].comment.empty() && now[5].positionMs == 90000.0,
-          "another cue on pad 5: not the old cue's name: " + describe({now[5]}));
-    check(now[3].comment.empty(), "the new pad 3: as Sync wrote it before: " + describe({now[3]}));
+          "another cue on pad 5, Engine's of no name: none is written: " + describe({now[5]}));
+    check(now[3].comment == "added" && now[3].positionMs == 9000.0 && now[3].color == "#445566",
+          "the pad 3 new in rekordbox: Engine's name and colour go with it (#335): " + describe({now[3]}));
 }
 
 // Two memory cues a step apart, both moved by that step: the second's new
