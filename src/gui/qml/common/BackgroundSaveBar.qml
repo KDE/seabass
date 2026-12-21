@@ -45,8 +45,9 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                 }
-                ProgressBar {
+                ProgressTrack {
                     objectName: "backgroundSaveProgress"
+                    barHeight: Theme.scaled(8)
                     Layout.preferredWidth: Theme.scaled(160)
                     indeterminate: row.modelData.writeTotal <= 0
                     from: 0

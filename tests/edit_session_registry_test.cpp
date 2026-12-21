@@ -98,6 +98,24 @@ private:
     seabass::gui::ChangeOutcome m_outcome;
 };
 
+// A change that says it has begun, for a test that stops the save while it is being written.
+class StartedChange : public NoopChange
+{
+public:
+    StartedChange(QString id, std::atomic<bool> *release, std::atomic<bool> *started)
+        : NoopChange(std::move(id), release), m_started(started)
+    {
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &context) override
+    {
+        m_started->store(true);
+        return NoopChange::apply(context);
+    }
+
+private:
+    std::atomic<bool> *m_started;
+};
+
 // Waits for `release`, then writes four analysis files durably into
 // `dir`: their closes are handed to the close pool, so a save that ends
 // with one still open would be seen.
@@ -1728,6 +1746,7 @@ int main(int argc, char **argv)
             // A look-alike in its place: the same label and size (so the same library id)
             // but another stick. It is not the one that was saved.
             seabass::application::DetectedStick lookAlike = fake;
+            lookAlike.devicePath = "/dev/seabass-test-none3";
             lookAlike.identity.hardwareSerial = "OTHERSERIAL2";
             media.sticksModel()->setSticks({lookAlike});
             assert(!registry.mountedStickFor(realId).isEmpty() && "by the id alone the look-alike is found");
@@ -1782,12 +1801,19 @@ int main(int argc, char **argv)
         // Cancel on the bar stops after the group being written: the first lands, the others stay pending.
         {
             std::atomic<bool> releaseFirst{false};
-            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-1"), &releaseFirst)));
+            std::atomic<bool> firstStarted{false};
+            assert(session->stage(
+                std::make_unique<StartedChange>(QStringLiteral("test:cancel-1"), &releaseFirst, &firstStarted)));
             assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-2"))));
             assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-3"))));
             session->setBackgroundTag(QStringLiteral("dedup"));
             session->saveInBackground();
             assert(session->writing() && session->writingPassively());
+            for (int waited = 0; !firstStarted.load() && waited < 6000; ++waited) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            assert(firstStarted.load() && "the first group is being written");
             session->cancelWrite();  // what the bar's Cancel calls
             assert(session->cancelRequested());
             releaseFirst = true;
