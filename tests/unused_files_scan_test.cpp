@@ -303,6 +303,14 @@ int main(int argc, char **argv)
         check(listed.count("PIONEER/Artwork/00001/a7_s.jpg") == 0, "any a7_<suffix> is used with a7");
         check(listed.count("PIONEER/Artwork/00001/a70.jpg") == 1, "a70 is not a7");
     }
+    // A stick whose own path holds a PIONEER (labelled so, or under a folder of that name): the rows' paths are
+    // read relative to the stick's root, so the scan is as usable as for any other, and finds the same files.
+    {
+        const fs::path labelled = fresh("PIONEER/stick");
+        const UnusedFilesScan scan = scanOf(labelled);
+        check(scan.usable, "a stick under a folder named PIONEER is read: " + scan.refusal);
+        check(names(scan) == baseline, "and lists what any other stick with these libraries does");
+    }
     // The stems.
     check(referenceStem("/PIONEER/USBANLZ/P039/000237A3/ANLZ0000.DAT") == "/pioneer/usbanlz/p039/000237a3/anlz0000", "a stem");
     check(referenceStem("PIONEER\\Artwork\\00001\\a7.jpg") == "/pioneer/artwork/00001/a7", "another spelling");

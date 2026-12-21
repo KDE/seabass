@@ -2020,7 +2020,8 @@ bool CleanupController::stageUnusedFilesRemoval()
         return false;  // the session reported the lock refusal; the page shows it
     }
     setStagedStatusMessage(QStringLiteral("Staged removing %1 files no library uses (%2). Press Save to remove them; "
-                                          "Undo puts them back.")
+                                          "whatever else is staged by then is saved with them, and Undo puts it all "
+                                          "back.")
                                .arg(m_unusedFiles.files.size())
                                .arg(humanSize(m_unusedFiles.bytes)));
     emit unusedFilesChanged();

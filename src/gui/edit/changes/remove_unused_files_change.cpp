@@ -80,11 +80,8 @@ QStringList RemoveUnusedFilesChange::targetPaths() const
     return paths;
 }
 
-const RemoveUnusedFilesChange::Verified &RemoveUnusedFilesChange::verified(SaveContext &ctx) const
+RemoveUnusedFilesChange::Verified RemoveUnusedFilesChange::verified(SaveContext &ctx) const
 {
-    if (m_verified) {
-        return *m_verified;
-    }
     Verified verified;
     try {
         std::vector<std::string> failed;
@@ -108,8 +105,7 @@ const RemoveUnusedFilesChange::Verified &RemoveUnusedFilesChange::verified(SaveC
     } catch (const std::exception &e) {
         verified.refusal = std::string("looking at the stick failed: ") + e.what();
     }
-    m_verified = std::move(verified);
-    return *m_verified;
+    return verified;
 }
 
 // Only a file that is unused right now goes into the record: one the change
@@ -118,7 +114,8 @@ std::vector<BackupTarget> RemoveUnusedFilesChange::filesToBackup(SaveContext &ct
 {
     std::vector<BackupTarget> targets;
     const std::filesystem::path root = pathFromQString(m_stickRoot);
-    for (const std::string &relative : verified(ctx).relativePaths) {
+    const Verified verifiedNow = verified(ctx);
+    for (const std::string &relative : verifiedNow.relativePaths) {
         targets.push_back({pathToUtf8(root / pathFromUtf8(relative)), BackupLabel});
     }
     return targets;
@@ -126,9 +123,12 @@ std::vector<BackupTarget> RemoveUnusedFilesChange::filesToBackup(SaveContext &ct
 
 ChangeOutcome RemoveUnusedFilesChange::apply(SaveContext &ctx)
 {
-    const Verified &now = verified(ctx);
+    m_removed = 0;
+    const Verified now = verified(ctx);
     if (!now.refusal.empty()) {
         ctx.log().record("unused files: left everything as it is. " + now.refusal);
+        ctx.addSummaryNote(QStringLiteral("The unused files were not removed, and stay staged. %1")
+                               .arg(QString::fromStdString(now.refusal)));
         return ChangeOutcome::leaveAlone();
     }
     const std::filesystem::path root = pathFromQString(m_stickRoot);
@@ -165,6 +165,7 @@ ChangeOutcome RemoveUnusedFilesChange::apply(SaveContext &ctx)
         }
         ++removed;
     }
+    m_removed = removed;
     ctx.log().record("unused files: removed " + std::to_string(removed) + " files, kept " + std::to_string(kept.size()));
     return ChangeOutcome::success();
 }

@@ -182,6 +182,31 @@ int main(int argc, char **argv)
         std::cout << "case 5 (files already gone are skipped) OK\n";
     }
 
+    // 6. A save that did not apply the change leaves it staged, with what it knew of the stick: the next save asks
+    //    the stick again. Here the backup pass ran (as it does before the apply) and then the stick changed, a
+    //    library naming a listed file, before the save that applies it.
+    {
+        fresh();
+        plant();
+        write(stick / "PIONEER" / "rekordbox" / "exportExt.pdb", "/PIONEER/Artwork/00001/a1.jpg");
+        const auto listed = allUnused(stick);
+        const auto removal = change(listed);
+        {
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {}, pioneer, {});
+            assert(!removal->filesToBackup(ctx).empty());  // a save that went no further than its backup
+        }
+        write(stick / "PIONEER" / "rekordbox" / "exportExt.pdb",
+              "/PIONEER/Artwork/00001/a1.jpg /PIONEER/Artwork/00099/a99.jpg");
+        const auto result = save({removal}, pioneer);
+        assert(result.error.isEmpty());
+        assert(fs::exists(stick / planted[2]) && fs::exists(stick / planted[3]) && "named since: it and its sibling stay");
+        assert(!fs::exists(stick / planted[0]) && !fs::exists(stick / planted[1]) && "the rest goes");
+        assert(removal->unitsWritten() == static_cast<int>(listed.size()) && "the summary counts files");
+        assert(removal->unitsSkipped() == 2 && "the two kept ones are counted as not removed");
+        std::cout << "case 6 (a change left staged by a save that did not apply it asks the stick again) OK\n";
+    }
+
     fs::remove_all(stick);
     std::cout << "ALL REMOVE UNUSED FILES CASES PASSED\n";
     return 0;

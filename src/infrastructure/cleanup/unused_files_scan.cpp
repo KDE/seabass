@@ -56,7 +56,7 @@ bool startsWith(const std::string &text, const std::string &prefix)
 
 bool isTokenChar(char c)
 {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '/';
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '/';  // path-ok: file names in a database, not a playlist
 }
 
 // A path cut at its extension: the first of the known ones (a name glued
@@ -270,10 +270,27 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
                 rekordbox::KaitaiRekordboxReader reader(pathToUtf8(pioneer));
                 const std::set<std::string> named(byteStems.begin(), byteStems.end());
                 const auto mustBeNamed = [&](const std::string &spelled, const char *what) {
-                    // The row's path cut back to where it starts under PIONEER: the reader joins it to the stick.
-                    const std::string lower = lowered(spelled);
-                    const std::size_t from = lower.find("/pioneer/");
-                    const std::string stem = referenceStem(from == std::string::npos ? spelled : spelled.substr(from));
+                    // The row's path relative to the stick: the reader joins it to the stick's root, whose own
+                    // names may hold a PIONEER (a stick labelled so, a Windows drive path), so the root is cut
+                    // off by its length and only without it a "/pioneer/" is looked for, the last one.
+                    std::string lower = lowered(spelled);
+                    for (char &c : lower) {
+                        c = c == '\\' ? '/' : c;
+                    }
+                    std::string rootPrefix = lowered(pathToUtf8(root));
+                    for (char &c : rootPrefix) {
+                        c = c == '\\' ? '/' : c;
+                    }
+                    while (!rootPrefix.empty() && rootPrefix.back() == '/') {
+                        rootPrefix.pop_back();
+                    }
+                    std::string relative = lower;
+                    if (!rootPrefix.empty() && startsWith(lower, rootPrefix + "/")) {  // path-ok: a stick root prefix of a file path
+                        relative = lower.substr(rootPrefix.size());
+                    } else if (const std::size_t from = lower.rfind("/pioneer/"); from != std::string::npos) {
+                        relative = lower.substr(from);
+                    }
+                    const std::string stem = referenceStem(relative);
                     used.insert(stem);
                     if (named.count(stem) == 0) {
                         scan.refusal = std::string("export.pdb names ") + what
@@ -425,7 +442,7 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
         // An image comes in sizes: a7.jpg, a7_m.jpg and whatever else a player or rekordbox keeps
         // beside it. Any "<name>_<suffix>" is used when any of the family is named.
         const auto familyOf = [](const std::string &stem) {
-            const std::size_t slash = stem.find_last_of('/');
+            const std::size_t slash = stem.find_last_of('/');  // path-ok: an artwork file's stem, not a playlist
             const std::size_t underscore = stem.find('_', slash == std::string::npos ? 0 : slash);
             return underscore == std::string::npos ? stem : stem.substr(0, underscore);
         };

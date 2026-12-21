@@ -45,6 +45,10 @@ public:
     QString subject() const override;
     QString unit() const override;
     QString verb() const override;
+    // The files asked for are the units, so the summary counts files and not "1 of 1"; of them, those this
+    // save did not remove (a library names them now, or they were gone) are counted skipped.
+    int unitsWritten() const override { return static_cast<int>(m_planned.size()); }
+    int unitsSkipped() const override { return static_cast<int>(m_planned.size()) - m_removed; }
     QStringList formatsTouched() const override { return {}; }
     bool writesRows() const override { return false; }
     QStringList targetPaths() const override;
@@ -54,20 +58,22 @@ public:
     static QString changeId() { return QStringLiteral("unused-files"); }
 
 private:
-    // The listed files that the stick still has no use for, looked up once
-    // per change (the backup pass and the apply see the same answer). Empty
-    // with a `refusal` when the stick cannot say.
+    // The listed files that the stick still has no use for, looked up anew
+    // at every call: a save that did not apply this change (cancelled while
+    // waiting, the backup refused, rolled back) leaves it staged, and the
+    // next save must not delete by an answer from before whatever changed on
+    // the stick since. Empty with a `refusal` when the stick cannot say.
     struct Verified
     {
         std::vector<std::string> relativePaths;
         std::string refusal;
     };
-    const Verified &verified(SaveContext &ctx) const;
+    Verified verified(SaveContext &ctx) const;
 
     QString m_stickRoot;
     std::vector<std::string> m_planned;
     FailedCatalogs m_failedCatalogs;
-    mutable std::optional<Verified> m_verified;
+    int m_removed = 0;  // by the last apply()
 };
 
 }  // namespace seabass::gui

@@ -54,7 +54,7 @@ TestCase {
                 + "40 artwork images, 10 leftovers of saves that did not finish. Many small files make a backup of a "
                 + "FAT32 stick slow.");
         verify(notice.text.indexOf("1250") < notice.text.indexOf("96.0 MB"), "the count first");
-        verify(!/[–—]|--/.test(notice.text), "no dashes on screen");
+        verify(!/[\u2013\u2014]|--/.test(notice.text), "no dashes on screen");
     }
 
     function test_singulars() {
