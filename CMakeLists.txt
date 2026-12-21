@@ -7280,10 +7280,14 @@ target_include_directories(stick_hardware_info_test PRIVATE src tests)
 target_link_libraries(stick_hardware_info_test PRIVATE seabass_core)
 add_test(NAME stick_hardware_info_test COMMAND stick_hardware_info_test)
 
-add_executable(usb_sysfs_test tests/usb_sysfs_test.cpp)
-target_include_directories(usb_sysfs_test PRIVATE src tests)
-target_link_libraries(usb_sysfs_test PRIVATE seabass_core)
-add_test(NAME usb_sysfs_test COMMAND usb_sysfs_test)
+# Linux only, like the product's use of sysfs (stick_hardware_info.cpp): the tree it lays out has ':' in
+# its directory names ("1-0:1.0") and symlinks, neither of which Windows makes.
+if(UNIX AND NOT APPLE)
+    add_executable(usb_sysfs_test tests/usb_sysfs_test.cpp)
+    target_include_directories(usb_sysfs_test PRIVATE src tests)
+    target_link_libraries(usb_sysfs_test PRIVATE seabass_core)
+    add_test(NAME usb_sysfs_test COMMAND usb_sysfs_test)
+endif()
 
 add_executable(find_stick_archive_test tests/find_stick_archive_test.cpp)
 target_include_directories(find_stick_archive_test PRIVATE src)
