@@ -718,9 +718,11 @@ QVariantMap EditSessionRegistry::mountedStickFor(const QString &libraryId, const
         && strongStickIdentityAt(QString::fromStdString(stick->mountPoint)) != expectedStrongId) {
         return {};
     }
+    // Paths as a page holds them, with forward slashes (qt_path.hpp): the
+    // stick list keeps the native spelling, and a session compares these.
     return {{QStringLiteral("stickLabel"), QString::fromStdString(stick->label)},
-            {QStringLiteral("rekordboxPath"), QString::fromStdString(stick->rekordboxPath.value_or(std::string()))},
-            {QStringLiteral("enginePath"), QString::fromStdString(stick->enginePath.value_or(std::string()))}};
+            {QStringLiteral("rekordboxPath"), qtPathFromUtf8(stick->rekordboxPath.value_or(std::string()))},
+            {QStringLiteral("enginePath"), qtPathFromUtf8(stick->enginePath.value_or(std::string()))}};
 }
 
 QString EditSessionRegistry::libraryIdForPath(const QString &anyLibraryPath)
