@@ -288,6 +288,48 @@ TestCase {
         }
     }
 
+    // A playlist whose own title holds a "/" ("Box400/Slash", at the top
+    // level) beside a folder of its leading name ("Box400", holding
+    // "Inner"), as Engine DJ can make them: a move of the folder leaves the
+    // playlist where it is, and open (#324).
+    function test_aSlashInATitleIsNoFolder() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Box400/Slash"], "slash.mp3").length > 0);
+        verify(stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Box400", "Inner"], "inner.mp3").length > 0);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const stack = createTemporaryObject(stackComponent, testCase);
+        const page = stack.push(browseComponent, {format: "engine", rekordboxPath: pioneer, enginePath: engine,
+                                                  playbackController: realPlayback,
+                                                  appSettingsController: realAppSettings});
+        tryCompare(stack, "busy", false);
+        const scan = findChild(page, "scanController");
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "the stick is read");
+        const slashed = "Box400/Slash";
+        const row = scan.playlistTreeRows.find(r => r.path === slashed);
+        verify(row !== undefined && row.depth === 0 && row.name === slashed, "a top-level playlist titled " + slashed);
+        verify(scan.playlistNames.indexOf("Box400/Inner") >= 0, "the folder Box400 holds Inner");
+        page.selectPlaylist(scan.playlistNames.indexOf(slashed) + 1, slashed, false);
+        const list = findChild(page, "trackListView");
+        tryCompare(list, "count", 1, 30000, "the playlist's own track is listed");
+        const t = {stick: stick, pioneer: pioneer, engine: engine, stack: stack, page: page, scan: scan, list: list,
+                   session: EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer))};
+        const edits = page.playlistEditController;
+        let pending = t.session.pendingCount;
+        verify(edits.createFolder(pioneer, engine, "Crate400"), edits.errorMessage);
+        staged(t, pending, "the folder");
+        pending = t.session.pendingCount;
+        verify(edits.movePlaylist(pioneer, engine, ["Box400"], ["Crate400"], ""), edits.errorMessage);
+        staged(t, pending, "the folder's move");
+        saveAndReread(t);
+        verify(scan.playlistNames.indexOf("Crate400/Box400/Inner") >= 0, "the folder moved: " + scan.playlistNames.join(", "));
+        compare(page.shownPlaylist, slashed, "the playlist titled " + slashed + " stays open");
+        compare(page.selectedPlaylistIndex, scan.playlistNames.indexOf(slashed) + 1, "its row is picked");
+        compare(list.count, 1, "its own track is listed");
+        compare(trackRow(t, 0).title, "slash.mp3");
+    }
+
     function test_theOpenPlaylistRenamedFollowsTheNewName_data() {
         return [{tag: "picked in the sidebar", remember: true}, {tag: "restored, not remembered", remember: false}];
     }

@@ -3318,9 +3318,11 @@ Page {
             root.createdBySave = "";
         }
     }
-    // The playlist shown when a Save starts, as {path, remember}: path is
-    // where the stick has it once the save is written ("" for All tracks),
-    // remember whether it is the playlist picked last. The reread after the
+    // The playlist shown when a Save starts, as {titles, path, remember}:
+    // titles are its node's titles from the top level down once the save
+    // is written (null for a playlist the tree does not list yet, a new
+    // one: then path, its name), path is "" for All tracks, and remember
+    // says whether it is the playlist picked last. The reread after the
     // save shows it again (restoreSelectedPlaylist()), or All tracks when
     // the save deleted it (#400). Without it the reread went back to the
     // playlist picked last by its old path: a playlist renamed or moved
@@ -3329,29 +3331,65 @@ Page {
     // there is nothing to keep; dropped when the reread is over, and when
     // no reread follows the save.
     property var playlistToKeep: null
+    // The titles of the tree's node at `path`, from the top level down, by
+    // the rows' parent links; null when `rows` list no such node (`playlist`
+    // true: no such playlist). Never by splitting the path: a title may
+    // hold a "/" (#324).
+    function treeTitlesOf(rows, path, playlist) {
+        const row = rows.find(r => r.path === path && (playlist !== true || r.playlist === true));
+        if (row === undefined) {
+            return null;
+        }
+        const titles = [row.name];
+        for (let parent = row.parent; parent.length > 0;) {
+            const up = rows.find(r => r.path === parent);
+            if (up === undefined) {
+                return null;
+            }
+            titles.unshift(up.name);
+            parent = up.parent;
+        }
+        return titles;
+    }
+    // The path of the playlist whose titles are `titles` in the tree read
+    // now, or "" when it lists none.
+    function playlistWithTitles(titles) {
+        const rows = scanController.playlistTreeRows;
+        const same = row => {
+            const own = root.treeTitlesOf(rows, row.path, true);
+            return own !== null && own.length === titles.length && own.every((t, i) => t === titles[i]);
+        };
+        const found = rows.find(r => r.playlist === true && same(r));
+        return found === undefined ? "" : found.path;
+    }
     function playlistAfterSave() {
         // Own Recordings, a folder and a summary page are kept as before.
         if (root.showingRecordings || root.folderShown || root.summaryPageShown) {
             return null;
         }
-        // Shown under its new name already where a rename waits. A move
-        // waiting takes it (or the folder it is in) elsewhere: the moves in
-        // the order Save writes them, each naming the tree as the ones
-        // before it leave it.
-        let path = root.shownPlaylist;
-        const edits = path.length > 0 && ("stagedTreeEdits" in root.playlistEditController)
+        const last = root.appSettingsController.lastPlaylistName;
+        const shown = root.shownPlaylist;
+        const remember = shown.length > 0 && scanController.currentPlaylistName(last) === shown;
+        // Shown under its new name already where a rename waits.
+        let titles = shown.length > 0 ? root.treeTitlesOf(scanController.playlistTreeRows, shown, true) : null;
+        if (titles === null) {
+            return {titles: null, path: shown, remember: remember};
+        }
+        // A move waiting takes it (or a folder it is in) elsewhere: the moves
+        // in the order Save writes them, each naming the tree by its titles
+        // as the ones before it leave it. Title by title: a playlist whose
+        // title holds a "/" is not inside a folder of its leading name.
+        const edits = ("stagedTreeEdits" in root.playlistEditController)
             ? root.playlistEditController.stagedTreeEdits() : [];
         for (const edit of edits) {
-            if (edit.kind !== "move" || edit.titles.length === 0) {
+            const moved = edit.titles;
+            if (edit.kind !== "move" || moved.length === 0 || moved.length > titles.length
+                || !moved.every((t, i) => t === titles[i])) {
                 continue;
             }
-            const from = edit.titles.join("/");
-            if (path === from || path.startsWith(from + "/")) {
-                path = edit.parent.concat([edit.titles[edit.titles.length - 1]]).join("/") + path.slice(from.length);
-            }
+            titles = edit.parent.concat([moved[moved.length - 1]]).concat(titles.slice(moved.length));
         }
-        const last = root.appSettingsController.lastPlaylistName;
-        return {path: path, remember: path.length > 0 && scanController.currentPlaylistName(last) === root.shownPlaylist};
+        return {titles: titles, path: shown, remember: remember};
     }
     // Set when a Save finishes, to the playlist that Save created: the
     // reread of the stick then selects it where the stick lists it (last)
@@ -4312,8 +4350,9 @@ Page {
         const kept = root.playlistToKeep;
         if (kept !== null && scanController.busy) {
             root.playlistToKeep = null;
-            const keptIndex = kept.path.length > 0 ? scanController.playlistNames.indexOf(kept.path) : -1;
-            root.selectPlaylist(keptIndex + 1, kept.path, keptIndex >= 0 && kept.remember);
+            const path = kept.titles !== null ? root.playlistWithTitles(kept.titles) : kept.path;
+            const keptIndex = path.length > 0 ? scanController.playlistNames.indexOf(path) : -1;
+            root.selectPlaylist(keptIndex + 1, path, keptIndex >= 0 && kept.remember);
             return;
         }
         // No read of the stick: the list changed under a rename staged or
