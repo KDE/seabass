@@ -21,10 +21,10 @@ TestCase {
     when: windowShown
 
     // Bound as Main.qml binds the app's one player: nothing is read
-    // while a library is being written (see tst_CleanupPage).
+    // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
         id: realPlayback
-        libraryBusy: EditSessionRegistry.anyWriting
+        writePlaces: EditSessionRegistry.writePlaces
     }
 
     // Only what the page and its frame (HealthCheckPage) read.

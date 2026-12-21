@@ -85,7 +85,7 @@ TestCase {
     // Bound, and closed, as Main.qml has them.
     Component {
         id: playerComponent
-        PlaybackController { libraryBusy: EditSessionRegistry.anyWriting }
+        PlaybackController { writePlaces: EditSessionRegistry.writePlaces }
     }
     Component {
         id: windowComponent

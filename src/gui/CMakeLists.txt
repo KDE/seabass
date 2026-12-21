@@ -458,6 +458,7 @@ set(SEABASS_GUI_SOURCES
     edit/library_edit_session.cpp
     edit/archive_location.hpp
     edit/edit_session_registry.hpp
+    edit/write_places.hpp
     edit/edit_session_registry.cpp
     edit/direct_write_hold.hpp
     edit/direct_write_hold.cpp

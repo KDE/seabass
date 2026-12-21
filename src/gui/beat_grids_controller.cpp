@@ -989,7 +989,7 @@ BeatGridsController::BeatGridsController(QObject *parent) : QObject(parent)
     m_options.overwritePlayerWaveforms = true;
     m_options.waveformFollowsKeptGrid = true;
     recount();
-    // The rows' reads wait while any library is being written.
+    // The rows' reads wait while this stick's library is being written.
     connect(EditSessionRegistry::instance(), &EditSessionRegistry::stateChanged, this,
             &BeatGridsController::onWriteStateChanged);
     connect(this, &BeatGridsController::writingChanged, this, &BeatGridsController::onWriteStateChanged);
@@ -1024,7 +1024,11 @@ bool BeatGridsController::writing() const
 
 bool BeatGridsController::rowReadsHeld() const
 {
-    return writing() || EditSessionRegistry::instance()->anyWriting();
+    // This page's own save, or any write on the stick its two libraries
+    // are on. A restore onto another stick is no reason to wait (#342);
+    // a write that names no stick still is (writePlaces).
+    const auto *registry = EditSessionRegistry::instance();
+    return writing() || registry->writingAt(m_rekordboxPath) || registry->writingAt(m_enginePath);
 }
 
 void BeatGridsController::onWriteStateChanged()
@@ -1056,8 +1060,8 @@ void BeatGridsController::onWriteStateChanged()
         }
         return;
     }
-    // Any library may now say something else about any track. What was
-    // read stays drawn until each row has its track's again.
+    // This stick's libraries may now say something else about any track.
+    // What was read stays drawn until each row has its track's again.
     ++m_rowGeneration;
     emit rowAnalysesStale();
     pumpRowReads();
@@ -1655,6 +1659,9 @@ void BeatGridsController::load(const QString &rekordboxPath, const QString &engi
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
     attachSession();
+    // Held or not by this stick's writes now that its paths are known; the
+    // rows ask for their reads once the libraries are in.
+    m_rowReadsHeld = rowReadsHeld();
     startLoad();
 }
 

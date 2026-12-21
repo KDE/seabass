@@ -15,6 +15,7 @@
 #include <filesystem>
 
 #include "gui/edit/stick_trouble_notes.hpp"
+#include "gui/edit/write_places.hpp"
 #include "gui/edit/stick_write_costs.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
@@ -160,6 +161,65 @@ int EditSessionRegistry::writesRunning() const
         running += countsAsWrite(holds.purpose) ? holds.writes : 0;
     }
     return running;
+}
+
+QStringList EditSessionRegistry::writePlaces() const
+{
+    QStringList places;
+    const auto add = [&places](const QString &place) {
+        if (!places.contains(place)) {
+            places.append(place);
+        }
+    };
+    // A save writes its own stick. A session that names neither its stick
+    // nor where it is mounted holds every reader, as before.
+    for (const auto &[id, session] : m_sessions) {
+        if (!session->writing()) {
+            continue;
+        }
+        const QString root = session->stickRoot();
+        const QString mount = session->mountPoint();
+        if (root.isEmpty() && mount.isEmpty()) {
+            add(QString());
+            continue;
+        }
+        if (!root.isEmpty()) {
+            add(root);
+        }
+        if (!mount.isEmpty()) {
+            add(mount);
+        }
+    }
+    for (const auto &[id, holds] : m_directHolds) {
+        if (holds.writes <= 0 || !countsAsWrite(holds.purpose)) {
+            continue;
+        }
+        if (holds.purpose == QLatin1String("restore")) {
+            add(holds.jobRoot);  // empty only if a restore named no target: then everywhere
+        } else if (holds.purpose == QLatin1String("restore-source")) {
+            // The stick the backup is read from: a write only where the
+            // restore writes it (the archive on its own library's stick).
+            // Read only, or on the computer, it holds nobody's reads.
+            if (holds.jobWritesStick) {
+                add(holds.jobRoot);
+            }
+        } else {
+            // A direct write that names no stick: every reader waits, as
+            // with anyWriting.
+            add(QString());
+        }
+    }
+    // A restore to a blank drive takes no lock, so only the gate knows of
+    // it; the drive is being written all the same.
+    if (const auto job = infrastructure::StickJobGate::instance().firstJob(); job && job->second.purpose == "restore") {
+        add(QString::fromUtf8(job->first.c_str()));
+    }
+    return places;
+}
+
+bool EditSessionRegistry::writingAt(const QString &path) const
+{
+    return writePlacesCover(writePlaces(), path);
 }
 
 bool EditSessionRegistry::stickJobRunning() const
@@ -901,6 +961,7 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         holds.purpose = purpose;
         holds.jobRoot = jobRoot;
         holds.jobLabel = stickLabel;
+        holds.jobWritesStick = writesStick;
     }
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the
@@ -930,6 +991,7 @@ void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryI
         it->second.purpose.clear();
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();
+        it->second.jobWritesStick = false;
         releaseCookieIfUnneeded(libraryId);
         if (m_pulledWrites.count(libraryId) > 0) {
             // A mark from an earlier write stays, and goes when the stick
@@ -960,6 +1022,7 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
         it->second.purpose.clear();
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();
+        it->second.jobWritesStick = false;
         releaseCookieIfUnneeded(libraryId);
         if (succeeded && !it->second.anyFailed && libraryPresent(libraryId)) {
             // Done and said so, and no write beside it failed: a pull

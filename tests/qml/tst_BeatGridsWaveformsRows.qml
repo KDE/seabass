@@ -32,10 +32,10 @@ TestCase {
     // The player a row's waveform loads its track into, as Main.qml hands
     // the page one; a test that opens the zoomed popup passes it.
     // Bound as Main.qml binds the app's one player: nothing is read
-    // while a library is being written (see tst_CleanupPage).
+    // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
         id: realPlayback
-        libraryBusy: EditSessionRegistry.anyWriting
+        writePlaces: EditSessionRegistry.writePlaces
     }
 
     function fixture(name) {
@@ -68,7 +68,15 @@ TestCase {
     // can shut it before a click elsewhere.
     property var openedPicker: null
 
+    // A restore hold a test took (test_rowsReadDuringARestoreOntoAnotherStick),
+    // let go of here also when the test fails half way.
+    property string heldRestoreRoot: ""
+
     function cleanup() {
+        if (testCase.heldRestoreRoot.length > 0) {
+            controllerFixture.releaseStickJob(testCase.heldRestoreRoot);
+            testCase.heldRestoreRoot = "";
+        }
         testCase.openedPicker = null;
         EditSessionRegistry.discardAll();
         SystemFontMetrics.generalPointSizeOverride = 0;
@@ -498,6 +506,23 @@ TestCase {
         popup.close();
         tryCompare(popup, "visible", false);
         realPlayback.stop();
+    }
+
+    // A restore is a write only on the stick it writes (#342): restoring
+    // onto another stick, this page's rows are read and drawn as usual,
+    // where before every stick's rows waited for the restore to end.
+    function test_rowsReadDuringARestoreOntoAnotherStick() {
+        const other = controllerFixture.jobStick("JOBRW");
+        verify(other.length > 0, "the other stick is made");
+        verify(controllerFixture.holdStickJob(other, "restore"), "the restore onto the other stick has its hold");
+        testCase.heldRestoreRoot = other;
+        verify(EditSessionRegistry.anyWriting, "a write for the window");
+        const o = openOn(t73());
+        showPlaylist(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        const view = rowWaveformOf(delegateInView(o.page, b01));
+        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "B01's analysis is read beside the restore");
+        tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
     }
 
     function test_rowStateBlendsInAfterChecking() {

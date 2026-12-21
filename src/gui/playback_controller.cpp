@@ -30,6 +30,7 @@
 #include "application/path_key.hpp"
 #include "domain/beat_grid.hpp"
 #include "gui/stick_events.hpp"
+#include "gui/edit/write_places.hpp"
 #if defined(Q_OS_LINUX)
 #include "mpris_service.hpp"
 #endif
@@ -509,8 +510,8 @@ QMediaPlayer *PlaybackController::player()
         if (status != QMediaPlayer::EndOfMedia || m_extractRefused) {
             return;
         }
-        if (m_libraryBusy) {
-            m_advanceWhenLibraryFree = true;   // see libraryBusy
+        if (libraryBusyAt(m_queueLibraryPath)) {
+            m_advanceWhenLibraryFree = true;   // see writePlaces
         } else if (hasNext()) {
             next();
         }
@@ -780,7 +781,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         // too). The audio plays now; the analysis is read when the write
         // ends.
         if (!libraryPath.isEmpty()) {
-            if (m_libraryBusy) {
+            if (libraryBusyAt(libraryPath)) {
                 m_analysisPending = true;
             } else {
                 readLoadedAnalysis();
@@ -956,7 +957,9 @@ PlaybackController::CachedAnalysis PlaybackController::cachedAnalysis(const QStr
     // A list's rows ask here as they are built, which a save's
     // changes to the list make happen in the middle of it. Nothing is
     // kept, so the row asks again when the write ends (analysisRevision).
-    if (m_libraryBusy) {
+    // Only a write on this row's own library: a restore onto another
+    // stick changes nothing here (writePlaces).
+    if (libraryBusyAt(libraryPath)) {
         return {};
     }
     const auto index = format == QLatin1String("rekordbox") ? anlzIndexFor(libraryPath) : nullptr;
@@ -1003,7 +1006,7 @@ void PlaybackController::prepareReadCopy(const QString &engineLibraryPath) const
                 }
                 self->forgetAnalyses();  // the rows that waited ask again
                 // And the loaded track, when its analysis waited too.
-                if (self->m_analysisPending && !self->m_libraryBusy && self->m_hasTrack
+                if (self->m_analysisPending && !self->libraryBusyAt(engineLibraryPath) && self->m_hasTrack
                     && self->m_currentLibraryPath == engineLibraryPath) {
                     self->m_analysisPending = false;
                     self->readLoadedAnalysis();
@@ -1123,7 +1126,7 @@ void PlaybackController::requestDetailWaveform()
     }
     // Wanted even when it is already here: a popup closed and opened
     // again finds the detail delivered, and a write ending after that
-    // must still ask for it again (setLibraryBusy(false)).
+    // must still ask for it again (readAgainAfterWrite()).
     m_detailWanted = true;
     if (m_detailSerial == m_trackSerial) {
         return;
@@ -1137,9 +1140,9 @@ void PlaybackController::requestDetailWaveform()
     }
     // Not while a library is being written: an analysis file, the
     // database or an audio file's tags can be half rewritten.
-    // setLibraryBusy(false) asks again. An Engine 2.x or 3.x overview
+    // readAgainAfterWrite() asks again. An Engine 2.x or 3.x overview
     // load() kept is handed over meanwhile.
-    if (m_libraryBusy) {
+    if (libraryBusyAt(m_currentLibraryPath)) {
         if (engine && m_loadedDetailKept) {
             setDetailWaveform(columnBytes(m_loadedDetail), m_loadedDetail.msPerColumn,
                               QString::fromLatin1(domain::waveformLookName(m_loadedDetail.look)), serial);
@@ -1410,11 +1413,49 @@ void PlaybackController::setLibraryBusy(bool busy)
         // A read under way may meet a file half rewritten; asked again
         // once the write is over.
         m_detailRequest.cancel();
+    } else {
+        readAgainAfterWrite();
     }
-    if (!busy) {
-        // A write has just finished, and any library may now say something
-        // else about any track: a sample rate recorded, a grid replaced.
-        forgetAnalyses();
+}
+
+bool PlaybackController::libraryBusyAt(const QString &libraryPath) const
+{
+    return m_libraryBusy || writePlacesCover(m_writePlaces, libraryPath);
+}
+
+void PlaybackController::setWritePlaces(const QStringList &places)
+{
+    if (places == m_writePlaces) {
+        return;
+    }
+    const QStringList before = std::exchange(m_writePlaces, places);
+    emit writePlacesChanged();
+    // A write began on the loaded track's library: a detail read under
+    // way may meet a file half rewritten, and is asked again when it ends.
+    // A write on another stick leaves it alone.
+    if (m_hasTrack && libraryBusyAt(m_currentLibraryPath)
+        && !writePlacesCover(before, m_currentLibraryPath)) {
+        m_detailRequest.cancel();
+    }
+    // A write ended somewhere: what it wrote is read again. Rows and the
+    // player of a library still being written keep waiting
+    // (libraryBusyAt), and are read when that one ends.
+    const bool ended = std::any_of(before.begin(), before.end(),
+                                   [&places](const QString &place) { return !places.contains(place); });
+    if (ended && !m_libraryBusy) {
+        readAgainAfterWrite();
+    }
+}
+
+void PlaybackController::readAgainAfterWrite()
+{
+    // A write has just finished, and its library may now say something
+    // else about any track: a sample rate recorded, a grid replaced. The
+    // kept analyses of every library go, which costs a read each, rather
+    // than tell apart which one the write was on.
+    forgetAnalyses();
+    const bool loadedFree = !libraryBusyAt(m_currentLibraryPath);
+    if (loadedFree) {
         // What was delivered may be what the write replaced: dropped, and
         // read again if the popup still wants it.
         if (m_detailSerial >= 0) {
@@ -1440,7 +1481,7 @@ void PlaybackController::setLibraryBusy(bool busy)
             requestDetailWaveform();
         }
     }
-    if (!busy && m_advanceWhenLibraryFree) {
+    if (m_advanceWhenLibraryFree && !libraryBusyAt(m_queueLibraryPath)) {
         m_advanceWhenLibraryFree = false;
         if (m_player && m_player->mediaStatus() == QMediaPlayer::EndOfMedia) {
             next();
@@ -1510,7 +1551,7 @@ int PlaybackController::playableRowFrom(int row, int step) const
 
 void PlaybackController::loadQueueRow(int row)
 {
-    if (row < 0 || m_libraryBusy) {
+    if (row < 0 || libraryBusyAt(m_queueLibraryPath)) {
         return;
     }
     const QString previousSourceId = m_currentSourceId;

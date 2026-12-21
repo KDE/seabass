@@ -25,12 +25,12 @@ TestCase {
     when: windowShown
 
     // Bound as Main.qml binds the app's one player: no analysis is read
-    // while a library is being written. Unbound, the rows' waveform reads
+    // from a library while it is being written. Unbound, the rows' waveform reads
     // during the save met its Engine writer, which failed "database is
     // locked" and rolled the save back.
     PlaybackController {
         id: realPlayback
-        libraryBusy: EditSessionRegistry.anyWriting
+        writePlaces: EditSessionRegistry.writePlaces
     }
     AppSettingsController { id: realAppSettings }
 

@@ -15,8 +15,9 @@ import SeabassGui
 //   opened again shows the same live progress.
 // - A second backup is refused, on the page with the reason beside the
 //   disabled button, and in code with the same sentence.
-// - The player goes on to the next track during a backup (not during a
-//   restore), which a backup used to stop without a word.
+// - The player goes on to the next track during a backup, which a backup
+//   used to stop without a word; during a restore only a queue on the
+//   stick being restored to waits, and so do only that stick's waveforms.
 // - Closing the window asks: Close when done closes once the backup has
 //   ended and not before, Stop and close stops it and closes, Keep
 //   working leaves it running.
@@ -36,7 +37,22 @@ TestCase {
         return win;
     }
 
+    // Stick job holds a test took itself, let go of here also when the
+    // test fails half way: one left would refuse every job after it.
+    property var heldJobRoots: []
+    function holdJob(root, purpose) {
+        const held = controllerFixture.holdStickJob(root, purpose);
+        if (held) {
+            heldJobRoots = heldJobRoots.concat([root]);
+        }
+        return held;
+    }
+
     function cleanup() {
+        for (const root of heldJobRoots) {
+            controllerFixture.releaseStickJob(root);
+        }
+        heldJobRoots = [];
         controllerFixture.holdBackupRuns(false);
         tryVerify(() => !StickJobs.running, 30000, "every backup has ended");
         EditSessionRegistry.quitting = false;
@@ -152,41 +168,94 @@ TestCase {
         compare(reason.visible, false, "done: the next one may start");
     }
 
-    // The player as the window has it, and a queue to walk.
+    // The window's own player (Main.qml's, bound as the app binds it),
+    // and a queue to walk.
     readonly property string aFile: Qt.resolvedUrl("tst_StickJobs.qml").toString()
         .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1")
-    PlaybackController { id: player; libraryBusy: EditSessionRegistry.anyWriting }
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
     ListModel { id: queue }
-    function loadQueue() {
+    function windowPlayer(win) {
+        const bar = findChild(win, "playerBar");
+        verify(bar !== null && bar.controller !== null, "the window has its player");
+        return bar.controller;
+    }
+    function loadQueue(player, libraryPath) {
         player.stop();
         queue.clear();
         for (const id of ["a", "b"]) {
             queue.append({sourceId: id, filePath: aFile, streamingSource: "", title: "Track " + id,
                           artist: "Artist", artworkPath: ""});
         }
-        player.setQueue(queue, "rekordbox", "/lib");
-        player.load("rekordbox", "/lib", "a", aFile, "Track a", "Artist", "", []);
+        player.setQueue(queue, "rekordbox", libraryPath);
+        player.load("rekordbox", libraryPath, "a", aFile, "Track a", "Artist", "", []);
+    }
+    // How many of `ids` the player draws a row waveform for.
+    function drawnCount(player, pioneer, ids) {
+        let drawn = 0;
+        for (const id of ids) {
+            if (player.waveformFor("rekordbox", pioneer, id).length > 0) {
+                drawn++;
+            }
+        }
+        return drawn;
     }
 
     function test_c_thePlayerGoesOnDuringABackup() {
+        const win = makeWindow();
+        const player = windowPlayer(win);
         const stick = controllerFixture.jobStick("JOBP");
-        verify(controllerFixture.holdStickJob(stick, "backup"), "the backup's hold is taken");
+        verify(holdJob(stick, "backup"), "the backup's hold is taken");
         verify(EditSessionRegistry.stickJobRunning, "a stick job runs");
         compare(EditSessionRegistry.anyWriting, false, "but no write");
-        compare(player.libraryBusy, false, "so the player is not held");
-        loadQueue();
+        loadQueue(player, "/lib");
         player.next();
-        compare(player.currentSourceId, "b", "and goes on to the next track");
+        compare(player.currentSourceId, "b", "so the player goes on to the next track");
         controllerFixture.releaseStickJob(stick);
 
-        // A restore writes the stick: then the player waits, as before.
-        verify(controllerFixture.holdStickJob(stick, "restore"), "the restore's hold is taken");
-        compare(player.libraryBusy, true, "a restore holds the player");
-        loadQueue();
+        // A restore writes the stick: a queue on it waits, as before.
+        verify(holdJob(stick, "restore"), "the restore's hold is taken");
+        loadQueue(player, stick + "/PIONEER");
         player.next();
         compare(player.currentSourceId, "a", "next waits for the restore");
         controllerFixture.releaseStickJob(stick);
-        compare(player.libraryBusy, false);
+        player.stop();
+    }
+
+    // A restore is a write only on the stick it writes (#342): restoring
+    // onto stick A, stick B's rows draw their waveforms and a queue on B
+    // goes on, where before every stick waited for the restore. A's own
+    // rows and queue wait, and are read once it is over.
+    function test_c2_aRestoreHoldsOnlyItsOwnStick() {
+        const win = makeWindow();
+        const player = windowPlayer(win);
+        const stickA = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stickB = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stickA.length > 0 && stickB.length > 0, "the fixture must copy, twice");
+        const pioneerA = stickA + "/PIONEER";
+        const pioneerB = stickB + "/PIONEER";
+        const idsA = stickFixture.rekordboxTrackIds(pioneerA, 12);
+        const idsB = stickFixture.rekordboxTrackIds(pioneerB, 12);
+        compare(idsB.length, 12, "the fixture has the tracks to ask about");
+
+        verify(holdJob(stickA, "restore"), "the restore onto A has its hold");
+        verify(EditSessionRegistry.anyWriting, "a write for the window, which asks before it closes");
+        verify(drawnCount(player, pioneerB, idsB) >= 6, "stick B's rows draw their waveforms meanwhile");
+        compare(drawnCount(player, pioneerA, idsA), 0, "stick A's rows wait for the restore");
+
+        loadQueue(player, pioneerB);
+        player.next();
+        compare(player.currentSourceId, "b", "a queue on B goes on to the next track");
+        loadQueue(player, pioneerA);
+        player.next();
+        compare(player.currentSourceId, "a", "a queue on A waits");
+
+        controllerFixture.releaseStickJob(stickA);
+        tryVerify(() => drawnCount(player, pioneerA, idsA) >= 6, 5000, "A's rows are read once the restore is over");
+        player.next();
+        compare(player.currentSourceId, "b", "and its queue goes on");
         player.stop();
     }
 

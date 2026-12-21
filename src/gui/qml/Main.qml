@@ -33,8 +33,10 @@ ApplicationWindow {
         id: playbackCtrl
         // The app's one player is the one the desktop's media keys reach.
         desktopMediaControls: true
-        // Nothing moves through the queue while a library is being written.
-        libraryBusy: EditSessionRegistry.anyWriting
+        // Nothing moves through the queue, and no waveform is read, from a
+        // library while it is being written; a write on one stick leaves
+        // the others alone (a restore, #342).
+        writePlaces: EditSessionRegistry.writePlaces
     }
     // A stick plugged in or taken out: what the player kept about tracks
     // under a mount path may now be about another stick's.

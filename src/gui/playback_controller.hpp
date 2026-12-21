@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QStringList>
 #include <QVariantList>
 #include <QtGlobal>
 
@@ -106,10 +107,11 @@ class PlaybackController : public QObject
     Q_PROPERTY(QList<qreal> beatTimesMs READ beatTimesMs NOTIFY loadedAnalysisChanged)
     Q_PROPERTY(QList<int> beatNumbers READ beatNumbers NOTIFY loadedAnalysisChanged)
     // True while the loaded track's analysis (waveform, beats, the grid
-    // beatTicksAt() draws) waits for a write to end: load() during
-    // libraryBusy plays the audio but opens no library, and the analysis
-    // is read when libraryBusy goes false. A binding on beatTicksAt()
-    // reads this too, so the grid is laid out again then.
+    // beatTicksAt() draws) waits for a write to end: load() while its
+    // library is being written (libraryBusy, writePlaces) plays the audio
+    // but opens no library, and the analysis is read when that write
+    // ends. A binding on beatTicksAt() reads this too, so the grid is laid
+    // out again then.
     Q_PROPERTY(bool analysisPending READ analysisPending NOTIFY loadedAnalysisChanged)
     // Goes up by one whenever the loaded track changes (load, loadFile,
     // stop): what a binding on beatTicksAt() depends on to lay out the
@@ -145,19 +147,27 @@ class PlaybackController : public QObject
     Q_PROPERTY(bool desktopMediaControls READ desktopMediaControls WRITE setDesktopMediaControls NOTIFY desktopMediaControlsChanged)
     Q_PROPERTY(bool hasNext READ hasNext NOTIFY queueChanged)
     Q_PROPERTY(bool hasPrevious READ hasPrevious NOTIFY queueChanged)
-    // Set while anything is writing a library (Main.qml binds it to
-    // EditSessionRegistry.anyWriting). Moving through the queue opens
-    // the library -- Engine's through libdjinterop, which opens it for
-    // writing -- and with a queue that happens with nobody at the
-    // keyboard: a track ends in the middle of a save. While this is set
-    // next(), previous() and the end of a track load nothing; a track
-    // that ended meanwhile is followed by the next one when it clears.
+    // Where a library is being written now: Main.qml binds it to
+    // EditSessionRegistry.writePlaces, the roots of the sticks (or
+    // computer libraries) being written, an empty entry for a write that
+    // names none. Moving through the queue opens the library -- Engine's
+    // through libdjinterop, which opens it for writing -- and with a queue
+    // that happens with nobody at the keyboard: a track ends in the middle
+    // of a save. So while the queue's library is under one of these,
+    // next(), previous() and the end of a track load nothing, and a track
+    // that ended meanwhile is followed by the next one when that write
+    // ends. Rows' waveforms and the loaded track's analysis wait the same
+    // way, each for its own library only: a restore onto one stick keeps
+    // every other stick playing and drawn (#342).
+    Q_PROPERTY(QStringList writePlaces READ writePlaces WRITE setWritePlaces NOTIFY writePlacesChanged)
+    // As if every library were being written (tests, a stand-in): the
+    // same holds as writePlaces, for every library at once.
     Q_PROPERTY(bool libraryBusy READ libraryBusy WRITE setLibraryBusy NOTIFY libraryBusyChanged)
     // Goes up each time forgetAnalyses() drops what waveformFor(),
     // beatGridFor() and beatTicksFor() kept: when a write ends and when
     // the sticks change. A binding that calls one of those reads this
     // too, so it asks again then. Without it a row keeps what it was
-    // given: an empty answer from during a write (see libraryBusy), or
+    // given: an empty answer from during a write (see writePlaces), or
     // the analysis the write has just replaced.
     // Never -1: a binding reads it as `analysisRevision !== -1`, true
     // for a stand-in player (tests) that has no such property too.
@@ -227,6 +237,8 @@ public:
     int analysisRevision() const { return m_analysisRevision; }
     bool analysisPending() const { return m_analysisPending; }
     void setLibraryBusy(bool busy);
+    QStringList writePlaces() const { return m_writePlaces; }
+    void setWritePlaces(const QStringList &places);
     bool desktopMediaControls() const { return m_desktopMediaControls; }
     void setDesktopMediaControls(bool enabled);
     qreal levelLow() const { return m_levels.low; }
@@ -284,8 +296,9 @@ public:
     // hasn't needed backgrounding so far (see load()'s own doc comment).
     // Cached (see m_waveformCache) since list views re-decode the same
     // few tracks' waveforms repeatedly as delegates scroll in and out.
-    // While libraryBusy, only what is kept: nothing is read then, and a
-    // binding asks again through analysisRevision.
+    // While its library is being written (writePlaces, libraryBusy), only
+    // what is kept: nothing is read then, and a binding asks again
+    // through analysisRevision.
     Q_INVOKABLE QVariantList waveformFor(const QString &format, const QString &libraryPath,
                                           const QString &sourceId) const;
     // How that waveform is drawn (waveformLook), from the same read.
@@ -293,7 +306,7 @@ public:
                                         const QString &sourceId) const;
     // Drops every analysis waveformFor(), beatGridFor() and beatTicksFor()
     // have kept, so the next ask reads the library again. Called when a
-    // write ends (libraryBusy going false) and, from Main.qml, when the
+    // write ends (see writePlaces) and, from Main.qml, when the
     // set of sticks changes: a kept entry is keyed on a path and a track
     // id, and another stick at the same path has other tracks under the
     // same small Engine ids. The loaded track's own grid is not touched.
@@ -417,6 +430,7 @@ signals:
     void levelsChanged();
     void queueChanged();
     void libraryBusyChanged();
+    void writePlacesChanged();
     void analysisRevisionChanged();
     void loadedAnalysisChanged();
     void liveLevelsChanged();
@@ -492,9 +506,16 @@ private:
     QPointer<QAbstractItemModel> m_queue;
     bool m_desktopMediaControls = false;
     bool m_libraryBusy = false;
+    QStringList m_writePlaces;
+    // Whether the library at `libraryPath` is being written now: every
+    // library while libraryBusy, else one under writePlaces.
+    bool libraryBusyAt(const QString &libraryPath) const;
+    // A write has ended: what it may have changed is read again (see
+    // setLibraryBusy() and setWritePlaces()).
+    void readAgainAfterWrite();
     int m_analysisRevision = 0;
-    // load() ran while m_libraryBusy: the loaded track's analysis is read
-    // when the write ends (setLibraryBusy(false)).
+    // load() ran while its library was being written: the loaded track's
+    // analysis is read when that write ends (readAgainAfterWrite()).
     bool m_analysisPending = false;
     bool m_advanceWhenLibraryFree = false;
     bool m_buffersArrive = false;

@@ -2461,6 +2461,126 @@ int main(int argc, char **argv)
         std::cout << "case 32 (#342: a backup is no write for anyWriting, a restore is; both are stick jobs) OK\n";
     }
 
+    // Case 33 (#342): a restore is a write only on the stick it writes.
+    // Restoring onto stick A, a reader of stick B (the player's
+    // waveforms and queue, Beat Grids' rows) is not held: writePlaces
+    // names A, writingAt says no for B and yes for A. anyWriting keeps its
+    // meaning for the whole window (quit, close, the DJ software guard).
+    // The stick a backup is read from is a write place only when the
+    // restore writes there too. A save is a write on its own stick, and a
+    // direct write that names no stick holds every reader, as before.
+    {
+        using Hold = seabass::gui::DirectWriteHold;
+        const fs::path stickA = scratch / "stick-places-a";
+        const fs::path stickB = scratch / "stick-places-b";
+        const fs::path stickC = scratch / "stick-places-c";
+        for (const fs::path &stick : {stickA, stickB, stickC}) {
+            fs::remove_all(stick);
+            fs::create_directories(stick / "PIONEER");
+        }
+        const QString rootA = seabass::gui::pathToQString(stickA);
+        const QString rootB = seabass::gui::pathToQString(stickB);
+        const QString rootC = seabass::gui::pathToQString(stickC);
+        const QString pioneerA = rootA + QStringLiteral("/PIONEER");
+        const QString pioneerB = rootB + QStringLiteral("/PIONEER");
+        const QString engineB = rootB + QStringLiteral("/Engine Library");
+        const auto say = [](const QStringList &places) { return places.join(QStringLiteral(", ")).toStdString(); };
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        assert(registry->writePlaces().isEmpty() && !registry->writingAt(pioneerB));
+        {
+            // As RestoreStickBackupController takes it, its archive on the
+            // computer: the archive's library only read, no source stick.
+            Hold restore;
+            assert(!restore.acquire({QStringLiteral("lib-places-a"), QStringLiteral("lib-places-archive")}, QString(),
+                                    {}, {}, {}, Hold::Kind::Exclusive, {QStringLiteral("lib-places-archive")},
+                                    QStringLiteral("restore"), rootA, QString())
+                        .has_value());
+            if (registry->writePlaces() != QStringList{rootA}) {
+                std::cerr << "a restore onto A: writePlaces " << say(registry->writePlaces()) << "\n";
+            }
+            assert(registry->writePlaces() == QStringList{rootA} && "the restore writes A, and only A");
+            assert(!registry->writingAt(pioneerB) && !registry->writingAt(engineB) && "stick B is read as usual");
+            assert(registry->writingAt(pioneerA) && registry->writingAt(rootA) && "stick A waits for the restore");
+            assert(!registry->writingAt(QString()) && "a path on no library is held by nothing placed");
+            assert(registry->anyWriting() && "the window still knows a write runs (quit, close)");
+        }
+        assert(registry->writePlaces().isEmpty() && !registry->writingAt(pioneerA));
+        {
+            // The backup read from stick C: only read there, so C is free.
+            Hold restore;
+            assert(!restore.acquire({QStringLiteral("lib-places-a"), QStringLiteral("lib-places-c")}, QString(), {}, {},
+                                    {}, Hold::Kind::Exclusive, {QStringLiteral("lib-places-c")},
+                                    QStringLiteral("restore"), rootA, rootC)
+                        .has_value());
+            assert(registry->writePlaces() == QStringList{rootA} && "a stick only read from is no write place");
+            assert(!registry->writingAt(rootC + QStringLiteral("/PIONEER")));
+        }
+        {
+            // The backup on its own library's stick C: the restore writes
+            // there too, so C waits as well.
+            Hold restore;
+            assert(!restore.acquire({QStringLiteral("lib-places-a"), QStringLiteral("lib-places-c")}, QString(), {}, {},
+                                    {}, Hold::Kind::Exclusive, {}, QStringLiteral("restore"), rootA, rootC)
+                        .has_value());
+            const QStringList places = registry->writePlaces();
+            assert(places.size() == 2 && places.contains(rootA) && places.contains(rootC));
+            assert(!registry->writingAt(pioneerB) && registry->writingAt(rootC + QStringLiteral("/PIONEER")));
+        }
+        {
+            // A restore to a blank drive takes no lock: the gate still
+            // names the drive.
+            Hold blank;
+            assert(!blank.acquire({QString()}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                  QStringLiteral("restore"), rootA)
+                        .has_value());
+            assert(registry->writePlaces() == QStringList{rootA} && "a blank drive being restored to is written");
+            assert(!registry->writingAt(pioneerB));
+        }
+        {
+            // A backup writes no library: nowhere.
+            Hold backup;
+            assert(!backup.acquire({QStringLiteral("lib-places-a")}, QString(), {}, {rootA}, {QString()},
+                                   Hold::Kind::ExclusiveOfWrites, {QStringLiteral("lib-places-a")},
+                                   QStringLiteral("backup"), rootA)
+                        .has_value());
+            assert(registry->writePlaces().isEmpty() && !registry->writingAt(pioneerA));
+        }
+        {
+            // A direct write naming no stick (a clone, a format, ...):
+            // every reader waits, as with anyWriting.
+            Hold plain;
+            assert(!plain.acquire({QStringLiteral("lib-places-plain")}, QString()).has_value());
+            assert(registry->writePlaces() == QStringList{QString()} && registry->writingAt(pioneerB)
+                   && registry->writingAt(QString()));
+        }
+        assert(registry->writePlaces().isEmpty());
+
+        // A save writes its own stick.
+        {
+            EditSessionRegistry local(lockStoreIn(locks));
+            LibraryEditSession *session =
+                local.openSession(QStringLiteral("lib-places-save"), QStringLiteral("B"), pioneerB);
+            std::atomic<bool> release{false};
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:places"), &release)));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            assert(session->writing());
+            if (!local.writingAt(pioneerB) || local.writingAt(pioneerA)) {
+                std::cerr << "a save on B: writePlaces " << say(local.writePlaces()) << "\n";
+            }
+            assert(local.writingAt(pioneerB) && local.writingAt(engineB) && "B's own save holds B's readers");
+            assert(!local.writingAt(pioneerA) && "and nobody else's");
+            release = true;
+            waitForSave(finished, session);
+            assert(local.writePlaces().isEmpty());
+            local.closeSession(QStringLiteral("lib-places-save"));
+        }
+        for (const fs::path &stick : {stickA, stickB, stickC}) {
+            fs::remove_all(stick);
+        }
+        std::cout << "case 33 (#342: a restore is a write only on its own stick, a save on its own) OK\n";
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

@@ -28,10 +28,10 @@ TestCase {
 
     AppSettingsController { id: realAppSettings }
     // Bound as Main.qml binds the app's one player: nothing is read
-    // while a library is being written (see tst_CleanupPage).
+    // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
         id: realPlayback
-        libraryBusy: EditSessionRegistry.anyWriting
+        writePlaces: EditSessionRegistry.writePlaces
     }
 
     Component {

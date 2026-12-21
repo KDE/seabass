@@ -55,6 +55,19 @@ class EditSessionRegistry : public QObject
     // Read only; the window asks it to tell a listen pass running alone
     // from one running beside another write.
     Q_PROPERTY(int writesRunning READ writesRunning NOTIFY stateChanged)
+    // Where writes run now, for a reader that only reads one stick's
+    // library (the player's waveforms and queue, Beat Grids' rows): each
+    // entry is the root of a stick, or of a library on the computer, that
+    // is being written. A restore is a write only on the stick it writes
+    // (and on the stick it reads its backup from, when it writes there
+    // too), so browsing and playing another stick goes on meanwhile
+    // (#342). A save is a write on its own stick. A backup is none. A
+    // direct write that names no stick (a clone, a format, Matching's
+    // listen pass, ...) is an empty entry: it holds every reader, as
+    // anyWriting always did. anyWriting and writesRunning keep their
+    // meaning for the whole window (quit and close, the DJ software
+    // guard).
+    Q_PROPERTY(QStringList writePlaces READ writePlaces NOTIFY stateChanged)
     // The kind of activity holding a library right now, which the process
     // guard's warning words itself by (DjSoftwareGuardController): "staged"
     // when a session has the user's changes staged (lock held or dirty),
@@ -91,6 +104,11 @@ public:
     bool anyEditing() const;
     bool anyWriting() const;
     int writesRunning() const;
+    QStringList writePlaces() const;
+    // Whether a write runs on the stick (or computer library) `path` is
+    // on: one of writePlaces covers it (writePlacesCover, write_places.hpp).
+    // An empty path is covered only by a write that names no stick.
+    Q_INVOKABLE bool writingAt(const QString &path) const;
     bool stickJobRunning() const;
     // Why a backup or a restore may not start now: another one runs, in
     // this window (one at a time, #342). What, why and what next, as the
@@ -435,6 +453,10 @@ private:
         QString purpose;
         QString jobRoot;
         QString jobLabel;
+        // Whether the job writes this library's stick: a restore's target
+        // does, the stick it reads its backup from only when the backup
+        // is on its own library's stick (writePlaces).
+        bool jobWritesStick = false;
         bool any() const { return writes > 0 || readers > 0; }
     };
     std::map<QString, DirectHolds> m_directHolds;

@@ -40,7 +40,7 @@ TestCase {
     // the open rows' tiles.
     PlaybackController {
         id: realPlayback
-        libraryBusy: EditSessionRegistry.anyWriting
+        writePlaces: EditSessionRegistry.writePlaces
     }
 
     function openOn(stick, withPlayer) {
