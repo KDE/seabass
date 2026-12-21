@@ -6905,6 +6905,8 @@ int main(int argc, char **argv)
         }
         assert(copiedInodes.size() == 2);
 #endif
+        assert(!seabass::gui::EditSessionRegistry::instance()->saveReadingRefusal(pathToQString(computer / "Now")).isEmpty()
+               && "the copy ahead marks the files it read");
         finished.clear();
         hold->store(false);
         assert(waitUntil([&] {
@@ -6914,6 +6916,13 @@ int main(int argc, char **argv)
         assert(session->lastSummary().value("written").toInt() > 0);
         assert(session->pendingCount() == 0);
         assert(onStickNamed("now one.wav") && onStickNamed("now two.wav"));
+        // The mark of the files it read goes with the save that took
+        // them (#342): a restore onto where they came from may start.
+        assert(waitUntil([&] {
+            return seabass::gui::EditSessionRegistry::instance()
+                ->saveReadingRefusal(pathToQString(computer / "Now"))
+                .isEmpty();
+        }) && "the save over, the copy ahead's mark is gone");
 #ifndef _WIN32
         for (const auto &[destination, inode] : copiedInodes) {
             struct stat info {
@@ -7122,9 +7131,9 @@ int main(int argc, char **argv)
             assert(waitUntil([&] {
                 return midCopy->load();
             }));
-            const QString waits = QStringLiteral("Not started: Seabass is copying tracks from OtherStickA for an import "
-                                                 "right now. Restore a backup onto it when the import is saved or "
-                                                 "cancelled.");
+            const QString waits = QStringLiteral("Not started: Seabass holds tracks copied from OtherStickA for an "
+                                                 "import that is not saved yet. Restore a backup onto it when the "
+                                                 "import is saved or cancelled.");
             if (registry->saveReadingRefusal(otherRoot) != waits) {
                 std::cerr << "a restore onto the stick copied from said: "
                           << registry->saveReadingRefusal(otherRoot).toStdString() << "\n";

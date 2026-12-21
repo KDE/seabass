@@ -440,7 +440,10 @@ public:
     // the analysis is not one Seabass made here. Not with setAnalysis().
     // A .DAT whose PPTH names another place than track().stickPath fails
     // the change before anything is written. Nothing is written to the
-    // other stick.
+    // other stick. The file's size and time are noted here, when it is
+    // staged: a file another size or time at the save (a restore of that
+    // stick, another program) fails the change before anything is read,
+    // since the staged cues and fields may not be its own (#342).
     void setStickSource(StickTrackSource source);
 
     // The audio file is on the stick already, copied ahead of the save
@@ -521,6 +524,10 @@ private:
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
     std::optional<StickTrackSource> m_stickSource;
+    // The source's size and modification time when setStickSource() was
+    // called; nullopt where they could not be read then.
+    std::optional<std::uintmax_t> m_stagedSourceSize;
+    std::optional<std::int64_t> m_stagedSourceMtime;
     std::optional<infrastructure::track_import::CopiedAhead> m_copiedAhead;
     std::string m_notAnalysed;
     std::uint32_t m_deviceLibraryId = 0;

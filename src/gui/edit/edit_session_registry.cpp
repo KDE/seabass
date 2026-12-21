@@ -1160,8 +1160,9 @@ QString EditSessionRegistry::saveReadingRefusal(const QString &targetRoot) const
                 continue;
             }
             if (reads.reader == SourceReader::CopyAhead) {
-                return QStringLiteral("Not started: Seabass is copying tracks from %1 for an import right now. "
-                                      "Restore a backup onto it when the import is saved or cancelled.")
+                return QStringLiteral("Not started: Seabass holds tracks copied from %1 for an import that is "
+                                      "not saved yet. Restore a backup onto it when the import is saved or "
+                                      "cancelled.")
                     .arg(jobStickName(targetRoot));
             }
             return QStringLiteral("Not started: Seabass is saving changes that copy tracks from %1 right now. "

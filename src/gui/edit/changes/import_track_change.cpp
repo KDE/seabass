@@ -580,6 +580,10 @@ void ImportTrackChange::setAnalysis(std::shared_ptr<const ImportAnalysis> analys
 void ImportTrackChange::setStickSource(StickTrackSource source)
 {
     m_stickSource = std::move(source);
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(m_sourceFile)), ec);
+    m_stagedSourceSize = ec ? std::nullopt : std::optional<std::uintmax_t>(size);
+    m_stagedSourceMtime = fileMtimeUnixOf(m_sourceFile);
 }
 
 domain::ImportedTrack StickTrackSource::fieldsOver(domain::ImportedTrack track) const
@@ -849,6 +853,27 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     std::error_code ec;
     if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
         return ChangeOutcome::failure(restoring);
+    }
+    // A track of another stick is still the file it was staged as: the
+    // cues and fields staged with it were read for that file, and would
+    // go with another one (a restore of that stick since, #342). Its time
+    // to within 2 seconds (FAT), or exactly an hour off (a Windows FAT
+    // volume across a summer-time switch).
+    if (m_stickSource && m_stagedSourceSize && m_stagedSourceMtime) {
+        std::error_code sizeError;
+        const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
+        const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
+        const std::int64_t apart = !nowMtime ? 0
+            : *nowMtime > *m_stagedSourceMtime ? *nowMtime - *m_stagedSourceMtime
+                                               : *m_stagedSourceMtime - *nowMtime;
+        if (sizeError || nowSize != *m_stagedSourceSize || !nowMtime || (apart > 2 && apart != 3600)) {
+            return ChangeOutcome::failure(
+                QStringLiteral("%1 was not imported: its file on the other stick changed since it was staged (a "
+                               "restore or another program replaced it), so the cue points and details staged with "
+                               "it may not be its own. Nothing was written. Discard these changes and stage the "
+                               "track again from that stick.")
+                    .arg(subject()));
+        }
     }
     // A file copied ahead (setCopiedAhead) is taken only as what it was
     // when it was copied: for this destination, flushed to the device,
@@ -1483,9 +1508,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                            && !engineRowIsFile(otherRow->trackFile, m_stickSource->engineLibraryDir, m_sourceFile)) {
                     engineRowGone = "is now another track's (" + otherRow->trackFile + ")";
                 } else if (readError.empty()) {
-                    fromEngineRow = true;
                     kept = infrastructure::local::readEngineAnalysisForBackup(
                         otherRows, otherLibrary, m_stickSource->engineTrackId, sourceSize, &readError);
+                    // A row of this track with no analysis to take (never
+                    // analysed there): its checked rekordbox analysis, as
+                    // for a track with no row.
+                    fromEngineRow = kept && kept->engineColumns;
                 }
                 if (!engineRowGone.empty()) {
                     ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's row "
@@ -1510,7 +1538,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 }
             }
             if (fromEngineRow) {
-                // Taken from the row above, or the row had none to take.
+                // Taken from the row above.
             } else if (m_stickSource && stickAnlz) {
                 // No Engine row there: the grid and overview from its
                 // rekordbox analysis, as Create Engine Library takes them.
@@ -1535,17 +1563,6 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
                         .importAnalysis(std::to_string(m_engineId), forEngine, options);
                 m_engineAnalysed = written.completedRow;
-            } else if (!engineRowGone.empty()) {
-                // Nothing on the other stick to take it from: said with
-                // the save, not only in the log.
-                ctx.addSummaryInfo(
-                    QStringLiteral("%1 was copied without its Engine analysis: its row on the other stick %2, and it "
-                                   "has no rekordbox analysis there to take the grid from. It plays without a beat "
-                                   "grid until Engine DJ or the player analyses it.")
-                        .arg(subject(), engineRowGone.starts_with("is gone")
-                                            ? QStringLiteral("is gone")
-                                            : QStringLiteral("is now another track's")),
-                    QStringLiteral("1 track without its Engine analysis"));
             } else if (anlz) {
                 // Grid and overview into the new row, as a copy of
                 // rekordbox's analysis writes them: the writer moves the
@@ -1572,6 +1589,17 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 if (written.grid.outcome == application::BeatGridWriteResult::Outcome::Written) {
                     engineGrid = written.grid.gridFingerprint;
                 }
+            } else if (!engineRowGone.empty()) {
+                // Nothing on the other stick to take it from: said with
+                // the save, not only in the log.
+                ctx.addSummaryInfo(
+                    QStringLiteral("%1 was copied without its Engine analysis: its row on the other stick %2, and it "
+                                   "has no rekordbox analysis there to take the grid from. It plays without a beat "
+                                   "grid until Engine DJ or the player analyses it.")
+                        .arg(subject(), engineRowGone.starts_with("is gone")
+                                            ? QStringLiteral("is gone")
+                                            : QStringLiteral("is now another track's")),
+                    QStringLiteral("1 track without its Engine analysis"));
             }
             session.noteItemApplied();
         }

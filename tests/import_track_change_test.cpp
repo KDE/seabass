@@ -1212,7 +1212,7 @@ int main(int argc, char **argv)
             QStringList info;
         };
         const auto importFrom = [&](const fs::path &file, const std::string &name, const std::string &place,
-                                    const std::string &analysisFile) {
+                                    const std::string &analysisFile, std::int64_t row) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
             testing::levelImportCounter(stick);
             fs::create_directories(file.parent_path());
@@ -1222,7 +1222,7 @@ int main(int argc, char **argv)
                                                               description(place), AllThree, 1);
             StickTrackSource from;
             from.engineLibraryDir = pathToUtf8(otherEngine);
-            from.engineTrackId = rowId;
+            from.engineTrackId = row;
             if (!analysisFile.empty()) {
                 from.pioneerRoot = pathToUtf8(other / "PIONEER");
                 from.analysisFile = analysisFile;
@@ -1237,7 +1237,7 @@ int main(int argc, char **argv)
             return Imported{change->engineAnalysed(), saved.info};
         };
         const Imported fromAnotherFile =
-            importFrom(other / "Contents" / "song from disk.flac", "import_track_other_row", stickPath, {});
+            importFrom(other / "Contents" / "song from disk.flac", "import_track_other_row", stickPath, {}, rowId);
         if (fromAnotherFile.engineAnalysed) {
             std::cerr << "the new Engine row took the analysis of another file's row\n";
         }
@@ -1270,16 +1270,25 @@ int main(int argc, char **argv)
             std::ofstream(folder / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
         }
         const Imported fromItsAnlz =
-            importFrom(other / "Contents" / "04 Imported.mp3", "import_track_other_row_anlz", mp3Place, analysisFile);
+            importFrom(other / "Contents" / "04 Imported.mp3", "import_track_other_row_anlz", mp3Place, analysisFile, rowId);
         if (!fromItsAnlz.engineAnalysed) {
             std::cerr << "the track's own rekordbox analysis was not taken; the save said: "
                       << fromItsAnlz.info.join(QStringLiteral(" | ")).toStdString() << "\n";
         }
         assert(fromItsAnlz.engineAnalysed && "its checked rekordbox analysis gives Engine's grid");
         assert(fromItsAnlz.info.filter(QStringLiteral("without its Engine analysis")).isEmpty() && "nothing to tell");
+        // This track's own row, never analysed there (row 183 has no grid;
+        // its file is "Engine Library/Contents/10080d.mp3"): its checked
+        // rekordbox analysis gives the grid as well.
+        const Imported fromAnUnanalysedRow = importFrom(otherEngine / "Contents" / "10080d.mp3",
+                                                        "import_track_unanalysed_row", mp3Place, analysisFile, 183);
+        if (!fromAnUnanalysedRow.engineAnalysed) {
+            std::cerr << "a row of the track with no analysis kept its rekordbox analysis out\n";
+        }
+        assert(fromAnUnanalysedRow.engineAnalysed && "an unanalysed row of its own falls back to its analysis files");
 
         const Imported fromItsOwn =
-            importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row", stickPath, {});
+            importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row", stickPath, {}, rowId);
         assert(fromItsOwn.engineAnalysed && "the track's own row gives its analysis");
 #ifndef _WIN32
         // The same file by another spelling: a folder linked to the one the
@@ -1287,7 +1296,7 @@ int main(int argc, char **argv)
         const fs::path linked = other / "Linked";
         fs::remove_all(linked);
         fs::create_directory_symlink(otherEngine / "Contents", linked);
-        const Imported throughALink = importFrom(linked / "10d74b.mp3", "import_track_linked_row", stickPath, {});
+        const Imported throughALink = importFrom(linked / "10d74b.mp3", "import_track_linked_row", stickPath, {}, rowId);
         assert(throughALink.engineAnalysed && "the row's file reached through a link is its own");
 #endif
         std::cout << "case 16 (an Engine row that is another file's now gives nothing of its own) OK\n";
@@ -1377,6 +1386,55 @@ int main(int argc, char **argv)
         std::cout << "case 18 (a copy ahead whose source is an hour off on FAT is still taken) OK\n";
     }
 #endif
+
+    // 19. A track of another stick staged, and its file there another one
+    //     at the save (a restore of that stick, another program, #342):
+    //     the staged cues and details would go with a file they were not
+    //     read for. The save fails saying why, and nothing is written. A
+    //     file whose time is exactly an hour off, its size the same (a
+    //     Windows FAT volume across a summer-time switch), is the same.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_restaged");
+        testing::levelImportCounter(stick);
+        const fs::path other = computer / "OTHERSTICK5";
+        fs::remove_all(other);
+        const fs::path onOther = makeSource(other / "Contents", "song from disk.flac");
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        const Counts before = countsOf(stick);
+        const auto staged = [&] {
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(onOther), pathToQString(stick.root),
+                                                              stick.pioneerPath(), stick.enginePath(),
+                                                              description(stickPath), AllThree, 1);
+            change->setStickSource(StickTrackSource{});
+            return change;
+        };
+        {
+            auto change = staged();
+            std::ofstream(onOther, std::ios::binary | std::ios::trunc) << sourceBytes + std::string(4096, 'y');
+            const SaveLoopResult refused = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            const QString expected = QString::fromUtf8(
+                "Imported S\xc3\xb6ng, Hand Built was not imported: its file on the other stick changed since it was "
+                "staged (a restore or another program replaced it), so the cue points and details staged with it may "
+                "not be its own. Nothing was written. Discard these changes and stage the track again from that "
+                "stick.");
+            if (!refused.error.contains(expected)) {
+                std::cerr << "a save of a file replaced since it was staged said: " << refused.error.toStdString()
+                          << "\n";
+            }
+            assert(refused.error.contains(expected));
+            assert(!fs::exists(destination) && countsOf(stick) == before && "nothing is written");
+        }
+        {
+            auto change = staged();
+            fs::last_write_time(onOther, fs::last_write_time(onOther) + std::chrono::hours(1));
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            if (!saved.error.isEmpty()) {
+                std::cerr << "a file an hour off said: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty() && fs::exists(destination) && "an hour off on FAT is the same file");
+        }
+        std::cout << "case 19 (a track of another stick replaced since it was staged is not imported) OK\n";
+    }
 
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;
