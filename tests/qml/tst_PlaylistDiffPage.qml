@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "WheelStep.js" as WheelStep
 
 // PlaylistDiffPage.qml over the committed anonymized library, its real
 // controller running: the pickers list the playlists, the page opens on
@@ -364,6 +365,70 @@ TestCase {
         verify(toggleA.mapToItem(page, 0, 0).x > findChild(page, "labelA").mapToItem(page, 0, 0).x);
         verify(comboA.mapToItem(page, 0, 0).x > toggleA.mapToItem(page, 0, 0).x);
         verify(comboA.width > 100, "the picker keeps room: " + comboA.width);
+    }
+
+    // #406: scrolling the differences folds the pickers, the chips and
+    // the summary away and leaves the crumb, the column header naming A
+    // and B, and the list; back at the top of the list they come back
+    // (ScrollCollapse, as Clean Up Duplicates does).
+    function test_scrollingFoldsThePickersAndTheSummary() {
+        const page = openOnAFreshCopy();
+        page.controller.foldIdentical = false;
+        const list = rowsOf(page);
+        tryCompare(list, "count", 110);
+        // What folds, read through controls the page always had: an
+        // item reports itself hidden when a parent of it is.
+        const comboA = findChild(page, "playlistACombo");
+        const summaryRow = findChild(page, "summaryRow");
+        verify(comboA.visible && summaryRow.visible, "both show before any scroll");
+        const columnHeader = findChild(page, "columnHeader");
+        waitForPolish(page);
+        const fullHeader = page.header.height;
+        const listTop = list.mapToItem(page, 0, 0).y;
+        for (let i = 0; i < 10 && (comboA.visible || summaryRow.visible); ++i) {
+            WheelStep.wheelStep(testCase, list, -120);
+        }
+        tryVerify(() => !comboA.visible && !summaryRow.visible, 2000, "scrolling never folded the header");
+        waitForPolish(page);
+        verify(page.header.height < fullHeader - 20, "folded " + page.header.height + ", was " + fullHeader);
+        tryVerify(() => list.mapToItem(page, 0, 0).y < listTop - 40, 2000,
+                  "the list took the room: " + list.mapToItem(page, 0, 0).y + ", was " + listTop);
+        verify(columnHeader.visible, "the column header naming A and B stays");
+        compare(findChild(page, "headerA").title, "Playlist 000");
+        verify(findChild(page.header, "crumbRow").visible, "the crumb stays");
+        compare(Math.round(list.mapToItem(page, 0, 0).x), Theme.pageMargin, "one left line folded too");
+        compare(Math.round(columnHeader.mapToItem(page, 0, 0).x), Theme.pageMargin);
+        if (screenshotDir && screenshotDir.length > 0) {
+            wait(300);
+            grabImage(page).save(screenshotDir + "/playlist-diff-page-folded.png");
+        }
+        list.positionViewAtBeginning();
+        tryCompare(page.header, "height", fullHeader, 2000, "the header did not unfold at the top");
+        tryVerify(() => comboA.visible && summaryRow.visible, 2000, "the pickers and the summary are back");
+        // The body's own layout settles a polish after the header's.
+        tryVerify(() => Math.abs(list.mapToItem(page, 0, 0).y - listTop) < 0.5, 2000,
+                  "the list is back where it was: " + list.mapToItem(page, 0, 0).y + ", was " + listTop);
+        if (screenshotDir && screenshotDir.length > 0) {
+            wait(300);
+            grabImage(page).save(screenshotDir + "/playlist-diff-page-unfolded.png");
+        }
+    }
+
+    // The fold never takes keyboard focus with it: a picker that has it
+    // when the header folds hands it to the list.
+    function test_foldingKeepsKeyboardFocusOnThePage() {
+        const page = openOnAFreshCopy();
+        page.controller.foldIdentical = false;
+        const list = rowsOf(page);
+        tryCompare(list, "count", 110);
+        const comboA = findChild(page, "playlistACombo");
+        comboA.forceActiveFocus();
+        verify(comboA.activeFocus);
+        for (let i = 0; i < 10 && comboA.visible; ++i) {
+            WheelStep.wheelStep(testCase, list, -120);
+        }
+        tryVerify(() => !comboA.visible, 2000, "scrolling never folded the header");
+        verify(list.activeFocus, "the list has the focus the folded picker had");
     }
 
     function test_screenshot() {

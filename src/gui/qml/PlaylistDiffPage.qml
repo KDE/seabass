@@ -104,6 +104,29 @@ Page {
     readonly property real keyWidth: Theme.scaled(36)
     readonly property real timeWidth: Theme.scaled(44)
 
+    // Scrolling the differences folds away the pickers, the chips and the
+    // summary, and leaves the crumb, the column header naming A and B, and
+    // the list: the pair is picked once and then the rows are read. Back at
+    // the top of the list it all unfolds again (#406). The mechanism is
+    // Clean Up Duplicates' (CleanupPage.qml); see ScrollCollapse for when.
+    ScrollCollapse {
+        id: headerCollapse
+        flickable: diffList
+        // At most what the page gives back: the header but its crumb row,
+        // and the chips and the summary with the gap under them. An
+        // over-estimate only makes it fold a little later on a list that
+        // barely overflows.
+        collapsibleHeight: (root.header ? root.header.height - crumbRow.height : 0)
+            + bodyDetails.implicitHeight + Theme.sectionSpacing
+        // A control that folds away takes keyboard focus with it: the list
+        // keeps it on the page instead.
+        onCollapsedChanged: {
+            if (headerCollapse.collapsed && (root.focusIsInside(headerDetails) || root.focusIsInside(bodyDetails))) {
+                diffList.forceActiveFocus();
+            }
+        }
+    }
+
     header: ToolBar {
         // Every side zeroed so the header's inset is Theme.pageMargin
         // and nothing else (see ScanPage.qml's header for why).
@@ -121,9 +144,15 @@ Page {
             spacing: 8
 
             RowLayout {
+                id: crumbRow
+                objectName: "crumbRow"
                 Layout.fillWidth: true
                 spacing: 12
+                // While the pickers fold, their spacing is taken off here as
+                // it goes, so the gap closes to the one-row header's and does
+                // not jump by a spacing when the folded part finally hides.
                 Layout.bottomMargin: Theme.headerBottomPadding - headerLayout.spacing
+                    - (headerDetails.visible ? headerLayout.spacing * headerCollapse.progress : 0)
                 BackBreadcrumb {
                     stack: root.StackView.view
                     middleLabel: root.stickLabel
@@ -136,75 +165,98 @@ Page {
             }
 
             // A, swap, B, each with its catalog and its playlist: the two
-            // pickers share the row's width.
-            RowLayout {
+            // pickers share the row's width. Clipped while it folds; hidden
+            // once it has, so it gives back its spacing too.
+            Item {
+                id: headerDetails
+                objectName: "headerDetails"
                 Layout.fillWidth: true
-                spacing: Theme.rowSpacing
-                Label {
-                    objectName: "labelA"
-                    text: "A"
-                    font.bold: true
-                    font.family: Theme.dataFamily
-                    color: Theme.danger
-                }
-                LibrarySourceToggle {
-                    objectName: "sourceToggleA"
-                    visible: root.showSourceToggles
-                    current: controller.formatA
-                    hasRekordbox: root.hasRekordbox
-                    hasEngine: root.hasEngine
-                    hasOneLibrary: root.hasOneLibrary
-                    onSourceRequested: (value) => controller.formatA = value
-                }
-                PlaylistPickerCombo {
-                    id: comboA
-                    objectName: "playlistACombo"
-                    Layout.fillWidth: true
-                    implicitHeight: Theme.compactControlHeight
-                    model: root.pickerModelA
-                    currentIndex: root.pickerIndexOf(root.pickerModelA, controller.playlistA)
-                    onPlaylistPicked: (index, modelData) => controller.playlistA = modelData.name
-                }
-                IconToolButton {
-                    objectName: "swapButton"
-                    iconName: "exchange-positions"
-                    text: "Swap A and B"
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Swap A and B"
-                    onClicked: controller.swapPlaylists()
-                }
-                Label {
-                    text: "B"
-                    font.bold: true
-                    font.family: Theme.dataFamily
-                    color: Theme.good
-                }
-                LibrarySourceToggle {
-                    objectName: "sourceToggleB"
-                    visible: root.showSourceToggles
-                    current: controller.formatB
-                    hasRekordbox: root.hasRekordbox
-                    hasEngine: root.hasEngine
-                    hasOneLibrary: root.hasOneLibrary
-                    onSourceRequested: (value) => controller.formatB = value
-                }
-                PlaylistPickerCombo {
-                    id: comboB
-                    objectName: "playlistBCombo"
-                    Layout.fillWidth: true
-                    implicitHeight: Theme.compactControlHeight
-                    model: root.pickerModelB
-                    currentIndex: root.pickerIndexOf(root.pickerModelB, controller.playlistB)
-                    onPlaylistPicked: (index, modelData) => controller.playlistB = modelData.name
-                }
-                SeabassCheckBox {
-                    objectName: "foldCheck"
-                    text: "Fold identical runs"
-                    checked: controller.foldIdentical
-                    onToggled: controller.foldIdentical = checked
+                Layout.preferredHeight: pickerRow.implicitHeight * (1 - headerCollapse.progress)
+                implicitHeight: pickerRow.implicitHeight
+                visible: headerCollapse.progress < 1
+                opacity: 1 - headerCollapse.progress
+                clip: true
+
+                RowLayout {
+                    id: pickerRow
+                    width: parent.width
+                    spacing: Theme.rowSpacing
+                    Label {
+                        objectName: "labelA"
+                        text: "A"
+                        font.bold: true
+                        font.family: Theme.dataFamily
+                        color: Theme.danger
+                    }
+                    LibrarySourceToggle {
+                        objectName: "sourceToggleA"
+                        visible: root.showSourceToggles
+                        current: controller.formatA
+                        hasRekordbox: root.hasRekordbox
+                        hasEngine: root.hasEngine
+                        hasOneLibrary: root.hasOneLibrary
+                        onSourceRequested: (value) => controller.formatA = value
+                    }
+                    PlaylistPickerCombo {
+                        id: comboA
+                        objectName: "playlistACombo"
+                        Layout.fillWidth: true
+                        implicitHeight: Theme.compactControlHeight
+                        model: root.pickerModelA
+                        currentIndex: root.pickerIndexOf(root.pickerModelA, controller.playlistA)
+                        onPlaylistPicked: (index, modelData) => controller.playlistA = modelData.name
+                    }
+                    IconToolButton {
+                        objectName: "swapButton"
+                        iconName: "exchange-positions"
+                        text: "Swap A and B"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Swap A and B"
+                        onClicked: controller.swapPlaylists()
+                    }
+                    Label {
+                        text: "B"
+                        font.bold: true
+                        font.family: Theme.dataFamily
+                        color: Theme.good
+                    }
+                    LibrarySourceToggle {
+                        objectName: "sourceToggleB"
+                        visible: root.showSourceToggles
+                        current: controller.formatB
+                        hasRekordbox: root.hasRekordbox
+                        hasEngine: root.hasEngine
+                        hasOneLibrary: root.hasOneLibrary
+                        onSourceRequested: (value) => controller.formatB = value
+                    }
+                    PlaylistPickerCombo {
+                        id: comboB
+                        objectName: "playlistBCombo"
+                        Layout.fillWidth: true
+                        implicitHeight: Theme.compactControlHeight
+                        model: root.pickerModelB
+                        currentIndex: root.pickerIndexOf(root.pickerModelB, controller.playlistB)
+                        onPlaylistPicked: (index, modelData) => controller.playlistB = modelData.name
+                    }
+                    SeabassCheckBox {
+                        objectName: "foldCheck"
+                        text: "Fold identical runs"
+                        checked: controller.foldIdentical
+                        onToggled: controller.foldIdentical = checked
+                    }
                 }
             }
         }
+    }
+
+    // Whether the window's keyboard focus is on `item` or inside it.
+    function focusIsInside(item) {
+        for (let f = root.Window.activeFocusItem; f; f = f.parent) {
+            if (f === item) {
+                return true;
+            }
+        }
+        return false;
     }
 
     ColumnLayout {
@@ -213,117 +265,139 @@ Page {
         anchors.rightMargin: Theme.pageMargin
         spacing: Theme.sectionSpacing
 
-        // The other playlists A shares tracks with, in every catalog, most
-        // alike first; a chip sets B, its catalog too. This is what sorts
-        // out a drawer of near copies, and finds the copy another catalog
-        // keeps of A.
-        Flow {
-            objectName: "relatives"
+        // The chips and the summary, folding with the pickers above them
+        // (headerCollapse). Clipped while they fold, hidden once they have;
+        // the gap under them is taken off as they go, so it does not jump
+        // when they hide.
+        Item {
+            id: bodyDetails
+            objectName: "bodyDetails"
             Layout.fillWidth: true
-            spacing: Theme.tightSpacing
-            visible: controller.relatives.length > 0
-            Label {
-                text: "Overlaps with"
-                color: Theme.textMuted
-                height: Theme.compactControlHeight
-                verticalAlignment: Text.AlignVCenter
-                rightPadding: Theme.tightSpacing
-            }
-            Repeater {
-                model: controller.relatives
-                delegate: Button {
-                    id: chip
-                    required property var modelData
-                    objectName: "relativeChip"
-                    implicitHeight: Theme.compactControlHeight
-                    // The style's own width guess clips the detail text;
-                    // the row knows how wide it is.
-                    implicitWidth: chipRow.implicitWidth + leftPadding + rightPadding
-                    leftPadding: Theme.rowSpacing
-                    rightPadding: Theme.rowSpacing
-                    readonly property bool isB: chip.modelData.name === controller.playlistB
-                        && chip.modelData.format === controller.formatB
-                    flat: !chip.isB
-                    highlighted: chip.isB
-                    onClicked: controller.chooseB(chip.modelData.format, chip.modelData.name)
-                    ToolTip.visible: hovered
-                    ToolTip.text: chip.modelData.detail
-                    contentItem: RowLayout {
-                        id: chipRow
-                        spacing: Theme.tightSpacing
-                        Label {
-                            text: chip.modelData.glyph
-                            font.family: Theme.dataFamily
-                            font.bold: true
-                            color: chip.modelData.relation === "superset" ? Theme.good
-                                : chip.modelData.relation === "subset" ? Theme.danger
-                                : chip.modelData.relation === "identical" ? Theme.accent : Theme.textMuted
+            Layout.preferredHeight: detailsColumn.implicitHeight * (1 - headerCollapse.progress)
+            Layout.bottomMargin: bodyDetails.visible ? -Theme.sectionSpacing * headerCollapse.progress : 0
+            implicitHeight: detailsColumn.implicitHeight
+            visible: headerCollapse.progress < 1
+            opacity: 1 - headerCollapse.progress
+            clip: true
+
+            ColumnLayout {
+                id: detailsColumn
+                width: parent.width
+                spacing: Theme.sectionSpacing
+
+                // The other playlists A shares tracks with, in every catalog, most
+                // alike first; a chip sets B, its catalog too. This is what sorts
+                // out a drawer of near copies, and finds the copy another catalog
+                // keeps of A.
+                Flow {
+                    objectName: "relatives"
+                    Layout.fillWidth: true
+                    spacing: Theme.tightSpacing
+                    visible: controller.relatives.length > 0
+                    Label {
+                        text: "Overlaps with"
+                        color: Theme.textMuted
+                        height: Theme.compactControlHeight
+                        verticalAlignment: Text.AlignVCenter
+                        rightPadding: Theme.tightSpacing
+                    }
+                    Repeater {
+                        model: controller.relatives
+                        delegate: Button {
+                            id: chip
+                            required property var modelData
+                            objectName: "relativeChip"
+                            implicitHeight: Theme.compactControlHeight
+                            // The style's own width guess clips the detail text;
+                            // the row knows how wide it is.
+                            implicitWidth: chipRow.implicitWidth + leftPadding + rightPadding
+                            leftPadding: Theme.rowSpacing
+                            rightPadding: Theme.rowSpacing
+                            readonly property bool isB: chip.modelData.name === controller.playlistB
+                                && chip.modelData.format === controller.formatB
+                            flat: !chip.isB
+                            highlighted: chip.isB
+                            onClicked: controller.chooseB(chip.modelData.format, chip.modelData.name)
+                            ToolTip.visible: hovered
+                            ToolTip.text: chip.modelData.detail
+                            contentItem: RowLayout {
+                                id: chipRow
+                                spacing: Theme.tightSpacing
+                                Label {
+                                    text: chip.modelData.glyph
+                                    font.family: Theme.dataFamily
+                                    font.bold: true
+                                    color: chip.modelData.relation === "superset" ? Theme.good
+                                        : chip.modelData.relation === "subset" ? Theme.danger
+                                        : chip.modelData.relation === "identical" ? Theme.accent : Theme.textMuted
+                                }
+                                Label { text: chip.modelData.label; elide: Text.ElideRight; Layout.maximumWidth: 260 }
+                                Label { text: chip.modelData.detail; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                            }
                         }
-                        Label { text: chip.modelData.label; elide: Text.ElideRight; Layout.maximumWidth: 260 }
-                        Label { text: chip.modelData.detail; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     }
                 }
-            }
-        }
 
-        // The counts and the verdict, one line.
-        RowLayout {
-            objectName: "summaryRow"
-            Layout.fillWidth: true
-            spacing: Theme.rowSpacing
-            Label {
-                objectName: "onlyACount"
-                text: "−" + controller.onlyACount
-                font.family: Theme.dataFamily
-                font.bold: true
-                color: Theme.danger
-            }
-            Label { text: "only in A"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label {
-                objectName: "onlyBCount"
-                text: "+" + controller.onlyBCount
-                font.family: Theme.dataFamily
-                font.bold: true
-                color: Theme.good
-            }
-            Label { text: "only in B"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label {
-                objectName: "movedCount"
-                text: controller.movedCount
-                font.family: Theme.dataFamily
-                font.bold: true
-                color: Theme.conflictText
-            }
-            Label { text: "moved"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label {
-                objectName: "sharedCount"
-                text: controller.sharedCount
-                font.family: Theme.dataFamily
-                font.bold: true
-                color: Theme.textMuted
-            }
-            Label { text: "in both"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label {
-                objectName: "verdict"
-                text: controller.errorMessage.length > 0 ? controller.errorMessage : controller.verdict
-                color: controller.errorMessage.length > 0 ? Theme.danger : Theme.text
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.rowSpacing
-                elide: Text.ElideRight
-            }
-            Button {
-                objectName: "copyOnlyA"
-                flat: true
-                text: "Copy only-in-A"
-                enabled: controller.onlyACount > 0
-                onClicked: controller.copyToClipboard(controller.onlyInAText())
-            }
-            Button {
-                objectName: "copyOnlyB"
-                flat: true
-                text: "Copy only-in-B"
-                enabled: controller.onlyBCount > 0
-                onClicked: controller.copyToClipboard(controller.onlyInBText())
+                // The counts and the verdict, one line.
+                RowLayout {
+                    objectName: "summaryRow"
+                    Layout.fillWidth: true
+                    spacing: Theme.rowSpacing
+                    Label {
+                        objectName: "onlyACount"
+                        text: "−" + controller.onlyACount
+                        font.family: Theme.dataFamily
+                        font.bold: true
+                        color: Theme.danger
+                    }
+                    Label { text: "only in A"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label {
+                        objectName: "onlyBCount"
+                        text: "+" + controller.onlyBCount
+                        font.family: Theme.dataFamily
+                        font.bold: true
+                        color: Theme.good
+                    }
+                    Label { text: "only in B"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label {
+                        objectName: "movedCount"
+                        text: controller.movedCount
+                        font.family: Theme.dataFamily
+                        font.bold: true
+                        color: Theme.conflictText
+                    }
+                    Label { text: "moved"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label {
+                        objectName: "sharedCount"
+                        text: controller.sharedCount
+                        font.family: Theme.dataFamily
+                        font.bold: true
+                        color: Theme.textMuted
+                    }
+                    Label { text: "in both"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label {
+                        objectName: "verdict"
+                        text: controller.errorMessage.length > 0 ? controller.errorMessage : controller.verdict
+                        color: controller.errorMessage.length > 0 ? Theme.danger : Theme.text
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.rowSpacing
+                        elide: Text.ElideRight
+                    }
+                    Button {
+                        objectName: "copyOnlyA"
+                        flat: true
+                        text: "Copy only-in-A"
+                        enabled: controller.onlyACount > 0
+                        onClicked: controller.copyToClipboard(controller.onlyInAText())
+                    }
+                    Button {
+                        objectName: "copyOnlyB"
+                        flat: true
+                        text: "Copy only-in-B"
+                        enabled: controller.onlyBCount > 0
+                        onClicked: controller.copyToClipboard(controller.onlyInBText())
+                    }
+                }
             }
         }
 
