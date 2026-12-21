@@ -992,7 +992,7 @@ public:
     QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
     QStringList playlistNamesMade() const override;
 
-private:
+protected:
     QString m_pioneerRoot;
     QString m_enginePath;
     std::string m_playlist;
@@ -1001,6 +1001,29 @@ private:
     QStringList m_leftOutFolders;
     QStringList m_leftOutOthers;
     std::vector<std::string> m_titles;
+    // RenameFolderChange: the node renamed in rekordbox and OneLibrary is
+    // a folder, and a playlist of that path there is the one left alone.
+    bool m_folder = false;
+};
+
+// Renames a folder, found by its titles from the top level (#405): a
+// folder in rekordbox and OneLibrary, in Engine the playlist that holds
+// the others. What it holds goes along in every library. The playlist
+// rename with the kinds turned round: a library where the node at the
+// path is a playlist leaves it alone (the save's summary says so);
+// everything else, the checks before the first write and the refusals
+// included, is RenamePlaylistChange's.
+class RenameFolderChange : public RenamePlaylistChange
+{
+public:
+    RenameFolderChange(QString pioneerRoot, QString enginePath, std::vector<std::string> titles, std::string newName,
+                       QStringList libraries);
+
+    static QString idFor(const std::string &folder);
+
+    QString id() const override;
+    QString description() const override;
+    QString unit() const override;
 };
 
 // Moves a playlist or folder (everything under it goes along) into a

@@ -2596,4 +2596,89 @@ TestCase {
         m.list.treeEdits = [{kind: "move", titles: ["Gone"], parent: [], before: ""}];
         compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Empty");
     }
+
+    // #405: a folder renamed from Browse is renamed in every library,
+    // rekordbox's and OneLibrary's folder as much as Engine's playlist
+    // that holds the others, and what it holds goes along. Staged, it
+    // shows under the new name and Keep takes it back; nothing is written
+    // before Save.
+    function test_aFolderIsRenamedInEveryLibrary() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        compare(stickFixture.plantPlaylist(stick, "Picked", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Other", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Box"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.movePlaylist(pioneer, engine, ["Picked"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        const under = (library, folder) => stickFixture.playlistsIn(stick, library)
+            .filter(p => p === folder || p.indexOf(folder + "/") === 0).join(",");
+        for (const library of all) {
+            compare(under(library, "Box"), "Box/Picked",
+                    "set up in " + library);
+        }
+        const count = (library, path) => library === "engine" ? stickFixture.enginePlaylistTrackIds(stick, path).length
+            : stickFixture.playlistTrackCountIn(stick, library, path);
+        const tracksBefore = all.map(library => count(library, "Box/Picked"));
+
+        // A name another node has: refused, nothing staged.
+        verify(!edits.renameFolder(pioneer, engine, ["Box"], "Other") || settledEdits(edits).length > 0,
+               "a taken name is refused");
+        compare(session.pendingCount, 0);
+        // A name no playlist may have.
+        verify(!edits.renameFolder(pioneer, engine, ["Box"], "A;B"));
+        verify(edits.errorMessage.length > 0);
+        compare(session.pendingCount, 0);
+
+        // Staged: shown under the new name, Keep takes it back.
+        verify(edits.renameFolder(pioneer, engine, ["Box"], "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        verify(edits.isRenameStaged("Crate"), "staged under the new name");
+        edits.keepPlaylistName("Crate");
+        compare(session.pendingCount, 0, "Keep takes the folder's rename back");
+
+        verify(edits.renameFolder(pioneer, engine, ["Box"], "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        for (const library of all) {
+            compare(under(library, "Box"), "Box/Picked", "nothing written before Save in " + library);
+        }
+
+        // Kept over a crash: staged again from the kept batch.
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const batch = JSON.parse(stickFixture.readText(file));
+        compare(batch.edits.length, 1);
+        compare(batch.edits[0].kind, "rename-folder");
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 1]), JSON.stringify(refusals));
+        verify(edits.isRenameStaged("Crate"));
+        const again = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        saved(again);
+        compare(edits.lastSavedSummary.indexOf("Folder \"Box\" renamed to \"Crate\"") >= 0, true,
+                edits.lastSavedSummary);
+        for (const library of all) {
+            compare(under(library, "Crate"), "Crate/Picked", "renamed in " + library);
+            compare(under(library, "Box"), "", "the old name is gone in " + library);
+            compare(count(library, "Crate/Picked"), tracksBefore[all.indexOf(library)],
+                    "the playlist inside keeps its track in " + library);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
 }

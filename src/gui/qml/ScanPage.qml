@@ -2021,6 +2021,10 @@ Page {
         // Holds playlists or folders: deleting it asks first.
         property bool hasContent: false
         readonly property string titlesPath: titles.join("/")
+        // Staged to be renamed: the name the stick has, which Keep gives back.
+        readonly property string oldName: root.playlistEditController.pendingRevision >= 0 && titles.length > 0
+            && ("pendingRenames" in root.playlistEditController)
+            ? root.oldPlaylistName(titlesPath) : ""
         readonly property bool staged: !isNew && titles.length > 0
             && root.playlistEditController.pendingRevision >= 0
             && ("isFolderDeleteStaged" in root.playlistEditController)
@@ -2029,6 +2033,28 @@ Page {
             objectName: "openFolderPopupItem"
             text: qsTr("Open playlist as popup")
             onTriggered: root.openFolderPopup(folderMenu.path, folderMenu.folderName, folderMenu.playlists)
+        }
+        // A new name for the folder in every library on the stick (#405);
+        // nothing is written before Save, and Keep takes it back.
+        MenuItem {
+            objectName: "renameFolderItem"
+            enabled: !root.copyingToStick && folderMenu.titles.length > 0 && !folderMenu.isNew && !folderMenu.staged
+                && folderMenu.oldName.length === 0
+            visible: "renameFolder" in root.playlistEditController
+            height: visible ? implicitHeight : 0
+            text: qsTr("Rename folder...")
+            onTriggered: {
+                renameFolderDialog.titles = folderMenu.titles;
+                renameFolderDialog.open();
+            }
+        }
+        MenuItem {
+            objectName: "keepFolderNameItem"
+            enabled: !root.copyingToStick
+            visible: folderMenu.oldName.length > 0
+            height: visible ? implicitHeight : 0
+            text: qsTr("Keep the name \"%1\"").arg(folderMenu.oldName)
+            onTriggered: root.playlistEditController.keepPlaylistName(folderMenu.titlesPath)
         }
         // An empty folder goes without a question, one holding playlists
         // or folders asks first (deleteFolderDialog); nothing is written
@@ -2664,6 +2690,44 @@ Page {
         onAccepted: root.playlistEditController.renamePlaylist(root.rekordboxPath, root.enginePath,
                                                                renamePlaylistDialog.playlist, renamePlaylistNameField.text,
                                                                renamePlaylistDialog.titles)
+    }
+
+    // A new name for a folder (its last title), given in every library on
+    // the stick on Save (#405): rekordbox's and OneLibrary's folder, and
+    // Engine's playlist that holds the others.
+    SeabassDialog {
+        id: renameFolderDialog
+        objectName: "renameFolderDialog"
+        // Its titles from the top level; the last is its own name.
+        property var titles: []
+        severity: SeabassDialog.Question
+        title: qsTr("Rename folder")
+        headline: qsTr("It is renamed in every library on this stick, with everything in it.")
+        detailText: qsTr("Nothing changes until you Save.")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAboutToShow: renameFolderNameField.text = titles.length > 0 ? titles[titles.length - 1] : ""
+        onOpened: Qt.callLater(() => {
+            renameFolderDialog.markFooterDefault(renameFolderDialog.standardButton(Dialog.Ok));
+            if (!renameFolderDialog.bodyFocusPicked()) {
+                renameFolderNameField.forceActiveFocus();
+                renameFolderNameField.selectAll();
+            }
+        })
+        Component.onCompleted: standardButton(Dialog.Ok).enabled = Qt.binding(
+            () => renameFolderNameField.text.trim().length > 0)
+        TextField {
+            id: renameFolderNameField
+            objectName: "renameFolderNameField"
+            Layout.fillWidth: true
+            placeholderText: qsTr("Folder name")
+            onAccepted: {
+                if (text.trim().length > 0) {
+                    renameFolderDialog.accept();
+                }
+            }
+        }
+        onAccepted: root.playlistEditController.renameFolder(root.rekordboxPath, root.enginePath,
+                                                             renameFolderDialog.titles, renameFolderNameField.text)
     }
 
     // The name the stick has for a playlist listed under a staged new one,

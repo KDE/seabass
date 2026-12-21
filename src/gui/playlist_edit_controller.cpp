@@ -364,7 +364,8 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                         changeId.startsWith(playlistPrefix)) {
                         m_madeAsFolder[changeId.mid(playlistPrefix.size())] = false;
                     }
-                    if (changeId.startsWith(RenamePlaylistChange::idFor(std::string()))) {
+                    if (changeId.startsWith(RenamePlaylistChange::idFor(std::string()))
+                        || changeId.startsWith(RenameFolderChange::idFor(std::string()))) {
                         for (const Rename &r : m_renames) {
                             if (r.id == changeId) {
                                 moveMade(r.path, r.to);
@@ -3182,6 +3183,132 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
     return true;
 }
 
+bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QString &enginePath,
+                                          const QStringList &titles, const QString &newName)
+{
+    setErrorMessage({});
+    QString why;
+    const QString name = playlistName(newName, why);
+    if (name.isEmpty()) {
+        setErrorMessage(why);
+        return false;
+    }
+    if (titles.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
+        return false;
+    }
+    const QString folder = titles.join(QLatin1Char('/'));
+    const QString renamed = (titles.mid(0, titles.size() - 1) + QStringList{name}).join(QLatin1Char('/'));
+    if (renamed == folder) {
+        return true;  // the name it has: nothing to stage
+    }
+    // Everything at or in the folder that waits for Save: the rename
+    // would leave it addressing a name nothing gives it any more.
+    const auto waiting = [=, this]() -> QString {
+        if (const QString refusal = folderDeleteRefusal({folder}, QStringLiteral("Renaming \"%1\"").arg(folder));
+            !refusal.isEmpty()) {
+            return refusal;
+        }
+        if ((m_session && m_session->pendingIds().contains(CreateFolderChange::idFor(folder.toStdString())))
+            || isNewPlaylistStaged(folder)) {
+            return QStringLiteral("\"%1\" waits to be created. Save first, then rename it.").arg(folder);
+        }
+        if (const QString conflict = treeNameConflict({folder, renamed}); !conflict.isEmpty()) {
+            return conflict;
+        }
+        if (const QString conflict = movedFolderTakes(renamed, folder); !conflict.isEmpty()) {
+            return conflict;
+        }
+        if (isNewPlaylistStaged(renamed)) {
+            return QStringLiteral("\"%1\" is already waiting to be created.").arg(renamed);
+        }
+        for (const Rename &r : m_renames) {
+            if (m_staged.count(r.id) == 0) {
+                continue;
+            }
+            if (r.to == renamed) {
+                return QStringLiteral("\"%1\" is the new name of \"%2\" already.").arg(renamed, r.from);
+            }
+            if (within(r.path, folder) || within(folder, r.path) || within(r.to, folder) || within(folder, r.to)) {
+                return QStringLiteral("\"%1\" is being renamed to \"%2\". Save that first to rename \"%3\".")
+                    .arg(r.from, r.to, folder);
+            }
+        }
+        if (!editsAddressing([&](const QString &p) { return within(p, folder); }).empty()) {
+            return QStringLiteral("Playlists in \"%1\" have edits waiting. Save them first, or take them back, to "
+                                  "rename the folder.")
+                .arg(folder);
+        }
+        return {};
+    };
+    if (const QString refusal = waiting(); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
+    lookUp(rekordboxPath, enginePath, folder.toStdString(), renamed.toStdString(),
+           [=, this](const PlaylistWhereabouts &where, const PlaylistWhereabouts &there) {
+               if (const QString refusal = waiting(); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
+                   return;
+               }
+               if (!there.having.isEmpty()) {
+                   setErrorMessage(QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). "
+                                                  "Choose another name.")
+                                       .arg(renamed, displayNames(there.having)));
+                   return;
+               }
+               if (!where.several.isEmpty()) {
+                   setErrorMessage(ambiguous(folder, where.several));
+                   return;
+               }
+               // Engine's node is a playlist holding the others; in
+               // rekordbox and OneLibrary a playlist of that path is not
+               // this folder and keeps its name, said.
+               QStringList libraries;
+               QStringList playlists;
+               for (const QString &library : where.having) {
+                   const bool folderThere = library == QLatin1String("engine") || where.folders.contains(library);
+                   (folderThere ? libraries : playlists) << library;
+               }
+               const bool aFolder = !where.folders.isEmpty() || where.holdingOthers.contains(QStringLiteral("engine"));
+               if (libraries.isEmpty() || !aFolder) {
+                   setErrorMessage(where.having.isEmpty()
+                                       ? QStringLiteral("No library on the stick has a folder \"%1\".").arg(folder)
+                                       : QStringLiteral("\"%1\" is not renamed: it is no folder in any library on "
+                                                        "the stick.")
+                                             .arg(folder));
+                   return;
+               }
+               if (where.reach && !where.reach->taken.isEmpty()) {
+                   setErrorMessage(QStringLiteral("\"%1\" is not renamed: a playlist inside it would read as \"%2\", "
+                                                  "a name the stick has already. Choose another name.")
+                                       .arg(folder, where.reach->taken.first()));
+                   return;
+               }
+               const QStringList inside = where.reach ? where.reach->inside : QStringList();
+               auto change = std::make_unique<RenameFolderChange>(rekordboxPath, enginePath, toStdTitles(titles),
+                                                                  name.toStdString(), libraries);
+               change->sayLeftAlone(playlists, {});
+               if (!m_session->stage(std::move(change))) {
+                   return;
+               }
+               const QString id = RenameFolderChange::idFor(folder.toStdString());
+               m_staged.insert(id);
+               std::erase_if(m_renames, [&](const Rename &r) { return r.id == id; });
+               m_renames.push_back({id, folder, renamed, folder, inside});
+               record(id, {QStringLiteral("rename-folder"), folder, QString(), titles.join(PlaylistFileSeparator), -1,
+                           name});
+               ++m_pendingRevision;
+               emit pendingChanged();
+               if (!playlists.isEmpty()) {
+                   notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. In %4 it is a playlist, "
+                                         "not a folder, and it keeps its name.")
+                              .arg(folder, renamed, spokenNames(libraries), spokenNames(playlists)));
+               }
+           },
+           /*withReach=*/true, {}, domain::PlaylistPath::of(toStdTitles(titles)));
+    return true;
+}
+
 void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QString &renamed)
 {
     const auto create = m_creates.find(playlist);
@@ -3747,7 +3874,7 @@ void PlaylistEditController::noteApplied(const QString &changeId)
             noteWhere(kind, playlist, it->second.playlist, it->second.title);
         }
     }
-    if (kind == QLatin1String("rename-playlist")) {
+    if (kind == QLatin1String("rename-playlist") || kind == QLatin1String("rename-folder")) {
         for (const Rename &r : m_renames) {
             if (r.id == changeId) {
                 m_appliedRenames.push_back(r);
@@ -3798,6 +3925,9 @@ QString PlaylistEditController::describeApplied() const
     if (const int n = count("rename-playlist")) {
         parts << QStringLiteral("%1 renamed").arg(n);
     }
+    if (const int n = count("rename-folder")) {
+        parts << (n == 1 ? QStringLiteral("1 folder renamed") : QStringLiteral("%1 folders renamed").arg(n));
+    }
     if (const int n = count("create-folder")) {
         parts << (n == 1 ? QStringLiteral("1 folder created") : QStringLiteral("%1 folders created").arg(n));
     }
@@ -3839,6 +3969,7 @@ QString PlaylistEditController::describeApplied() const
     int other = 0;
     for (const auto &[kind, n] : m_appliedKinds) {
         static const QStringList known{QStringLiteral("create-playlist"), QStringLiteral("rename-playlist"),
+                                       QStringLiteral("rename-folder"),
                                        QStringLiteral("add-to-playlist"),
                                        QStringLiteral("move-in-playlist"), QStringLiteral("remove-from-playlist"),
                                        QStringLiteral("delete-playlist"), QStringLiteral("delete-playlist-tracks"),
@@ -3894,6 +4025,10 @@ QString PlaylistEditController::describeAppliedOne(const QString &subject) const
         life << leaf + QStringLiteral(" renamed")
                     + (renamedTo.isEmpty() ? QString() : QStringLiteral(" to ") + quoted(renamedTo));
     }
+    if (count("rename-folder") > 0) {
+        life << QStringLiteral("Folder ") + leaf + QStringLiteral(" renamed")
+                    + (renamedTo.isEmpty() ? QString() : QStringLiteral(" to ") + quoted(renamedTo));
+    }
     if (count("create-folder") > 0) {
         const auto at = where("create-folder");
         life << QStringLiteral("Folder ") + quoted(at.first) + QStringLiteral(" created") + inFolder(at, " in ");
@@ -3939,6 +4074,7 @@ QString PlaylistEditController::describeAppliedOne(const QString &subject) const
     int other = 0;
     for (const auto &[kind, n] : m_appliedKinds) {
         static const QStringList known{QStringLiteral("create-playlist"), QStringLiteral("rename-playlist"),
+                                       QStringLiteral("rename-folder"),
                                        QStringLiteral("add-to-playlist"),
                                        QStringLiteral("move-in-playlist"), QStringLiteral("remove-from-playlist"),
                                        QStringLiteral("delete-playlist"), QStringLiteral("delete-playlist-tracks"),
@@ -4195,6 +4331,9 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
     }
     if (r.kind == QLatin1String("rename")) {
         return renamePlaylist(rb, en, r.playlist, r.newName, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
+    }
+    if (r.kind == QLatin1String("rename-folder")) {
+        return renameFolder(rb, en, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts), r.newName);
     }
     if (r.kind == QLatin1String("move-playlist")) {
         return movePlaylist(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts),

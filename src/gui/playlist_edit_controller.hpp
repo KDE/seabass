@@ -282,6 +282,15 @@ public:
     // a "/" (#324).
     Q_INVOKABLE bool
     renamePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist, const QString &newName, const QStringList &titles = {});
+    // Renames the folder `titles` (from the top level) to `newName` in
+    // every library on the stick (#405): a folder in rekordbox and
+    // OneLibrary, in Engine the playlist that holds the others; what it
+    // holds goes along. Staged as a playlist rename is, shown under the
+    // new name, taken back by keepPlaylistName (either name). Refused,
+    // with errorMessage saying why, while anything at or in it waits for
+    // Save, or where the new name is taken.
+    Q_INVOKABLE bool renameFolder(const QString &rekordboxPath, const QString &enginePath, const QStringList &titles,
+                                  const QString &newName);
     // Takes a rename back, the playlist named by either name.
     Q_INVOKABLE void keepPlaylistName(const QString &playlist);
     Q_INVOKABLE bool isRenameStaged(const QString &playlist) const;

@@ -3644,7 +3644,15 @@ QStringList RenamePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> RenamePlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RenameLabel, /*writesMarks=*/true);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RenameLabel, /*writesMarks=*/true);
+    // #361: a pairing's Engine path follows Engine's rename; the file is
+    // only ever changed then, never made.
+    if (m_libraries.contains(QStringLiteral("engine")) && !m_pioneerRoot.isEmpty()
+        && std::filesystem::exists(
+            infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(stickRootOfPioneer(m_pioneerRoot))))) {
+        targets.push_back(tracksChildrenBackup(m_pioneerRoot, RenameLabel));
+    }
+    return targets;
 }
 
 ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
@@ -3678,6 +3686,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         std::vector<std::string> titles;  // OneLibrary: which playlist it is
         // Engine: `renamed` as titles, top level first (#324).
         std::vector<std::string> renamedTitles;
+        // Engine: the path before the rename, as the pairs store spells it.
+        std::string was;
         uint32_t pdbId = 0;
         std::int64_t id = 0;  // Engine: Playlist.id
     };
@@ -3716,7 +3726,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             return false;
         }
         if (isFolder) {
-            leftAlone.push_back(library + "'s \"" + m_playlist + "\" is a folder, not a playlist");
+            leftAlone.push_back(library + "'s \"" + m_playlist
+                                + (m_folder ? "\" is a playlist, not a folder" : "\" is a folder, not a playlist"));
             return false;
         }
         if (atNew > 0) {
@@ -3734,7 +3745,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const auto nodes = nodesToRename(rows.playlistTree(), m_playlist, m_titles);
             const std::vector<std::string> titles = nodes.empty() ? std::vector<std::string>() : nodes.front().second;
             pdbPlan.renamed = renamedPathOf(titles, m_newName);
-            const bool isFolder = !nodes.empty() && nodes.front().first.isFolder;
+            // The other kind than the one renamed: left alone there.
+            const bool isFolder = !nodes.empty() && nodes.front().first.isFolder != m_folder;
             pdbPlan.write = check("rekordbox", "rekordbox", titles, pdbPlan.renamed, static_cast<int>(nodes.size()),
                                   static_cast<int>(pdbPlaylistIds(rows, pdbPlan.renamed).size()), isFolder,
                                   folderAt(rows.playlistTree(), pdbPlan.renamed));
@@ -3750,7 +3762,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const int atOld = static_cast<int>(nodes.size());
             oneLibraryPlan.titles = nodes.empty() ? std::vector<std::string>() : nodes.front().second;
             oneLibraryPlan.renamed = renamedPathOf(oneLibraryPlan.titles, m_newName);
-            const bool isFolder = !nodes.empty() && nodes.front().first.isFolder;
+            const bool isFolder = !nodes.empty() && nodes.front().first.isFolder != m_folder;
             oneLibraryPlan.write = check("OneLibrary", "onelibrary", oneLibraryPlan.titles, oneLibraryPlan.renamed, atOld,
                                          writer.playlistCountAtPath(oneLibraryPlan.renamed), isFolder,
                                          folderAt(writer.playlistTree(), oneLibraryPlan.renamed));
@@ -3783,6 +3795,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 enginePlan.id = engineIds.front();
                 for (size_t i = 0; i < enginePlan.renamedTitles.size(); ++i) {
                     enginePlan.renamed += (i ? "/" : "") + enginePlan.renamedTitles[i];
+                    enginePlan.was += (i ? "/" : "") + engineTitles[i];
                 }
             } else {
                 // Several spell it, and none is the one asked for where its
@@ -3824,6 +3837,15 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             return ChangeOutcome::failure(QStringLiteral("\"%1\" is not renamed: %2.")
                                               .arg(QString::fromStdString(m_playlist), QString::fromStdString(joined)));
         }
+        // #361: the pairings of the Engine playlist renamed, and of those
+        // inside it, follow it to its new path. Read before the first
+        // write, so a list Seabass cannot read changes nothing.
+        std::optional<TracksChildren> children;
+        if (enginePlan.write && !m_pioneerRoot.isEmpty()
+            && std::filesystem::exists(
+                infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(stickRootOfPioneer(m_pioneerRoot))))) {
+            children = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot));
+        }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -3861,6 +3883,24 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 refreshEngineFolderMarksAfterTreeEdit(ctx, m_enginePath.toStdString(), root, RenameLabel,
                                                        "renaming \"" + m_playlist + "\" in Engine",
                                                        {enginePlan.id});
+                if (children) {
+                    const std::string &was = enginePlan.was;
+                    bool followed = false;
+                    for (auto &p : children->pairs) {
+                        // The old path itself, or one below it: "Box 2" is
+                        // not inside "Box".
+                        if (p.enginePath.compare(0, was.size(), was) == 0
+                            && (p.enginePath.size() == was.size() || p.enginePath[was.size()] == '/')) { // path-ok: the pairs store keeps enginePath joined
+                            p.enginePath = enginePlan.renamed + p.enginePath.substr(was.size());
+                            followed = true;
+                        }
+                    }
+                    if (followed) {
+                        ctx.log().record("playlist-rename: \"" + m_playlist
+                                         + "\" pairing with its Engine playlist follows it");
+                        stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
+                    }
+                }
             }
         }
     } catch (const std::exception &e) {
@@ -3872,8 +3912,10 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     folders = leftAloneIn(folders, m_leftOutFolders);
     if (!folders.isEmpty()) {
         noteLeftAlone(ctx, id(),
-                      QStringLiteral("\"%1\" was not renamed in %2: there it is a folder, not a playlist, and it "
-                                     "keeps its name.")
+                      (m_folder ? QStringLiteral("\"%1\" was not renamed in %2: there it is a playlist, not a "
+                                                 "folder, and it keeps its name.")
+                                : QStringLiteral("\"%1\" was not renamed in %2: there it is a folder, not a playlist, "
+                                                 "and it keeps its name."))
                           .arg(QString::fromStdString(m_playlist), spokenLibraries(folders)));
     }
     others = leftAloneIn(others, m_leftOutOthers);
@@ -3890,6 +3932,47 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     ctx.log().record("playlist-rename: renamed \"" + m_playlist + "\" to \"" + m_newName + "\" in " + std::to_string(done)
                      + " libraries");
     return ChangeOutcome::success();
+}
+
+namespace
+{
+std::string folderPathOf(const std::vector<std::string> &titles)
+{
+    std::string path;
+    for (const auto &t : titles) {
+        path += (path.empty() ? "" : "/") + t;
+    }
+    return path;
+}
+} // namespace
+
+RenameFolderChange::RenameFolderChange(QString pioneerRoot, QString enginePath, std::vector<std::string> titles,
+                                       std::string newName, QStringList libraries)
+    : RenamePlaylistChange(std::move(pioneerRoot), std::move(enginePath), folderPathOf(titles), std::move(newName),
+                           std::move(libraries), titles)
+{
+    m_folder = true;
+}
+
+QString RenameFolderChange::idFor(const std::string &folder)
+{
+    return QStringLiteral("addcue:rename-folder:") + QString::fromStdString(folder);
+}
+
+QString RenameFolderChange::id() const
+{
+    return idFor(m_playlist);
+}
+
+QString RenameFolderChange::description() const
+{
+    return QStringLiteral("Rename the folder \"%1\" to \"%2\"")
+        .arg(QString::fromStdString(m_playlist), QString::fromStdString(m_newName));
+}
+
+QString RenameFolderChange::unit() const
+{
+    return QStringLiteral("folders");
 }
 
 namespace

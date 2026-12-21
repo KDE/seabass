@@ -411,6 +411,47 @@ TestCase {
                 + "Nothing changes until you Save.");
     }
 
+    // #405: a folder's menu renames it; the dialog starts from its own
+    // name, takes no empty one, and a folder not created yet is not
+    // renamed (its create is taken back instead).
+    function test_folderMenuRenamesTheFolder() {
+        const page = makePage();
+        const entry = findChild(page, "renameFolderItem");
+        verify(entry !== null, "the folder menu has Rename folder");
+        const menu = findChild(page, "folderMenu");
+        const dialog = findChild(page, "renameFolderDialog");
+        verify(dialog !== null);
+        const field = findChild(page, "renameFolderNameField");
+        const opened = label => {
+            const item = sidebarRow(page, label);
+            verify(item !== null, label);
+            item.contextRequested();
+            tryCompare(menu, "opened", true);
+        };
+        opened("Sets");
+        verify(entry.visible && entry.enabled);
+        compare(entry.text, "Rename folder...");
+        compare(findChild(page, "keepFolderNameItem").visible, false, "no Keep before a rename is staged");
+        entry.triggered();
+        menu.close();
+        tryCompare(dialog, "opened", true);
+        compare(JSON.stringify(dialog.titles), JSON.stringify(["Sets"]));
+        compare(field.text, "Sets", "the dialog starts from the folder's own name");
+        const ok = dialog.standardButton(Dialog.Ok);
+        verify(ok.enabled);
+        field.text = "  ";
+        verify(!ok.enabled, "no empty name");
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+
+        const list = findChild(page, "playlistList");
+        list.treeEdits = [{kind: "folder", name: "Fresh", parent: []}];
+        tryVerify(() => list.model.indexOf("Fresh") >= 0, 2000, "Fresh is listed");
+        opened("Fresh");
+        verify(!entry.enabled, "a folder not created yet is not renamed");
+        menu.close();
+    }
+
     // ---- The hover card ----
 
     function makeCard(count, covers) {

@@ -45,6 +45,7 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/engine_folder_marks.hpp"
+#include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -3091,6 +3092,79 @@ int main(int argc, char **argv)
         assert(playlistWhereabouts(pioneerQ, libraryQ, "D24 New").having.isEmpty() && "case 24: \"D24 New\" nowhere");
     }
     std::cout << "case 24 (a folder is worded as a folder) OK\n";
+    // 25. A folder renamed (#405): rekordbox's and OneLibrary's folder and
+    //     Engine's playlist holding the others take the new name, what they
+    //     hold goes along, and a pairing's Engine path follows ("F25 2" is
+    //     not inside "F25"). A library where the path is a playlist keeps it.
+    {
+        const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const std::string enginePath = pathToUtf8(library);
+        uint32_t f25 = 0;
+        uint32_t kid = 0;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            f25 = rows.createPlaylist(0, "F25", true);
+            kid = rows.createPlaylist(f25, "Kid", false);
+            const uint32_t m25 = rows.createPlaylist(0, "M25", true);
+            rows.createPlaylist(m25, "Kid", false);
+            assert(rows.commit());
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "F25", true);
+            w.createPlaylist("F25", "Kid", false);
+            w.createPlaylist("", "M25", false);
+        }
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F25", "Kid"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F25 2"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"M25", "Kid"});
+        const std::int64_t engineF25 =
+            infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"F25"});
+        const std::int64_t engineF252 =
+            infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"F25 2"});
+        std::string error;
+        assert(infrastructure::local::writePlaylistTracksChildren(
+            stick,
+            {{"rekordbox", static_cast<std::int64_t>(f25), static_cast<std::int64_t>(kid), engineF25, "F25"},
+             {"rekordbox", 99001, 99002, engineF252, "F25 2"}},
+            [](const std::string &) {}, &error));
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "F25/Kid").having == all);
+
+        const auto result = save(std::make_shared<RenameFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"F25"},
+                                                                      "G25", all));
+        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty() && "case 25: applied");
+        if (playlistWhereabouts(pioneerQ, libraryQ, "G25/Kid").having != all) {
+            std::cerr << "case 25: the folder is renamed in every library, what it holds along\n";
+            assert(false);
+        }
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "F25").having.isEmpty() && "case 25: the old name is gone");
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "F25 2").having == QStringList{QStringLiteral("engine")});
+        {
+            const auto pairs = infrastructure::local::readPlaylistTracksChildren(stick, &error);
+            assert(pairs && pairs->size() == 2);
+            for (const auto &p : *pairs) {
+                if (p.engineId == engineF25) {
+                    assert(p.enginePath == "G25" && "case 25: the pairing's Engine path follows");
+                } else {
+                    assert(p.enginePath == "F25 2" && "case 25: a sibling that only starts the same stays");
+                }
+            }
+        }
+
+        // OneLibrary's "M25" is a playlist: it keeps its name, said.
+        const auto mixed = save(std::make_shared<RenameFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"M25"},
+                                                                     "N25", all));
+        assert(mixed.appliedIds.size() == 1);
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "N25/Kid").having
+               == (QStringList{QStringLiteral("rekordbox"), QStringLiteral("engine")}));
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "M25").having == QStringList{QStringLiteral("onelibrary")});
+        if (!mixed.notes.join(QLatin1Char(' ')).contains(
+                QStringLiteral("\"M25\" was not renamed in OneLibrary: there it is a playlist, not a folder"))) {
+            std::cerr << "case 25: said (got \"" << mixed.notes.join(QLatin1Char(' ')).toStdString() << "\")\n";
+            assert(false);
+        }
+    }
+    std::cout << "case 25 (a folder renamed in every library, its pairing following) OK\n";
 
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
