@@ -514,14 +514,28 @@ int main(int argc, char **argv)
               "6: the list comes back without the file already removed");
         check(listed(stick).count(siblingFile) == 1,
               "6: an entry on a sibling mount (<root>1) is not this stick's, and stays listed");
+#ifndef _WIN32
         check(listed(stick).count(unsureFile) == 1, "6: an entry the filesystem cannot answer for stays listed");
+#else
+        // Windows does not answer "unsure" for a name longer than any folder
+        // takes: it says the file is not there, which is an answer, so the
+        // entry is left out like the file already removed.
+        check(listed(stick).count(unsureFile) == 0, "6: an over-long name reads as absent on Windows, and is left out");
+#endif
 #ifndef _WIN32
         check(listed(stick).count(otherCase) == 1, "6: an entry stored under the label in another case stays listed");
         check(listed(stick).size() == 4, "6: nothing else left out");
 #else
-        check(listed(stick).size() == 3, "6: nothing else left out");
+        // The other-case spelling is the same file here, and the list never
+        // held it as a second entry: here and the sibling's are what is left.
+        check(listed(stick).size() == 2, "6: nothing else left out");
 #endif
-        check(undone.value("notes").toString().contains(QStringLiteral("2 entries for files already removed were left out.")),
+#ifndef _WIN32
+        const char *leftOutSaid = "2 entries for files already removed were left out.";
+#else
+        const char *leftOutSaid = "3 entries for files already removed were left out.";
+#endif
+        check(undone.value("notes").toString().contains(QString::fromLatin1(leftOutSaid)),
               "6: the undo says how many: " + undone.value("notes").toString().toStdString());
         registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));
     }
