@@ -232,8 +232,29 @@ int main()
             }
             return ++flushes > 1 ? EIO : 0;  // the first group goes out, the second one does not
         });
+#if defined(__APPLE__)
+        // macOS flushes a group's files with one flush of the volume (sync_volume_np) and no fsync of a file
+        // after it, so the step hook above is never reached there: the volume flush itself is made to fail.
+        // The first group's goes out, the second one's does not.
+        std::size_t volumeFlushes = 0;
+        seabass::infrastructure::setFilesystemFlushForTests(
+            [&](const std::string &path, std::error_code &error) {
+                if (path.rfind(prefix, 0) != 0) {
+                    return seabass::infrastructure::FilesystemFlush::Done;
+                }
+                if (++volumeFlushes > 1) {
+                    error = std::error_code(EIO, std::generic_category());
+                    return seabass::infrastructure::FilesystemFlush::Failed;
+                }
+                return seabass::infrastructure::FilesystemFlush::Done;
+            });
+#endif
         const RestoreSummary summary = RestoreStickBackup::execute(options);
         seabass::infrastructure::setDurableStepFailureForTests({});
+#if defined(__APPLE__)
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        assert(volumeFlushes > 1 && "the restore flushed the stick's volume more than once, as it must for the test");
+#endif
         assert(summary.status == RestoreSummary::Status::Failed && "a flush that failed in the middle fails the restore");
         assert(!summary.driveRemoved);
         assert(!summary.writeErrors.empty());
@@ -294,8 +315,8 @@ int main()
         const std::string prefix = seabass::pathToUtf8(f.target);
         bool pulled = false;
         int flushCalls = 0;
-        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
-            if (step != seabass::infrastructure::DurableStep::Flush || path.rfind(prefix, 0) != 0) {
+        const auto flushed = [&](const std::string &path) {
+            if (path.rfind(prefix, 0) != 0) {
                 return 0;
             }
             ++flushCalls;
@@ -305,9 +326,25 @@ int main()
                 fs::remove_all(f.target, ec);  // the stick leaves
             }
             return EIO;
+        };
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
+            return step == seabass::infrastructure::DurableStep::Flush ? flushed(path) : 0;
         });
+#if defined(__APPLE__)
+        // See flush-fails: the flush there is the volume's, with no file's after it.
+        seabass::infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
+            if (const int why = flushed(path); why != 0) {
+                error = std::error_code(why, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            }
+            return seabass::infrastructure::FilesystemFlush::Done;
+        });
+#endif
         const RestoreSummary summary = RestoreStickBackup::execute(options);
         seabass::infrastructure::setDurableStepFailureForTests({});
+#if defined(__APPLE__)
+        seabass::infrastructure::setFilesystemFlushForTests({});
+#endif
         std::error_code ec;
         assert(!fs::exists(f.target, ec) && "the stick is gone");
         assert(summary.status == RestoreSummary::Status::Failed && "a last flush that fails with the drive gone is the drive gone");
