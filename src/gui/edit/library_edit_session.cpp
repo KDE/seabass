@@ -757,7 +757,7 @@ QString LibraryEditSession::writeRefusalText() const
 {
     if (m_writingPassively && m_savingTag == QLatin1String("dedup")) {
         return QStringLiteral("Not changed: Seabass is cleaning up duplicates on %1 and does one clean-up at a time. "
-                              "Try again when it is done, or cancel it.")
+                              "Try again when it is done, or press Cancel on the bar at the bottom of the window.")
             .arg(stickName());
     }
     if (m_writingPassively) {
@@ -781,10 +781,12 @@ void LibraryEditSession::saveInBackground()
     }
     m_writingPassively = true;
     m_savingTag = m_backgroundTag;
+    m_savingStrongId = m_savingTag.isEmpty() ? QString() : m_registry->strongStickIdentityAt(stickRoot());
     save();
     if (!m_writing) {
         m_writingPassively = false;
         m_savingTag.clear();
+        m_savingStrongId.clear();
         m_heldStickLocks.reset();
     }
 }
@@ -1538,6 +1540,7 @@ void LibraryEditSession::onSaveFinished()
         {"passive", m_writingPassively},
         // What the page that started it says it saved (backgroundTag).
         {"backgroundTag", m_writingPassively ? m_savingTag : QString()},
+        {"backgroundStrongId", m_writingPassively ? m_savingStrongId : QString()},
     };
     QStringList appliedToTell = result.appliedIds;
     QStringList skippedIds = result.skippedIds;
@@ -1636,6 +1639,7 @@ void LibraryEditSession::onSaveFinished()
     // that is no longer writing.
     m_writingPassively = false;
     m_savingTag.clear();
+    m_savingStrongId.clear();
     setWriting(false);
     m_lastSkippedIds = skippedIds;
     for (const QString &id : std::as_const(appliedToTell)) {

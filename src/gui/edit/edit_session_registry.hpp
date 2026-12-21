@@ -13,6 +13,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <map>
@@ -95,6 +96,11 @@ public:
     // tracks in the background (LibraryEditSession::saveInBackground), or
     // empty when no such copy runs.
     Q_INVOKABLE QString passiveWriteCloseText() const;
+    // The sessions saving in the background for a page that may be gone
+    // (Clean Up Duplicates): the window shows each one's progress, with a
+    // Cancel (BackgroundSaveBar.qml).
+    Q_PROPERTY(QVariantList backgroundSaves READ backgroundSaves NOTIFY stateChanged)
+    QVariantList backgroundSaves() const;
     int queuedImports() const;
     // `owner`'s queue holds `count` imports now; 0 forgets it.
     void setQueuedImports(const QObject *owner, int count);
@@ -161,7 +167,9 @@ public:
     // enginePath}, or an empty map when no mounted stick has that id (it was
     // pulled, or came back as another stick). For a button that opens a page
     // of "that stick" some time after it was named (#387).
-    Q_INVOKABLE QVariantMap mountedStickFor(const QString &libraryId) const;
+    // With `expectedStrongId` (the stick's strong id taken when it mattered),
+    // the stick found must have that very id, or nothing is found.
+    Q_INVOKABLE QVariantMap mountedStickFor(const QString &libraryId, const QString &expectedStrongId = QString());
 
     Q_INVOKABLE bool isLockedByOther(const QString &libraryId);
     Q_INVOKABLE QVariantMap lockHolder(const QString &libraryId);

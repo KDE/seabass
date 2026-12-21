@@ -346,8 +346,17 @@ Item {
     // saying why; one that leaves nothing staged (a failed Undo Last
     // Save, say) still goes, as nothing would be lost.
     function requestLeave(leaveFn) {
-        if (host.writing && host.leaveDuringBackgroundSave && host.session.writingPassively === true) {
-            leaveFn();
+        if (host.writing && host.session.writingPassively === true && (host.session.backgroundSaveTag || "").length > 0) {
+            // A save that is the window's (Clean Up Duplicates). The page that
+            // started it goes at once; the others say why they stay, at once,
+            // rather than queueing a leave that would be dropped unsaid.
+            if (host.leaveDuringBackgroundSave) {
+                leaveFn();
+                return;
+            }
+            writingRefusedDialog.headline = "Seabass is cleaning up duplicates on this stick. This page can be left "
+                + "when it is done; the bar at the bottom of the window shows how far it is, with a Cancel.";
+            writingRefusedDialog.open();
             return;
         }
         if (host.writing) {

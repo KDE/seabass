@@ -128,6 +128,12 @@ public:
     void setBackgroundTag(const QString &tag) { m_backgroundTag = tag; }
     // The tag the running background save was started with, "" when none runs.
     QString runningBackgroundTag() const { return m_writingPassively ? m_savingTag : QString(); }
+    // The stick's strong id (EditSessionRegistry::strongStickIdentityAt) when
+    // the background save started, "" when it has none: what a button that
+    // opens a page of "that stick" afterwards compares, not where it is
+    // mounted nor a label that a look-alike shares.
+    QString runningBackgroundStrongId() const { return m_writingPassively ? m_savingStrongId : QString(); }
+    Q_PROPERTY(QString backgroundSaveTag READ runningBackgroundTag NOTIFY stateChanged)
     // "USB Stick X", or "the stick" when it has no label.
     QString stickName() const;
     // Why a stage() or stageAll() is refused while a save runs: the text
@@ -411,6 +417,7 @@ private:
     bool m_writingPassively = false;
     QString m_backgroundTag;
     QString m_savingTag;
+    QString m_savingStrongId;
     HeldStickLocks m_heldStickLocks;
     std::function<void()> m_saveHandledBy;
     bool m_lockHeld = false;

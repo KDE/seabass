@@ -528,6 +528,12 @@ ApplicationWindow {
             initialItem: stickListPageComponent
         }
 
+        // A clean-up saving in the background, on every page.
+        BackgroundSaveBar {
+            objectName: "backgroundSaveBar"
+            Layout.fillWidth: true
+            saves: EditSessionRegistry.backgroundSaves
+        }
         PlayerBar {
             id: playerBar
             objectName: "playerBar"

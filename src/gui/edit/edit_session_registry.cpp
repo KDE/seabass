@@ -183,7 +183,7 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
         const QString name = label.isEmpty() ? QStringLiteral("The stick") : QStringLiteral("USB Stick ") + label;
         if (session->writingPassively() && session->runningBackgroundTag() == QLatin1String("dedup")) {
             return QStringLiteral("%1 is not ejected: Seabass is cleaning up duplicates on it. Eject it when it is "
-                                  "done, or cancel the clean-up first.")
+                                  "done, or press Cancel on the bar at the bottom of the window first.")
                 .arg(name);
         }
         if (session->writingPassively()) {
@@ -198,13 +198,25 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     return {};
 }
 
+QVariantList EditSessionRegistry::backgroundSaves() const
+{
+    QVariantList saves;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->writing() && !session->runningBackgroundTag().isEmpty()) {
+            saves.append(QVariant::fromValue(static_cast<QObject *>(session)));
+        }
+    }
+    return saves;
+}
+
 QString EditSessionRegistry::passiveWriteCloseText() const
 {
     for (const auto &[id, session] : m_sessions) {
         if (session->writing() && session->writingPassively()) {
             if (session->runningBackgroundTag() == QLatin1String("dedup")) {
                 return QStringLiteral("Seabass is cleaning up duplicates on %1. The window stays open until it is "
-                                      "done. Close it then, or cancel the clean-up first.")
+                                      "done. Close it then, or press Cancel on the bar at the bottom of the window "
+                                      "first.")
                     .arg(session->stickName());
             }
             return QStringLiteral("Seabass is copying tracks to %1. The window stays open until the copy is done. "
@@ -507,13 +519,20 @@ QString EditSessionRegistry::mountPointForPath(const QString &anyLibraryPath) co
     return anyLibraryPath;
 }
 
-QVariantMap EditSessionRegistry::mountedStickFor(const QString &libraryId) const
+QVariantMap EditSessionRegistry::mountedStickFor(const QString &libraryId, const QString &expectedStrongId)
 {
     if (libraryId.isEmpty() || !m_mediaController) {
         return {};
     }
     const auto stick = m_mediaController->stickForLibraryId(libraryId);
     if (!stick || !stick->mounted) {
+        return {};
+    }
+    // A stick that shares the id (a label and a size, or a UUID a clone
+    // keeps) is not the one that was saved: the strong id taken when the
+    // save started must be the one found now.
+    if (!expectedStrongId.isEmpty()
+        && strongStickIdentityAt(QString::fromStdString(stick->mountPoint)) != expectedStrongId) {
         return {};
     }
     return {{QStringLiteral("stickLabel"), QString::fromStdString(stick->label)},
@@ -628,6 +647,11 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
     }
     const auto it = m_directHolds.find(libraryId);
     const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
+    if (session && session->writing() && session->runningBackgroundTag() == QLatin1String("dedup")) {
+        return QStringLiteral("Seabass is cleaning up duplicates on %1 right now. Wait for it, or press Cancel on the "
+                              "bar at the bottom of the window.")
+            .arg(name);
+    }
     return (writing ? QStringLiteral("Another Seabass task is writing to %1 right now.")
                     : QStringLiteral("A recording from %1 is being saved as FLAC right now."))
         .arg(name);

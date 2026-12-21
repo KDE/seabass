@@ -1720,9 +1720,19 @@ int main(int argc, char **argv)
         {
             const QString realId = registry.libraryIdForPath(seabass::gui::pathToQString(stick));
             assert(!realId.isEmpty());
-            const QVariantMap found = registry.mountedStickFor(realId);
+            const QString strong = registry.strongStickIdentityAt(seabass::gui::pathToQString(stick));
+            assert(!strong.isEmpty() && "a stick with a hardware serial has a strong id");
+            const QVariantMap found = registry.mountedStickFor(realId, strong);
             assert(found.value("stickLabel").toString() == "DEDUP" && "found by its id, not by a path");
             assert(found.value("rekordboxPath").toString() == seabass::gui::pathToQString(stick));
+            // A look-alike in its place: the same label and size (so the same library id)
+            // but another stick. It is not the one that was saved.
+            seabass::application::DetectedStick lookAlike = fake;
+            lookAlike.identity.hardwareSerial = "OTHERSERIAL2";
+            media.sticksModel()->setSticks({lookAlike});
+            assert(!registry.mountedStickFor(realId).isEmpty() && "by the id alone the look-alike is found");
+            assert(registry.mountedStickFor(realId, strong).isEmpty() && "by the strong id taken at the save it is not");
+            media.sticksModel()->setSticks({fake});
         }
         std::atomic<bool> release{false};
         assert(session->stage(std::make_unique<DurableWriteChange>(QStringLiteral("test:dedup"), anlz, &release)));
@@ -1731,10 +1741,21 @@ int main(int argc, char **argv)
         session->saveInBackground();
         session->setBackgroundTag({});  // the page is gone: what it said at the start is what counts
         assert(session->writing() && session->writingPassively());
+        assert(registry.backgroundSaves().size() == 1 && registry.backgroundSaves().at(0).value<QObject *>() == session
+               && "the window's bar lists it");
         assert(registry.passiveWriteCloseText()
                == "Seabass is cleaning up duplicates on USB Stick DEDUP. The window stays open until it is done. "
-                  "Close it then, or cancel the clean-up first.");
-        assert(registry.ejectRefusal(seabass::gui::pathToQString(stick)).contains("cleaning up duplicates"));
+                  "Close it then, or press Cancel on the bar at the bottom of the window first.");
+        assert(registry.ejectRefusal(seabass::gui::pathToQString(stick)).contains("Cancel on the bar"));
+        {
+            // A direct writer (a backup restore, a clone) beside it is refused, in words that name the clean-up.
+            QSignalSpy refusedWriter(&registry, &EditSessionRegistry::directWriteRefused);
+            const auto refusal = registry.enterDirectWrite(id, QStringLiteral("DEDUP"),
+                                                           EditSessionRegistry::HoldKind::Exclusive, true);
+            assert(refusal.has_value() && refusedWriter.count() == 1);
+            assert(refusedWriter.at(0).at(1).toString().contains("cleaning up duplicates")
+                   && refusedWriter.at(0).at(1).toString().contains("Cancel on the bar"));
+        }
         QSignalSpy refused(session, &LibraryEditSession::writeRefused);
         assert(!session->stage(std::make_unique<NoopChange>(QStringLiteral("test:second"))));
         assert(refused.count() == 1 && refused.at(0).at(0).toString().contains("does one clean-up at a time")
@@ -1748,6 +1769,7 @@ int main(int argc, char **argv)
         assert(summary.value("error").toString().isEmpty());
         assert(summary.value("backgroundTag").toString() == "dedup" && "the summary says what was saved");
         assert(registry.passiveWriteCloseText().isEmpty());
+        assert(registry.backgroundSaves().isEmpty() && "nothing left for the bar");
 
         std::atomic<bool> releaseAgain{false};
         assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:untagged"), &releaseAgain)));
@@ -1757,6 +1779,27 @@ int main(int argc, char **argv)
         assert(finished.count() == 1);
         assert(finished.takeFirst().at(0).toMap().value("backgroundTag").toString().isEmpty()
                && "a background save nobody tagged carries none");
+        // Cancel on the bar stops after the group being written: the first lands, the others stay pending.
+        {
+            std::atomic<bool> releaseFirst{false};
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-1"), &releaseFirst)));
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-2"))));
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:cancel-3"))));
+            session->setBackgroundTag(QStringLiteral("dedup"));
+            session->saveInBackground();
+            assert(session->writing() && session->writingPassively());
+            session->cancelWrite();  // what the bar's Cancel calls
+            assert(session->cancelRequested());
+            releaseFirst = true;
+            waitForSave(finished, session);
+            assert(finished.count() == 1);
+            const QVariantMap stopped = finished.takeFirst().at(0).toMap();
+            assert(stopped.value("cancelled").toBool() && "the save says it was stopped");
+            assert(stopped.value("written").toInt() == 1 && "after the group being written");
+            assert(session->pendingCount() == 2 && "the others are still pending");
+            session->discard();
+            session->setBackgroundTag({});
+        }
         registry.setMediaController(nullptr);
         std::cout << "case 24b (a tagged background save: named in the close and refusals, outlives its page) OK\n";
     }

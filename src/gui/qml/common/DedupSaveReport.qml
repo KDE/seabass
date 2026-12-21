@@ -17,7 +17,11 @@ Item {
     // Open the Clean Up page of this stick.
     signal openCleanUpRequested(string stickLabel, string rekordboxPath, string enginePath)
 
-    property string libraryId: ""
+    // The whole saves waiting to be told, one per stick: the first is on
+    // the dialog. {libraryId, strongId}; a second save that ends while the
+    // first is on screen does not take its place.
+    property var waiting: []
+    readonly property var current: root.waiting.length > 0 ? root.waiting[0] : null
 
     function landedWhole(summary) {
         return summary !== undefined && summary !== null
@@ -28,17 +32,33 @@ Item {
     }
     function saveEnded(libraryId, summary) {
         if (!root.landedWhole(summary)) {
-            summaryDialog.show(summary);
+            // Part of it may have landed: what it cleaned is still there to be
+            // deleted in Clean Up, which the summary alone does not say.
+            const said = summary !== undefined && summary !== null && summary.written > 0
+                ? Object.assign({}, summary, {notes: ((summary.notes && summary.notes.length > 0 ? summary.notes + "\n" : "")
+                    + "What was cleaned up leaves files Clean Up can delete.")})
+                : summary;
+            summaryDialog.show(said);
             return;
         }
-        root.libraryId = libraryId;
-        doneDialog.open();
+        root.waiting = root.waiting.concat([{libraryId: libraryId, strongId: summary.backgroundStrongId || ""}]);
+        root.showNext();
     }
-    // To the Clean Up page of the stick that was cleaned, found by its
-    // library id: where it is mounted now is not where it was, and a stick
-    // that is gone says so instead of opening an empty page.
-    function openCleanUp() {
-        const stick = root.registry.mountedStickFor(root.libraryId);
+    function showNext() {
+        if (root.current !== null && !doneDialog.opened) {
+            doneDialog.open();
+        }
+    }
+    function finishCurrent() {
+        root.waiting = root.waiting.slice(1);
+        Qt.callLater(root.showNext);
+    }
+    // To the Clean Up page of the stick that was cleaned: found by the strong
+    // id taken when the save started, so a look-alike that took its place
+    // (same label and size, a cloned UUID) is not opened; and a stick that
+    // is gone says so instead of opening an empty page.
+    function openCleanUp(entry) {
+        const stick = root.registry.mountedStickFor(entry.libraryId, entry.strongId);
         if (stick.stickLabel === undefined) {
             goneDialog.open();
             return;
@@ -54,7 +74,14 @@ Item {
         acceptText: "Go to Clean Up"
         acceptObjectName: "dedupGoToCleanUpButton"
         rejectText: "Later"
-        onAccepted: root.openCleanUp()
+        onAccepted: {
+            const entry = root.current;
+            root.finishCurrent();
+            if (entry !== null) {
+                root.openCleanUp(entry);
+            }
+        }
+        onRejected: root.finishCurrent()
     }
     MessageDialog {
         id: goneDialog
