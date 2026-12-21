@@ -86,8 +86,14 @@ Rectangle {
     property bool pendingMove: false
     // The pointer is down on a row that can be dragged away, or it is
     // being: the list under it must not scroll (Qt 6.8 on macOS scrolls it
-    // before the drag handler takes over).
-    readonly property bool held: dragEnabled && (rowDrag.centroid.pressedButtons !== Qt.NoButton || rowDrag.active)
+    // before the drag handler takes over). Only while the handler still
+    // holds a grab of the press: a press that another item takes over the
+    // row (the drag card's trackDropDismissArea in Browse) ends without the
+    // release reaching the handler, its centroid kept the button down, and
+    // the list never scrolled again (#398).
+    readonly property bool held: dragEnabled
+        && ((rowDrag.centroid.pressedButtons !== Qt.NoButton && root.pressFollowed) || rowDrag.active)
+    property bool pressFollowed: false
     signal rowDragStarted()
     signal rowDragMoved(point scenePosition)
     signal rowDragFinished()
@@ -297,6 +303,8 @@ Rectangle {
         acceptedButtons: Qt.LeftButton
         grabPermissions: PointerHandler.CanTakeOverFromAnything
         onActiveChanged: active ? root.rowDragStarted() : root.rowDragFinished()
+        onGrabChanged: transition => root.pressFollowed = transition === PointerDevice.GrabPassive
+            || transition === PointerDevice.GrabExclusive
         onCentroidChanged: {
             if (active) {
                 root.rowDragMoved(centroid.scenePosition);

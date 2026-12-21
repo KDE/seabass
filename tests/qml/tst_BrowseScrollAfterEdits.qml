@@ -1,0 +1,366 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import SeabassGui
+
+// Browse with the real controllers on a copy of the anonymized fixture:
+// the track list and the playlist sidebar still scroll with the wheel and
+// with a touchpad swipe after the playlist edits done with the pointer
+// (#398).
+TestCase {
+    id: testCase
+    name: "BrowseScrollAfterEdits"
+    width: 1000
+    height: 560
+    visible: true
+    when: windowShown
+
+    PlaybackController { id: realPlayback }
+    AppSettingsController { id: realAppSettings }
+
+    Component {
+        id: stackComponent
+        StackView {
+            width: 1000
+            height: 560
+            initialItem: Item {}
+        }
+    }
+    Component {
+        id: browseComponent
+        ScanPage { stickLabel: "TESTSTICK" }
+    }
+
+    // tests/qml/ -> tests/fixtures/anonymized_library (see tst_JunkCuePage).
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    function cleanup() {
+        EditSessionRegistry.discardAll();
+    }
+
+    // Browse on a fresh copy of the fixture, read, showing the playlist with
+    // the most tracks.
+    function browse() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const stack = createTemporaryObject(stackComponent, testCase);
+        const page = stack.push(browseComponent, {rekordboxPath: pioneer, enginePath: stick + "/Engine Library",
+                                                  playbackController: realPlayback,
+                                                  appSettingsController: realAppSettings});
+        tryCompare(stack, "busy", false);
+        const scan = findChild(page, "scanController");
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "the stick is read");
+        // Playlists whose name no other playlist has in any library: an
+        // edit of a name two playlists share is refused.
+        const counts = {};
+        for (const library of ["rekordbox", "engine"]) {
+            const seen = {};
+            for (const n of stickFixture.playlistsIn(stick, library)) {
+                seen[n] = (seen[n] ?? 0) + 1;
+            }
+            for (const n in seen) {
+                counts[n] = Math.max(counts[n] ?? 0, seen[n]);
+            }
+        }
+        const names = scan.playlistNames.filter(n => (counts[n] ?? 0) <= 1
+                                                && scan.playlistNames.indexOf(n) === scan.playlistNames.lastIndexOf(n));
+        names.sort((a, b) => (scan.playlistTrackCounts[b] ?? 0) - (scan.playlistTrackCounts[a] ?? 0));
+        const playlist = names[0];
+        page.selectPlaylist(scan.playlistNames.indexOf(playlist) + 1, playlist, false);
+        const list = findChild(page, "trackListView");
+        const sidebar = findChild(page, "playlistList");
+        tryVerify(() => list.count > 20, 30000, "the playlist's tracks are listed");
+        waitForRendering(page);
+        return {stick: stick, pioneer: pioneer, stack: stack, page: page, scan: scan, list: list,
+                sidebar: sidebar, playlist: playlist, names: names, card: findChild(page, "trackDragItem"),
+                session: EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer))};
+    }
+
+    // A wheel turn (mouse: angleDelta) or a touchpad swipe (pixelDelta, with
+    // its phases) over the middle of `view` moves it, down when it can,
+    // else up.
+    function scrollsWith(view, kind, what, attempts) {
+        verify(view.contentHeight > view.height, what + " has more rows than fit");
+        waitForRendering(view);
+        for (let left = (attempts ?? 1) - 1; left > 0; --left) {
+            if (turnMoves(view, kind)) {
+                return;
+            }
+        }
+        verify(turnMoves(view, kind, true), what + " scrolls with the " + kind + " (contentY " + view.contentY
+               + ", interactive " + view.interactive + ", rowHeld " + view.rowHeld + ")");
+    }
+    // One turn or swipe: whether it moved the view (given 3 s with
+    // `waitLonger`, else 1 s).
+    function turnMoves(view, kind, waitLonger) {
+        const before = view.contentY;
+        const down = !view.atYEnd;
+        const x = view.width / 2;
+        const y = view.height / 2;
+        if (kind === "wheel") {
+            mouseMove(view, x, y);
+            mouseWheel(view, x, y, 0, down ? -240 : 240);
+        } else {
+            stickFixture.touchpadWheel(view, x, y, 0, 0, 1);
+            for (let i = 0; i < 6; ++i) {
+                stickFixture.touchpadWheel(view, x, y, 0, down ? -30 : 30, 2);
+                wait(10);
+            }
+            stickFixture.touchpadWheel(view, x, y, 0, 0, 3);
+        }
+        const moved = () => Math.abs(view.contentY - before) > 10;
+        for (let waited = 0; !moved() && waited < (waitLonger ? 3000 : 1000); waited += 50) {
+            wait(50);
+        }
+        // Let any flick run out.
+        tryVerify(() => !view.moving, 5000);
+        return moved();
+    }
+    function bothScroll(t, after, attempts) {
+        for (const kind of ["wheel", "touchpad"]) {
+            scrollsWith(t.list, kind, "the track list, " + after + ",", attempts);
+            scrollsWith(t.sidebar, kind, "the sidebar, " + after + ",", attempts);
+        }
+    }
+
+    function trackRow(t, index) {
+        t.list.positionViewAtIndex(index, ListView.Contain);
+        tryVerify(() => {
+            const item = t.list.itemAtIndex(index);
+            return item !== null && item !== undefined && item.width > 0 && item.height > 0;
+        }, 5000, "the track list has a laid out row " + index);
+        waitForRendering(t.list);
+        return t.list.itemAtIndex(index);
+    }
+    function findPlaylistRow(t, name) {
+        let found = null;
+        function walk(item) {
+            if (found !== null) {
+                return;
+            }
+            if (item.acceptsTrackDrop !== undefined && item.name === name) {
+                found = item;
+                return;
+            }
+            for (let i = 0; i < item.children.length; ++i) {
+                walk(item.children[i]);
+            }
+        }
+        walk(t.sidebar.contentItem);
+        return found;
+    }
+    // The sidebar's row for `name`, scrolled into sight.
+    function playlistRow(t, name) {
+        tryVerify(() => {
+            const item = findPlaylistRow(t, name);
+            return item !== null && item.width > 0 && item.height > 0;
+        }, 5000, "a laid out sidebar row for " + name);
+        const row = findPlaylistRow(t, name);
+        const top = row.mapToItem(t.sidebar, 0, 0).y;
+        if (top < 0 || top + row.height > t.sidebar.height) {
+            t.sidebar.contentY = Math.max(t.sidebar.originY, Math.min(t.sidebar.contentY + top - t.sidebar.height / 2,
+                t.sidebar.originY + t.sidebar.contentHeight - t.sidebar.height));
+            waitForRendering(t.sidebar);
+        }
+        return findPlaylistRow(t, name);
+    }
+    function grabPoint(row) {
+        return Qt.point(Theme.iconSizeNormal + 3 * Theme.rowSpacing, row.height / 2);
+    }
+    function edited(t) {
+        tryCompare(t.page.playlistEditController, "busy", false, 60000);
+        const message = findChild(t.page, "playlistEditMessage");
+        verify(!message.opened, "no edit refused: " + message.headline);
+    }
+
+    // A real drag of track row `from` to the line above row `to`, held there
+    // until the gap opens, let go, and the card's Move chosen.
+    function moveTrackByDrag(t, from, to) {
+        const row = trackRow(t, from);
+        const start = grabPoint(row);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        const line = t.list.itemAtIndex(to);
+        verify(line !== null);
+        const at = line.mapToItem(row, grabPoint(line).x, 0);
+        for (let i = 1; i <= 3; ++i) {
+            mouseMove(row, at.x - 40 * (3 - i), at.y + 1, 0, Qt.LeftButton);
+        }
+        mouseMove(row, at.x, at.y + 1, 0, Qt.LeftButton);
+        const gap = findChild(t.page, "playlistDropGap");
+        tryVerify(() => gap.gapIndex >= 0, 3000, "the gap opens");
+        mouseRelease(row, at.x, at.y + 1, Qt.LeftButton);
+        tryCompare(t.card, "visible", false, 3000);
+        edited(t);
+    }
+
+    // The card's button, clicked once the card is laid out where it stays.
+    function clickDropChoice(t, name) {
+        const button = findChild(t.card, name);
+        verify(waitForPolish(findChild(t.card, "dropChoices")), "the card's buttons are laid out");
+        tryVerify(() => button.visible && button.width > 0, 3000, name + " is offered");
+        waitForRendering(t.card);
+        let clicked = false;
+        const onClicked = () => { clicked = true; };
+        button.clicked.connect(onClicked);
+        mouseClick(button);
+        button.clicked.disconnect(onClicked);
+        verify(clicked, name + " took the click");
+    }
+
+    // A real drag of track row `from` onto the middle of the sidebar row
+    // of `playlist`, let go there: the card asks what to do.
+    function dropTrackOnPlaylist(t, from, playlist) {
+        const row = trackRow(t, from);
+        verify(row.playlistNames.indexOf(playlist) < 0, "the track is not in " + playlist + " yet");
+        const target = playlistRow(t, playlist);
+        verify(target.acceptsTrackDrop, playlist + " takes the track");
+        const start = grabPoint(row);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        const p = target.mapToItem(row, target.width / 2, target.height / 2);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, p.x + (4 - i) * 12, p.y + (4 - i) * 6, 0, Qt.LeftButton);
+        }
+        mouseMove(row, p.x + 1, p.y, 0, Qt.LeftButton);
+        mouseRelease(row, p.x + 1, p.y, Qt.LeftButton);
+        tryCompare(t.card, "confirming", true, 3000);
+    }
+
+    // ...and the card's Add, and "add anyway" when the page asks (the
+    // fixture's track is in OneLibrary alone).
+    function addTrackByDrag(t, from, playlist) {
+        const before = t.session.pendingCount;
+        dropTrackOnPlaylist(t, from, playlist);
+        clickDropChoice(t, "dropAddButton");
+        tryCompare(t.card, "visible", false, 3000);
+        // Staged, or asked about once the lookup is done (a style's
+        // dialog opens with a transition: by `visible`, not `opened`).
+        const ask = findChild(t.page, "missingLibrariesDialog");
+        tryVerify(() => ask.visible || t.session.pendingCount > before, 60000, "the add is staged or asked about");
+        if (ask.visible) {
+            tryCompare(ask, "opened", true);
+            const button = findChild(ask, "addAnywayButton");
+            waitForRendering(button);
+            mouseClick(button);
+            tryCompare(ask, "visible", false);
+        }
+        edited(t);
+    }
+
+    // Right click on track row `index`, and "Remove from" in its menu.
+    function removeTrackByMenu(t, index) {
+        const row = trackRow(t, index);
+        const start = grabPoint(row);
+        mouseClick(row, start.x, start.y, Qt.RightButton);
+        const menu = findChild(t.page, "trackMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(menu, "removeFromPlaylistItem");
+        verify(item.visible && item.enabled);
+        waitForRendering(item);
+        mouseClick(item);
+        tryCompare(menu, "visible", false);
+        edited(t);
+    }
+
+    // A real drag of sidebar row `name` to the line above row `before`.
+    function movePlaylistByDrag(t, name, before) {
+        const row = playlistRow(t, name);
+        const target = playlistRow(t, before);
+        mousePress(row, row.width / 2, row.height / 2, Qt.LeftButton);
+        mouseMove(row, row.width / 2 + 2, row.height / 2 + 14, 20, Qt.LeftButton);
+        mouseMove(row, row.width / 2 + 4, row.height / 2 + 20, 20, Qt.LeftButton);
+        const p = target.mapToItem(row, target.width / 2, 3);
+        mouseMove(row, p.x, p.y - 4, 20, Qt.LeftButton);
+        mouseMove(row, p.x, p.y, 20, Qt.LeftButton);
+        mouseRelease(row, p.x, p.y, Qt.LeftButton);
+        edited(t);
+    }
+
+    function saveAndWait(t) {
+        let summary = null;
+        const done = (result) => { summary = result; };
+        t.session.saveFinished.connect(done);
+        t.session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        t.session.saveFinished.disconnect(done);
+        return summary;
+    }
+
+    // Each edit is staged (one more change waits for Save), and both
+    // lists scroll after it.
+    function test_theListsScrollAfterEachEdit() {
+        const t = browse();
+        bothScroll(t, "at first");
+        let pending = t.session.pendingCount;
+        const staged = (what) => {
+            tryVerify(() => t.session.pendingCount > pending, 10000, what + " is staged");
+            pending = t.session.pendingCount;
+        };
+        moveTrackByDrag(t, 1, 4);
+        staged("the move");
+        bothScroll(t, "after a track moved by a drag");
+        const other = t.names.find(n => n !== t.playlist && trackRow(t, 2).playlistNames.indexOf(n) < 0);
+        addTrackByDrag(t, 2, other);
+        staged("the add");
+        bothScroll(t, "after a track added by a drag onto a playlist");
+        removeTrackByMenu(t, 5);
+        staged("the removal");
+        bothScroll(t, "after a track removed");
+        movePlaylistByDrag(t, t.scan.playlistNames[4], t.scan.playlistNames[1]);
+        staged("the playlist move");
+        bothScroll(t, "after a playlist moved");
+        const summary = saveAndWait(t);
+        compare(summary.error, "", JSON.stringify(summary));
+        // The stick is read again after the save: scrolled while the rows
+        // are put back, the list starts at the top again.
+        tryVerify(() => !t.scan.busy, 120000, "the stick is read again");
+        let count = -1;
+        tryVerify(() => {
+            const same = t.list.count === count;
+            count = t.list.count;
+            return same;
+        }, 10000, "the rows are back");
+        // The save's toast over the middle of the list is let go first (the
+        // pointer resting on it holds it): this is about the list.
+        const toast = findChild(t.page, "savedToast");
+        mouseMove(t.page, 2, 2);
+        tryCompare(toast, "visible", false, 15000);
+        waitForRendering(t.page);
+        // Right after a save that read the stick again, the first wheel turn
+        // over the track list was now and then not taken under the desktop
+        // and Breeze styles on a loaded machine (the next one was); not what
+        // this is about, which is a list that stays stuck: a second turn may
+        // do it.
+        bothScroll(t, "after Save", 2);
+    }
+
+    // A track let go on a playlist, and the card that asks put away with a
+    // press on another playlist's row (trackDropDismissArea takes the
+    // press, the row's DragHandler only sees it go by): the sidebar still
+    // scrolls, and so does the track list (#398).
+    function test_theSidebarScrollsAfterTheDropCardIsPressedAway() {
+        const t = browse();
+        bothScroll(t, "at first");
+        const free = t.names.filter(n => n !== t.playlist && trackRow(t, 2).playlistNames.indexOf(n) < 0);
+        verify(free.length >= 2);
+        dropTrackOnPlaylist(t, 2, free[0]);
+        const elsewhere = playlistRow(t, free[1]);
+        mouseClick(elsewhere, elsewhere.width / 2, elsewhere.height / 2, Qt.LeftButton);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.session.pendingCount, 0, "pressed away: nothing staged");
+        bothScroll(t, "after the drop card was pressed away");
+    }
+}
