@@ -2095,8 +2095,13 @@ std::pair<int, int> OneLibraryCueWriter::moveFolderTracksTo(const std::string &f
             next = last.columnInt64(0) + 1;
         }
         for (const int64_t contentId : listed) {
-            if (drop.count(contentId) > 0 || membershipRows(db, playlistId, {contentId}) > 0) {
+            // A row the playlist already holds is only taken off the
+            // folder: no track left the playlist, so it is not counted.
+            if (drop.count(contentId) > 0) {
                 ++dropped;
+                continue;
+            }
+            if (membershipRows(db, playlistId, {contentId}) > 0) {
                 continue;
             }
             SqlCipherStatement insert(db, "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?, ?, ?)");

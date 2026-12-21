@@ -548,6 +548,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             }
         }
         is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 2}}, tag + "planted");
+        const bool pairedBefore = fs::exists(stick.pairsFile());
+        const std::string pairsBefore = pairedBefore ? stick.bytesOf(stick.pairsFile()) : std::string();
         const auto change = stick.follow(crate);
         assert(change && "the folder's rows differ from Engine's Crate");
         const auto says = stick.saysTracksChild(crate);
@@ -555,6 +557,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         const auto result = stick.save(change);
         check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "the save stands: " + result.error.toStdString());
         is(stick.inOneLibrary(), made, tag + "OneLibrary");
+        check(fs::exists(stick.pairsFile()), tag + "paired on the stick");
         {
             infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
             std::vector<std::int64_t> order;
@@ -572,6 +575,9 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
         check(undone.error.isEmpty(), tag + "Undo");
         is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 2}}, tag + "Undo puts the rows back");
+        check(fs::exists(stick.pairsFile()) == pairedBefore
+                  && (!pairedBefore || stick.bytesOf(stick.pairsFile()) == pairsBefore),
+              tag + "Undo takes the pairing back too");
         fs::remove_all(stick.root);
     }
     if (failed == 0) {

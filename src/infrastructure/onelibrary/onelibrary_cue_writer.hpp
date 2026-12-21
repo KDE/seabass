@@ -635,7 +635,8 @@ public:
     // order to the end of the playlist `playlistId`; those whose file is
     // in `dropFilePaths`, and those it already holds, only taken off the
     // folder. In one transaction, read back. How many were moved and how
-    // many dropped; {0, 0} when the path is no folder or it holds none.
+    // many of `dropFilePaths` were dropped; {0, 0} when the path is no
+    // folder or it holds none.
     // Throws when the path names two nodes or `playlistId` is a folder.
     std::pair<int, int> moveFolderTracksTo(const std::string &folderPath, int64_t playlistId,
                                            const std::vector<std::string> &dropFilePaths);

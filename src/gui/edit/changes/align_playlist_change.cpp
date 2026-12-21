@@ -196,9 +196,10 @@ std::vector<BackupTarget> AlignPlaylistChange::filesToBackup(SaveContext &) cons
         }
     }
     // #361: a create on the Pioneer side may pair a folder's
-    // "<name> tracks" playlist.
+    // "<name> tracks" playlist, and so may any OneLibrary alignment: one
+    // that moves an older build's rows off a folder makes and pairs it.
     if (!m_enginePath.isEmpty() && std::any_of(m_alignments.begin(), m_alignments.end(), [](const auto &a) {
-            return a.create && a.format != "engine";
+            return (a.create && a.format != "engine") || a.format == "onelibrary";
         })) {
         targets.push_back(pioneerTracksChildrenBackup(m_pioneerRoot, Label));
     }
