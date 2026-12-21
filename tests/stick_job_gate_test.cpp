@@ -4,7 +4,8 @@
 
 // StickJobGate (#402): which paths a held stick covers, by the project's
 // own path rule, and the SQLite open for writing the gate refuses for
-// every writer that opens a database itself.
+// every writer that opens a database itself; the reads a restore's target
+// refuses (#342).
 
 #include <sqlite3.h>
 
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <string>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "scratch_path.hpp"
@@ -94,6 +96,64 @@ int main()
         check(run(db, SQLITE_OPEN_READWRITE, "INSERT INTO Track VALUES(1)") == SQLITE_OK,
               "written once the restore is over");
         std::cout << "case 2 (a writer that opens SQLite itself is refused while a job has the stick) OK\n";
+    }
+
+    // Case 3: a restore replaces its target's files, so nothing on it is
+    // read either (#342): StickDatabaseRead and holdStickRead() refuse,
+    // saying why. Another stick reads, and so does a stick a backup has
+    // (a backup only reads). Once the restore is over, the target reads.
+    {
+        using seabass::infrastructure::StickDatabaseRead;
+        using seabass::infrastructure::StickReadRefused;
+        const fs::path target = scratch / "target";
+        const fs::path other = scratch / "other";
+        for (const fs::path &stick : {target, other}) {
+            fs::create_directories(stick / "Engine Library" / "Database2");
+            check(run(stick / "Engine Library" / "Database2" / "m.db", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                      "CREATE TABLE IF NOT EXISTS Track(id INTEGER)") == SQLITE_OK,
+                  "made before the job");
+        }
+        const std::string targetLibrary = seabass::pathToUtf8(target / "Engine Library");
+        const std::string otherLibrary = seabass::pathToUtf8(other / "Engine Library");
+        // What a read of `library` ends with: "" when it opened, else the refusal.
+        const auto readOf = [](const std::string &library) -> std::string {
+            try {
+                const StickDatabaseRead read = StickDatabaseRead::engine(library);
+                (void)seabass::infrastructure::holdStickRead(read.pathUtf8());
+                return {};
+            } catch (const StickReadRefused &e) {
+                return e.what();
+            }
+        };
+        {
+            const auto job = holdStickForJob(target, "backup");
+            check(readOf(targetLibrary).empty(), "a stick a backup has is read");
+        }
+        {
+            const auto job = holdStickForJob(target, "restore");
+            StickJobGate::instance().setReadsRefused(target, true);
+            check(StickJobGate::instance().readsRefused(target / "PIONEER"), "the target refuses reads");
+            const std::string refused = readOf(targetLibrary);
+            check(refused == StickJobGate::readRefusalSentence(), "a read of the target is refused, saying why");
+            bool held = false;
+            try {
+                (void)seabass::infrastructure::holdStickRead(seabass::pathToUtf8(target / "PIONEER" / "rekordbox"
+                                                                                 / "exportLibrary.db"));
+            } catch (const StickReadRefused &) {
+                held = true;
+            }
+            check(held, "the read hold refuses a database on the target too");
+            check(readOf(otherLibrary).empty(), "another stick is read meanwhile");
+            {
+                const StickJobGate::OwnReads own;
+                check(readOf(targetLibrary).empty(), "the restore's own check reads what it wrote");
+            }
+            check(!readOf(targetLibrary).empty(), "and nobody else, before or after it");
+            check(StickJobGate::instance().readRefusedRoots().size() == 1, "one stick refuses reads");
+        }
+        check(!StickJobGate::instance().readsRefused(target), "let go of with the hold");
+        check(readOf(targetLibrary).empty(), "the target is read again once the restore is over");
+        std::cout << "case 3 (a restore's target is not read, other sticks are) OK\n";
     }
 
     fs::remove_all(scratch, ec);

@@ -46,7 +46,7 @@ inline std::string recoverEnginePendingJournals(const std::string &engineLibrary
 {
     const std::filesystem::path database2 = pathFromUtf8(engineLibraryPath) / "Database2";
     // It opens the databases: a save waits for it as for any read (#271).
-    const std::shared_ptr<void> hold = stickReadHold() ? stickReadHold()(pathToUtf8(database2 / "m.db")) : nullptr;
+    const std::shared_ptr<void> hold = holdStickRead(pathToUtf8(database2 / "m.db"));
     std::string busy;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(database2, ec)) {

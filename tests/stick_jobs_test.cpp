@@ -1258,6 +1258,53 @@ void theDjSoftwareGuardWatchesDuringABackup()
 
 }  // namespace
 
+// A restore checks the Engine library it has just written (#342): its
+// target refuses every other reader until the restore is done, but not the
+// restore's own check, which still reads it while the hold is held.
+void aRestoreChecksTheLibraryItWrote()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    const fs::path fixtureDatabase =
+        fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2";
+    std::error_code ec;
+    fs::create_directories(f.stickA / "Engine Library", ec);
+    fs::copy(fixtureDatabase, f.stickA / "Engine Library" / "Database2", fs::copy_options::recursive, ec);
+    expect(!ec && fs::exists(f.stickA / "Engine Library" / "Database2" / "m.db"), "stick A has an Engine library",
+           ec.message());
+    letGo = true;
+    letRestoreGo = true;
+    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    backup->backUp();
+    expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }), "a backup to restore from");
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    if (jobs->countForTesting() != 0) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    }
+    const fs::path archive = f.backups / "STICKA.zip";
+    expect(fs::exists(archive), "the backup is there");
+
+    auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+    const QString target = pathToQString(f.stickB);
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(target);
+    expect(spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); }), "the restore is previewed");
+    page->restore(target, false);
+    expect(spinUntil([&] { return !page->busy() && !jobs->running(); }), "the restore ends");
+    const QVariantMap result = page->result();
+    const QStringList warnings = result.value(QStringLiteral("warnings")).toStringList();
+    expect(fs::exists(f.stickB / "Engine Library" / "Database2" / "m.db"), "the Engine library is restored");
+    expect(result.value(QStringLiteral("databaseChecked")).toBool() && warnings.isEmpty(),
+           "the restore read what it wrote to check it", warnings.join(QStringLiteral(" | ")).toStdString());
+    jobs->takeUnseen(page);
+    jobs->close(page);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -1287,6 +1334,7 @@ int main(int argc, char **argv)
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();
     theDjSoftwareGuardWatchesDuringABackup();
+    aRestoreChecksTheLibraryItWrote();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

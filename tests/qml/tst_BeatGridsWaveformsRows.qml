@@ -525,23 +525,34 @@ TestCase {
         tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
     }
 
-    // A restore onto the page's own stick still holds its rows back
-    // (#342): nothing is read while the stick is being written, and the
-    // rows are read once the restore is over.
-    function test_rowsWaitForARestoreOntoTheirOwnStick() {
+    // A restore onto the page's own stick: nothing on it is read while it
+    // is being replaced (#342), not the libraries and so not a row; the
+    // window closes the page then (Main.qml). Read once the restore is over.
+    function test_nothingIsReadDuringARestoreOntoTheirOwnStick() {
         const stick = t73();
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
         verify(controllerFixture.holdStickJob(stick, "restore"), "the restore onto the page's stick has its hold");
         testCase.heldRestoreRoot = stick;
-        const o = openOn(stick);
-        showPlaylist(o.page, "T73 Renamed");
-        waitSettled(o.c);
-        const view = rowWaveformOf(delegateInView(o.page, b01));
-        wait(1500);
-        compare(o.c.rowAnalysis(b01).ready, false, "B01's analysis waits for the restore");
+        const page = createTemporaryObject(pageComponent, testCase, {rekordboxPath: stick + "/PIONEER",
+                                                                     enginePath: stick + "/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const c = page.controller;
+        tryVerify(() => !c.loading && c.errorMessage.length > 0, 120000, "the read is refused");
+        verify(c.errorMessage.indexOf("Seabass is restoring a backup to this stick right now") >= 0, c.errorMessage);
+        compare(c.tracks.count, 0, "no row is read");
         controllerFixture.releaseStickJob(stick);
         testCase.heldRestoreRoot = "";
-        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "and is read once it is over");
-        tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
+        c.load(page.rekordboxPath, page.enginePath);
+        tryVerify(() => c.loaded && !c.loading, 120000, "read once the restore is over");
+        compare(c.errorMessage, "");
+        showPlaylist(page, "T73 Renamed");
+        waitSettled(c);
+        const view = rowWaveformOf(delegateInView(page, b01));
+        tryVerify(() => c.rowAnalysis(b01).ready === true, 30000, "and its rows");
+        tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and their waveforms drawn");
     }
 
     function test_rowStateBlendsInAfterChecking() {

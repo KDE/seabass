@@ -26,6 +26,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stale_leftovers.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -556,6 +557,35 @@ inline std::function<std::shared_ptr<void>(const std::string &database)> &stickR
     return hold;
 }
 
+// A read of a stick a restore is replacing right now (#342,
+// StickJobGate::Job::readsRefused): its files are being overwritten, so
+// what a read found would be neither the old library nor the new one.
+// The message says what, why and what next.
+class StickReadRefused : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Throws StickReadRefused when `path` is on a stick a restore is
+// replacing; else does nothing. Not for the restore's own check of what it
+// wrote (StickJobGate::OwnReads).
+inline void refuseReadDuringRestore(const std::filesystem::path &path)
+{
+    if (!StickJobGate::OwnReads::active() && StickJobGate::instance().readsRefused(path)) {
+        throw StickReadRefused(StickJobGate::readRefusalSentence());
+    }
+}
+
+// What every read of a stick database takes first: refused on a stick a
+// restore is replacing (refuseReadDuringRestore), else stickReadHold()'s
+// hold, kept until the read is over (empty when none is set).
+inline std::shared_ptr<void> holdStickRead(const std::string &database)
+{
+    refuseReadDuringRestore(pathFromUtf8(database));
+    return stickReadHold() ? stickReadHold()(database) : nullptr;
+}
+
 // A database on the stick as one read opens it (#110): reading a stick
 // does not change it. The stick's own file where a read-only open writes
 // nothing beside it, else the read copy StickReadSnapshots shares, held
@@ -590,12 +620,13 @@ public:
         : m_root(catalogRoot)
         , m_file(catalogRoot / relative)
     {
+        // Not even a save's own lookups: nothing on a stick being restored
+        // is read, or written (StickJobGate refuses that open).
+        refuseReadDuringRestore(m_file);
         if (purpose == ReadFor::Writing) {
             return;
         }
-        if (const auto &hold = stickReadHold()) {
-            m_hold = hold(pathToUtf8(m_file));
-        }
+        m_hold = holdStickRead(pathToUtf8(m_file));
         // Copied even when it is not there, so the copy throws: a caller
         // that opens the database read-write would make an empty one on
         // the stick in its place.

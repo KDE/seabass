@@ -8,11 +8,13 @@
 #include <memory>
 #include <system_error>
 
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_path_sanitizer.hpp"
@@ -30,6 +32,42 @@ namespace
 bool startsWith(const std::string &text, const std::string &prefix)
 {
     return text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
+}
+
+// A backup is writing into the archive right now (#270 point 8, #342): its
+// update has a journal beside it, and the run holds the archive's lock
+// (BackupStick, from its first append until Keep or Discard). What is in
+// the file then is neither the old backup nor the new one. A journal no
+// one holds the lock for is a run that crashed, which opening has always
+// read past; a restore holds the lock but writes no journal, and only
+// reads the archive, so it may be browsed meanwhile.
+bool backupWritesInto(const fs::path &archivePath)
+{
+    std::error_code ec;
+    const fs::path journalPath = sb::journal::journalPathFor(archivePath);
+    if (fs::file_size(journalPath, ec) == 0 || ec) {
+        return false;
+    }
+    try {
+        if (sb::journal::read(sb::PosixArchiveFile(journalPath, sb::PosixArchiveFile::OpenMode::ReadOnly)).kind
+            == sb::JournalState::Kind::Absent) {
+            return false;
+        }
+    } catch (const std::exception &) {
+        return false;  // gone meanwhile: the run has just ended
+    }
+    const fs::path lockPath = sb::journal::lockPathFor(archivePath);
+    if (!fs::exists(lockPath, ec)) {
+        return false;  // looking makes no lock file
+    }
+    try {
+        const infrastructure::backup::StickWriteLock probe(lockPath);
+    } catch (const infrastructure::backup::StickBusyError &) {
+        return true;
+    } catch (const std::exception &) {
+        // A folder nobody can write to: no backup writes there either.
+    }
+    return false;
 }
 
 }  // namespace
@@ -62,6 +100,11 @@ bool OpenStickBackup::isCatalogEntry(const std::string &entryName)
 OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs::path &cacheRootAsGiven)
 {
     OpenedStickBackup result;
+    if (backupWritesInto(archivePath)) {
+        result.error = "A backup is being written into " + pathToUtf8(archivePath.filename())
+                       + " right now, so it is not opened while it changes. Open it again when the backup is done.";
+        return result;
+    }
     // Absolute, so the folder the leftovers are removed in is a real one:
     // a bare relative name has an empty parent, and every removal below
     // would be refused, the best-effort one at the end without a word.

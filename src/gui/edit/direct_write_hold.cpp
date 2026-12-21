@@ -132,6 +132,12 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
     }
     if (!purpose.isEmpty() && !jobRoot.isEmpty()) {
         m_job = infrastructure::holdStickForJob(pathFromQString(jobRoot), purpose.toStdString());
+        // A restore replaces the stick's files under any reader: nothing on
+        // it is read meanwhile either (#342). A backup only reads its
+        // stick, and a restore's source stays readable.
+        if (purpose == QLatin1String("restore")) {
+            infrastructure::StickJobGate::instance().setReadsRefused(pathFromQString(jobRoot), true);
+        }
     }
     if (!purpose.isEmpty() && !sourceRoot.isEmpty()) {
         m_sourceJob = infrastructure::holdStickForJob(pathFromQString(sourceRoot), purpose.toStdString() + "-source");

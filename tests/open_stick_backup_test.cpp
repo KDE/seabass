@@ -28,6 +28,8 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
@@ -450,6 +452,43 @@ int main(int argc, char **argv)
         assert(entry.has_value());
         assert(!seabass::infrastructure::local::readBrowsedBackupFile(*entry) && "the damaged cover reads as absent");
         std::cout << "case 7 (a damaged cover does not stop browsing: tracks show, the cover reads as absent) OK\n";
+    }
+
+    // A backup writing into the archive right now (#270 point 8, #342): its
+    // journal is beside it and it holds the archive's lock. The archive is
+    // not opened while it changes, saying so. A restore holds the lock but
+    // writes no journal, and only reads: it does not keep a browse out. Nor
+    // does a journal nobody holds the lock for (a run that crashed).
+    {
+        const fs::path writing = scratch / "WRITING.zip";
+        writeBackupOf(writing, fixturePioneer);
+        const fs::path writingCache = browseCache / "writing";
+        {
+            const seabass::infrastructure::backup::StickWriteLock restoreLock(journal::lockPathFor(writing));
+            const auto duringRestore = OpenStickBackup::execute(writing, writingCache);
+            assert(duringRestore.error.empty() && "a restore reading it keeps no browse out");
+        }
+        {
+            PosixArchiveFile journalFile(journal::journalPathFor(writing), PosixArchiveFile::OpenMode::ReadWrite);
+            JournalRecord record;
+            record.preLength = fs::file_size(writing);
+            record.preEocdOffset = record.preLength - 22;
+            journal::write(journalFile, record);
+        }
+        {
+            const seabass::infrastructure::backup::StickWriteLock backupLock(journal::lockPathFor(writing));
+            const auto refused = OpenStickBackup::execute(writing, writingCache);
+            if (refused.error != "A backup is being written into WRITING.zip right now, so it is not opened while "
+                                 "it changes. Open it again when the backup is done.") {
+                std::cerr << "opening during a backup said: " << refused.error << "\n";
+            }
+            assert(refused.error == "A backup is being written into WRITING.zip right now, so it is not opened "
+                                    "while it changes. Open it again when the backup is done.");
+            assert(refused.libraryRoot.empty());
+        }
+        const auto afterCrash = OpenStickBackup::execute(writing, writingCache);
+        assert(afterCrash.error.empty() && "a journal nobody writes is opened past, as before");
+        std::cout << "case 8 (an archive a backup is writing is not opened; one a restore reads is) OK\n";
     }
 
     fs::remove_all(scratch);

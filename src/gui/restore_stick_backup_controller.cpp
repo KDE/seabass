@@ -31,6 +31,7 @@
 #include "infrastructure/engine/engine_restore_check.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "gui/qt_path.hpp"
 
@@ -666,7 +667,13 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.exact = exact;
     options.cancel = m_cancel;
     options.targetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot).toStdString();
-    options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
+    // The check reads the target the restore has just written, which every
+    // other reader keeps off until the restore is done (#342).
+    options.libraryCheck = [check = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary)](
+                               const std::filesystem::path &root) {
+        const infrastructure::StickJobGate::OwnReads ownReads;
+        return check(root);
+    };
     // The label the drive carries, from the same list the page picked it
     // in: a restore onto a stick called something else than the backup's
     // makes its Engine covers label-proof. A folder has none, and gets

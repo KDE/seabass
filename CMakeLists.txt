@@ -4954,6 +4954,7 @@ if(TARGET seabass_edit)
     )
     target_include_directories(stick_jobs_test PRIVATE src tests)
     target_link_libraries(stick_jobs_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Gui Qt6::Test)
+    target_compile_definitions(stick_jobs_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME stick_jobs_test COMMAND stick_jobs_test)
     set_tests_properties(stick_jobs_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")

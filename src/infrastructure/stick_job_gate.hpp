@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace seabass::infrastructure
 {
@@ -29,6 +30,8 @@ namespace seabass::infrastructure
 //   writers alike, and libdjinterop's open hook first, to say why;
 // - SqlCipherDb's open for writing (OneLibrary);
 // - DirectWriteHold::acquire() for a write to that stick, Format, Eject.
+// On a restore's target reads are refused too (Job::readsRefused): every
+// read of a stick database (StickDatabaseRead, holdStickRead()).
 //
 // The holder is the job's DirectWriteHold (gui/edit/direct_write_hold.hpp),
 // which takes a Scope with the edit lock and lets go of it with the lock,
@@ -51,8 +54,10 @@ public:
     struct Job
     {
         std::string purpose;
-        // Declared for #342 step 6 (a restore refuses reads too); nothing
-        // sets or asks it yet.
+        // Nothing on the stick is read meanwhile either: the target of a
+        // restore, which replaces the stick's files under any reader
+        // (#342). DirectWriteHold sets it with the hold; asked by
+        // StickDatabaseRead and holdStickRead() (database_read_copy.hpp).
         bool readsRefused = false;
     };
 
@@ -150,7 +155,7 @@ public:
         return std::nullopt;
     }
 
-    // See Job::readsRefused. Declared only (#342 step 6).
+    // See Job::readsRefused. The stick at `root` must be held.
     void setReadsRefused(const std::filesystem::path &root, bool refused)
     {
         const std::lock_guard<std::mutex> lock(m_mutex);
@@ -158,10 +163,66 @@ public:
             it->second.job.readsRefused = refused;
         }
     }
-    bool readsRefused(const std::filesystem::path &anyPath) const
+    bool readsRefused(const std::filesystem::path &anyPath) const { return readRefusedRoot(anyPath).has_value(); }
+    // The root, as held, of the stick `anyPath` is on when reads of it are
+    // refused, else nothing. Cheap while no stick is held.
+    std::optional<std::string> readRefusedRoot(const std::filesystem::path &anyPath) const
     {
-        const auto job = jobAt(anyPath);
-        return job && job->readsRefused;
+        if (!m_any.load(std::memory_order_acquire) || anyPath.empty()) {
+            return std::nullopt;
+        }
+        const std::string path = utf8(anyPath);
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[root, entry] : m_held) {
+            if (entry.job.readsRefused && entry.matcher(path, root)) {
+                return root;
+            }
+        }
+        return std::nullopt;
+    }
+    // Every root, as held, whose reads are refused.
+    std::vector<std::string> readRefusedRoots() const
+    {
+        std::vector<std::string> roots;
+        if (!m_any.load(std::memory_order_acquire)) {
+            return roots;
+        }
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[root, entry] : m_held) {
+            if (entry.job.readsRefused) {
+                roots.push_back(root);
+            }
+        }
+        return roots;
+    }
+
+    // The job's own reads, on this thread, for as long as this lives: a
+    // restore checking the library it has just written and flushed
+    // (RestoreOptions::libraryCheck) reads its target, which refuses
+    // every other reader meanwhile (#342).
+    class OwnReads
+    {
+    public:
+        OwnReads() { ++depth(); }
+        ~OwnReads() { --depth(); }
+        OwnReads(const OwnReads &) = delete;
+        OwnReads &operator=(const OwnReads &) = delete;
+        static bool active() { return depth() > 0; }
+
+    private:
+        static int &depth()
+        {
+            thread_local int count = 0;
+            return count;
+        }
+    };
+
+    // Why a read of a stick a restore is replacing is refused (#342):
+    // what, why, what next.
+    static std::string readRefusalSentence()
+    {
+        return "Seabass is restoring a backup to this stick right now, so nothing on it is read until the "
+               "restore is done. Open it again then.";
     }
 
     // Why a write to a held stick is refused: what, why, what next.
