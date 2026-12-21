@@ -880,6 +880,81 @@ QString EditSessionRegistry::jobNextStep(const QString &purpose)
     return QStringLiteral(" Nothing was written.");
 }
 
+std::pair<QString, QString> EditSessionRegistry::stickJobFor(const QString &libraryId, const QString &mountPoint) const
+{
+    if (!libraryId.isEmpty()) {
+        const auto it = m_directHolds.find(libraryId);
+        if (it != m_directHolds.end() && it->second.writes > 0 && !it->second.purpose.isEmpty()) {
+            return {it->second.purpose, stickNameFor(libraryId, it->second.jobLabel)};
+        }
+    }
+    if (!mountPoint.isEmpty()) {
+        if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint))) {
+            return {QString::fromStdString(job->purpose), jobStickName(mountPoint)};
+        }
+    }
+    // The stick an edit session has, under the name the session knows it by.
+    if (const LibraryEditSession *session = libraryId.isEmpty() ? nullptr : findSession(libraryId)) {
+        for (const QString &root : {session->stickRoot(), session->mountPoint()}) {
+            if (root.isEmpty()) {
+                continue;
+            }
+            if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(root))) {
+                return {QString::fromStdString(job->purpose), stickNameFor(libraryId, session->stickLabel())};
+            }
+        }
+    }
+    return {};
+}
+
+QString EditSessionRegistry::stickJobKind(const QString &libraryId, const QString &mountPoint) const
+{
+    return stickJobFor(libraryId, mountPoint).first;
+}
+
+QString EditSessionRegistry::jobRefusal(const QString &libraryId, const QString &action, const QString &mountPoint) const
+{
+    const auto [purpose, name] = stickJobFor(libraryId, mountPoint);
+    if (purpose.isEmpty()) {
+        return {};
+    }
+    return jobRefusalSentence(purpose, name, action);
+}
+
+QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QString &name, const QString &action)
+{
+    const bool backup = purpose == QLatin1String("backup");
+    // The job's own card opens its page.
+    if ((backup && action == QLatin1String("backup")) || (purpose == QLatin1String("restore") && action == QLatin1String("restore"))) {
+        return {};
+    }
+    const QString when = backup ? QStringLiteral("when the backup is done, or cancel the backup.")
+                                : QStringLiteral("when the restore is done.");
+    QString next;
+    if (action == QLatin1String("save")) {
+        next = QStringLiteral("Your changes stay staged; press Save ");
+    } else if (action == QLatin1String("eject")) {
+        next = QStringLiteral("Eject it ");
+    } else if (action == QLatin1String("format")) {
+        next = QStringLiteral("Format it ");
+    } else if (action == QLatin1String("repair")) {
+        next = QStringLiteral("Check and repair it ");
+    } else if (action == QLatin1String("restore")) {
+        next = QStringLiteral("Restore a backup onto it ");
+    } else if (action == QLatin1String("clone")) {
+        next = QStringLiteral("Copy a library onto it ");
+    } else if (action == QLatin1String("freeUp")) {
+        next = QStringLiteral("Free up space on it ");
+    } else if (action == QLatin1String("speedTest")) {
+        next = QStringLiteral("Measure it ");
+    } else if (action == QLatin1String("backup")) {
+        next = QStringLiteral("Back it up ");
+    } else {
+        next = QStringLiteral("Try again ");
+    }
+    return jobSentence(purpose, name) + QLatin1Char(' ') + next + when;
+}
+
 QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
 {
     if (mountPoint.isEmpty()) {

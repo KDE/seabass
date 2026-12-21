@@ -657,4 +657,45 @@ TestCase {
         mouseMove(testCase, testCase.width - 2, testCase.height - 2);
         tryVerify(() => !Qt.colorEqual(shade.color, Theme.rowHover), 1000, "not once the pointer has gone");
     }
+
+    // A backup or a restore on this stick (#342), held as the real job
+    // holds it: the row says "Backing up" or "Restoring", and Eject waits,
+    // saying why on hover; a click ejects nothing. Another stick's row
+    // shows no badge and ejects.
+    function test_zz_aStickJobIsSaidOnTheRowAndEjectWaits_data() {
+        return [
+            {tag: "backup", job: "backup", badge: "Backing up",
+             reason: "Seabass is backing up JOBSTICK right now. Eject it when the backup is done, or cancel the backup."},
+            {tag: "restore", job: "restore", badge: "Restoring",
+             reason: "Seabass is restoring a backup to JOBSTICK right now. Eject it when the restore is done."},
+        ];
+    }
+    function test_zz_aStickJobIsSaidOnTheRowAndEjectWaits(data) {
+        const root = controllerFixture.jobStick("ROWJOB");
+        const row = makeRow(makeStick({label: "ROWJOB", mountPoint: root, libraryId: "lib-rowjob"}),
+                            {editRegistry: EditSessionRegistry});
+        const other = makeRow(makeStick({label: "ROWFREE", mountPoint: controllerFixture.jobStick("ROWFREE"),
+                                         libraryId: "lib-rowfree", devicePath: "/dev/sdc1"}),
+                              {editRegistry: EditSessionRegistry});
+        const badge = named(row, "stickJobBadge");
+        compare(badge.visible, false, "no job, no badge");
+        verify(controllerFixture.holdStickJob(root, data.job), "the job holds the stick");
+        try {
+            tryCompare(badge, "visible", true, 5000);
+            compare(badge.label, data.badge);
+            compare(named(other, "stickJobBadge").visible, false, "not on another stick's row");
+            const eject = named(row, "ejectButton");
+            compare(row.ejectToolTip, data.reason, "said on hover");
+            compare(row.ejectRefusal, data.reason);
+            eject.clicked();
+            compare(JSON.stringify(row.mediaController.calls), "[]", "nothing is ejected");
+            named(other, "ejectButton").clicked();
+            compare(JSON.stringify(other.mediaController.calls), JSON.stringify(["unmount:/dev/sdc1"]),
+                    "another stick ejects");
+        } finally {
+            controllerFixture.releaseStickJob(root);
+        }
+        tryCompare(badge, "visible", false, 5000, "gone with the job");
+        compare(row.ejectToolTip, "Eject ROWJOB");
+    }
 }

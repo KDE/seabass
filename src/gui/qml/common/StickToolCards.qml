@@ -366,6 +366,21 @@ Item {
     // There is no drive behind a folder row to erase.
     readonly property bool showFormat: !root.isFolder
 
+    // A backup or a restore has this stick (#342): a card that would write
+    // to it, erase it or measure it is closed, saying what holds it and
+    // when to come back (EditSessionRegistry.jobRefusal, the sentence the
+    // action itself is refused with). The job's own card stays open: it
+    // shows the job. Other sticks' cards are not touched.
+    function jobReason(action) {
+        const reg = root.editRegistry;
+        if (!root.hasRow || reg === null || reg === undefined || typeof reg.jobRefusal !== "function") {
+            return "";
+        }
+        // Read again whenever a job's hold comes or goes.
+        const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
+        return holds >= 0 ? reg.jobRefusal(root.libraryId, action, root.mountPoint) : "";
+    }
+
     // A writing card clicked while it is read-only: a stick mounted
     // read-only goes to Library Health, which can repair it; a library
     // another instance holds has the lock explained.
@@ -519,6 +534,8 @@ Item {
                     }
                 }
                 visible: root.group === "explore" && root.showPerformance
+                enabled: root.jobReason("speedTest").length === 0
+                disabledReason: root.jobReason("speedTest")
                 onClicked: root.stickPerformanceRequested(root.label, root.rekordboxPath, root.enginePath,
                                                           root.mountPoint)
             }
@@ -669,8 +686,9 @@ Item {
                 // Graduated 2026-09-17 (docs/experimental-features.md), with
                 // restoring and updating a stick from the backup.
                 visible: root.group === "backup" && root.showFullStickBackup
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: (root.hasRekordbox || root.hasEngine) && root.jobReason("backup").length === 0
+                disabledReason: root.jobReason("backup").length > 0 ? root.jobReason("backup")
+                    : root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
                 onClicked: root.fullStickBackupRequested(root.label, root.rekordboxPath, root.enginePath)
             }
             ActionCard {
@@ -687,7 +705,9 @@ Item {
                 cardIcon: "view-refresh"
                 visible: root.group === "backup" && root.showUpdateStick
                 enabled: root.updateSource !== null && root.updateSource.enoughSpace !== false
-                disabledReason: root.updateSource === null ? "Nothing to update it from" : "Not enough free space on this stick for the update"
+                    && root.jobReason("clone").length === 0
+                disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone")
+                    : root.updateSource === null ? "Nothing to update it from" : "Not enough free space on this stick for the update"
                 onClicked: {
                     if (root.updateSource.kind === "stick") {
                         root.cloneStickRequested(root.updateSource.label, root.updateSource.rekordboxPath,
@@ -732,7 +752,9 @@ Item {
                 cardIcon: "document-revert"
                 visible: root.group === "backup" && root.showRestoreBackup
                 enabled: root.restoreHasSource && (root.hasKnownLibrary || !root.thisRowBusy)
-                disabledReason: !root.restoreHasSource ? "No full stick backups on this computer"
+                    && root.jobReason("restore").length === 0
+                disabledReason: root.jobReason("restore").length > 0 ? root.jobReason("restore")
+                    : !root.restoreHasSource ? "No full stick backups on this computer"
                     : "Wait until the stick has finished mounting or ejecting"
                 onClicked: root.restoreStickBackupRequested(root.mountPoint, root.devicePath,
                     root.hasKnownLibrary ? root.currentArchivePath
@@ -785,7 +807,8 @@ Item {
                 // being non-null already implies (peers are only ever
                 // mounted sticks).
                 enabled: !root.thisRowBusy && root.cloneSource !== null && root.mounted && anySourceFits
-                disabledReason: root.thisRowBusy ? "Wait until the stick has finished mounting or ejecting" : !root.mounted ? "Mount the stick first" : root.cloneSource === null ? "Plug in the stick to copy from" : "Not enough free space on this stick for the copy"
+                    && root.jobReason("clone").length === 0
+                disabledReason: root.jobReason("clone").length > 0 ? root.jobReason("clone") : root.thisRowBusy ? "Wait until the stick has finished mounting or ejecting" : !root.mounted ? "Mount the stick first" : root.cloneSource === null ? "Plug in the stick to copy from" : "Not enough free space on this stick for the copy"
                 onClicked: {
                     if (severalSources) {
                         cloneSourceDialog.open();
@@ -809,8 +832,9 @@ Item {
                 // a library: it is the action for a stick with nothing
                 // recognizable on it yet.
                 visible: root.group === "backup" && root.showFormat
-                enabled: !root.mediaController.busy
-                disabledReason: "Wait until the current mount or eject has finished"
+                enabled: !root.mediaController.busy && root.jobReason("format").length === 0
+                disabledReason: root.jobReason("format").length > 0 ? root.jobReason("format")
+                    : "Wait until the current mount or eject has finished"
                 onClicked: root.formatUsbRequested()
             }
 
@@ -925,7 +949,9 @@ Item {
                 cardIcon: "edit-delete"
                 visible: root.group === "maintain" && root.showCleanUp
                 enabled: (root.hasRekordbox || root.hasEngine) && root.orphanedSummary.length > 0
-                disabledReason: !(root.hasRekordbox || root.hasEngine) ? root.noLibraryReason
+                    && root.jobReason("freeUp").length === 0
+                disabledReason: root.jobReason("freeUp").length > 0 ? root.jobReason("freeUp")
+                    : !(root.hasRekordbox || root.hasEngine) ? root.noLibraryReason
                     : "No orphaned files and no backups from earlier saves"
                 onClicked: root.pendingDeletionsRequested(root.label, root.rekordboxPath, root.enginePath)
             }
@@ -943,8 +969,9 @@ Item {
                 cardSubtitle: "Find rows whose file is missing and repair or clean them up"
                 cardIcon: "kt-check-data"
                 visible: root.group === "maintain" && root.showLibraryHealth
-                enabled: root.hasRekordbox || root.hasEngine
-                disabledReason: root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
+                enabled: (root.hasRekordbox || root.hasEngine) && root.jobReason("repair").length === 0
+                disabledReason: root.jobReason("repair").length > 0 ? root.jobReason("repair")
+                    : root.hasRekordbox || root.hasEngine ? "" : root.noLibraryReason
                 onClicked: root.libraryHealthRequested(root.label, root.rekordboxPath, root.enginePath)
             }
         }

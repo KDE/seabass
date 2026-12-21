@@ -65,7 +65,15 @@ Item {
     // Not now: the page is working out anew what is staged, and a save
     // would write what was staged before.
     property bool held: false
-    readonly property bool canSave: !root.held && root.hasSession && root.session.dirty === true && root.session.state !== "writing"
+    // Why no save may run while a backup or a restore has the stick
+    // (EditSessionHost.saveLockedText), and what the button says then.
+    // Locked, it shows a padlock and the short line, the reason on hover;
+    // a click and Ctrl+S save nothing and queue nothing.
+    property string lockedText: ""
+    property string lockedLabel: ""
+    readonly property bool locked: root.lockedText.length > 0 && root.pendingCount > 0
+        && !(root.hasSession && root.session.state === "writing")
+    readonly property bool canSave: !root.held && !root.locked && root.hasSession && root.session.dirty === true && root.session.state !== "writing"
 
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
@@ -92,14 +100,20 @@ Item {
         id: button
         objectName: "saveButton"
         anchors.fill: parent
-        enabled: root.canSave || root.blocked
-        Accessible.name: root.blocked ? root.label + ", " + root.blockedText : root.label
+        // Locked stays enabled, so the reason shows on hover.
+        enabled: root.canSave || root.blocked || root.locked
+        Accessible.name: root.blocked ? root.label + ", " + root.blockedText
+            : root.locked ? root.label + ", " + root.lockedLabel : root.label
+        Accessible.description: root.locked ? root.lockedText : ""
         hoverEnabled: true
         leftPadding: 28
         rightPadding: 28
         topPadding: 14
         bottomPadding: 14
         onClicked: {
+            if (root.locked) {
+                return;
+            }
             if (root.blocked) {
                 root.blockedClicked();
             } else {
@@ -109,7 +123,7 @@ Item {
 
         background: Rectangle {
             radius: height / 2
-            color: !root.canSave ? (root.blocked && button.hovered ? Qt.lighter(Theme.surface, 1.3) : Theme.surface)
+            color: !root.canSave ? ((root.blocked || root.locked) && button.hovered ? Qt.lighter(Theme.surface, 1.3) : Theme.surface)
                 : button.down ? Qt.darker(Theme.accent, 1.25)
                 : button.hovered ? Qt.lighter(Theme.accent, 1.1)
                 : Theme.accent
@@ -118,6 +132,14 @@ Item {
         }
         contentItem: RowLayout {
             spacing: 10
+            SeabassIcon {
+                objectName: "saveLockedIcon"
+                visible: root.locked
+                iconName: "object-locked"
+                size: Theme.iconSizeSmall
+                color: Theme.warnText
+                Layout.alignment: Qt.AlignVCenter
+            }
             Label {
                 objectName: "saveButtonLabel"
                 text: root.label
@@ -125,6 +147,13 @@ Item {
                 font.weight: Font.Bold
                 font.pointSize: Theme.fontLarge
                 color: root.canSave ? "#ffffff" : Theme.textMuted
+            }
+            Label {
+                objectName: "saveLockedLabel"
+                visible: root.locked
+                text: root.lockedLabel
+                font.pointSize: Theme.fontNormal
+                color: Theme.warnText
             }
             Label {
                 objectName: "saveBlockedLabel"
@@ -160,6 +189,7 @@ Item {
         // less than the count already did. The tooltip's job is "what am
         // I about to save"; the page itself lists the detail.
         ToolTip.text: {
+            if (root.locked) return root.lockedText;
             if (root.blocked) return root.blockedToolTip;
             if (!root.hasSession) return "";
             if (root.pendingCount === 0) return "No unsaved changes";

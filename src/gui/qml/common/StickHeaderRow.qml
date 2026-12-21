@@ -32,6 +32,26 @@ Rectangle {
     // In flight (mount, unmount, or an automatic mount) via this row's
     // own devicePath, not the app-wide busy flag, which disabled every
     // other row's button too. Worked out here unless the page says.
+    // The edit-lock registry (EditSessionRegistry; a fake in tests), or
+    // null: no backup or restore is then ever seen on the stick.
+    property var editRegistry: null
+    // A backup or a restore has this stick (#342): "backup", "restore"
+    // (onto it) or "restore-source" (from it), and the badge says so.
+    // Eject waits for it, saying why (EditSessionRegistry.jobRefusal).
+    readonly property string stickJob: {
+        const reg = root.editRegistry;
+        if (!root.hasRow || reg === null || reg === undefined || typeof reg.stickJobKind !== "function") {
+            return "";
+        }
+        // Read again whenever a job's hold comes or goes.
+        const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
+        return holds >= 0 ? reg.stickJobKind(String(root.row.libraryId || ""), root.mountPoint) : "";
+    }
+    readonly property string ejectRefusal: root.stickJob.length > 0
+        ? root.editRegistry.jobRefusal(String(root.row.libraryId || ""), "eject", root.mountPoint) : ""
+    // What the eject button says on hover.
+    readonly property string ejectToolTip: root.mounted && root.ejectRefusal.length > 0 ? root.ejectRefusal
+        : root.mounted ? "Eject " + root.label : "Mount " + root.label
     property bool thisRowBusy: root.mediaController.busy
         && root.mediaController.busyDevicePath === root.devicePath
 
@@ -350,6 +370,13 @@ Rectangle {
                             // the old description where it is not: the
                             // reader asks this right after pressing eject.
                             StatusBadge {
+                                objectName: "stickJobBadge"
+                                visible: root.stickJob.length > 0
+                                label: root.stickJob === "backup" ? "Backing up" : "Restoring"
+                                badgeColor: Theme.accent
+                                iconName: root.stickJob === "backup" ? "backup" : "document-revert"
+                            }
+                            StatusBadge {
                                 objectName: "okToUnplugBadge"
                                 visible: !root.mounted && root.safeToUnplug
                                 label: "OK to unplug"
@@ -526,7 +553,11 @@ Rectangle {
                 // read as "eject does nothing". A click queues instead.
                 visible: !root.thisRowBusy && !root.isFolder
                 objectName: "ejectButton"
+                // Not disabled while a job has the stick: the reason shows
+                // on hover, and a click ejects nothing.
                 enabled: true
+                opacity: root.mounted && root.ejectRefusal.length > 0 ? 0.4 : 1
+                Accessible.description: root.mounted ? root.ejectRefusal : ""
                 text: root.mounted ? "Eject" : "Mount"
                 iconName: "media-eject"
                 iconSize: root.buttonIconSize
@@ -537,8 +568,11 @@ Rectangle {
                 Layout.preferredHeight: Theme.iconSizeLarge
                 Layout.alignment: Qt.AlignVCenter
                 ToolTip.visible: hovered
-                ToolTip.text: root.mounted ? "Eject " + root.label : "Mount " + root.label
+                ToolTip.text: root.ejectToolTip
                 onClicked: {
+                    if (root.mounted && root.ejectRefusal.length > 0) {
+                        return;
+                    }
                     if (root.mounted) {
                         // Stop first: unmounting out from under an open
                         // file handle on the playing track would be bad.

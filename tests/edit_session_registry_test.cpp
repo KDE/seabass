@@ -2384,16 +2384,20 @@ int main(int argc, char **argv)
                 assert(finished.count() == 1);
                 const QVariantMap summary = finished.takeFirst().at(0).toMap();
                 const QString error = summary.value("error").toString();
-                if (error != QStringLiteral("Seabass is restoring a backup to HU right now. Nothing was written. Try "
-                                            "again when the restore is done.")) {
+                if (error != QStringLiteral("Seabass is restoring a backup to HU right now. Your changes stay staged; "
+                                            "press Save when the restore is done.")) {
                     std::cerr << "the save on the restored stick said: " << error.toStdString() << ", written "
                               << summary.value("written").toInt() << "\n";
                 }
                 assert(error
-                       == QStringLiteral("Seabass is restoring a backup to HU right now. Nothing was written. Try again "
-                                         "when the restore is done."));
+                       == QStringLiteral("Seabass is restoring a backup to HU right now. Your changes stay staged; "
+                                            "press Save when the restore is done."));
                 assert(summary.value("written").toInt() == 0 && session->pendingCount() == 1 && "nothing written");
+                // The padlock on Save says the sentence the save is refused with (#342).
+                assert(registry->jobRefusal(heldId, QStringLiteral("save")) == error);
+                assert(registry->jobRefusal(QStringLiteral("lib-not-held"), QStringLiteral("save")).isEmpty());
             }
+            assert(registry->jobRefusal(heldId, QStringLiteral("save")).isEmpty() && "no padlock once the restore is over");
             session->save();
             waitForSave(finished, session);
             const QVariantMap after = finished.takeFirst().at(0).toMap();

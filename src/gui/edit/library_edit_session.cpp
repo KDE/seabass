@@ -906,6 +906,10 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
     }
     // A direct write holding this library in this process (a backup, a
     // restore, a clone, ...) keeps a save out too (#170).
+    // A backup's or a restore's says what the padlock on Save says (#342).
+    if (refusal.isEmpty()) {
+        refusal = m_registry->jobRefusal(m_libraryId, QStringLiteral("save"));
+    }
     if (refusal.isEmpty()) {
         refusal = m_registry->directWriteHoldRefusal(m_libraryId);
     }
@@ -924,7 +928,7 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
             if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(place))) {
                 const QString purpose = QString::fromStdString(job->purpose);
                 const QString name = m_stickLabel.isEmpty() ? QStringLiteral("this stick") : m_stickLabel;
-                refusal = EditSessionRegistry::jobSentence(purpose, name) + EditSessionRegistry::jobNextStep(purpose);
+                refusal = EditSessionRegistry::jobRefusalSentence(purpose, name, QStringLiteral("save"));
                 break;
             }
         }

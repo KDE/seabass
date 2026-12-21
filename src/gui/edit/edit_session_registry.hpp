@@ -318,9 +318,26 @@ public:
     // after a refused write, that nothing was written and what to do next.
     static QString jobSentence(const QString &purpose, const QString &name);
     static QString jobNextStep(const QString &purpose);
+    // What a backup or a restore that has a stick says to `action` on it
+    // (#342): what holds the stick, and when to try again. One sentence
+    // for the refusal and for the padlock or the disabled card before it.
+    // `action`: "save", "eject", "format", "repair", "restore" (onto it),
+    // "clone" (a library copied onto it), "freeUp", "speedTest" or
+    // "backup". The job is found by its hold of `libraryId`, or on the
+    // stick at `mountPoint` or under the library's edit session (a stick
+    // with no library has none). Empty when no job has the stick, and for
+    // the job's own action: its card opens the job's page.
+    Q_INVOKABLE QString jobRefusal(const QString &libraryId, const QString &action,
+                                   const QString &mountPoint = QString()) const;
+    // The job on that stick, found as jobRefusal() finds it: "backup",
+    // "restore" (onto it), "restore-source" (from it) or empty.
+    Q_INVOKABLE QString stickJobKind(const QString &libraryId, const QString &mountPoint = QString()) const;
+    static QString jobRefusalSentence(const QString &purpose, const QString &name, const QString &action);
     // Why the stick at `mountPoint` may not be formatted now: a backup or
     // a restore has it (StickJobGate). Empty when none does.
     QString formatRefusal(const QString &mountPoint) const;
+    // The job on a stick and the stick's name, for jobRefusal().
+    std::pair<QString, QString> stickJobFor(const QString &libraryId, const QString &mountPoint) const;
     // The root of the stick in the stick list `folder` is on, or empty when
     // it is on none (the computer's own disk).
     QString listedStickRootHolding(const QString &folder) const;

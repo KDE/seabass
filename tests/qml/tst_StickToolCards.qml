@@ -1224,4 +1224,101 @@ TestCase {
         compare(oneSpy.count, 1);
         compare(Live.findByObjectName(oneCards, "cloneSourceDialog").opened, false);
     }
+
+    // ---- A backup or a restore on the stick (#342), with the real registry
+    // and a real job's hold (controllerFixture.holdStickJob): every card
+    // that would write to the stick, erase it or measure it is closed,
+    // saying what holds it and when to come back. The job's own card stays
+    // open, and another stick's cards are not touched.
+    function jobRow(label, overrides) {
+        const root = controllerFixture.jobStick(label);
+        verify(root.length > 0, "the stick is made");
+        const s = makeStick({label: label, mountPoint: root, rekordboxPath: root + "/PIONEER",
+                             enginePath: root + "/Engine Library", libraryId: "lib-" + label});
+        for (const key in (overrides || {})) {
+            s[key] = overrides[key];
+        }
+        return s;
+    }
+    function jobCards(s, group) {
+        const advice = {};
+        advice[s.mountPoint] = makeAdvice({state: "current", backupPath: "/b/" + s.label + ".zip",
+                                           matchedBy: "fingerprint", updateSource: spareUpdateSource(),
+                                           cloneSource: mainCloneSource(true)});
+        const overrides = {editRegistry: EditSessionRegistry,
+                           recordingsProbe: createTemporaryObject(recordingsProbeComponent, testCase),
+                           pendingProbe: createTemporaryObject(pendingProbeComponent, testCase, {perFormat: 1})};
+        return makeCards(s, group, advice, overrides);
+    }
+    function test_zz_aStickJobClosesTheCardsThatWouldTouchIt_data() {
+        const backup = "Seabass is backing up JOBSTICK right now. ";
+        const backupWhen = " when the backup is done, or cancel the backup.";
+        const restore = "Seabass is restoring a backup to JOBSTICK right now. ";
+        const restoreWhen = " when the restore is done.";
+        return [
+            {tag: "backup: speed test", job: "backup", group: "explore", title: "USB Stick Performance",
+             reason: backup + "Measure it" + backupWhen},
+            {tag: "backup: restore onto it", job: "backup", group: "backup", title: "Restore Backup",
+             reason: backup + "Restore a backup onto it" + backupWhen},
+            {tag: "backup: update", job: "backup", group: "backup", title: "Update Stick",
+             reason: backup + "Copy a library onto it" + backupWhen},
+            {tag: "backup: format", job: "backup", group: "backup", title: "Format USB Stick",
+             reason: backup + "Format it" + backupWhen},
+            {tag: "backup: free up space", job: "backup", group: "maintain", title: "Free Up Space",
+             reason: backup + "Free up space on it" + backupWhen},
+            {tag: "backup: repair", job: "backup", group: "maintain", title: "Library Health",
+             reason: backup + "Check and repair it" + backupWhen},
+            {tag: "backup: its own card", job: "backup", group: "backup", title: "Full Stick Backup", reason: ""},
+            {tag: "restore: back up", job: "restore", group: "backup", title: "Full Stick Backup",
+             reason: restore + "Back it up" + restoreWhen},
+            {tag: "restore: format", job: "restore", group: "backup", title: "Format USB Stick",
+             reason: restore + "Format it" + restoreWhen},
+            {tag: "restore: its own card", job: "restore", group: "backup", title: "Restore Backup", reason: ""},
+        ];
+    }
+    function test_zz_aStickJobClosesTheCardsThatWouldTouchIt(data) {
+        const s = jobRow("CARDJOB");
+        // Made first, so the stick under test lies on top for the pointer.
+        const other = jobCards(jobRow("CARDFREE"), data.group);
+        const cards = jobCards(s, data.group);
+        const c = card(cards, data.title);
+        verify(c !== null && c.visible, data.title + " is shown");
+        compare(c.enabled, true, "open before the job");
+        verify(controllerFixture.holdStickJob(s.mountPoint, data.job), "the job holds the stick");
+        try {
+            if (data.reason.length > 0) {
+                tryCompare(c, "enabled", false, 5000, "closed while the job runs");
+                compare(c.disabledReason, data.reason);
+                const grid = Live.findByObjectName(cards, "actionGrid");
+                mouseMove(c, c.width / 2, c.height / 2);
+                tryCompare(grid, "disabledCardUnderPointer", c, 2000, "the reason shows on hover");
+                compare(Live.findByObjectName(cards, "disabledCardTip").text, data.reason);
+            } else {
+                wait(100);
+                compare(c.enabled, true, "the job's own card opens its page");
+            }
+            compare(card(other, data.title).enabled, true, "another stick's card stays open");
+        } finally {
+            controllerFixture.releaseStickJob(s.mountPoint);
+        }
+        tryCompare(c, "enabled", true, 5000, "open again once the job is done");
+    }
+    // A blank stick has no library: the job is found on the stick itself.
+    function test_zz_aStickJobClosesCloneOntoABlankStick() {
+        const s = jobRow("CARDBLANK", {hasRekordbox: false, hasEngine: false, rekordboxPath: "", enginePath: "",
+                                       libraryId: ""});
+        const cards = jobCards(s, "backup");
+        const c = card(cards, "Create Backup USB Stick");
+        verify(c !== null && c.visible);
+        compare(c.enabled, true, "open before the job");
+        verify(controllerFixture.holdStickJob(s.mountPoint, "backup"));
+        try {
+            tryCompare(c, "enabled", false, 5000);
+            compare(c.disabledReason, "Seabass is backing up JOBSTICK right now. Copy a library onto it when the "
+                    + "backup is done, or cancel the backup.");
+        } finally {
+            controllerFixture.releaseStickJob(s.mountPoint);
+        }
+        tryCompare(c, "enabled", true, 5000);
+    }
 }

@@ -518,4 +518,49 @@ TestCase {
             stickFixture.releaseAllBackgroundSaves();
         }
     }
+
+    // A backup of the stick (#342), held as the real job holds it: Save
+    // shows a padlock and why, on hover and to a screen reader; a click
+    // writes nothing and asks nothing. What is staged stays staged, and
+    // nothing is saved by itself once the backup is done.
+    function test_z_aBackupLocksSaveAndNothingSavesAfterIt() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        const session = sessionOf(page);
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000, "Save is offered");
+        const icon = findChild(page, "saveLockedIcon");
+        compare(icon.visible, false, "no padlock before the backup");
+        let writes = 0;
+        const counted = () => { if (session.state === "writing") { ++writes; } };
+        session.stateChanged.connect(counted);
+        const reason = "Seabass is backing up TESTSTICK right now. Your changes stay staged; press Save when the "
+            + "backup is done, or cancel the backup.";
+        verify(controllerFixture.holdStickJob(stick, "backup"), "the backup holds the stick");
+        try {
+            tryCompare(icon, "visible", true, 5000, "a padlock on Save");
+            compare(findChild(page, "saveLockedLabel").text, "Waits for the backup");
+            compare(button.ToolTip.text, reason);
+            compare(button.Accessible.description, reason);
+            verify(button.enabled, "hoverable, for the reason");
+            mouseClick(button);
+            wait(300);
+            compare(findChild(page, "saveConfirmDialog").opened, false, "nothing is asked");
+            compare(writes, 0, "nothing is written");
+        } finally {
+            controllerFixture.releaseStickJob(stick);
+        }
+        tryCompare(icon, "visible", false, 5000, "the padlock goes with the backup");
+        wait(1500);
+        session.stateChanged.disconnect(counted);
+        compare(writes, 0, "nothing saves by itself after the backup");
+        compare(session.pendingCount, 1, "still staged");
+        verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "nothing deleted");
+        verify(button.enabled, "Save is offered again");
+    }
 }

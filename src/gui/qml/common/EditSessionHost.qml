@@ -62,6 +62,28 @@ Item {
     property string saveBlockedToolTip: "Show what is still to answer"
     // No save for the moment: see SaveOverlayButton.held.
     property bool saveHeld: false
+    // A backup or a restore has this stick (#342): Save shows a padlock,
+    // and this is why (EditSessionRegistry.jobRefusal, the sentence a save
+    // is refused with). Empty otherwise. What is staged stays staged, and
+    // nothing saves by itself once the job is done.
+    readonly property string saveLockedText: {
+        const reg = host.registry;
+        if (!reg || typeof reg.jobRefusal !== "function" || internal.session === null
+                || internal.session.libraryId === undefined) {
+            return "";
+        }
+        // Read again whenever a job's hold comes or goes.
+        const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
+        return holds >= 0 ? reg.jobRefusal(String(internal.session.libraryId), "save") : "";
+    }
+    // "backup", "restore" or "restore-source" while saveLockedText says so.
+    readonly property string saveLockedKind: {
+        const reg = host.registry;
+        if (host.saveLockedText.length === 0 || typeof reg.stickJobKind !== "function") {
+            return "";
+        }
+        return reg.stickJobKind(String(internal.session.libraryId));
+    }
     // A page whose Save removes something for good says what, in a few
     // sentences ("3 files, 1.2 GB, removed for good."). While it is set
     // and the page owns what is staged, every Save from here asks first,
@@ -440,6 +462,8 @@ Item {
         blockedText: host.saveBlockedText
         blockedToolTip: host.saveBlockedToolTip
         held: host.saveHeld
+        lockedText: host.saveLockedText
+        lockedLabel: host.saveLockedKind === "backup" ? "Waits for the backup" : "Waits for the restore"
         asksFirst: host.asksBeforeSave
         onBlockedClicked: host.saveBlockedClicked()
         onSaveAsked: {

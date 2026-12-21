@@ -817,6 +817,7 @@ Page {
                             row: root.selectedRow
                             mediaController: root.mediaController
                             playbackController: root.playbackController
+                            editRegistry: root.editRegistry
                             advice: root.selectedAdvice
                             adviceState: root.selectedAdvice ? String(root.selectedAdvice.state || "") : ""
                             cloneSource: root.selectedAdvice && root.selectedAdvice.cloneSource

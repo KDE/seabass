@@ -538,6 +538,7 @@ set(SEABASS_GUI_ICONS
     qml/icons/breeze/sidebar-collapse-left.svg
     qml/icons/breeze/sidebar-expand-left.svg
     qml/icons/breeze/speedometer.svg
+    qml/icons/breeze/object-locked.svg
     qml/icons/breeze/thumbs-up.svg
     qml/icons/breeze/view-fullscreen.svg
     qml/icons/breeze/view-list-details.svg
