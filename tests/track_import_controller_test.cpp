@@ -6689,7 +6689,11 @@ int main(int argc, char **argv)
                 const auto done = [&] { return !controller.busy(); };
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
                 infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
-                    return path == pathToUtf8(unreadDat) ? std::optional<std::size_t>(3) : std::nullopt;
+                    // The product spells the path as it was given it (forward
+                    // slashes on Windows), not as pathToUtf8() spells ours.
+                    return pathFromUtf8(path).lexically_normal() == unreadDat.lexically_normal()
+                        ? std::optional<std::size_t>(3)
+                        : std::nullopt;
                 };
                 assert(controller.repairAnalyses(pioneer, engine, files));
                 controller.cancel();
