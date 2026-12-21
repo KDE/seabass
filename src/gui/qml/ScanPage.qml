@@ -2161,8 +2161,9 @@ Page {
             title: qsTr("Compare to...")
         }
         // The playlists of this menu's tree as the stick has them (a
-        // staged move or new folder is not on it yet), each by the name
-        // it has there: {name, path, playlist, enabled, children}. The
+        // staged move or new folder is not on it yet): {name, path (as
+        // shown), key (the stick's name for it), playlist, enabled,
+        // children}. The
         // menu's own playlist is left out, and so is a folder with no
         // other playlist under it. One without tracks is shown greyed
         // out: Compare Playlists only lists playlists with tracks.
@@ -2174,12 +2175,15 @@ Page {
             // By its place on the stick: two rows may share a path (#324).
             const own = shown !== undefined && shown.path === playlistMenu.playlist && shown.stickIndex !== undefined
                 ? shown.stickIndex : rows.findIndex(r => r.path === playlistMenu.playlist && r.playlist);
+            playlistMenu.compareOwnKey = own >= 0 ? playlistMenu.stickNameOf(rows[own])
+                                              : playlistMenu.stickNameOf({path: playlistMenu.playlist});
             const counts = scanController.playlistTrackCounts || {};
             const roots = [];
             const stack = [];
             for (let i = 0; i < rows.length; ++i) {
                 const row = rows[i];
-                const node = {name: row.name, path: row.path, playlist: row.playlist === true && i !== own,
+                const node = {name: row.name, path: row.path, key: playlistMenu.stickNameOf(row),
+                              playlist: row.playlist === true && i !== own,
                               enabled: (counts[row.path] ?? 0) > 0, children: []};
                 stack.length = Math.min(stack.length, row.depth);
                 (stack.length > 0 ? stack[stack.length - 1].children : roots).push(node);
@@ -2196,6 +2200,21 @@ Page {
         // styles' menu lists keep the entries they have shown: see
         // addToMenu).
         property var compareEntries: new Map()
+        // The stick's name for the playlist the menu is for (compareTree).
+        property string compareOwnKey: ""
+        // The name the stick has for a row of the tree: its key, the path
+        // it was scanned under, which a staged rename of it or of a folder
+        // above it leaves as it is while the path shown follows the new
+        // names (ScanController's aliases go by the tree, #324). A list
+        // without a tree keys a row by its shown name: then only the
+        // playlist's own rename is known.
+        function stickNameOf(row) {
+            if (row.key !== undefined && row.key !== row.path) {
+                return row.key;
+            }
+            const old = ("pendingRenames" in root.playlistEditController) ? root.oldPlaylistName(row.path) : "";
+            return old.length > 0 ? old : row.path;
+        }
         function syncCompareMenu() {
             const offered = playlistMenu.playlist.length > 0 && !playlistMenu.isNew && !playlistMenu.staged
                 && ((scanController.playlistTrackCounts || {})[playlistMenu.playlist] ?? 0) > 0;
@@ -2251,7 +2270,8 @@ Page {
                 let pickable = node.enabled;
                 if (folder) {
                     const inside = node.playlist
-                        ? [{name: node.name, path: node.path, playlist: true, enabled: node.enabled, children: []}]
+                        ? [{name: node.name, path: node.path, key: node.key, playlist: true, enabled: node.enabled,
+                            children: []}]
                             .concat(node.children)
                         : node.children;
                     playlistMenu.syncCompareLevel(entry, inside, key);
@@ -2259,6 +2279,7 @@ Page {
                     pickable = inside.some(child => playlistMenu.anyEnabled(child));
                 } else {
                     entry.playlist = node.path;
+                    entry.stickName = node.key;
                 }
                 wanted.push({item: item, pickable: pickable});
             }
@@ -3342,11 +3363,12 @@ Page {
     Component {
         id: compareEntryComponent
         MenuItem {
-            // The playlist as the sidebar shows it; compared by the name
-            // the stick has for it (comparePlaylists).
+            // The playlist as the sidebar shows it.
             property string playlist: ""
             objectName: "compareTo_" + playlist
-            onTriggered: root.comparePlaylists(playlistMenu.playlist, playlist)
+            // ...and the stick's name for it.
+            property string stickName: ""
+            onTriggered: root.playlistCompareRequested(root.format, playlistMenu.compareOwnKey, stickName)
         }
     }
     Component {
@@ -3664,17 +3686,6 @@ Page {
     readonly property var pendingRenames: ("pendingRenames" in root.playlistEditController)
         ? root.playlistEditController.pendingRenames : ({})
     onPendingRenamesChanged: scanController.setPlaylistAliases(root.pendingRenames)
-
-    // Compare Playlists of `a` against `b`, both as the sidebar shows
-    // them: a playlist staged to be renamed is still its old name on the
-    // stick, which is what Compare Playlists reads.
-    function comparePlaylists(a, b) {
-        const onStick = name => {
-            const old = ("pendingRenames" in root.playlistEditController) ? root.oldPlaylistName(name) : "";
-            return old.length > 0 ? old : name;
-        };
-        root.playlistCompareRequested(root.format, onStick(a), onStick(b));
-    }
 
     function openPlaylistMenu(name, row) {
         playlistMenu.playlist = name;

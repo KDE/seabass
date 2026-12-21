@@ -392,6 +392,45 @@ TestCase {
         compare(findChild(diff, "onlyBCount").text, "+1");
     }
 
+    // With renames staged and not saved (the folder holding the playlist
+    // the menu is for, and the playlist picked), Compare Playlists gets
+    // the names the stick still has for both: the stick is what it reads.
+    function test_stagedRenamesAreComparedByTheSticksNames() {
+        const stack = makeStickStack();
+        const page = stack.currentItem;
+        const engine = page.enginePath;
+        const edits = page.playlistEditController;
+        const scan = findChild(page, "scanController");
+        const count001 = scan.playlistTrackCounts["Playlist 001"];
+        verify(count001 > 0, "Playlist 001 has tracks");
+        edits.discardLeftOverEdits("", engine);
+        verify(edits.renamePlaylist("", engine, "Crates", "Bins", ["Crates"]), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        verify(edits.renamePlaylist("", engine, "Playlist 001", "Renamed 001", ["Playlist 001"]), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        tryVerify(() => scan.playlistNames.indexOf("Bins/Deep/Late") >= 0
+                  && scan.playlistNames.indexOf("Renamed 001") >= 0, 10000, "the list shows the new names");
+
+        const menu = rightClickRow(page, "Late");
+        const compareMenu = findChild(page, "compareToMenu");
+        verify(shape(compareMenu).indexOf("Bins[Deep[") < 0, "Late's own folders hold nothing else: " + shape(compareMenu));
+        openSubmenu(menu, compareMenu);
+        const renamed = entryNamed(compareMenu, "Renamed 001");
+        verify(renamed !== null, "Renamed 001 is offered under its new name: " + shape(compareMenu));
+        click(compareMenu, renamed);
+
+        const diff = diffPageOf(stack);
+        compare(diff.controller.playlistA, "Crates/Deep/Late", "A by the stick's name, not Bins/Deep/Late");
+        compare(diff.controller.playlistB, "Playlist 001", "B by the stick's name, not Renamed 001");
+        compare(findChild(diff, "onlyACount").text, "−1");
+        compare(findChild(diff, "onlyBCount").text, "+" + count001);
+        compare(findChild(diff, "sharedCount").text, "0");
+        edits.discardLeftOverEdits("", engine);
+        EditSessionRegistry.discardAll();
+    }
+
     // From a playlist inside a folder, a title holding a "/" picked at
     // the top: compared as the one playlist it is.
     function test_aTitleWithASlashIsCompared() {
