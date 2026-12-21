@@ -113,6 +113,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "application/path_key.hpp"
+#include "application/prefetch_registry.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -5750,6 +5751,12 @@ int main(int argc, char **argv)
         // run; its read is held until the save is where `save` says, and
         // then fails or not. Returns what was said.
         enum class Save { None, Writing, Done, WentBack };
+        // On Windows a save waits for a read the user asked for (#271,
+        // readsHoldUpWrites()), so it would not get as far as these cases
+        // need it to while the read is held. They are about what the
+        // controller says when the two meet, so the meeting is set up as
+        // it is elsewhere.
+        seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
         const auto meetSave = [&](const std::function<bool()> &start, Save save, bool readFails) {
             const auto pendingBefore = session->pendingChanges();
             std::atomic<bool> reading{false};
