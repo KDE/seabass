@@ -873,6 +873,9 @@ TestCase {
     function test_aMovedRowIsDraggedAgainBeforeSave() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
+        // Its rekordbox's two top-level "Playlist" would refuse the top
+        // level's order below (#384): the second gets a title of its own.
+        verify(stickFixture.tellRekordboxTwinsApart(stick) > 0, "the rekordbox twins get titles of their own");
         compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary"], 1).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
@@ -1155,6 +1158,57 @@ TestCase {
         for (const said of refusals) {
             verify(said.indexOf("--") < 0 && said.indexOf("\u2014") < 0, said);
         }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A level where one library has two playlists of one title (the
+    // fixture's rekordbox, at the top level) can never take an order keyed
+    // on titles: a drop there is refused when it is made, says which
+    // library and title, and nothing is staged, not even the move a drop
+    // from another folder comes with. Box's level has no such pair, and a
+    // drop there is still staged.
+    function test_anOrderALibraryCannotTellApartIsRefusedWhenDropped() {
+        const stick = boxAndSoloStick();
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const list = boxAndSoloList(edits, pioneer, engine);
+        const refusal = /^Not moved: two playlists at the top level are both called "Playlist" in rekordbox, so Seabass cannot tell them apart to write the new order\. Rename one of them in rekordbox, then drag again\./;
+        const calm = said => {
+            verify(said.indexOf("--") < 0 && said.indexOf("\u2014") < 0, said);
+        };
+
+        // Within the top level: Solo dropped above Box.
+        dragDrop(list, "Solo", "Box", 0.2);
+        let said = settledEdits(edits);
+        verify(refusal.test(said), said);
+        verify(said.endsWith("then drag again."), said);
+        calm(said);
+        compare(session.pendingCount, 0, "the order is not staged");
+        compare(spokenMoveAndOrder(edits), "");
+        compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C|Solo");
+        verify(!row(list, "Solo").pendingMove);
+
+        // From Box to between rows of the top level: the move in last and
+        // the top level's order, neither staged.
+        dragDrop(list, "Box/A", "Solo", 0.2);
+        said = settledEdits(edits);
+        verify(refusal.test(said), said);
+        verify(said.endsWith(" Moving \"A\" into the top level is not staged either, so nothing is waiting to be "
+                             + "saved for this drop."), said);
+        calm(said);
+        compare(session.pendingCount, 0, "the move is not staged either");
+        compare(spokenMoveAndOrder(edits), "");
+        compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C|Solo");
+
+        // Box has no two of one title anywhere: its order is staged.
+        dragDrop(list, "Box/C", "Box/A", 0.2);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 1, 5000);
+        compare(spokenMoveAndOrder(edits), "order Box: C,A,B");
         edits.discardLeftOverEdits(pioneer, engine);
     }
 

@@ -46,10 +46,16 @@ TestCase {
     }
 
     // Browse on a fresh copy of the fixture, read, showing the playlist with
-    // the most tracks.
-    function browse() {
+    // the most tracks. `twinsApart`: the fixture's rekordbox has two
+    // top-level playlists called "Playlist", so an order of the top level
+    // is refused when it is dropped (#384); the second is given a title of
+    // its own first, and a top-level drag is staged and saved.
+    function browse(twinsApart) {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
+        if (twinsApart) {
+            verify(stickFixture.tellRekordboxTwinsApart(stick) > 0, "the rekordbox twins get titles of their own");
+        }
         const pioneer = stick + "/PIONEER";
         const stack = createTemporaryObject(stackComponent, testCase);
         const page = stack.push(browseComponent, {rekordboxPath: pioneer, enginePath: stick + "/Engine Library",
@@ -290,8 +296,9 @@ TestCase {
         edited(t);
     }
 
-    // A real drag of sidebar row `name` to the line above row `before`.
-    function movePlaylistByDrag(t, name, before) {
+    // A real drag of sidebar row `name` to the line above row `before`;
+    // `refused`: the drop is refused, and that is not checked here.
+    function movePlaylistByDrag(t, name, before, refused) {
         const row = playlistRow(t, name);
         const target = playlistRow(t, before);
         mousePress(row, row.width / 2, row.height / 2, Qt.LeftButton);
@@ -301,7 +308,11 @@ TestCase {
         mouseMove(row, p.x, p.y - 4, 20, Qt.LeftButton);
         mouseMove(row, p.x, p.y, 20, Qt.LeftButton);
         mouseRelease(row, p.x, p.y, Qt.LeftButton);
-        edited(t);
+        if (refused) {
+            tryCompare(t.page.playlistEditController, "busy", false, 60000);
+        } else {
+            edited(t);
+        }
     }
 
     function saveAndWait(t) {
@@ -317,7 +328,7 @@ TestCase {
     // Each edit is staged (one more change waits for Save), and both
     // lists scroll after it.
     function test_theListsScrollAfterEachEdit() {
-        const t = browse();
+        const t = browse(true);
         bothScroll(t, "at first");
         let pending = t.session.pendingCount;
         const staged = (what) => {
@@ -339,28 +350,10 @@ TestCase {
         bothScroll(t, "after a playlist moved");
         const summary = saveAndWait(t);
         compare(summary.error, "", JSON.stringify(summary));
-        // The playlist drag stays within the top level, so it stages that
-        // level's new order (#384). The fixture's rekordbox has two
-        // playlists called "Playlist" there, and the sidebar shows them as
-        // one row, so Save leaves the order out in every library and says
-        // so. The summary is modal and waits for OK, and while it is open a
-        // wheel turn belongs to it, not to the list. It is let go with a
-        // click on OK, as a person would do. The other three edits are saved.
-        compare(summary.skipped, 1, JSON.stringify(summary));
-        verify(/The new order of the top level .* is not saved in any library: rekordbox has two playlists called "Playlist"/
-               .test(summary.notes), summary.notes);
-        const summaryDialog = findChild(t.page, "summaryDialog");
-        tryCompare(summaryDialog, "opened", true, 15000, "the skipped order is said");
-        // Left alone, and why is the note's: the stick did not change
-        // after the scan.
-        compare(summary.leftAlone, 1, JSON.stringify(summary));
-        const detail = findChild(summaryDialog, "detailLabel").text;
-        verify(detail.indexOf("changed on the stick") < 0, detail);
-        verify(detail.startsWith("1 playlist entry left alone; the note below says why.\n"), detail);
-        const ok = findChild(summaryDialog, "okButton");
-        waitForRendering(ok);
-        mouseClick(ok);
-        tryCompare(summaryDialog, "visible", false, 5000);
+        // The playlist drag stays within the top level, so it is that
+        // level's new order (#384), saved with the other three edits:
+        // nothing skipped, so no summary waits for OK over the list.
+        compare(summary.skipped, 0, JSON.stringify(summary));
         // The stick is read again after the save: scrolled while the rows
         // are put back, the list starts at the top again.
         tryVerify(() => !t.scan.busy, 120000, "the stick is read again");
@@ -382,6 +375,29 @@ TestCase {
         // this is about, which is a list that stays stuck: a second turn may
         // do it.
         bothScroll(t, "after Save", 2);
+    }
+
+    // A playlist drag within the top level of the fixture as it is: its
+    // rekordbox has two playlists called "Playlist" there, so the new
+    // order could never be saved, and the drop is refused at once (#384).
+    // The refusal says which library and what next, nothing is staged, and
+    // once it is let go with OK both lists still scroll.
+    function test_theListsScrollAfterARefusedPlaylistDrop() {
+        const t = browse(false);
+        bothScroll(t, "at first");
+        const pending = t.session.pendingCount;
+        movePlaylistByDrag(t, t.scan.playlistNames[4], t.scan.playlistNames[1], true);
+        const message = findChild(t.page, "playlistEditMessage");
+        tryCompare(message, "opened", true, 10000, "the refusal is said");
+        compare(message.headline, "Not moved: two playlists at the top level are both called \"Playlist\" in "
+                + "rekordbox, so Seabass cannot tell them apart to write the new order. Rename one of them in "
+                + "rekordbox, then drag again.");
+        compare(t.session.pendingCount, pending, "nothing is staged");
+        const ok = findChild(message, "acceptButton");
+        waitForRendering(ok);
+        mouseClick(ok);
+        tryCompare(message, "visible", false, 5000);
+        bothScroll(t, "after a refused playlist drop");
     }
 
     // A track let go on a playlist, and the card that asks put away with a

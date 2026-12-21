@@ -55,6 +55,10 @@ TestCase {
     function browse(remember) {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
+        // The fixture's rekordbox has two top-level playlists called
+        // "Playlist": a drag within the top level would be refused when it
+        // is dropped (#384), so the second gets a title of its own.
+        verify(stickFixture.tellRekordboxTwinsApart(stick) > 0, "the rekordbox twins get titles of their own");
         const pioneer = stick + "/PIONEER";
         const stack = createTemporaryObject(stackComponent, testCase);
         const page = stack.push(browseComponent, {rekordboxPath: pioneer, enginePath: stick + "/Engine Library",
@@ -252,7 +256,12 @@ TestCase {
         const t = browse(data.remember);
         moveTrackByDrag(t, 1, 4);
         removeTrackByMenu(t, 5);
-        const other = t.names.find(n => n !== t.playlist);
+        // Not one of the twins browse() told apart (before that, neither
+        // was picked here): "Playlist" is the 13th row, and scrolling the
+        // sidebar to the first row for the drop leaves it below the part
+        // that shows (y 416 in a sidebar 387 high), so the press misses it
+        // and no drag starts. movePlaylistByDrag needs both rows in sight.
+        const other = t.names.find(n => n !== t.playlist && n !== "Playlist" && !n.endsWith(" twin"));
         const first = t.scan.playlistTreeRows.find(r => r.depth === 0 && r.path !== other);
         movePlaylistByDrag(t, other, first.name);
         saveAndReread(t);

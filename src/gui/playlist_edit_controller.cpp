@@ -108,6 +108,52 @@ void narrowToTitles(PlaylistWhereabouts &where, const PlaylistTitlesWhereabouts 
     }
 }
 
+// A folder's new order refused at staging (#384): in the libraries on
+// the stick named here, two playlists at that level share a title, and
+// the order, keyed on titles, could not say which is which. Empty when
+// none does.
+QString levelTwiceRefusal(const PlaylistWhereabouts &where, const QStringList &folderTitles)
+{
+    // Grouped by title, in the order of the libraries on the stick: one
+    // title in most cases, another per library where they differ.
+    std::vector<std::pair<std::string, QStringList>> byTitle;
+    for (const QString &library : where.onStick) {
+        const auto twice = where.levelTwice.find(library);
+        if (twice == where.levelTwice.end()) {
+            continue;
+        }
+        auto at = std::find_if(byTitle.begin(), byTitle.end(),
+                               [&](const auto &group) { return group.first == twice->second; });
+        if (at == byTitle.end()) {
+            byTitle.push_back({twice->second, {}});
+            at = byTitle.end() - 1;
+        }
+        at->second << library;
+    }
+    if (byTitle.empty()) {
+        return {};
+    }
+    const QString place = folderTitles.isEmpty()
+                              ? QStringLiteral("at the top level")
+                              : QStringLiteral("in \"%1\"").arg(folderTitles.join(QLatin1Char('/')));
+    if (byTitle.size() == 1) {
+        const QString in = spokenNames(byTitle.front().second);
+        return QStringLiteral("Not moved: two playlists %1 are both called \"%2\" in %3, so Seabass cannot tell "
+                              "them apart to write the new order. Rename one of them in %3, then drag again.")
+            .arg(place, QString::fromStdString(byTitle.front().first), in);
+    }
+    QStringList pairs;
+    QStringList libraries;
+    for (const auto &[title, in] : byTitle) {
+        pairs << QStringLiteral("\"%1\" in %2").arg(QString::fromStdString(title), spokenNames(in));
+        libraries += in;
+    }
+    const QString last = pairs.takeLast();
+    return QStringLiteral("Not moved: %1, two playlists share a name: %2 and %3, so Seabass cannot tell them apart "
+                          "to write the new order. Rename one of each pair in %4, then drag again.")
+        .arg(place, pairs.join(QStringLiteral(", ")), last, spokenNames(libraries));
+}
+
 QString ambiguous(const QString &playlist, const QStringList &libraries)
 {
     return QStringLiteral("More than one playlist is called \"%1\" (in %2), so Seabass cannot tell which "
@@ -874,6 +920,15 @@ bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordbo
                }
                if (!where.several.isEmpty()) {
                    refuse(ambiguous(landed, where.several));
+                   return;
+               }
+               // Two playlists of one title at this level in a library the
+               // order is written to: the order is keyed on titles, so Save
+               // could only leave it alone (it still would, should the
+               // stick change after this). Refused now, where the drop is
+               // seen, rather than staged to be skipped.
+               if (const QString refusal = levelTwiceRefusal(where, folderTitles); !refusal.isEmpty()) {
+                   refuse(refusal);
                    return;
                }
                if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {

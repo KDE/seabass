@@ -1001,7 +1001,15 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot
         bool folder = false;
         bool holding = false;
         bool shared = false;
+        // The titles at the node's level, in the library's own order: two
+        // of one there leave an order of that level to a guess.
+        std::map<std::string, int> atLevel;
         for (const PlaylistPathsRead::Node &node : read.nodes) {
+            if (!titles.empty() && node.titles.size() == titles.size()
+                && std::equal(titles.begin(), titles.end() - 1, node.titles.begin())
+                && ++atLevel[node.titles.back()] == 2 && !where.levelTwice.count(QString::fromLatin1(library))) {
+                where.levelTwice[QString::fromLatin1(library)] = node.titles.back();
+            }
             if (node.titles == titles) {
                 ++count;
                 folder = folder || node.folder;

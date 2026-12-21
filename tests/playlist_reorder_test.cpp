@@ -681,6 +681,9 @@ int main(int argc, char **argv)
         const Stick k = stick("aligned");
         giveThreeOrders(k, "aligned");
         const auto was = k.snap("aligned (before)");
+        // No two of one title at the top level anywhere: Browse stages it.
+        check(playlistWhereaboutsByTitles(k.pioneerQ, k.libraryQ, {"Q1"}).levelTwice.empty(),
+              "aligned: the lookup finds no two of one title at the top level");
         const SaveLoopResult r = save(k, {reorder(k, {}, ShownTop, "Q1")});
         check(r.error.isEmpty(), "aligned: the save goes through (got \"" + r.error.toStdString() + "\")");
         check(r.appliedIds.size() == 1 && r.skippedIds.isEmpty(), "aligned: applied, not skipped");
@@ -819,6 +822,24 @@ int main(int argc, char **argv)
         }
         infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), {"F2", "Dup"});
         infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), {"F2", "Other"});
+        // Told before staging (#384 follow-up): the lookup by titles that
+        // Browse makes when a drop is staged names rekordbox and the
+        // title for F2's level, whether the dragged row is there yet
+        // (Other) or is being moved in (Q1), and nothing for a level
+        // without two of one title.
+        const auto twiceAt = [&](const std::vector<std::string> &titles) {
+            std::string said;
+            for (const auto &[library, title] : playlistWhereaboutsByTitles(k.pioneerQ, k.libraryQ, titles).levelTwice) {
+                said += (said.empty() ? "" : " ") + library.toStdString() + ":" + title;
+            }
+            return said;
+        };
+        check(twiceAt({"F2", "Other"}) == "rekordbox:Dup",
+              "twice: the lookup names rekordbox's two \"Dup\" (got \"" + twiceAt({"F2", "Other"}) + "\")");
+        check(twiceAt({"F2", "Q1"}) == "rekordbox:Dup",
+              "twice: also for a row moved in (got \"" + twiceAt({"F2", "Q1"}) + "\")");
+        check(twiceAt({"Q1"}).empty(), "twice: the top level has none (got \"" + twiceAt({"Q1"}) + "\")");
+        check(twiceAt({"F1", "F1B"}).empty(), "twice: F1 has none (got \"" + twiceAt({"F1", "F1B"}) + "\")");
         Stick noPdb = k;
         noPdb.libs.pdb = false;
         const auto was = noPdb.snap("twice (before)");

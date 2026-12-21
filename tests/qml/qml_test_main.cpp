@@ -2303,6 +2303,48 @@ public:
         return false;
     }
 
+    // Every rekordbox playlist or folder that a sibling of the same title
+    // precedes given a title of its own ("<title> twin", "<title> twin 2"
+    // ...), written straight to export.pdb outside any edit session: the
+    // anonymized fixture has two top-level "Playlist", and a folder's order
+    // is refused where two of one title share it (#384). The count renamed,
+    // -1 on failure.
+    Q_INVOKABLE int tellRekordboxTwinsApart(const QString &stickRoot)
+    {
+        try {
+            seabass::infrastructure::rekordbox::PdbRowWriter rows(
+                (stickRoot + QStringLiteral("/PIONEER/rekordbox/export.pdb")).toStdString());
+            const auto tree = rows.playlistTree();
+            std::set<std::pair<uint32_t, std::string>> taken;
+            for (const auto &n : tree) {
+                taken.insert({n.parentId, n.name});
+            }
+            std::set<std::pair<uint32_t, std::string>> seen;
+            int renamed = 0;
+            for (const auto &n : tree) {
+                if (seen.insert({n.parentId, n.name}).second) {
+                    continue;
+                }
+                std::string to = n.name + " twin";
+                for (int i = 2; taken.count({n.parentId, to}); ++i) {
+                    to = n.name + " twin " + std::to_string(i);
+                }
+                if (!rows.renamePlaylist(n.id, to)) {
+                    return -1;
+                }
+                taken.insert({n.parentId, to});
+                ++renamed;
+            }
+            if (renamed > 0 && !rows.commit()) {
+                return -1;
+            }
+            return renamed;
+        } catch (const std::exception &e) {
+            qWarning() << "tellRekordboxTwinsApart:" << e.what();
+            return -1;
+        }
+    }
+
     // The OneLibrary playlist tree made unreadable (the column its sibling
     // order is kept in renamed), the tracks left readable: the playlists
     // then come from what the tracks name. False on failure.

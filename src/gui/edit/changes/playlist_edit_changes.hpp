@@ -117,6 +117,13 @@ struct PlaylistWhereabouts
     // folder holds (folderContents), `onStick` and `unreadable` copied
     // from it; null from playlistWhereabouts() itself.
     std::shared_ptr<const FolderContents> folder;
+    // Asked by titles (playlistWhereaboutsByTitles): the libraries where
+    // two playlists at the level of those titles (the node's siblings, it
+    // among them, whether it is there yet or not) share a title, with the
+    // first such title. An order of that level is keyed on titles
+    // (ReorderPlaylistsChange), so it cannot be written there, and Browse
+    // refuses it when the drop is staged. Empty from playlistWhereabouts().
+    std::map<QString, std::string> levelTwice;
 };
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
