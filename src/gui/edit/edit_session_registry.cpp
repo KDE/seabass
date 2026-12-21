@@ -171,6 +171,29 @@ bool EditSessionRegistry::anyDirty() const
 QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
 {
     const std::string mount = mountPoint.toStdString();
+    // A backup or a restore reads or writes the whole stick (#402): pulled
+    // away from under it, the backup is cut short or the stick left half
+    // restored.
+    for (const auto &[id, holds] : m_directHolds) {
+        if (holds.writes == 0 || holds.purpose.isEmpty() || holds.jobRoot.isEmpty()
+            || !application::samePath(holds.jobRoot.toStdString(), mount)) {
+            continue;
+        }
+        QString name = stickNameFor(id, holds.jobLabel);
+        if (name.isEmpty()) {
+            name = pathToQString(pathFromQString(holds.jobRoot).filename());
+        }
+        if (name.isEmpty()) {
+            name = QStringLiteral("this stick");
+        }
+        if (holds.purpose == QLatin1String("restore")) {
+            return QStringLiteral("Not ejected: Seabass is restoring a backup to %1. Eject it when the restore is done.")
+                .arg(name);
+        }
+        return QStringLiteral("Not ejected: Seabass is backing up %1. Eject it when the backup is done, or cancel the "
+                              "backup.")
+            .arg(name);
+    }
     for (const auto &[id, session] : m_sessions) {
         if (!session->writing()) {
             continue;
@@ -636,7 +659,7 @@ bool EditSessionRegistry::tryEnterDirectWrite(const QString &libraryId, const QS
     return !enterDirectWrite(libraryId, stickLabel).has_value();
 }
 
-QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, const QString &stickLabel) const
+QString EditSessionRegistry::stickNameFor(const QString &libraryId, const QString &stickLabel) const
 {
     // The stick list first: what a caller passes can be another name
     // (Format passes the one the stick is to get), and is often empty.
@@ -653,10 +676,27 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
     if (name.isEmpty()) {
         name = stickLabel;
     }
+    return name;
+}
+
+QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, const QString &stickLabel) const
+{
+    const auto it = m_directHolds.find(libraryId);
+    QString name = stickNameFor(libraryId, stickLabel);
+    if (name.isEmpty() && it != m_directHolds.end()) {
+        name = it->second.jobLabel;
+    }
     if (name.isEmpty()) {
         name = libraryId;
     }
-    const auto it = m_directHolds.find(libraryId);
+    const LibraryEditSession *session = findSession(libraryId);
+    // A backup or a restore says what it is (#402).
+    if (it != m_directHolds.end() && it->second.writes > 0 && !it->second.purpose.isEmpty()) {
+        return (it->second.purpose == QLatin1String("restore")
+                    ? QStringLiteral("Seabass is restoring a backup to %1 right now.")
+                    : QStringLiteral("Seabass is backing up %1 right now."))
+            .arg(name);
+    }
     const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
     if (session && session->writing() && session->runningBackgroundTag() == QLatin1String("dedup")) {
         return QStringLiteral("Seabass is cleaning up duplicates on %1 right now. Wait for it, or press Cancel on the "
@@ -668,13 +708,27 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
         .arg(name);
 }
 
+QString EditSessionRegistry::nothingWrittenSentence(const QString &libraryId) const
+{
+    const auto it = m_directHolds.find(libraryId);
+    if (it != m_directHolds.end() && it->second.writes > 0) {
+        if (it->second.purpose == QLatin1String("backup")) {
+            return QStringLiteral(" Nothing was written. Try again when the backup is done, or cancel the backup.");
+        }
+        if (it->second.purpose == QLatin1String("restore")) {
+            return QStringLiteral(" Nothing was written. Try again when the restore is done.");
+        }
+    }
+    return QStringLiteral(" Nothing was written.");
+}
+
 QString EditSessionRegistry::directWriteHoldRefusal(const QString &libraryId) const
 {
     const auto it = m_directHolds.find(libraryId);
     if (it == m_directHolds.end() || it->second.writes == 0) {
         return {};
     }
-    return heldInProcessSentence(libraryId, QString()) + QStringLiteral(" Nothing was written.");
+    return heldInProcessSentence(libraryId, QString()) + nothingWrittenSentence(libraryId);
 }
 
 bool EditSessionRegistry::hasDirectHold(const QString &libraryId) const
@@ -685,7 +739,9 @@ bool EditSessionRegistry::hasDirectHold(const QString &libraryId) const
 
 std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrite(const QString &libraryId,
                                                                                   const QString &stickLabel,
-                                                                                  HoldKind kind, bool writesStick)
+                                                                                  HoldKind kind, bool writesStick,
+                                                                                  const QString &purpose,
+                                                                                  const QString &jobRoot)
 {
     if (libraryId.isEmpty()) {
         return std::nullopt;  // nothing to lock against (a blank drive)
@@ -702,7 +758,7 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     const bool besideSave = kind != HoldKind::Plain && session && session->writing();
     const bool besideReader = kind == HoldKind::Exclusive && holds.readers > 0;
     if (besideWrite || besideSave || besideReader) {
-        const QString sentence = heldInProcessSentence(libraryId, stickLabel) + QStringLiteral(" Nothing was written.");
+        const QString sentence = heldInProcessSentence(libraryId, stickLabel) + nothingWrittenSentence(libraryId);
         emit directWriteRefused(libraryId, sentence, QStringLiteral("held"));
         return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
     }
@@ -721,6 +777,11 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     }
     ++holds.writes;
     holds.writeKind = kind;
+    if (!purpose.isEmpty()) {
+        holds.purpose = purpose;
+        holds.jobRoot = jobRoot;
+        holds.jobLabel = stickLabel;
+    }
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the
     // stick list notices (and the page's dialog is up before that too).
@@ -746,6 +807,9 @@ void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryI
     }
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
+        it->second.purpose.clear();
+        it->second.jobRoot.clear();
+        it->second.jobLabel.clear();
         releaseCookieIfUnneeded(libraryId);
         if (m_pulledWrites.count(libraryId) > 0) {
             // A mark from an earlier write stays, and goes when the stick
@@ -773,6 +837,9 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
     }
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
+        it->second.purpose.clear();
+        it->second.jobRoot.clear();
+        it->second.jobLabel.clear();
         releaseCookieIfUnneeded(libraryId);
         if (succeeded && !it->second.anyFailed && libraryPresent(libraryId)) {
             // Done and said so, and no write beside it failed: a pull

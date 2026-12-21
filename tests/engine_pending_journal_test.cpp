@@ -21,12 +21,15 @@
 
 #include <sqlite3.h>
 
+#include <djinterop/djinterop.hpp>
+
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <fstream>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <string>
@@ -39,6 +42,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -396,6 +400,97 @@ int main()
         }
         assert(entriesOf(recovered) == keptNow && "nothing copied aside");
         std::cout << "case 7 (a reader in the way as the writer starts: it waits, then the reader waits for it) OK\n";
+    }
+
+    // 8. A backup or a restore has the stick (#402): the journal is left as
+    //    it is, m.db and m.db-journal byte for byte, nothing copied aside,
+    //    nothing else on the stick touched, and the rows are still read,
+    //    from a read copy rolled back in itself. An open for writing is
+    //    refused, saying why. Once the job is over, the old way: rolled
+    //    back on the stick, a copy kept first.
+    {
+        const fs::path stick = scratch / "gated";
+        const fs::path library = stick / "Engine Library";
+        const fs::path work = scratch / "gated-work" / "Engine Library";
+        fs::remove_all(stick, ec);
+        fs::remove_all(work.parent_path(), ec);
+        fs::create_directories(stick);
+        fs::create_directories(work.parent_path());
+        fs::copy(source, library, fs::copy_options::recursive);
+        fs::copy(source, work, fs::copy_options::recursive);
+        {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(seabass::pathToUtf8(work / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
+            exec(db, "PRAGMA journal_mode=DELETE");
+            exec(db, "PRAGMA cache_size=1");
+            exec(db, "PRAGMA cache_spill=1");
+            exec(db, "BEGIN");
+            exec(db, "UPDATE Track SET title = 'INTERRUPTED', path = hex(randomblob(400))");
+            fs::copy_file(work / "Database2" / "m.db", library / "Database2" / "m.db",
+                          fs::copy_options::overwrite_existing);
+            fs::copy_file(work / "Database2" / "m.db-journal", library / "Database2" / "m.db-journal",
+                          fs::copy_options::overwrite_existing);
+            exec(db, "ROLLBACK");
+            sqlite3_close(db);
+        }
+        const fs::path gatedDb = library / "Database2" / "m.db";
+        fs::path gatedJournal = gatedDb;
+        gatedJournal += "-journal";
+        assert(seabass::infrastructure::hasPendingJournal(gatedDb));
+        const auto bytesOf = [](const fs::path &p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        // Every file on the stick, with its size and time.
+        const auto stickState = [&stick]() {
+            std::set<std::string> state;
+            std::error_code walkEc;
+            for (auto it = fs::recursive_directory_iterator(stick, walkEc); it != fs::recursive_directory_iterator();
+                 it.increment(walkEc)) {
+                std::error_code statEc;
+                std::string line = seabass::pathToUtf8(it->path());
+                if (it->is_regular_file(statEc)) {
+                    line += " " + std::to_string(it->file_size(statEc)) + " "
+                        + std::to_string(it->last_write_time(statEc).time_since_epoch().count());
+                }
+                state.insert(line);
+            }
+            return state;
+        };
+        const std::string dbBefore = bytesOf(gatedDb);
+        const std::string journalBefore = bytesOf(gatedJournal);
+        const std::set<std::string> stickBefore = stickState();
+        fs::remove_all(recovered, ec);
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(stick, "backup");
+            const auto read = readAll(library);
+            assert(read.size() == before && "every track is read while the backup has the stick");
+            for (const auto &track : read) {
+                assert(track.title != "INTERRUPTED" && "read as before the unfinished save, from a copy");
+            }
+            assert(bytesOf(gatedDb) == dbBefore && "m.db not rolled back on the stick");
+            assert(bytesOf(gatedJournal) == journalBefore && "nor its journal");
+            assert(entriesOf(recovered).empty() && "nothing copied aside: nothing was about to change");
+            assert(stickState() == stickBefore && "nothing else on the stick written either");
+
+            std::string thrown;
+            try {
+                (void)djinterop::engine::load_database(seabass::pathToUtf8(library));
+            } catch (const std::exception &e) {
+                thrown = e.what();
+            }
+            if (thrown.find("backing up this stick") == std::string::npos) {
+                std::cerr << "open for writing gave: \"" << thrown << "\"\n";
+            }
+            assert(thrown.find("Seabass is backing up this stick right now") != std::string::npos
+                   && "an open for writing is refused, saying why");
+            assert(bytesOf(gatedDb) == dbBefore && bytesOf(gatedJournal) == journalBefore);
+        }
+        const auto after = readAll(library);
+        assert(after.size() == before);
+        assert(!seabass::infrastructure::hasPendingJournal(gatedDb) && "rolled back once the backup is over");
+        assert(entriesOf(recovered).size() == 1 && "with a copy kept first");
+        std::cout << "case 8 (a backup has the stick: the journal and the stick untouched, the rows read) OK\n";
     }
 
     fs::remove_all(scratch, ec);

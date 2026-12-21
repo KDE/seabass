@@ -5,6 +5,7 @@
 #include "gui/edit/direct_write_hold.hpp"
 
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/qt_path.hpp"
 
 namespace seabass::gui
 {
@@ -19,7 +20,8 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                                                                  std::function<void()> retry,
                                                                  const QStringList &writePaths,
                                                                  const QStringList &expectedStrongIds, Kind kind,
-                                                                 const QStringList &readOnlyIds)
+                                                                 const QStringList &readOnlyIds,
+                                                                 const QString &purpose, const QString &jobRoot)
 {
     release();
     m_kind = kind;
@@ -39,8 +41,13 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         }
         const bool readOnly = readOnlyIds.contains(id);
         const bool hadMark = !registry->writeWhenPulled(id).isEmpty();
-        if (auto refusal = kind == Kind::Shared ? registry->enterSharedHold(id, stickLabel)
-                                                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly)) {
+        // The job's purpose goes with the stick it has, not with a library
+        // it only reads (a restore's archive on another stick).
+        const bool jobsStick = !readOnly && !purpose.isEmpty();
+        if (auto refusal = kind == Kind::Shared
+                ? registry->enterSharedHold(id, stickLabel)
+                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly, jobsStick ? purpose : QString(),
+                                             jobsStick ? jobRoot : QString())) {
             // Nothing ran: the locks taken so far wrote nothing either.
             releaseNothingWritten();
             m_refusedLibraryId = id;
@@ -53,6 +60,9 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         } else if (!hadMark && kind != Kind::Shared) {
             m_markAdded.push_back(id);
         }
+    }
+    if (!purpose.isEmpty() && !jobRoot.isEmpty()) {
+        m_job = infrastructure::StickJobGate::instance().hold(pathFromQString(jobRoot), purpose.toStdString());
     }
     m_refusedLibraryId.clear();
     m_retry = nullptr;
@@ -71,6 +81,8 @@ void DirectWriteHold::releaseNothingWritten()
 
 void DirectWriteHold::releaseAs(bool succeeded, bool nothingWritten)
 {
+    // First: the stick is the job's no longer, whatever else is held.
+    m_job.reset();
     if (m_held.isEmpty()) {
         return;
     }

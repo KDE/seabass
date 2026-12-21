@@ -56,6 +56,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -2202,6 +2203,78 @@ int main(int argc, char **argv)
         std::ifstream in(file, std::ios::binary);
         assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
         std::cout << "case 30 (an exception out of the save loop keeps the undo) OK\n";
+    }
+
+    // Case 31 (#402): a full stick backup or a restore holds its stick in
+    // StickJobGate for as long as its DirectWriteHold lasts, however that
+    // ends. Eject of that stick is refused, naming the job, and so is a
+    // repair (the same exclusive acquire the repair makes), with what to
+    // do next.
+    {
+        using Hold = seabass::gui::DirectWriteHold;
+        using seabass::infrastructure::StickJobGate;
+        const fs::path stick = scratch / "stick-backup-job";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        const QString root = seabass::gui::pathToQString(stick);
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-backup-job");
+        QSignalSpy refusedSpy(registry, &EditSessionRegistry::directWriteRefused);
+        assert(registry->ejectRefusal(root).isEmpty() && "nothing has the stick yet");
+
+        Hold backup;
+        assert(!backup.acquire({id}, QStringLiteral("BJ"), {}, {root}, {QString()}, Hold::Kind::ExclusiveOfWrites, {},
+                               QStringLiteral("backup"), root)
+                    .has_value());
+        assert(backup.holdsStickJob() && StickJobGate::instance().holds(stick / "Seabass" / "caches"));
+        const QString ejectText = registry->ejectRefusal(root);
+        if (ejectText != QStringLiteral("Not ejected: Seabass is backing up BJ. Eject it when the backup is done, "
+                                        "or cancel the backup.")) {
+            std::cerr << "eject said: " << ejectText.toStdString() << "\n";
+        }
+        assert(ejectText
+               == QStringLiteral(
+                   "Not ejected: Seabass is backing up BJ. Eject it when the backup is done, or cancel the backup."));
+
+        // The repair's acquire, as library_consistency_controller makes it.
+        Hold repair;
+        const auto refused = repair.acquire({id}, QString(), {}, {root}, {QString()}, Hold::Kind::Exclusive);
+        assert(refused.has_value() && refused->kind == EditSessionRegistry::Refusal::Kind::HeldInProcess);
+        const QString repairText = QStringLiteral(
+            "Seabass is backing up BJ right now. Nothing was written. Try again when the backup is done, or cancel "
+            "the backup.");
+        if (refused->message != repairText) {
+            std::cerr << "repair refused with: " << refused->message.toStdString() << "\n";
+        }
+        assert(refused->message == repairText && "the repair is refused naming the backup");
+        assert(refusedSpy.count() == 1 && refusedSpy.takeFirst().at(1).toString() == repairText
+               && "and the window's dialog says the same");
+        assert(registry->directWriteHoldRefusal(id) == repairText && "as does a save");
+        assert(!repair.held() && !repair.holdsStickJob());
+
+        // A hold handed over keeps the stick; the one it came from has none.
+        std::unique_ptr<Hold> handed = backup.handOver();
+        assert(!backup.holdsStickJob() && handed->holdsStickJob() && StickJobGate::instance().holds(stick));
+        handed->release(true);
+        assert(!StickJobGate::instance().holds(stick) && "let go of with the locks");
+        assert(registry->ejectRefusal(root).isEmpty() && "the stick may go once the backup is done");
+
+        // A restore that ends by its hold going away (a throw, a page
+        // closed) lets go of the stick too, and says it is a restore.
+        {
+            Hold restore;
+            assert(!restore.acquire({id}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {}, QStringLiteral("restore"),
+                                    root)
+                        .has_value());
+            assert(StickJobGate::instance().holds(stick));
+            assert(registry->ejectRefusal(root)
+                   == QStringLiteral("Not ejected: Seabass is restoring a backup to stick-backup-job. Eject it when "
+                                     "the restore is done."));
+        }
+        assert(!StickJobGate::instance().holds(stick) && "the hold destroyed, the stick is free");
+        assert(registry->ejectRefusal(root).isEmpty());
+        fs::remove_all(stick);
+        std::cout << "case 31 (#402: a backup or a restore keeps Eject and a repair out, and lets go however it ends) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

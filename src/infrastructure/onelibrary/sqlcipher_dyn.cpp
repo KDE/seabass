@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <cstdlib>
@@ -412,6 +414,13 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
     // the key derivation every open pays, and this is the one place every
     // open goes through.
     WorkCounters::instance().noteEncryptedDatabaseOpen();
+    // Not for writing while a backup or a restore has the stick (#402):
+    // the open alone may roll a journal back.
+    if (!readOnly) {
+        if (const auto job = StickJobGate::instance().jobAt(pathFromUtf8(path))) {
+            throw SqlCipherError("onelibrary: " + StickJobGate::refusalSentence(job->purpose), SQLITE_CANTOPEN);
+        }
+    }
     int flags = readOnly ? 0x00000001 /* SQLITE_OPEN_READONLY */ : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
     const int rc = lib.open(path.c_str(), &m_db, flags);
     if (rc != SQLITE_OK) {

@@ -89,7 +89,7 @@ public:
     QObject *mediaController() const;
     void setMediaController(QObject *controller);
     // Why the stick at mountPoint may not be ejected now: a save writes
-    // to it. Empty when nothing does. The media controller asks it
+    // to it, or a backup or a restore has it. Empty when nothing does. The media controller asks it
     // before every eject (MediaController::setEjectGuard).
     QString ejectRefusal(const QString &mountPoint) const;
     // What the window says when it is closed while an import copies its
@@ -241,8 +241,12 @@ public:
     };
     // Takes the direct-write hold for a write (any kind but Shared), or
     // says why not; nullopt means the write may proceed.
+    // `purpose` ("backup" or "restore") and `jobRoot`, the stick the job
+    // has, when given: Eject of that stick is refused while the hold lasts
+    // (ejectRefusal), and refusals beside it name the job (#402).
     std::optional<Refusal> enterDirectWrite(const QString &libraryId, const QString &stickLabel,
-                                            HoldKind kind = HoldKind::Plain, bool writesStick = true);
+                                            HoldKind kind = HoldKind::Plain, bool writesStick = true,
+                                            const QString &purpose = {}, const QString &jobRoot = {});
     // The Shared hold: the same cookie, so another instance keeps off the
     // library too. Emits nothing, also when refused, and a browsed backup
     // may be read. A Locked refusal without a holder means that the cookie
@@ -364,6 +368,12 @@ private:
     // the stick list does, else by its session's label, the caller's, or
     // the id.
     QString heldInProcessSentence(const QString &libraryId, const QString &stickLabel) const;
+    // What follows that sentence in a write's refusal: nothing was
+    // written, and, beside a backup or a restore, what to do next.
+    QString nothingWrittenSentence(const QString &libraryId) const;
+    // The stick's name for a sentence: as the stick list has it, else its
+    // session's label, `stickLabel`, or empty.
+    QString stickNameFor(const QString &libraryId, const QString &stickLabel) const;
     // Gives the cookie back unless a hold or the session still needs it.
     void releaseCookieIfUnneeded(const QString &libraryId);
 
@@ -382,6 +392,12 @@ private:
         bool anyFailed = false;  // a write on this library ended unwell since writes was last 0
         HoldKind writeKind = HoldKind::Plain;
         int readers = 0;
+        // A backup or a restore holding the library (#402): "backup" or
+        // "restore", the stick it has, and its name as the job gave it.
+        // Cleared when writes is back at 0.
+        QString purpose;
+        QString jobRoot;
+        QString jobLabel;
         bool any() const { return writes > 0 || readers > 0; }
     };
     std::map<QString, DirectHolds> m_directHolds;

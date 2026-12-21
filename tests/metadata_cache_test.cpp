@@ -18,6 +18,7 @@
 #include "infrastructure/local/cached_sample_rates.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -544,6 +545,37 @@ int main(int argc, char **argv)
         assert(reloaded.lookup(modern).has_value());
         assert(reloaded.lookup(old).has_value() && reloaded.lookup(old)->durationSeconds == 202.0);
         std::cout << "case 14 (a known mtime, fractional and before 1970, is written as the Unix second) OK\n";
+    }
+
+    // Case 15 (#402): while a backup or a restore has the stick, save()
+    // writes nothing there and stays dirty; after it, the save writes.
+    // CachedSampleRates saves through this cache, so it is covered too.
+    {
+        const fs::path root15 = root / "case15";
+        const std::string first = writeFile(root15 / "Contents" / "first.mp3", "first");
+        const std::string second = writeFile(root15 / "Contents" / "second.mp3", "second");
+        const fs::path file = root15 / "Seabass" / "caches" / "metadata.jsonl";
+        const auto bytesOf = [](const fs::path &p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        MetadataCache cache(seabass::pathToUtf8(root15));
+        cache.store(first, sample());
+        assert(cache.save());
+        const std::string before = bytesOf(file);
+        assert(!before.empty());
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(root15, "restore");
+            cache.store(second, sample());
+            assert(cache.save() && "a held stick is no failure: the save comes later");
+            assert(bytesOf(file) == before && "nothing written while the restore has the stick");
+            assert(cache.dirty());
+        }
+        assert(cache.save());
+        assert(!cache.dirty());
+        MetadataCache reloaded(seabass::pathToUtf8(root15));
+        assert(reloaded.lookup(second).has_value());
+        std::cout << "case 15 (no save to a stick a restore has; written once it is over) OK\n";
     }
 
     fs::remove_all(root);

@@ -12,12 +12,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/mix_cache.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -426,6 +428,33 @@ int main()
         check(MixCache(seabass::pathToUtf8(root)).size() > 0, "read while small");
         fs::resize_file(file, 65ull * 1024 * 1024);
         check(MixCache(seabass::pathToUtf8(root)).size() == 0, "not read past 64 MB");
+    }
+
+    // #402: while a backup has the stick, save() writes nothing there and
+    // stays dirty; after it, the save writes.
+    {
+        const fs::path gated = root / "gated";
+        const std::string first = writeFile(gated / "Contents" / "first.mp3", "first");
+        const std::string second = writeFile(gated / "Contents" / "second.mp3", "second");
+        const fs::path file = gated / "Seabass" / "caches" / "mix.jsonl";
+        const auto bytesOf = [](const fs::path &p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        MixCache cache(seabass::pathToUtf8(gated));
+        cache.store(first, sample());
+        check(cache.save(), "saved before the backup");
+        const std::string before = bytesOf(file);
+        check(!before.empty(), "written before the backup");
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(gated, "backup");
+            cache.store(second, sample());
+            check(cache.save(), "a held stick is no failure: the save comes later");
+            check(bytesOf(file) == before, "nothing written while the backup has the stick");
+            check(cache.dirty(), "still dirty while the backup has the stick");
+        }
+        check(cache.save() && !cache.dirty(), "written once the backup is over");
+        check(MixCache(seabass::pathToUtf8(gated)).lookup(second).has_value(), "and read back");
     }
 
     fs::remove_all(root);

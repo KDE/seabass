@@ -87,6 +87,12 @@ inline std::string recoverEnginePendingJournals(const std::string &engineLibrary
                                             + pathToUtf8(db.filename()) + " that could not be checked: "
                                             + recovery.error);
         }
+        if (recovery.deferred) {
+            // A backup or a restore has the stick (#402): the read that
+            // follows reads a copy, rolled back in itself.
+            std::cerr << "engine: left the unfinished save in " << pathToUtf8(db)
+                      << " as it is while a backup or a restore has the stick\n";
+        }
         if (recovery.recovered) {
             std::cerr << "engine: rolled back an unfinished save in " << pathToUtf8(db)
                       << "; a copy of how it was is in " << pathToUtf8(recovery.keptCopy) << "\n";

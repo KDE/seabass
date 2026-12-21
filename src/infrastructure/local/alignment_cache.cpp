@@ -14,6 +14,7 @@
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
@@ -293,6 +294,11 @@ domain::AudioAlignmentProbe::Answer CachedAudioAlignmentProbe::align(const std::
 bool CachedAudioAlignmentProbe::save()
 {
     if (!m_dirty || m_cachePath.empty() || m_writes == Writes::ReadOnly) {
+        return true;
+    }
+    // Not while a backup or a restore has the stick (#402): the cache is
+    // part of what it copies. Still dirty, so a later save writes it.
+    if (StickJobGate::instance().holds(m_cachePath)) {
         return true;
     }
     std::string out;

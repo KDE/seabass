@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 
 namespace seabass::infrastructure
 {
@@ -73,6 +74,11 @@ struct PendingJournalRecovery
     bool found = false;      // there was a hot journal, one a read-only read could not get past
     bool recovered = false;  // and it has been rolled back
     bool busy = false;       // another connection held the database throughout: not checked
+    // A backup or a restore has the stick (StickJobGate, #402): nothing on
+    // it was touched, the journal left for after the job. A read goes on
+    // through a read copy, which rolls the journal back in itself
+    // (StickDatabaseRead).
+    bool deferred = false;
     std::filesystem::path keptCopy;  // where the database and journal were copied first
     std::string error;
 };
@@ -146,6 +152,13 @@ inline PendingJournalRecovery recoverPendingJournal(const std::filesystem::path 
     PendingJournalRecovery result;
     const std::lock_guard<std::mutex> serial(pendingJournalLockFor(database));
     if (!hasPendingJournal(database)) {
+        return result;
+    }
+    // Not while a backup or a restore has the stick: the rollback writes
+    // the database the job is copying or replacing, and even the probe
+    // below opens it (#402).
+    if (StickJobGate::instance().holds(database)) {
+        result.deferred = true;
         return result;
     }
     const auto deadline = std::chrono::steady_clock::now() + busyWait;

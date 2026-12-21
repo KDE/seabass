@@ -7,6 +7,7 @@
 #include <QStringList>
 
 #include "gui/edit/edit_session_registry.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include <QVariantMap>
 
 #include <memory>
@@ -58,10 +59,16 @@ public:
     std::optional<Refusal> acquire(const QStringList &libraryIds, const QString &stickLabel,
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
                                    const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive,
-                                   const QStringList &readOnlyIds = {});
+                                   const QStringList &readOnlyIds = {}, const QString &purpose = {},
+                                   const QString &jobRoot = {});
     // `readOnlyIds`: the ids among `libraryIds` the run only reads (a clone
     // source, a stick whose backup archive is on the host): locked, but a
     // pull of that stick during the run is not reported as a pulled write.
+    // `purpose` ("backup" or "restore") and `jobRoot`, the stick the job
+    // has (#402): for as long as this holds, the stick is in StickJobGate,
+    // so no cache, journal rollback or open for writing of this process
+    // writes to it, and Eject of it is refused. Let go of with the locks,
+    // also when the hold is destroyed (a throw, a cancel, a page closed).
     // `succeeded`: the write is known to have finished well, so a pull
     // right after it says nothing about it (see writeWhenPulled()). Left
     // false when unknown or failed.
@@ -71,6 +78,8 @@ public:
     // write included.
     void releaseNothingWritten();
     bool held() const { return !m_held.isEmpty(); }
+    // Whether this hold has a stick in StickJobGate (a backup or a restore).
+    bool holdsStickJob() const { return m_job.active(); }
 
     // The locks held, handed to a new hold; this one holds none after.
     // For a write that outlives the page that started it: the page goes,
@@ -82,6 +91,7 @@ public:
         next->m_kind = m_kind;
         next->m_readOnly = std::move(m_readOnly);
         next->m_markAdded = std::move(m_markAdded);
+        next->m_job = std::move(m_job);
         m_held.clear();
         m_readOnly.clear();
         m_markAdded.clear();
@@ -104,6 +114,7 @@ private:
     Kind m_kind = Kind::Exclusive;  // of every lock in m_held
     QString m_refusedLibraryId;
     std::function<void()> m_retry;
+    infrastructure::StickJobGate::Scope m_job;
 };
 
 }  // namespace seabass::gui

@@ -570,7 +570,9 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
                                           [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
                                           DirectWriteHold::Kind::Exclusive,
-                                          archiveId == targetId || archiveOnItsStick ? QStringList() : QStringList{archiveId})) {
+                                          archiveId == targetId || archiveOnItsStick ? QStringList() : QStringList{archiveId},
+                                          // The target is the restore's until it ends (#402).
+                                          QStringLiteral("restore"), targetRoot)) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 

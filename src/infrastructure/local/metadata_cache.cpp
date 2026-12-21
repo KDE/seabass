@@ -18,6 +18,7 @@
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -371,6 +372,11 @@ void MetadataCache::store(const std::string &absoluteFilePath, const application
 bool MetadataCache::save()
 {
     if (!m_dirty) {
+        return true;
+    }
+    // Not while a backup or a restore has the stick (#402): the cache is
+    // part of what it copies. Still dirty, so a later save writes it.
+    if (StickJobGate::instance().holds(m_cachePath)) {
         return true;
     }
     std::string out;

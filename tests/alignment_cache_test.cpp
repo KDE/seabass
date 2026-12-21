@@ -23,6 +23,7 @@
 
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/alignment_cache.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -390,6 +391,33 @@ int main()
             assert(readOnly.save() && "a save that writes nothing is no failure");
         }
         assert(readFile(cacheFile) == before && "and nothing was written, by save() or the destructor");
+    }
+
+    // #402: while a backup has the stick, save() writes nothing there and
+    // keeps the answer for later; after it, the save writes.
+    {
+        const fs::path gated = root / "gated";
+        const fs::path gatedFile = gated / "Seabass" / "caches" / "alignment.jsonl";
+        const std::string ga = writeFile(gated / "Contents" / "a" / "Song.mp3", "copy a");
+        const std::string gb = writeFile(gated / "Contents" / "b" / "Song.mp3", "copy b, longer");
+        const std::string gc = writeFile(gated / "Contents" / "c" / "Song.mp3", "copy c, longer still");
+        auto probe = makeProbe(gated, [&](CountingProbe &p) {
+            p.answers[{ga, gb}] = Answer::linedUp(5.0);
+            p.answers[{ga, gc}] = Answer::notLinedUp();
+        });
+        assert(probe.cached->align(ga, gb).kind == Kind::LinedUp);
+        assert(probe.cached->save());
+        const std::string before = readFile(gatedFile);
+        assert(!before.empty());
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(gated, "backup");
+            assert(probe.cached->align(ga, gc).kind == Kind::NotLinedUp);
+            assert(probe.cached->save() && "a held stick is no failure: the save comes later");
+            assert(readFile(gatedFile) == before && "nothing written while the backup has the stick");
+        }
+        assert(probe.cached->save());
+        assert(readFile(gatedFile) != before && "written once the backup is over");
+        std::cout << "case gated (no save to a stick a backup has; written once it is over) OK\n";
     }
 
     fs::remove_all(root);

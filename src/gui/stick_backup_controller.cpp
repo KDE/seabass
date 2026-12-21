@@ -629,9 +629,12 @@ void StickBackupController::backUp()
     // Only the stick the page looked at: its name, its backup and what has
     // changed since are all on the page.
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
+    // The stick is the backup's until the run ends (#402): no cache or
+    // journal rollback of this process writes to it, and it is not ejected.
     if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, [this] { backUp(); }, {m_stickRoot},
                                           {m_stickIdAtRead}, DirectWriteHold::Kind::ExclusiveOfWrites,
-                                          archiveOnStick() ? QStringList() : QStringList{libraryId})) {
+                                          archiveOnStick() ? QStringList() : QStringList{libraryId},
+                                          QStringLiteral("backup"), m_stickRoot)) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             configure(m_stickLabel, m_rekordboxPath, m_enginePath, m_backupDirectory);
             setStatusMessage({});

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -18,6 +19,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/duration_cache.hpp"
 #include "infrastructure/local/flat_json.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -408,6 +410,38 @@ int main()
         assert(reloaded.lookup(modern).has_value() && *reloaded.lookup(modern) == 201.0);
         assert(reloaded.lookup(old).has_value() && *reloaded.lookup(old) == 202.0);
         std::cout << "case 12 (a known mtime, fractional and before 1970, is written as the Unix second) OK\n";
+    }
+
+    // Case 13 (#402): while a backup or a restore has the stick, save()
+    // writes nothing there and says so by staying dirty; once the job is
+    // over, a save writes what was kept.
+    {
+        const fs::path root13 = root / "case13";
+        const std::string first = writeFile(root13 / "Contents" / "first.mp3", "first");
+        const std::string second = writeFile(root13 / "Contents" / "second.mp3", "second");
+        const fs::path file = root13 / "Seabass" / "caches" / "durations.jsonl";
+        const auto bytesOf = [](const fs::path &p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        DurationCache cache(seabass::pathToUtf8(root13));
+        cache.store(first, 101.0);
+        assert(cache.save());
+        const std::string before = bytesOf(file);
+        assert(!before.empty());
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(root13, "backup");
+            cache.store(second, 102.0);
+            assert(cache.save() && "a held stick is no failure: the save comes later");
+            assert(bytesOf(file) == before && "nothing written while the backup has the stick");
+            assert(cache.dirty() && "and the entry is still waiting to be written");
+        }
+        assert(cache.save());
+        assert(!cache.dirty());
+        assert(bytesOf(file) != before);
+        DurationCache reloaded(seabass::pathToUtf8(root13));
+        assert(reloaded.lookup(second).has_value() && *reloaded.lookup(second) == 102.0);
+        std::cout << "case 13 (no save to a stick a backup has; written once it is over) OK\n";
     }
 
     fs::remove_all(root);

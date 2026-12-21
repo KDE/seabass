@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -15,6 +16,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/local/flat_json.hpp"
 #include "infrastructure/local/silence_cache.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -347,6 +349,35 @@ int main()
         assert(reloaded.measure(old).has_value());
         assert(counter->calls == 0 && "both answered from the reloaded cache");
         std::cout << "case 12 (a known mtime, fractional and before 1970, is written as the Unix second) OK\n";
+    }
+
+    // Case 13 (#402): while a backup has the stick, save() writes nothing
+    // there and stays dirty; after it, the save writes.
+    {
+        const fs::path root13 = root / "case13";
+        const std::string first = writeFile(root13 / "Contents" / "first.mp3", "first");
+        const std::string second = writeFile(root13 / "Contents" / "second.mp3", "second");
+        const fs::path file = root13 / "Seabass" / "caches" / "silence.jsonl";
+        const auto bytesOf = [](const fs::path &p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        CachedAudioContentProbe probe(seabass::pathToUtf8(root13), std::make_unique<CountingProbe>());
+        assert(probe.measure(first).has_value());
+        assert(probe.save());
+        const std::string before = bytesOf(file);
+        assert(!before.empty());
+        {
+            const auto job = seabass::infrastructure::StickJobGate::instance().hold(root13, "backup");
+            assert(probe.measure(second).has_value());
+            assert(probe.save() && "a held stick is no failure: the save comes later");
+            assert(bytesOf(file) == before && "nothing written while the backup has the stick");
+            assert(probe.dirty());
+        }
+        assert(probe.save());
+        assert(!probe.dirty());
+        assert(bytesOf(file) != before);
+        std::cout << "case 13 (no save to a stick a backup has; written once it is over) OK\n";
     }
 
     fs::remove_all(root);
