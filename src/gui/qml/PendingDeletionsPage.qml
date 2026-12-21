@@ -12,10 +12,10 @@ import SeabassGui
 // more, and the original analyses Seabass kept. It saves as every other
 // saving page does (#388): a tick stages, untick unstages, Select All and
 // Select None tick or untick everything, and Save in the corner writes
-// what is ticked, backed up first, with Undo Last Save after. Before Save
-// writes it asks, naming what cannot come back: the backup holds the
-// lists Seabass keeps (freeUpSpaceBackupSet()), not the files, old
-// backups or kept analyses themselves. The session takes the lock, asks
+// what is ticked. Before Save writes it asks, naming what cannot come
+// back; nothing of it is backed up (freeUpSpaceBackupSet() says why), so
+// Undo Last Save cannot put back a list naming what is gone. The session
+// takes the lock, asks
 // when leaving or quitting with something staged, and refuses a save to
 // another stick put in at the same place (#383).
 Page {
@@ -110,8 +110,8 @@ Page {
         saveConfirmText: root.cannotBeUndone.join(" ")
         saveConfirmDetail: {
             const parts = [];
-            parts.push("Undo Last Save cannot bring these back. It puts back the lists Seabass keeps of what waits "
-                       + "to be deleted and what is kept, not the files themselves.");
+            parts.push("Undo Last Save cannot bring these back, and after this save it cannot undo a save made "
+                       + "before it either.");
             if ((root.cleanupController.pendingDeletionsIncludedCount ?? 0) > 0) {
                 parts.push("Each file is checked against every library on the stick right before it goes. One "
                            + "that a track uses again is left alone, and the summary names it.");

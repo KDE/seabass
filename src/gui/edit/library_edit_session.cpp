@@ -992,6 +992,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             spare.push_back(backup.id.toStdString());
         }
     }
+    // What Undo Last Save restores as Save is pressed: a prune of old
+    // backups in this save reads it here, not when it was staged.
+    std::vector<std::string> undoMayNeed;
+    for (const UndoableBackup &backup : m_lastBackups) {
+        undoMayNeed.push_back(backup.id.toStdString());
+    }
     const bool undoing = m_savingUndo;
     const bool secondHalf = m_savingHalf == SaveHalf::Second;
     // Never "nothing was changed" in the second half: the first is on the stick.
@@ -1013,6 +1019,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            speedRoot,
                                            speedLabel,
                                            spare,
+                                           undoMayNeed,
                                            notice,
                                            undoing,
                                            secondHalf,
@@ -1068,6 +1075,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             const auto newContext = [&] {
                 ctx.emplace(cancel, *bridge, status, rekordboxPath, enginePath);
                 ctx->spareBackupsOfThisClick(spare);
+                ctx->setBackupsUndoMayNeed(undoMayNeed);
                 if (writeCosts) {
                     ctx->setStickWriteCosts(*writeCosts);
                 }

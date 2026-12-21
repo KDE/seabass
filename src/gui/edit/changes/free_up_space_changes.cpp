@@ -33,9 +33,6 @@ namespace fs = std::filesystem;
 namespace
 {
 
-// The label the save's backup record goes under.
-const std::string BackupLabel = "free-up-space";
-
 // "1 file" or "3 files".
 QString count(qsizetype n, const char *one, const char *many)
 {
@@ -65,20 +62,9 @@ QString freeUpSpaceSize(std::uint64_t bytes)
     return QString::fromUtf8(buf);
 }
 
-std::vector<BackupTarget> freeUpSpaceBackupSet(const std::string &stickRoot, const std::vector<std::string> &keptRecords)
+std::vector<BackupTarget> freeUpSpaceBackupSet()
 {
-    std::vector<BackupTarget> set;
-    if (stickRoot.empty()) {
-        return set;
-    }
-    set.push_back({pathToUtf8(infrastructure::paths::stickPendingDeletions(pathFromUtf8(stickRoot))), BackupLabel,
-                   /*removeOnRestoreIfAbsent=*/true});
-    for (const std::string &record : keptRecords) {
-        if (!record.empty()) {
-            set.push_back({record, BackupLabel});
-        }
-    }
-    return set;
+    return {};  // see the header: nothing of it could come back
 }
 
 std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<std::string> keep)
@@ -159,7 +145,7 @@ QString DeletePendingFilesChange::description() const
 
 std::vector<BackupTarget> DeletePendingFilesChange::filesToBackup(SaveContext &) const
 {
-    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), {});
+    return freeUpSpaceBackupSet();
 }
 
 ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
@@ -203,8 +189,45 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                             .arg(QString::fromStdString(catalogs.failed.front())));
     }
 
+    // Only what the stick's own list still names goes: the list is read
+    // again now, not taken from when the page loaded it. Another stick
+    // put in at the same place whose identity is too weak to tell it
+    // apart (the swap check lets it through) has its own list, or none,
+    // and loose audio of its own at the same paths must never be deleted
+    // for it. The same holds for a list that changed since the tick. A
+    // staged file is deleted only when the list names the same path, and
+    // the same size where both record one.
+    infrastructure::cleanup::PendingDeletionManifest listOnStick(
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
+    std::vector<infrastructure::cleanup::PendingDeletion> listed;
+    if (!listOnStick.readAll(listed)) {
+        return leaveAll(QStringLiteral("No file was deleted: the stick's list of files waiting to be deleted could "
+                                       "not be read, so there is no way to tell which files it still names. Check "
+                                       "the stick, then open Free Up Space again."));
+    }
+    std::map<std::string, const infrastructure::cleanup::PendingDeletion *> listedByPath;
+    for (const auto &entry : listed) {
+        listedByPath[entry.filePath] = &entry;
+    }
+    std::vector<infrastructure::cleanup::PendingDeletion> stillListed;
+    int notListed = 0;
+    for (const auto &staged : m_files) {
+        const auto it = listedByPath.find(staged.filePath);
+        const bool sameSize = it != listedByPath.end()
+            && (it->second->fileSizeBytes == 0 || staged.fileSizeBytes == 0
+                || it->second->fileSizeBytes == staged.fileSizeBytes);
+        if (it == listedByPath.end() || !sameSize) {
+            ++notListed;
+            ctx.log().record("cleanup: not on the stick's list of files waiting to be deleted any more, left alone -> "
+                             + staged.filePath);
+            continue;
+        }
+        stillListed.push_back(*it->second);
+    }
+
     const std::string deletionRoot = infrastructure::paths::stickRootForCatalogPath(libraryPath);
-    const auto resolution = infrastructure::cleanup::resolvePendingDeletions(m_files, catalogs.catalogs, deletionRoot);
+    const auto resolution =
+        infrastructure::cleanup::resolvePendingDeletions(stillListed, catalogs.catalogs, deletionRoot);
     for (const auto &entry : resolution.stillReferenced) {
         ctx.log().record("cleanup: pending deletion still referenced by a current track, left alone -> "
                          + entry.filePath);
@@ -268,12 +291,20 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
     const int notReached = static_cast<int>(toDelete - outcomes.size());
     const int stillUsed = static_cast<int>(resolution.stillReferenced.size());
     const int elsewhere = static_cast<int>(resolution.notOnThisStick.size());
-    m_skipped = stillUsed + elsewhere + failed + notReached;
+    m_skipped = notListed + stillUsed + elsewhere + failed + notReached;
 
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(removed, freed, 0, 0, 0, 0)) {
             ctx.addSummaryNote(sentence);
         }
+    }
+    if (notListed > 0) {
+        ctx.addSummaryNote(QStringLiteral("%1 not on this stick's list of files waiting to be deleted any more, so "
+                                          "%2 left alone. If another stick is in, put back the one you ticked %3 on; "
+                                          "otherwise open Free Up Space again to see the list as it is now.")
+                               .arg(notListed == 1 ? QStringLiteral("1 file is") : QStringLiteral("%1 files are").arg(notListed),
+                                    notListed == 1 ? QStringLiteral("it was") : QStringLiteral("they were"),
+                                    notListed == 1 ? QStringLiteral("it") : QStringLiteral("them")));
     }
     if (stillUsed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 in use again by a track on the stick, so %2 left alone: still on "
@@ -325,7 +356,7 @@ QString PruneStaleBackupsChange::description() const
 
 std::vector<BackupTarget> PruneStaleBackupsChange::filesToBackup(SaveContext &) const
 {
-    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), {});
+    return freeUpSpaceBackupSet();
 }
 
 ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
@@ -341,9 +372,13 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     // What Undo Last Save could use, worked out now and not when the page
-    // listed it: the session's records, an interrupted save's, and this
-    // save's own.
+    // listed it or the tick staged this: the session's last save as it is
+    // at Save (an interrupted save adopted on a replug since, say), an
+    // interrupted save's note, and this save's own records.
     std::set<std::string> keep = m_keep;
+    for (const std::string &id : ctx.backupsUndoMayNeed()) {
+        keep.insert(id);
+    }
     for (const std::string &id : ctx.backupIdsOfThisSave()) {
         keep.insert(id);
     }
@@ -439,11 +474,7 @@ QString RemoveKeptAnalysisChange::description() const
 
 std::vector<BackupTarget> RemoveKeptAnalysisChange::filesToBackup(SaveContext &) const
 {
-    std::vector<std::string> records;
-    for (const auto &entry : m_entries) {
-        records.push_back(entry.info.record);
-    }
-    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), records);
+    return freeUpSpaceBackupSet();
 }
 
 ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)

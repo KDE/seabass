@@ -1100,14 +1100,45 @@ int main(int argc, char **argv)
                 "9: Save refuses a different stick at the place, and removes nothing (#383)");
         EditSessionRegistry::setStickIdentityProbeForTesting(
             [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
+        // The track of the group kept for a track gone is back before Save:
+        // that kept analysis is one to restore from now, left alone and said.
+        const fs::path backTrack = onStick / "k gone.wav";
+        std::ofstream(backTrack, std::ios::binary) << "back again";
         const QVariantMap summary = saveNow();
         EditSessionRegistry::setStickIdentityProbeForTesting({});
-        require(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 5
-                    && summary.value("total").toInt() == 5 && summary.value("owner").toString() == "free-up-space",
-                "9: all five removed by Free Up Space's Save");
-        require(summary.value("notes").toString().contains(QStringLiteral("5 kept original analyses, "))
+        require(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 4
+                    && summary.value("total").toInt() == 5 && summary.value("skipped").toInt() == 1
+                    && summary.value("owner").toString() == "free-up-space",
+                "9: four removed by Free Up Space's Save, the one whose track is back counted skipped");
+        require(summary.value("notes").toString().contains(QStringLiteral("4 kept original analyses, "))
                     && summary.value("notes").toString().contains(QStringLiteral(" removed for good.")),
                 "9: the summary says what went for good");
+        require(summary.value("notes").toString().contains(
+                    QStringLiteral("1 original analysis was kept, because its track is on the stick again")),
+                "9: the one whose track is back is said: " + summary.value("notes").toString().toStdString());
+        require(fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))
+                    && fs::exists(local::keptRekordboxRecordFile(stick.root, gone.pathKey)),
+                "9: the kept analysis whose track is back is left alone");
+        // Nothing of it can come back, so nothing of it is backed up; an
+        // Undo that put the records back would leave records of kept
+        // analyses that are gone, never listed and never removed. Whatever
+        // Undo is offered, after it no record is left without its kept
+        // analysis.
+        if (session->canUndo()) {
+            undoNow();
+        }
+        require(!fs::exists(keptRecordFile("k one.wav")) && !fs::exists(keptRecordFile("k three.wav")),
+                "9: after Undo too, no record is left of a kept analysis that is gone");
+        // The track goes again: listed as gone once more, and removed.
+        fs::remove(backTrack);
+        space.refresh(pioneer, engine);
+        require(waitFor(&space, &KeptAnalysisSpaceController::busyChanged, [&] { return !space.busy(); }),
+                "9: listed again");
+        require(space.groups().size() == 1 && space.groups().at(0).toMap().value("gone").toBool(),
+                "9: only the one of a track gone is left");
+        require(space.setIncluded(0, true), "9: ticked");
+        const QVariantMap rest = saveNow();
+        require(rest.value("error").toString().isEmpty() && rest.value("written").toInt() == 1, "9: removed");
         require(!fs::exists(keptFile("k one.wav")) && !fs::exists(keptEngineFile("k one.wav"))
                     && !fs::exists(keptRecordFile("k one.wav"))
                     && !fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))

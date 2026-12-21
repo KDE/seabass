@@ -17,9 +17,9 @@
 // - case 1 (listing): every automatic record of an earlier save, oldest
 //   first; not the user's own, not the live session's.
 // - case 2 (removal): the ticked ones go at Save, one log line each,
-//   none for the others; the save's own backup holds the list of files
-//   waiting to be deleted, so the live session's two records are the
-//   save before the last now, and listed.
+//   none for the others; the save backs up nothing (nothing of it can
+//   come back), so no Undo Last Save follows and the live session's two
+//   records are old now, and listed.
 // - case 3 (cancel): a cancel asked for as the first record goes stops
 //   before the second: one gone, the rest whole and counted skipped.
 // - case 4 (refusal): a record the filesystem will not delete is counted
@@ -29,6 +29,9 @@
 // - case 5 (#79): the session is closed, as leaving its page does, and
 //   its last save's records are still neither listed nor deleted.
 // - case 6: an unreadable list of files waiting to be deleted is said.
+// - case 7: a record stale when its tick staged and the session's last
+//   save when Save is pressed survives the Save: what Undo needs is read
+//   at Save.
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -348,17 +351,19 @@ int main(int argc, char **argv)
             fail("case 2: the log names " + id + ", which was not deleted");
         }
     }
+    // Nothing of a Free Up Space save can come back, so it backs up
+    // nothing and leaves no Undo Last Save (freeUpSpaceBackupSet()).
     const QStringList lastSave = session->lastSaveBackupIds();
-    if (lastSave.isEmpty()) {
-        fail("case 2: the save made no backup, so Undo Last Save has nothing");
+    if (!lastSave.isEmpty() || session->canUndo()) {
+        fail("case 2: the save made a backup, so Undo Last Save would put back what is gone for good");
     }
     // The ticks follow the session: nothing is staged any more.
     waitForListing(controller, listed);
     if (controller.staleBackupsIncludedCount() != 0) {
         fail("case 2: ticks are left after the save");
     }
-    // The live session's last save is this one now: the two records of the
-    // save before are of no use to Undo any more.
+    // The live session's last save is this one now, with nothing to undo:
+    // the two records of the save before are of no use to Undo any more.
     expectList(controller, {l1, l2}, "case 2, afterwards");
     std::cout << "case 2 (ticked records go at Save, one log line each; the save before it is old now) OK\n";
 
@@ -496,7 +501,6 @@ int main(int argc, char **argv)
     const auto refusalLines = messages(read(logPath).substr(logBeforeRefusal.size()));
     assert(countOf(refusalLines, FailedLine + c2) == 1);
     assert(countOf(refusalLines, DeletedLine + c3) == 1);
-    const QStringList case4Save = session->lastSaveBackupIds();
     // The save before this one (case 2's) is old now, beside the refused c2.
     std::vector<std::string> expected4{l1, l2};
     for (const QString &id : lastSave) {
@@ -512,9 +516,37 @@ int main(int argc, char **argv)
     }
     std::cout << "case 4 (a record the filesystem refuses is counted skipped, logged, and stays listed) OK\n";
 
+    // A session whose last save is `ids`, as case 1 makes one: opened over
+    // an interrupted save's note naming them, which it adopts, and the note
+    // cleared, as a save that finishes clears it.
+    const auto sessionWithLastSave = [&](const std::vector<std::string> &ids) {
+        if (registry->hasSession(libraryId)) {
+            registry->closeSession(libraryId);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+        if (!seabass::infrastructure::backup::noteSaveInProgress(seabass::pathToUtf8(backups), ids)) {
+            fail("the save note could not be written");
+        }
+        LibraryEditSession *opened = registry->openSession(libraryId, QStringLiteral("STICK"), pathToQString(pioneer),
+                                                           pathToQString(engine));
+        seabass::infrastructure::backup::clearSaveInProgress(seabass::pathToUtf8(backups));
+        QStringList expected;
+        for (const std::string &id : ids) {
+            expected << QString::fromStdString(id);
+        }
+        if (opened->lastSaveBackupIds() != expected) {
+            fail("the session does not hold the last save's records");
+        }
+        return opened;
+    };
+
     // Case 5 (#79): the session goes, as it does when the page that saved
     // is left, and its last save's records are still not old.
-    // Arrange
+    // Arrange: a last save of two records, then its session closed.
+    const std::string k1 = automatic("saved-a");
+    const std::string k2 = automatic("saved-b");
+    sessionWithLastSave({k1, k2});
+    const QStringList case5Save{QString::fromStdString(k1), QString::fromStdString(k2)};
     registry->closeSession(libraryId);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     if (registry->hasSession(libraryId)) {
@@ -524,7 +556,7 @@ int main(int argc, char **argv)
     // Act
     controller.refreshStaleBackups();
     waitForListing(controller, listed);
-    for (const QString &id : case4Save) {
+    for (const QString &id : case5Save) {
         for (const auto &shown : listedIds(controller)) {
             if (shown == id.toStdString()) {
                 fail("case 5: " + shown + ", the last save's, is listed once its session went");
@@ -544,12 +576,44 @@ int main(int argc, char **argv)
     if (!gone(backups, c2)) {
         fail("case 5: the earlier record was not deleted");
     }
-    for (const QString &id : case4Save) {
+    for (const QString &id : case5Save) {
         if (!whole(backups, id.toStdString())) {
             fail("case 5: " + id.toStdString() + ", the last save's, was deleted once its session went");
         }
     }
     std::cout << "case 5 (the last save's records are kept once its session has gone) OK\n";
+
+    // Case 7: what Undo needs is read at Save, not when the tick staged.
+    // A record that was stale when staged (keep empty) and is the
+    // session's last save when Save is pressed (adopted on a replug, say)
+    // survives the Save, counted skipped, with a note.
+    {
+        // Arrange
+        const std::string n1 = automatic("needed-a");
+        const std::string n2 = automatic("needed-b");
+        LibraryEditSession *needing = sessionWithLastSave({n1, n2});
+        QSignalSpy savedNeeded(needing, &LibraryEditSession::saveFinished);
+        if (!needing->stage(std::make_unique<PruneStaleBackupsChange>(pathToQString(engine), std::vector<std::string>{n1},
+                                                                       0, std::set<std::string>{}))) {
+            fail("case 7: not staged");
+        }
+
+        // Act
+        needing->save();
+        const QVariantMap kept = waitForSave(savedNeeded);
+
+        // Assert
+        if (!whole(backups, n1) || !whole(backups, n2)) {
+            fail("case 7: a record Undo Last Save needs at Save was deleted");
+        }
+        if (kept.value("written").toInt() != 0 || kept.value("skipped").toInt() != 1) {
+            fail("case 7: not counted skipped");
+        }
+        if (!kept.value("notes").toString().contains("1 backup was kept, because Undo Last Save may need it now.")) {
+            fail("case 7: the note does not say why: " + kept.value("notes").toString().toStdString());
+        }
+        std::cout << "case 7 (a record Undo needs at Save, though stale when staged, survives the Save) OK\n";
+    }
 
     // Case 6: a list of files waiting to be deleted that is there and cannot be read is not an empty list.
     // Arrange: the manifest's place holds a folder, which no read of a file can get through.

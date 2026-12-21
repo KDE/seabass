@@ -224,7 +224,21 @@ TestCase {
         verify(!stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "the first file is deleted");
         verify(!stickFixture.fileExists(stick + "/Music/orphan-b.mp3"), "the second file is deleted");
         tryCompare(list, "count", 0, 10000, "and no longer listed");
-        verify(sessionOf(page).canUndo, "Undo Last Save puts the list back");
+        // Nothing of it is backed up: whatever Undo Last Save is offered (on
+        // a stick with both libraries the player's import record may be),
+        // it does not put back a list naming the deleted files.
+        const session = sessionOf(page);
+        if (session.canUndo) {
+            let undone = null;
+            const done = (result) => { undone = result; };
+            session.saveFinished.connect(done);
+            session.undoLastSave();
+            tryVerify(() => undone !== null, 120000, "the undo finishes");
+            session.saveFinished.disconnect(done);
+            compare(undone.error, "", JSON.stringify(undone));
+            page.cleanupController.refreshPendingDeletions();
+        }
+        tryCompare(list, "count", 0, 10000, "after Undo too, no deleted file is listed again");
     }
 
     // Leaving with something staged asks, and does not leave.

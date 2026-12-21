@@ -11,15 +11,17 @@
 //   waiting to be deleted loses them; a third entry names a file a track
 //   of the stick's rekordbox library uses again, which is left alone, on
 //   the disk and in the list, counted skipped and named in a note, never
-//   counted as done. The summary says what went for good. Only the list
-//   was backed up, never an audio file.
-// - case 2 (undo): Undo Last Save puts the list back as it was before the
-//   save; the deleted files stay deleted.
+//   counted as done. The summary says what went for good.
+// - case 2 (undo): nothing of it can come back, so nothing of it is backed
+//   up: whatever Undo is offered, the list names only files on the disk.
 // - case 3 (cancel): a cancel asked for after the first file stops before
 //   the second: one deleted, the other still on the stick and listed, and
 //   the summary's note says so.
 // - case 4 (#383): another stick put in at the same place before Save:
 //   the save is refused and nothing is deleted.
+// - case 5: another stick at the same place with no strong identity (the
+//   swap check lets it through), a file at the staged path, and a list of
+//   its own not naming it: nothing is deleted, the note says why.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -233,29 +235,23 @@ int main(int argc, char **argv)
               "1: the file left alone is named in a note: " + notes.toStdString());
         check(!notes.contains(QStringLiteral("--")) && !notes.contains(QChar(0x2014)), "1: no dashes in the notes");
 
-        // What the backup holds: the list, never an audio file.
-        check(session->canUndo(), "1: Undo Last Save is offered");
-        bool onlyTheList = !session->lastSaveBackups().empty();
-        for (const auto &backup : session->lastSaveBackups()) {
-            seabass::infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
-            for (const auto &record : store.list()) {
-                if (record.id != backup.id.toStdString()) {
-                    continue;
-                }
-                for (const std::string &file : record.filePaths) {
-                    onlyTheList = onlyTheList && fs::path(seabass::pathFromUtf8(file)).filename() == stick.manifest.filename();
-                }
-            }
+        // Case 2: nothing of it can come back, so nothing of it is backed
+        // up: an Undo that put the list back would name files gone for good
+        // (shown at 0 B, "removed for good" again). Whatever Undo is
+        // offered, after it every listed file is on the disk.
+        if (session->canUndo()) {
+            session->undoLastSave();
+            const QVariantMap undone = waitForSave(finished);
+            check(undone.value("error").toString().isEmpty(),
+                  "2: the undo ran: " + undone.value("error").toString().toStdString());
         }
-        check(onlyTheList, "1: the backup holds the list of files waiting to be deleted and nothing else");
-
-        // Case 2: Undo Last Save.
-        session->undoLastSave();
-        const QVariantMap undone = waitForSave(finished);
-        check(undone.value("error").toString().isEmpty(), "2: the undo ran: " + undone.value("error").toString().toStdString());
-        check(listed(stick) == before, "2: Undo Last Save puts the list back as it was");
+        bool listMatchesDisk = true;
+        for (const std::string &file : listed(stick)) {
+            listMatchesDisk = listMatchesDisk && fs::exists(seabass::pathFromUtf8(file));
+        }
+        check(listMatchesDisk, "2: every file the list names is on the disk, after Undo too");
         check(!fs::exists(seabass::pathFromUtf8(a)) && !fs::exists(seabass::pathFromUtf8(b)),
-              "2: the deleted files stay deleted (no backup held them)");
+              "2: the deleted files stay deleted");
         registry->closeSession(libraryId);
     }
 
@@ -312,6 +308,41 @@ int main(int argc, char **argv)
         check(fs::exists(seabass::pathFromUtf8(a)) && listed(stick) == std::set<std::string>{a},
               "4: nothing was deleted and the list is as it was");
         session->discard();
+        registry->closeSession(libraryId);
+    }
+
+    // Case 5: another stick at the same place whose identity is too weak
+    // to tell it apart, so the session's swap check lets the save through.
+    // It has a file at the staged path, and its own list, which does not
+    // name that file: nothing is deleted, and the note says why.
+    {
+        const Stick stick = freshStick(scratch, "STICK5");
+        const std::string loose = plantFile(stick.root / "Contents" / "loose audio.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(loose));
+        // No strong identity, before and after.
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [](const QString &) { return EditSessionRegistry::ProbedIdentity{}; });
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK5"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(loose)})),
+              "5: staged");
+        // The other stick: the same file at the same path, and a list of its own naming another file.
+        fs::remove(stick.manifest);
+        const std::string theirs = plantFile(stick.root / "Contents" / "their orphan.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(theirs));
+        session->save();
+        const QVariantMap result = waitForSave(finished);
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        check(result.value("error").toString().isEmpty(), "5: no error: " + result.value("error").toString().toStdString());
+        check(fs::exists(seabass::pathFromUtf8(loose)), "5: the file the stick's list does not name is not deleted");
+        check(fs::exists(seabass::pathFromUtf8(theirs)), "5: nor is anything the stick's list names but nobody ticked");
+        check(result.value("written").toInt() == 0 && result.value("skipped").toInt() == 1,
+              "5: counted skipped, not done");
+        check(result.value("notes").toString().contains(QStringLiteral("not on this stick's list of files waiting to be deleted any more")),
+              "5: the note says why: " + result.value("notes").toString().toStdString());
+        check(listed(stick) == std::set<std::string>{theirs}, "5: the stick's list is as it was");
         registry->closeSession(libraryId);
     }
 
