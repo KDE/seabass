@@ -55,6 +55,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
@@ -1152,6 +1153,34 @@ int main(int argc, char **argv)
         }
         assert(ledgerError.empty() && recorded && "the ledger records the renamed file with its time on the stick");
         std::cout << "case 14 (a copy ahead without its source's time keeps its analysis) OK\n";
+    }
+
+    // 15. A track copied from another stick that a restore has begun to
+    //     replace since the save was asked (#342): nothing is read from
+    //     there, the change fails saying why, and nothing is written.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_restored_source");
+        testing::levelImportCounter(stick);
+        const fs::path other = computer / "OTHERSTICK";
+        fs::create_directories(other / "Contents");
+        const fs::path onOther = other / "Contents" / "song from disk.flac";
+        fs::copy_file(source, onOther, fs::copy_options::overwrite_existing);
+        const Counts before = countsOf(stick);
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        auto change = std::make_shared<ImportTrackChange>(pathToUtf8(onOther), pathToQString(stick.root), stick.pioneerPath(),
+                                                          stick.enginePath(), description(stickPath), AllThree, 1);
+        assert(change->sourcePaths() == QStringList{pathToQString(onOther)});
+        {
+            const auto restoring = infrastructure::holdStickForJob(other, "restore");
+            infrastructure::StickJobGate::instance().setReadsRefused(other, true);
+            const SaveLoopResult refused = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            if (!refused.error.contains(QStringLiteral("is copied from right now, so nothing is read from it"))) {
+                std::cerr << "save during the restore said: " << refused.error.toStdString() << "\n";
+            }
+            assert(refused.error.contains(QStringLiteral("is copied from right now, so nothing is read from it")));
+            assert(!fs::exists(destination) && countsOf(stick) == before && "nothing is written");
+        }
+        std::cout << "case 15 (a track from a stick being restored is not read or imported) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

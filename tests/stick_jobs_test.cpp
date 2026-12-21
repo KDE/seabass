@@ -27,6 +27,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/dj_software_guard_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -940,6 +941,55 @@ void aRestoreKeepsOnlyItsStickFromSaving()
     }
 }
 
+// A playlist exported from stick A to stick B stays staged in B's session
+// after its page is left (#342). A restore onto A then keeps B's save out:
+// it would read A's audio, analysis and cover half rewritten, and write
+// them into B. Refused up front with what, why and what next; nothing is
+// written to B, and the change stays staged. Once the restore is over the
+// save is no longer refused for A.
+void aSaveCopyingFromARestoredStickWaits()
+{
+    Fixture f;
+    const fs::path archive = backUpStickAToTheComputer(f);
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString idB = libraryIdOf(f.stickB);
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(idB, QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    seabass::domain::ImportedTrack track;
+    track.stickPath = "/Contents/From A/a.mp3";
+    track.title = "a";
+    track.sampleRateHz = 44100;
+    track.fileSizeBytes = 300'000;
+    auto change = std::make_unique<seabass::gui::ImportTrackChange>(
+        seabass::pathToUtf8(f.stickA / "Contents" / "a.mp3"), pathToQString(f.stickB), pathToQString(f.stickB / "PIONEER"),
+        QString(), track, QStringList{QStringLiteral("rekordbox")}, 1);
+    seabass::gui::StickTrackSource source;
+    source.pioneerRoot = seabass::pathToUtf8(f.stickA / "PIONEER");
+    change->setStickSource(source);
+    expect(change->sourcePaths().size() == 2, "the change names what it reads on stick A",
+           change->sourcePaths().join(QStringLiteral(" | ")).toStdString());
+    expect(session->stage(std::move(change)), "the export is staged in B's session");
+
+    QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickA);
+    expect(restoreHeld.load() && controller && controller->restoring(), "the restore onto stick A runs");
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->save();
+    spinUntil([&] { return finished.count() > 0; });
+    const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+    const QString error = summary.value("error").toString();
+    const QString expected = QStringLiteral("Seabass is restoring a backup to STICKA right now. Your changes copy "
+                                            "tracks from it, so they stay staged; press Save when the restore is "
+                                            "done.");
+    expect(error == expected, "B's save is refused, saying why", error.toStdString());
+    expect(summary.value("written").toInt() == 0 && !fs::exists(f.stickB / "Contents" / "From A"),
+           "nothing is written to B");
+    expect(session->dirty(), "the export stays staged");
+    endTheRestore(controller);
+    expect(registry->readRefusal(pathToQString(f.stickA / "PIONEER"), QStringLiteral("saveFrom")).isEmpty(),
+           "the restore is over: stick A is read again");
+    closeSessions({&f.stickA, &f.stickB});
+}
+
 // The sticks a test lists, for where a backup lies: a folder under one of
 // them is on that stick, any other on the computer's own disk
 // (EditSessionRegistry::setStickRootOfFolderForTesting).
@@ -1335,6 +1385,7 @@ int main(int argc, char **argv)
     aRestoreWaitsForACopyFromAStickItTouches();
     theDjSoftwareGuardWatchesDuringABackup();
     aRestoreChecksTheLibraryItWrote();
+    aSaveCopyingFromARestoredStickWaits();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

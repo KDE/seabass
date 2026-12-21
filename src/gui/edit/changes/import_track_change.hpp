@@ -482,6 +482,9 @@ public:
     QString verb() const override;
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
+    // The source file, and for a track from another stick that stick's
+    // PIONEER folder, analysis file, cover and Engine Library folder.
+    QStringList sourcePaths() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().

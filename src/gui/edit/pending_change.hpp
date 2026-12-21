@@ -195,6 +195,14 @@ public:
     // backed up or written. Empty for a change that names no place itself.
     virtual QStringList targetPaths() const { return {}; }
 
+    // The places off this change's own library it reads when it is saved:
+    // a track copied from another stick (ImportTrackChange) reads that
+    // stick's audio, analysis and cover then. A save is refused while a
+    // restore replaces one of them (#342, LibraryEditSession::saveRefusal),
+    // and so is the change itself in apply(). Empty for a change that only
+    // reads its own library.
+    virtual QStringList sourcePaths() const { return {}; }
+
     // Every file this change will overwrite, if it can say so before it
     // runs. The save loop backs all of them up in one pass BEFORE the
     // first change is applied, so the backup is complete and durable

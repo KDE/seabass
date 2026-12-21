@@ -971,7 +971,7 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
     // Reads are refused only by a restore onto the stick (#342): a backup
     // only reads it, a restore's source is only read.
     const bool read = action == QLatin1String("browse") || action == QLatin1String("open")
-        || action == QLatin1String("play") || action == QLatin1String("leave");
+        || action == QLatin1String("play") || action == QLatin1String("leave") || action == QLatin1String("saveFrom");
     if (read && purpose != QLatin1String("restore")) {
         return {};
     }
@@ -983,6 +983,9 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
         next = QStringLiteral("Open it ");
     } else if (action == QLatin1String("play")) {
         next = QStringLiteral("Play its tracks ");
+    } else if (action == QLatin1String("saveFrom")) {
+        // A save elsewhere that copies tracks from the stick (#342).
+        next = QStringLiteral("Your changes copy tracks from it, so they stay staged; press Save ");
     } else if (action == QLatin1String("leave")) {
         // A page open on the stick when the restore began (Main.qml).
         next = QStringLiteral("Nothing on the stick is read while its library is replaced, so this page closes. "

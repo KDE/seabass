@@ -47,6 +47,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
@@ -706,6 +707,46 @@ QString ImportTrackChange::sourceName() const
     return pathToQString(pathFromUtf8(m_sourceFile).filename());
 }
 
+QStringList ImportTrackChange::sourcePaths() const
+{
+    QStringList paths;
+    const auto add = [&paths](const std::string &path) {
+        if (!path.empty()) {
+            paths.append(pathToQString(pathFromUtf8(path)));
+        }
+    };
+    add(m_sourceFile);
+    if (m_stickSource) {
+        add(m_stickSource->pioneerRoot);
+        add(m_stickSource->analysisFile);
+        add(m_stickSource->artworkFile);
+        add(m_stickSource->engineLibraryDir);
+    }
+    return paths;
+}
+
+namespace
+{
+// Why a track is not imported now: a restore is replacing the stick it is
+// copied from (#342), whose files would be read half rewritten. Asked
+// before anything is read from there, and again before the copy; the
+// session refuses the whole save up front with the same reason
+// (LibraryEditSession::saveRefusal), this is for a restore that began
+// since.
+QString sourceBeingRestored(const QStringList &sources, const QString &subject)
+{
+    for (const QString &path : sources) {
+        if (infrastructure::StickJobGate::instance().readsRefused(pathFromQString(path))) {
+            return QStringLiteral("Seabass is restoring a backup to the stick %1 is copied from right now, so "
+                                  "nothing is read from it. Nothing was imported. Your changes stay staged; press "
+                                  "Save when the restore is done.")
+                .arg(subject);
+        }
+    }
+    return {};
+}
+}  // namespace
+
 ChangeOutcome ImportTrackChange::apply(SaveContext &ctx)
 {
     ChangeOutcome outcome;
@@ -737,6 +778,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // before it included, so a refusal has to come while nothing is
     // written, not after the file is on the stick.
     std::error_code ec;
+    if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
+        return ChangeOutcome::failure(restoring);
+    }
     // A file copied ahead (setCopiedAhead) is taken only as what it was
     // when it was copied: for this destination, flushed to the device,
     // and still those bytes. Its size and time are then the ones the
@@ -1194,6 +1238,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     ctx.status(QStringLiteral("Copying %1 (%2 of %3 MB)").arg(subject()).arg(written >> 20).arg(megabytes));
                 }
             };
+            if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
+                return ChangeOutcome::failure(restoring);
+            }
             copied = infrastructure::track_import::copyFileVerified(pathFromUtf8(source), pathFromUtf8(destination), copying);
             if (!copied.copied) {
                 return ChangeOutcome::failure(QString::fromStdString(copied.error));

@@ -933,6 +933,19 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
             }
         }
     }
+    // Nor while a restore replaces a stick a change copies from (#342):
+    // the save would read that stick's files half rewritten, and write
+    // them into this one.
+    if (refusal.isEmpty()) {
+        for (const auto &change : changes) {
+            for (const QString &source : change->sourcePaths()) {
+                refusal = m_registry->readRefusal(source, QStringLiteral("saveFrom"));
+                if (!refusal.isEmpty()) {
+                    return refusal;
+                }
+            }
+        }
+    }
     return refusal;
 }
 

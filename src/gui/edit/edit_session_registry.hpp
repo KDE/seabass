@@ -334,8 +334,9 @@ public:
     // `action`: "save", "eject", "format", "repair", "restore" (onto it),
     // "clone" (a library copied onto it), "copyFrom" (a library copied
     // from it), "freeUp", "speedTest" or "backup". The reads "browse",
-    // "open" (any other page about it), "play" and "leave" (a page open on
-    // it is closed) are refused only on a stick a restore is replacing
+    // "open" (any other page about it), "play", "leave" (a page open on
+    // it is closed) and "saveFrom" (a save elsewhere that copies from it)
+    // are refused only on a stick a restore is replacing
     // (#342): empty for every other job. The job is found by its
     // hold of `libraryId`, or on the stick at `mountPoint` or under the
     // library's edit session (a stick with no library has none). Empty when no job has the stick, and for
