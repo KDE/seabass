@@ -2162,6 +2162,8 @@ Page {
             id: compareMenu
             objectName: "compareToMenu"
             title: qsTr("Compare to...")
+            // No opening animation, as playlistMenu (Fluent's clips it).
+            enter: Transition {}
         }
         // The playlists of this menu's tree as the stick has them (a
         // staged move or new folder is not on it yet): {name, path (as
@@ -3384,6 +3386,8 @@ Page {
         id: compareFolderComponent
         Menu {
             objectName: "compareFolder_" + title
+            // No opening animation, as playlistMenu (Fluent's clips it).
+            enter: Transition {}
         }
     }
     Menu {

@@ -138,9 +138,10 @@ TestCase {
         }
     }
     function bothScroll(t, after, attempts) {
-        settleSummary(t);
         for (const kind of ["wheel", "touchpad"]) {
+            settleSummary(t);
             scrollsWith(t.list, kind, "the track list, " + after + ",", attempts);
+            settleSummary(t);
             scrollsWith(t.sidebar, kind, "the sidebar, " + after + ",", attempts);
         }
     }
