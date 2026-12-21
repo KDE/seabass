@@ -120,6 +120,13 @@ public:
     // The same, said through directWriteRefused() as well ("oneAtATime"),
     // for DirectWriteHold::acquire() to refuse a second job with.
     std::optional<QString> refuseSecondStickJob(const QString &libraryId);
+    // Why a backup or a restore (`purpose`) of the stick at `root` may not
+    // start now: an import of this process writes to it (its copy ahead
+    // holds the stick's .write.lock, or its save copies the tracks), #342.
+    // What, why and what next; empty when none does. The stick is named
+    // from `libraryId` and `stickLabel` when given, else from the root.
+    QString importStartRefusal(const QString &purpose, const QString &root, const QString &libraryId = {},
+                               const QString &stickLabel = {}) const;
     // A stick went into StickJobGate or came out of it (DirectWriteHold):
     // stickJobRunning changed, also for a blank drive no lock was taken on.
     void announceStickJobChange() { emit stateChanged(); }

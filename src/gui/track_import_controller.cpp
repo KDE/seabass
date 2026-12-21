@@ -45,6 +45,7 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 
 namespace seabass::gui
 {
@@ -703,6 +704,7 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             refreshStagedImport();
         }
         m_session = session;
+        syncSaveImportMark();
         m_aheadSaveOwed = false;
         m_saveMetAheadEnding = false;
         // The queue was of the stick that went, and so was the result it
@@ -731,6 +733,7 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                 }
             });
             connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::saveWritingChanged);
+            connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::syncSaveImportMark);
             // Stopped at once rather than after an analysis that would not
             // be used. During the analysis the stick has been read.
             connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
@@ -2039,6 +2042,54 @@ QString TrackImportController::stickJobRefusal() const
         + tr(" Nothing was copied.") + next;
 }
 
+namespace
+{
+// A stick an import writes to came or went (StickImportMarks): the pages'
+// Back Up Now and Restore ask again. From any thread.
+void announceImportMarkChange()
+{
+    QMetaObject::invokeMethod(
+        EditSessionRegistry::instance(), [] { EditSessionRegistry::instance()->announceStickJobChange(); },
+        Qt::QueuedConnection);
+}
+}  // namespace
+
+TrackImportController::HeldStickLocks
+TrackImportController::heldWithImportMark(std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks,
+                                          const std::filesystem::path &stickRoot)
+{
+    // The mark goes with the last owner of the locks, right after them.
+    auto mark = std::make_shared<infrastructure::track_import::StickImportMarks::Scope>(
+        infrastructure::track_import::StickImportMarks::instance().mark(stickRoot));
+    announceImportMarkChange();
+    using Locks = std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>>;
+    return HeldStickLocks(new Locks(std::move(locks)), [mark](Locks *held) {
+        delete held;
+        mark->reset();
+        announceImportMarkChange();
+    });
+}
+
+void TrackImportController::syncSaveImportMark()
+{
+    // A save copies the tracks this import staged (in the background or
+    // not): a backup or a restore of the stick does not start meanwhile
+    // (#342). Taken when such a save starts with tracks to import, kept
+    // until it ends.
+    const bool copiesTracks = m_session && m_session->writing();
+    const bool wanted = copiesTracks && (m_saveImportMark.active() || !m_staged.empty());
+    if (wanted == m_saveImportMark.active()) {
+        return;
+    }
+    if (wanted) {
+        m_saveImportMark =
+            infrastructure::track_import::StickImportMarks::instance().mark(pathFromQString(m_session->stickRoot()));
+    } else {
+        m_saveImportMark.reset();
+    }
+    announceImportMarkChange();
+}
+
 bool TrackImportController::canImportNow() const
 {
     return m_busy && !m_cancel.cancelled() && !m_keep && !m_ahead && m_aheadEnding == 0 && !m_aheadPlan.empty()
@@ -2073,9 +2124,9 @@ bool TrackImportController::importNow()
     // One writer at a time: the lock is held from the first file copied
     // until the save that takes them has ended (saveAhead()), or they are
     // taken off (dropAhead()).
-    auto locks = std::make_shared<std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>>>();
+    std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> taken;
     try {
-        *locks = infrastructure::backup::acquireStickLocks(
+        taken = infrastructure::backup::acquireStickLocks(
             {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
     } catch (const infrastructure::backup::StickBusyError &) {
         setErrorMessage(tr("Another Seabass task is writing to %1, so the tracks "
@@ -2090,6 +2141,11 @@ bool TrackImportController::importNow()
                             .arg(stick));
         return false;
     }
+    // For as long as the lock is held, by whoever has it last (this copy,
+    // the save it is handed to, the thread that takes the files off), a
+    // backup or a restore of this stick does not start (#342).
+    auto locks = heldWithImportMark(
+        std::move(taken), pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())));
     const int run = ++m_aheadRun;
     CopyAhead::Options options;
     options.onStick = [self = QPointer<TrackImportController>(this), run](std::size_t) {

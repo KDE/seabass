@@ -102,9 +102,12 @@ Page {
         && root.preview.filesToWrite !== undefined && root.preview.enoughFreeSpace !== false && root.controller.busy !== true
         && root.otherJobRefusal.length === 0
     // Another restore or a backup runs, of any stick: one at a time
-    // (#342). The sentence the code refuses with, shown by the button.
+    // (#342). Or an import writes to the chosen drive. The sentence the
+    // code refuses with, shown by the button.
     property var stickJobs: StickJobs
-    readonly property string otherJobRefusal: root.stickJobs ? (root.stickJobs.startRefusal || "") : ""
+    readonly property string otherJobRefusal: !root.stickJobs ? ""
+        : (root.stickJobs.startRefusal || (root.stickJobs.importing && root.selectedDisk
+            ? root.stickJobs.importRefusal("restore", root.selectedDisk.mountPoint || "") : ""))
     // Opened again on a restore that went on without its page, or that
     // ended meanwhile (#342): the same controller, which is not set up
     // afresh from the preselection.

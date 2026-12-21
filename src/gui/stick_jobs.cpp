@@ -8,6 +8,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 
 #include <QDebug>
 #include <QVariantMap>
@@ -251,6 +252,16 @@ QString StickJobs::startRefusal() const
     return EditSessionRegistry::instance()->stickJobStartRefusal();
 }
 
+bool StickJobs::importing() const
+{
+    return infrastructure::track_import::StickImportMarks::instance().any();
+}
+
+QString StickJobs::importRefusal(const QString &purpose, const QString &root) const
+{
+    return EditSessionRegistry::instance()->importStartRefusal(purpose, root);
+}
+
 QString StickJobs::runningKind() const
 {
     for (const Job &job : m_jobs) {
@@ -369,7 +380,8 @@ void StickJobs::settle()
     }
     QString state = QString::number(runs) + QLatin1Char('|') + QString::number(m_stopping) + QLatin1Char('|')
         + QString::number(m_closeWhenDone) + QLatin1Char('|') + m_closeNotice + QLatin1Char('|')
-        + startRefusal() + QLatin1Char('|') + runningKind() + QLatin1Char('|') + runningName();
+        + startRefusal() + QLatin1Char('|') + QString::number(infrastructure::track_import::StickImportMarks::instance().generation())
+        + QLatin1Char('|') + runningKind() + QLatin1Char('|') + runningName();
     for (const Job &job : m_jobs) {
         state += QLatin1Char('|') + QString::number(reinterpret_cast<quintptr>(job.controller.data()));
     }

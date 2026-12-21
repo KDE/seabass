@@ -21,6 +21,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
@@ -277,6 +278,26 @@ std::optional<QString> EditSessionRegistry::refuseSecondStickJob(const QString &
     }
     emit directWriteRefused(libraryId, refusal, QStringLiteral("oneAtATime"));
     return refusal;
+}
+
+QString EditSessionRegistry::importStartRefusal(const QString &purpose, const QString &root,
+                                                const QString &libraryId, const QString &stickLabel) const
+{
+    if (root.isEmpty() || !infrastructure::track_import::StickImportMarks::instance().importingAt(pathFromQString(root))) {
+        return {};
+    }
+    QString name = libraryId.isEmpty() ? stickLabel : stickNameFor(libraryId, stickLabel);
+    if (name.isEmpty()) {
+        name = jobStickName(root);
+    }
+    if (purpose == QLatin1String("restore")) {
+        return QStringLiteral("Not started: Seabass is importing tracks to %1. Restore when the import is done, or "
+                              "cancel it.")
+            .arg(name);
+    }
+    return QStringLiteral("Not started: Seabass is importing tracks to %1. Back up when the import is done, or cancel "
+                          "it.")
+        .arg(name);
 }
 
 QString EditSessionRegistry::holdingActivity() const

@@ -93,6 +93,7 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_restore.hpp"
@@ -3922,6 +3923,8 @@ class ControllerFixture : public QObject
     // See holdBackupRuns() and holdStickJob().
     std::shared_ptr<std::atomic<bool>> m_backupRunHeld;
     std::map<QString, std::unique_ptr<seabass::gui::DirectWriteHold>> m_stickJobs;
+    // See markImportOn().
+    std::map<QString, seabass::infrastructure::track_import::StickImportMarks::Scope> m_importMarks;
 
 public:
     using QObject::QObject;
@@ -4320,6 +4323,20 @@ public:
         return true;
     }
     Q_INVOKABLE void releaseStickJob(const QString &root) { m_stickJobs.erase(root); }
+    // The mark an import's copy holds on the stick at `root` while it has
+    // the stick's .write.lock (#342), without an import: for a backup or a
+    // restore that must not start meanwhile. Until unmarkImportOn(root).
+    Q_INVOKABLE void markImportOn(const QString &root)
+    {
+        m_importMarks[root] =
+            seabass::infrastructure::track_import::StickImportMarks::instance().mark(seabass::gui::pathFromQString(root));
+        seabass::gui::EditSessionRegistry::instance()->announceStickJobChange();
+    }
+    Q_INVOKABLE void unmarkImportOn(const QString &root)
+    {
+        m_importMarks.erase(root);
+        seabass::gui::EditSessionRegistry::instance()->announceStickJobChange();
+    }
 
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"

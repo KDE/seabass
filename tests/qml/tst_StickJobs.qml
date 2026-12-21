@@ -168,6 +168,33 @@ TestCase {
         compare(reason.visible, false, "done: the next one may start");
     }
 
+    // An import copies to the stick (#342): Back Up Now says why it may
+    // not start beside the disabled button, and a backup started anyway is
+    // refused in code with the same sentence. Once the import is done it
+    // may start.
+    function test_b2_aBackupWaitsForAnImport() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "JOBI");
+        const button = findChild(opened.page, "backUpButton");
+        const reason = findChild(opened.page, "otherJobRefusalLabel");
+        const sentence = "Not started: Seabass is importing tracks to JOBI. Back up when the import is done, or "
+            + "cancel it.";
+        controllerFixture.markImportOn(opened.stick);
+        tryCompare(button, "enabled", false, 5000);
+        verify(reason.visible, "the reason is beside the disabled button");
+        compare(reason.text, sentence);
+        opened.controller.backUp();
+        const dialog = findChild(win, "directWriteRefusedDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        compare(dialog.headline, sentence);
+        compare(opened.controller.busy, false, "the backup did not start");
+        compare(StickJobs.running, false);
+        dialog.close();
+        controllerFixture.unmarkImportOn(opened.stick);
+        tryCompare(button, "enabled", true, 5000);
+        compare(reason.visible, false, "the import is done: the backup may start");
+    }
+
     // The window's own player (Main.qml's, bound as the app binds it),
     // and a queue to walk.
     readonly property string aFile: Qt.resolvedUrl("tst_StickJobs.qml").toString()

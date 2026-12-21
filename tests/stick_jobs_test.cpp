@@ -32,6 +32,7 @@
 #include "gui/stick_jobs.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -515,6 +516,96 @@ void aRunningRestoreOutlivesItsPage()
     expect(spinUntil([&] { return controller.isNull(); }) && jobs->countForTesting() == 0, "then let go of");
 }
 
+// An import copies to the stick (#342): its copy holds the stick's
+// .write.lock, which a backup or a restore does not take. Both refuse to
+// start, before the hold, the gate or a file is touched, with what, why
+// and what next; the pages say the same beside their buttons. Once the
+// import is done both start. The import's mark stands in for the import
+// (track_import_controller_test case 33t holds a real one mid-copy).
+void aJobWaitsForAnImport()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    auto &gate = seabass::infrastructure::StickJobGate::instance();
+    // A backup of stick A to restore onto stick B, made first.
+    letGo = true;
+    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    backup->backUp();
+    expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }), "a backup to restore from");
+    const fs::path archive = f.backups / "STICKA.zip";
+    expect(fs::exists(archive), "the backup is there");
+    auto *restore = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+    const QString target = pathToQString(f.stickB);
+    restore->setArchivePath(pathToQString(archive));
+    restore->analyze(target);
+    expect(spinUntil([&] { return !restore->busy() && !restore->preview().isEmpty(); }), "the restore is previewed");
+
+    const QString backupSentence = QStringLiteral(
+        "Not started: Seabass is importing tracks to STICKA. Back up when the import is done, or cancel it.");
+    const QString restoreSentence = QStringLiteral(
+        "Not started: Seabass is importing tracks to STICKB. Restore when the import is done, or cancel it.");
+    {
+        auto onA = seabass::infrastructure::track_import::StickImportMarks::instance().mark(f.stickA);
+        auto onB = seabass::infrastructure::track_import::StickImportMarks::instance().mark(f.stickB);
+        registry->announceStickJobChange();
+        spinABit();
+        expect(jobs->importing(), "StickJobs says an import writes");
+        expect(jobs->importRefusal(QStringLiteral("backup"), pathToQString(f.stickA)) == backupSentence,
+               "the backup page's reason", jobs->importRefusal(QStringLiteral("backup"), pathToQString(f.stickA)).toStdString());
+        expect(jobs->importRefusal(QStringLiteral("restore"), target) == restoreSentence,
+               "the restore page's reason", jobs->importRefusal(QStringLiteral("restore"), target).toStdString());
+        expect(jobs->startRefusal().isEmpty(), "not the one-at-a-time reason: no backup or restore runs");
+
+        const auto archiveTime = fs::last_write_time(archive);
+        const auto archiveSize = fs::file_size(archive);
+        QSignalSpy refused(registry, &EditSessionRegistry::directWriteRefused);
+        backup->backUp();
+        spinABit();
+        expect(!backup->busy() && !jobs->running(), "the backup does not start");
+        expect(refused.count() == 1 && refused.front().at(1).toString() == backupSentence,
+               "refused with the sentence, shown by the window",
+               refused.isEmpty() ? std::string() : refused.front().at(1).toString().toStdString());
+        expect(!gate.holds(f.stickA) && !registry->stickJobRunning(), "stick A is not taken into the gate");
+        expect(fs::last_write_time(archive) == archiveTime && fs::file_size(archive) == archiveSize,
+               "and the backup is not written");
+
+        refused.clear();
+        const auto contentsB = fs::file_size(f.stickB / "Contents" / "a.mp3");
+        restore->restore(target, false);
+        spinABit();
+        expect(!restore->restoring() && !restoreHeld.load() && !jobs->running(), "the restore does not start");
+        expect(refused.count() == 1 && refused.front().at(1).toString() == restoreSentence,
+               "refused with the sentence, shown by the window",
+               refused.isEmpty() ? std::string() : refused.front().at(1).toString().toStdString());
+        expect(!gate.holds(f.stickB) && !gate.holds(f.backups), "neither stick B nor the backup is in the gate");
+        expect(fs::file_size(f.stickB / "Contents" / "a.mp3") == contentsB, "and nothing is written to stick B");
+    }
+    registry->announceStickJobChange();
+    spinABit();
+    expect(!jobs->importing() && jobs->importRefusal(QStringLiteral("backup"), pathToQString(f.stickA)).isEmpty()
+               && jobs->importRefusal(QStringLiteral("restore"), target).isEmpty(),
+           "the import done: the pages offer both again");
+    backup->backUp();
+    expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }) && backup->errorMessage().isEmpty(),
+           "a backup starts and finishes", backup->errorMessage().toStdString());
+    letRestoreGo = true;
+    restore->analyze(target);
+    expect(spinUntil([&] { return !restore->busy() && !restore->preview().isEmpty(); }), "previewed again");
+    restore->restore(target, false);
+    expect(spinUntil([] { return restoreHeld.load(); }), "a restore starts");
+    expect(spinUntil([&] { return !restore->busy() && !jobs->running(); }), "and ends");
+    jobs->close(backup);
+    jobs->close(restore);
+    for (int i = 0; i < 3 && jobs->countForTesting() != 0; ++i) {
+        for (const QVariant &job : jobs->jobs()) {
+            QObject *seeing = job.value<QObject *>();
+            jobs->takeUnseen(seeing);
+        }
+        spinABit();
+    }
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -567,6 +658,7 @@ int main(int argc, char **argv)
     anOpenQuestionHoldsTheWindow();
     closeWhenDoneKeepsACancelledBackup();
     aRunningRestoreOutlivesItsPage();
+    aJobWaitsForAnImport();
     theDjSoftwareGuardWatchesDuringABackup();
 
     fs::remove_all(sandbox, ec);

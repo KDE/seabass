@@ -36,6 +36,16 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             m_retry = nullptr;
             return Refusal{Refusal::Kind::HeldInProcess, {}, *busy};
         }
+        // Nor while an import of this process writes to the job's stick
+        // (#342): it holds the stick's .write.lock, which a backup or a
+        // restore does not take. Before any lock or gate is taken.
+        if (const QString importing = registry->importStartRefusal(purpose, jobRoot, libraryIds.value(0), stickLabel);
+            !importing.isEmpty()) {
+            m_refusedLibraryId = libraryIds.value(0);
+            m_retry = nullptr;
+            emit registry->directWriteRefused(m_refusedLibraryId, importing, QStringLiteral("held"));
+            return Refusal{Refusal::Kind::HeldInProcess, {}, importing};
+        }
     }
     for (int i = 0; i < libraryIds.size() && i < writePaths.size(); ++i) {
         const QString why = registry->writeRefusalFor(libraryIds[i], writePaths[i],

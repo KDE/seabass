@@ -6961,6 +6961,107 @@ int main(int argc, char **argv)
         }
         std::cout << "case 33g (Import now refuses while a backup or a restore has the stick, nothing copied) OK\n";
 
+        // 33t. The reverse (#342): while Import now copies to the stick, and
+        //      after, for as long as it holds the stick's .write.lock, a
+        //      full stick backup and a restore of that stick refuse at their
+        //      hold (as StickBackupController::backUp() and
+        //      RestoreStickBackupController::restore() take it), with what,
+        //      why and what next, before the gate or a lock is taken. Once
+        //      the import is done both can start.
+        {
+            using seabass::gui::DirectWriteHold;
+            auto midCopy = std::make_shared<std::atomic<bool>>(false);
+            auto letCopyGo = std::make_shared<std::atomic<bool>>(false);
+            controller.setCopyAheadOptionsForTesting(
+                [midCopy, letCopyGo](infrastructure::track_import::CopyAhead::Options &options) {
+                    options.progress = [midCopy, letCopyGo](std::size_t, std::uint64_t) {
+                        midCopy->store(true);
+                        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                        while (!letCopyGo->load() && std::chrono::steady_clock::now() < until) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                    };
+                });
+            writeWav(computer / "Busy" / "busy one.wav", 44100, 63);
+            writeWav(computer / "Busy" / "busy two.wav", 44100, 64);
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer, engine, {QUrl::fromLocalFile(pathToQString(computer / "Busy"))},
+                                          QStringLiteral("Busy"), true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            assert(controller.importNow());
+            assert(waitUntil([&] {
+                return midCopy->load();
+            }));
+            const QString root = pathToQString(stick.root);
+            const QString label = session->stickLabel();
+            // The stick as the job's sentences name it: its label, or with
+            // none (this fixture's) its folder.
+            const QString name = label.isEmpty() ? pathToQString(stick.root.filename()) : label;
+            const auto expected = [&](const std::string &purpose) {
+                return purpose == "backup"
+                    ? QStringLiteral("Not started: Seabass is importing tracks to %1. Back up when the import is done, "
+                                     "or cancel it.")
+                          .arg(name)
+                    : QStringLiteral("Not started: Seabass is importing tracks to %1. Restore when the import is done, "
+                                     "or cancel it.")
+                          .arg(name);
+            };
+            const auto startJob = [&](DirectWriteHold &job, const std::string &purpose) {
+                return purpose == "backup"
+                    ? job.acquire({session->libraryId()}, label, {}, {root}, {QString()},
+                                  DirectWriteHold::Kind::ExclusiveOfWrites, {}, QStringLiteral("backup"), root)
+                    : job.acquire({session->libraryId()}, QString(), {}, {}, {}, DirectWriteHold::Kind::Exclusive, {},
+                                  QStringLiteral("restore"), root);
+            };
+            const auto refusesBoth = [&](const char *when) {
+                for (const std::string purpose : {"backup", "restore"}) {
+                    QSignalSpy refused(seabass::gui::EditSessionRegistry::instance(),
+                                       &seabass::gui::EditSessionRegistry::directWriteRefused);
+                    DirectWriteHold job;
+                    const auto refusal = startJob(job, purpose);
+                    if (!refusal || refusal->message != expected(purpose)) {
+                        std::cerr << purpose << " " << when << " said: "
+                                  << (refusal ? refusal->message.toStdString() : std::string("(started)")) << "\n";
+                    }
+                    assert(refusal && refusal->message == expected(purpose));
+                    assert(refused.size() == 1 && refused.at(0).at(1).toString() == expected(purpose)
+                           && "the window shows it");
+                    assert(!job.held() && !job.holdsStickJob());
+                    assert(!infrastructure::StickJobGate::instance().holds(stick.root) && "the gate is not taken");
+                    assert(!seabass::gui::EditSessionRegistry::instance()->stickJobRunning());
+                }
+            };
+            refusesBoth("mid-copy");
+            letCopyGo->store(true);
+            assert(waitUntil([&] {
+                return controller.aheadOnStick() == 2;
+            }));
+            assert(!lockFree() && "the copy still holds the stick's lock");
+            refusesBoth("with the lock held");
+            finished.clear();
+            controller.cancel();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            controller.setCopyAheadOptionsForTesting(nullptr);
+            for (const std::string purpose : {"backup", "restore"}) {
+                DirectWriteHold job;
+                const auto refusal = startJob(job, purpose);
+                if (refusal) {
+                    std::cerr << purpose << " after the import said: " << refusal->message.toStdString() << "\n";
+                }
+                assert(!refusal && "the import done, it starts");
+                assert(job.holdsStickJob() && infrastructure::StickJobGate::instance().holds(stick.root));
+            }
+            assert(!infrastructure::StickJobGate::instance().holds(stick.root));
+        }
+        std::cout << "case 33t (a backup or a restore does not start while Import now copies or holds the lock) OK\n";
+
         // 33d. Cancelled while copied: the files copied are taken off,
         //      nothing is staged, and the lock is let go.
         writeWav(computer / "Gone" / "gone one.wav", 44100, 53);

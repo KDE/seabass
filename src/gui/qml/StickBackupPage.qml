@@ -54,10 +54,13 @@ Page {
     readonly property string updateRefusal: (lastBackup.error || "").length === 0 ? (lastBackup.updateRefusal || "") : ""
     readonly property string compactRefusal: lastBackup.compactRefusal || ""
     // Another backup or a restore runs, of this stick or another one: one
-    // at a time (#342). The sentence the code refuses with, so the button
-    // says before it is pressed what pressing it would.
+    // at a time (#342). Or an import writes to this stick. The sentence the
+    // code refuses with, so the button says before it is pressed what
+    // pressing it would.
     property var stickJobs: StickJobs
-    readonly property string otherJobRefusal: root.stickJobs ? (root.stickJobs.startRefusal || "") : ""
+    readonly property string otherJobRefusal: !root.stickJobs ? ""
+        : (root.stickJobs.startRefusal || (root.stickJobs.importing
+            ? root.stickJobs.importRefusal("backup", root.controller.stickRoot || "") : ""))
 
     SeabassDialog {
         id: replaceCollidingDialog

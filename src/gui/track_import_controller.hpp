@@ -26,6 +26,7 @@
 #include "gui/edit/track_import_prepare.hpp"
 #include "gui/edit/track_reanalysis_prepare.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
 
 namespace seabass::gui
@@ -773,6 +774,13 @@ private:
     // off. Set while anything of it is still going on.
     std::shared_ptr<infrastructure::track_import::CopyAhead> m_ahead;
     HeldStickLocks m_aheadLocks;
+    // The locks, shared, marked in StickImportMarks until the last owner
+    // lets go of them: no backup or restore of that stick starts (#342).
+    static HeldStickLocks heldWithImportMark(std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks,
+                                             const std::filesystem::path &stickRoot);
+    // The same mark for the import's own save while it copies the tracks.
+    void syncSaveImportMark();
+    infrastructure::track_import::StickImportMarks::Scope m_saveImportMark;
     // Import now was pressed for the offer being prepared.
     bool m_keep = false;
     int m_aheadOnStick = 0;

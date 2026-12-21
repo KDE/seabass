@@ -53,6 +53,10 @@ class StickJobs : public QObject
     // Why a backup or a restore may not start now (one runs already),
     // what, why and what next; empty when one may.
     Q_PROPERTY(QString startRefusal READ startRefusal NOTIFY changed)
+    // An import of this window writes to some stick (#342). A page reads
+    // it to ask importRefusal() again: changed() is sent whenever an
+    // import starts or stops writing to any stick.
+    Q_PROPERTY(bool importing READ importing NOTIFY changed)
     // What runs, for the window's question when it is closed: "backup",
     // "verify", "compact", "decide" (a keep or discard runs), "pending"
     // (one waits to be answered), "restore", or "".
@@ -93,10 +97,15 @@ public:
     // Stop and close: every run is cancelled, and a backup cancelled so
     // keeps what it copied (no keep or discard to ask: the window goes).
     Q_INVOKABLE void stopAll();
+    // Why a backup or a restore (`purpose`) of the stick at `root` may not
+    // start now: an import writes to it (#342). The sentence
+    // DirectWriteHold::acquire() refuses with; empty when none does.
+    Q_INVOKABLE QString importRefusal(const QString &purpose, const QString &root) const;
 
     bool running() const;
     QVariantList jobs() const;
     QString startRefusal() const;
+    bool importing() const;
     QString runningKind() const;
     QString runningName() const;
     bool stopping() const { return m_stopping; }
