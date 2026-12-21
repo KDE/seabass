@@ -629,6 +629,10 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
             onRefused(why);
         }
     };
+    if (const QString refusal = oldNameRefusal({playlistTitles.join(QLatin1Char('/')), parentTitles.join(QLatin1Char('/'))}); !refusal.isEmpty()) {
+        refuse(refusal);
+        return false;
+    }
     std::vector<std::string> playlist;
     std::vector<std::string> parent;
     for (const QString &t : playlistTitles) {
@@ -796,6 +800,10 @@ bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordbo
             onRefused(why);
         }
     };
+    if (const QString refusal = oldNameRefusal({folderTitles.join(QLatin1Char('/'))}); !refusal.isEmpty()) {
+        refuse(refusal);
+        return false;
+    }
     const QString folderPath = folderTitles.join(QLatin1Char('/'));
     const QString spoken = folderTitles.isEmpty() ? QStringLiteral("the top level")
                                                   : QStringLiteral("\"%1\"").arg(folderPath);
@@ -1018,6 +1026,10 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
                                               const QStringList &parentTitles, const QStringList &moveTitles)
 {
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({parentTitles.join(QLatin1Char('/'))}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     QString why;
     const QString folder =
         nameWithoutSlash(name, slashOrSemicolonRefusal(QStringLiteral("A folder name cannot hold \"/\" or \";\"")), why);
@@ -1424,6 +1436,10 @@ bool PlaylistEditController::planFolderDelete(const QString &rekordboxPath, cons
                                               const QStringList &titles)
 {
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({titles.join(QLatin1Char('/'))}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     std::vector<std::string> folder;
     for (const QString &t : titles) {
         folder.push_back(t.toStdString());
@@ -1463,6 +1479,10 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
                                           const QStringList &titles, const QStringList &contents)
 {
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({titles.join(QLatin1Char('/'))}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     std::vector<std::string> folder;
     for (const QString &t : titles) {
         folder.push_back(t.toStdString());
@@ -1926,6 +1946,10 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
     const QString moveFrom = pathListedAs(moveFromListed, moveFromTitles);
     const QString shown = shownForEdit();
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({moveFrom}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2023,6 +2047,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
     const QString moveFrom = pathListedAs(moveFromListed, moveFromTitles);
     const QString shown = shownForEdit();
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist, moveFrom}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2369,6 +2397,10 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
     const QString playlist = pathListedAs(listed, titles);
     const QString shown = shownForEdit();
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || filePath.isEmpty() || toIndex < 0 || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2535,6 +2567,10 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
 {
     const QString playlist = pathListedAs(listed, titles);
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2656,6 +2692,10 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
 {
     const QString playlist = pathListedAs(listed, titles);
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2705,6 +2745,10 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
 {
     const QString playlist = pathListedAs(listed, titles);
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2834,6 +2878,10 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
     const QString playlist = pathListedAs(listed, titles);
     const QString shown = shownForEdit();
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
@@ -2905,6 +2953,10 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
 {
     const QString playlist = pathListedAs(listed, titles);
     setErrorMessage({});
+    if (const QString refusal = oldNameRefusal({playlist}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     QString why;
     const QString name = playlistName(newName, why);
     if (name.isEmpty()) {
@@ -3260,21 +3312,25 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                    setErrorMessage(ambiguous(folder, where.several));
                    return;
                }
-               // Engine's node is a playlist holding the others; in
-               // rekordbox and OneLibrary a playlist of that path is not
-               // this folder and keeps its name, said.
+               // Engine's node is the folder when it holds other
+               // playlists; a playlist of that path anywhere else is not
+               // this folder and keeps its name, said (the playlist's own
+               // Rename renames it).
                QStringList libraries;
                QStringList playlists;
                for (const QString &library : where.having) {
-                   const bool folderThere = library == QLatin1String("engine") || where.folders.contains(library);
+                   const bool folderThere = library == QLatin1String("engine") ? where.holdingOthers.contains(library)
+                                                                              : where.folders.contains(library);
                    (folderThere ? libraries : playlists) << library;
                }
                const bool aFolder = !where.folders.isEmpty() || where.holdingOthers.contains(QStringLiteral("engine"));
                if (libraries.isEmpty() || !aFolder) {
                    setErrorMessage(where.having.isEmpty()
-                                       ? QStringLiteral("No library on the stick has a folder \"%1\".").arg(folder)
-                                       : QStringLiteral("\"%1\" is not renamed: it is no folder in any library on "
-                                                        "the stick.")
+                                       ? QStringLiteral("No library on the stick has a folder \"%1\". Scan the "
+                                                        "stick again.")
+                                             .arg(folder)
+                                       : QStringLiteral("\"%1\" is not renamed: it is not a folder in any library "
+                                                        "on the stick. Rename it as a playlist instead.")
                                              .arg(folder));
                    return;
                }
@@ -3305,7 +3361,7 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                               .arg(folder, renamed, spokenNames(libraries), spokenNames(playlists)));
                }
            },
-           /*withReach=*/true, {}, domain::PlaylistPath::of(toStdTitles(titles)));
+           /*withReach=*/true, {}, domain::PlaylistPath::of(toStdTitles(titles)), /*folderReach=*/true);
     return true;
 }
 
@@ -3448,6 +3504,29 @@ bool PlaylistEditController::madeAs(const QString &path, bool folder) const
 {
     const auto it = m_madeAsFolder.find(path);
     return it != m_madeAsFolder.end() && it->second == folder;
+}
+
+QString PlaylistEditController::oldNameRefusal(const QStringList &shown) const
+{
+    for (const QString &path : shown) {
+        if (path.isEmpty()) {
+            continue;
+        }
+        for (const Rename &r : m_renames) {
+            // Only what the rename takes along: a twin that reads the
+            // renamed path, or a top-level "Box/x" beside a renamed "Box",
+            // is another playlist and keeps its name (#324). The renamed
+            // playlist itself is left to the checks that tell twins apart.
+            if (m_staged.count(r.id) == 0 || path == r.path || !within(path, r.path) || !r.inside.contains(path)
+                || r.gives(path)) {
+                continue;
+            }
+            return QStringLiteral("\"%1\" is in \"%2\", which waits to be renamed \"%3\": until you Save it is "
+                                  "\"%4\". Edit it there, or Save first.")
+                .arg(path, r.path, r.to, r.to + path.mid(r.path.size()));
+        }
+    }
+    return {};
 }
 
 bool PlaylistEditController::Rename::gives(const QString &shown) const
@@ -3647,10 +3726,11 @@ void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString 
                                     const std::string &also,
                                     std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
                                     bool withReach, std::function<void(const QString &)> refused,
-                                    const std::optional<domain::PlaylistPath> &path)
+                                    const std::optional<domain::PlaylistPath> &path, bool folderReach)
 {
     Lookup lookup{rekordboxPath, enginePath, playlist, also, std::string(), std::move(then)};
     lookup.withReach = withReach;
+    lookup.folderReach = folderReach;
     lookup.path = path;
     lookup.refused = std::move(refused);
     m_lookups.push_back(std::move(lookup));
@@ -3712,7 +3792,7 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach,
+         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach, folderReach = next.folderReach,
          byTitles = next.byTitles]() {
             if (!byTitles.empty()) {
                 PlaylistWhereabouts where = playlistWhereaboutsByTitles(rekordboxPath, enginePath, byTitles);
@@ -3739,7 +3819,8 @@ void PlaylistEditController::runNextLookup()
                     narrowToTitles(where, playlistWhereaboutsByTitles(rekordboxPath, enginePath, titles), titles);
                 }
                 where.reach =
-                    std::make_shared<const RenameReach>(renameReach(rekordboxPath, enginePath, playlist, also, titles));
+                    std::make_shared<const RenameReach>(
+                        renameReach(rekordboxPath, enginePath, playlist, also, titles, folderReach));
                 for (const QString &library : where.reach->unreadable) {
                     if (!where.unreadable.contains(library)) {
                         where.unreadable << library;

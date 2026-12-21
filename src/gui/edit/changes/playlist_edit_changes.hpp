@@ -248,8 +248,11 @@ struct RenameReach {
     // The libraries that could not be read.
     QStringList unreadable;
 };
+// `folder`: a folder rename (RenameFolderChange), which renames the
+// folder in rekordbox and OneLibrary too: what it holds there is inside
+// as well. Otherwise only Engine's playlist holds others.
 RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
-                        const std::vector<std::string> &titles = {});
+                        const std::vector<std::string> &titles = {}, bool folder = false);
 
 // #361: a "<name> tracks" playlist Seabass made on the Pioneer side holds
 // the own tracks of the Engine playlist "<name>". Moves the memberships of

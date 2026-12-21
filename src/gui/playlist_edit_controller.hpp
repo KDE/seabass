@@ -510,14 +510,15 @@ private:
                          const std::optional<domain::PlaylistPath> &path);
     // The same for two paths read in one turn, a move's or a rename's old
     // and new; `withReach` reads what a rename takes along as well
-    // (PlaylistWhereabouts::reach). `refused`, when given, runs with the
+    // (PlaylistWhereabouts::reach), from every library when `folderReach`
+    // (a folder rename, renameReach()). `refused`, when given, runs with the
     // reason wherever the lookup ends without calling `then` (the stick
     // unreadable, a worker that threw, a session no longer attachable): a
     // caller that staged something ahead of it takes that back there.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                 const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
                 bool withReach = false, std::function<void(const QString &)> refused = {},
-                const std::optional<domain::PlaylistPath> &path = {});
+                const std::optional<domain::PlaylistPath> &path = {}, bool folderReach = false);
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
@@ -581,6 +582,14 @@ private:
     // stick's tree holds in it too (Rename::inside), never for one only
     // spelled as if inside (#324).
     QString stickPathOf(const QString &shown) const;
+    // Why an edit of these paths (playlists or folders, as Browse shows
+    // them) is refused: one is a path a staged rename takes away ("Box/Zed"
+    // once "Box" waits to be renamed "Crate"), where Save would find
+    // nothing and the edit would be lost. Under the new name the rename
+    // gives it, and it is edited there. Only playlists the rename takes
+    // along (Rename::inside); the renamed one itself and a playlist only
+    // spelled as if inside are left to the other checks. Empty when none is.
+    QString oldNameRefusal(const QStringList &shown) const;
     // The same for its titles as shown; nothing when they do not spell
     // `shown` (or none were given).
     std::optional<domain::PlaylistPath> stickTitlesOf(const QString &shown, const QStringList &titles) const;
@@ -716,6 +725,7 @@ private:
         // that path in one library.
         std::optional<domain::PlaylistPath> path;
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
+        bool folderReach = false;  // that reach from every library (renameReach(), a folder rename)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)

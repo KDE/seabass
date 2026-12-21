@@ -3166,6 +3166,172 @@ int main(int argc, char **argv)
     }
     std::cout << "case 25 (a folder renamed in every library, its pairing following) OK\n";
 
+    // 26. A folder renamed (#405), review: its paired "F26 tracks" becomes
+    //     "G26 tracks" in rekordbox and OneLibrary; what it holds keeps its
+    //     order; a top-level Engine playlist titled "F26/x" is not in it, so
+    //     its pairing keeps its path (by id, never by spelling, #324). A
+    //     smart playlist Engine files under it refuses the rename in every
+    //     library, all three files as they were (#331). Undo puts
+    //     export.pdb, exportLibrary.db and the pairing file back.
+    {
+        const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const std::string enginePath = pathToUtf8(library);
+        const fs::path oneLibraryDb = pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path mdbFile = library / "Database2" / "m.db";
+        const fs::path pairsPath = infrastructure::paths::stickPlaylistTracksChildren(stick);
+        const auto bytesOf = [](const fs::path &f) {
+            std::ifstream in(f, std::ios::binary);
+            std::stringstream bytes;
+            bytes << in.rdbuf();
+            return bytes.str();
+        };
+        uint32_t f26 = 0;
+        uint32_t pdbChild = 0;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            f26 = rows.createPlaylist(0, "F26", true);
+            pdbChild = rows.createPlaylist(f26, "F26 tracks", false);
+            rows.createPlaylist(f26, "Zed", false);
+            rows.createPlaylist(f26, "Alpha", false);
+            assert(rows.commit());
+        }
+        std::int64_t olF26 = 0;
+        std::int64_t olChild = 0;
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "F26", true);
+            w.createPlaylist("F26", "F26 tracks", false);
+            w.createPlaylist("F26", "Zed", false);
+            w.createPlaylist("F26", "Alpha", false);
+            for (const auto &n : w.playlistTree()) {
+                olF26 = n.parentId == 0 && n.name == "F26" ? n.id : olF26;
+            }
+            for (const auto &n : w.playlistTree()) {
+                olChild = n.parentId == olF26 && n.name == "F26 tracks" ? n.id : olChild;
+            }
+        }
+        assert(olF26 != 0 && olChild != 0);
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F26", "Zed"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F26", "Alpha"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F26/x"});
+        const std::int64_t engineF26 =
+            infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"F26"});
+        const std::int64_t engineSlash =
+            infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"F26/x"});
+        std::string error;
+        assert(infrastructure::local::writePlaylistTracksChildren(
+            stick,
+            {{"rekordbox", static_cast<std::int64_t>(f26), static_cast<std::int64_t>(pdbChild), engineF26, "F26"},
+             {"onelibrary", olF26, olChild, engineF26, "F26"},
+             {"rekordbox", 99003, 99004, engineSlash, "F26/x"}},
+            [](const std::string &) {}, &error));
+        const auto pdbChildren = [&](const std::string &folder) {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            auto tree = rows.playlistTree();
+            uint32_t id = 0;
+            for (const auto &n : tree) {
+                id = n.parentId == 0 && n.name == folder ? n.id : id;
+            }
+            std::sort(tree.begin(), tree.end(), [](const auto &a, const auto &b) { return a.sortOrder < b.sortOrder; });
+            std::vector<std::string> names;
+            for (const auto &n : tree) {
+                if (id != 0 && n.parentId == id) {
+                    names.push_back(n.name);
+                }
+            }
+            return names;
+        };
+        const auto oneLibraryChildren = [&](const std::string &folder) {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            auto tree = w.playlistTree();
+            std::int64_t id = 0;
+            for (const auto &n : tree) {
+                id = n.parentId == 0 && n.name == folder ? n.id : id;
+            }
+            std::sort(tree.begin(), tree.end(), [](const auto &a, const auto &b) { return a.sequenceNo < b.sequenceNo; });
+            std::vector<std::string> names;
+            for (const auto &n : tree) {
+                if (id != 0 && n.parentId == id) {
+                    names.push_back(n.name);
+                }
+            }
+            return names;
+        };
+        const std::vector<std::string> before{"F26 tracks", "Zed", "Alpha"};
+        assert(pdbChildren("F26") == before && oneLibraryChildren("F26") == before);
+
+        // A smart playlist filed under "F26": nothing written anywhere.
+        {
+            const std::string pdbBytes = bytesOf(pdbPath);
+            const std::string oneLibraryBytes = bytesOf(oneLibraryDb);
+            const std::string pairsBytes = bytesOf(pairsPath);
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(pathToUtf8(mdbFile).c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                                    "VALUES ('u-26', 'Smart', 'F26;', '', '', '');",
+                                nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(db);
+            const std::string mdbBytes = bytesOf(mdbFile);
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult refused = runSaveLoop(
+                {std::make_shared<RenameFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"F26"}, "G26", all)},
+                ctx);
+            if (!refused.error.contains(QStringLiteral("\"F26\" is not renamed"))
+                || !refused.error.contains(QStringLiteral("smart playlist"))) {
+                std::cerr << "case 26: the smart playlist refuses, saying why (got \"" << refused.error.toStdString()
+                          << "\")\n";
+                assert(false);
+            }
+            assert(bytesOf(pdbPath) == pdbBytes && "case 26: export.pdb untouched by the refusal");
+            assert(bytesOf(oneLibraryDb) == oneLibraryBytes && "case 26: exportLibrary.db untouched by the refusal");
+            assert(bytesOf(mdbFile) == mdbBytes && "case 26: m.db untouched by the refusal");
+            assert(bytesOf(pairsPath) == pairsBytes && "case 26: the pairing file untouched by the refusal");
+            assert(sqlite3_open(pathToUtf8(mdbFile).c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "DELETE FROM Smartlist;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(db);
+        }
+
+        const std::string pdbBytes = bytesOf(pdbPath);
+        const std::string oneLibraryBytes = bytesOf(oneLibraryDb);
+        const std::string pairsBytes = bytesOf(pairsPath);
+        const auto result =
+            save(std::make_shared<RenameFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"F26"}, "G26", all));
+        assert(result.appliedIds.size() == 1);
+        const std::vector<std::string> after{"G26 tracks", "Zed", "Alpha"};
+        if (pdbChildren("G26") != after || oneLibraryChildren("G26") != after) {
+            std::cerr << "case 26: the paired child takes the new name, the others keep their order\n";
+            for (const auto &n : pdbChildren("G26")) {
+                std::cerr << "    rekordbox has \"" << n << "\"\n";
+            }
+            for (const auto &n : oneLibraryChildren("G26")) {
+                std::cerr << "    OneLibrary has \"" << n << "\"\n";
+            }
+            assert(false);
+        }
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "G26/Zed").having == all);
+        {
+            const auto pairs = infrastructure::local::readPlaylistTracksChildren(stick, &error);
+            assert(pairs && pairs->size() == 3);
+            for (const auto &p : *pairs) {
+                if (p.engineId == engineSlash) {
+                    assert(p.enginePath == "F26/x" && "case 26: a top-level \"F26/x\" is not in \"F26\"");
+                } else {
+                    assert(p.enginePath == "G26" && "case 26: the folder's pairings follow it");
+                }
+            }
+        }
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult undone = runSaveLoop({std::make_shared<RestoreBackupsChange>(result.backups)}, ctx);
+            assert(undone.error.isEmpty() && undone.appliedIds.size() == 1);
+        }
+        assert(bytesOf(pdbPath) == pdbBytes && "case 26: Undo puts export.pdb back byte for byte");
+        assert(bytesOf(oneLibraryDb) == oneLibraryBytes && "case 26: Undo puts exportLibrary.db back byte for byte");
+        assert(bytesOf(pairsPath) == pairsBytes && "case 26: Undo puts the pairing file back");
+        assert(pdbChildren("F26") == before && oneLibraryChildren("F26") == before);
+    }
+    std::cout << "case 26 (a folder rename takes its paired child along, refuses whole, and goes back on Undo) OK\n";
+
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
     return 0;

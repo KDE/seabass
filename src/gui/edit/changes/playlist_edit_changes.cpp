@@ -876,7 +876,7 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
 }
 
 RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
-                        const std::vector<std::string> &titles)
+                        const std::vector<std::string> &titles, bool folder)
 {
     RenameReach reach;
     const auto read = [&](const char *library, const std::string &catalogFile, const std::string &root) {
@@ -896,35 +896,49 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
         return paths.nodes;
     };
     const std::string engine = enginePath.toStdString();
-    if (engine.empty()) {
+    if (engine.empty() && !folder) {
         return reach;
     }
-    const auto nodes = read("engine", engineDbOf(engine), engine);
-    // In any playlist spelled `from`, unless the titles say which.
-    const auto isInside = [&](const PlaylistPathsRead::Node &node) {
-        return std::any_of(nodes.begin(), nodes.end(), [&](const PlaylistPathsRead::Node &folder) {
-            return folder.path == from && (titles.empty() || folder.titles == titles) && node.titles.size() > folder.titles.size()
-                && std::equal(folder.titles.begin(), folder.titles.end(), node.titles.begin());
-        });
+    // In any playlist spelled `from`, unless the titles say which; on the
+    // Pioneer side only in a folder there (a playlist holds none).
+    const auto collect = [&](const std::vector<PlaylistPathsRead::Node> &nodes, bool pioneerSide,
+                             std::set<std::string> &spelled) {
+        const auto isInside = [&](const PlaylistPathsRead::Node &node) {
+            return std::any_of(nodes.begin(), nodes.end(), [&](const PlaylistPathsRead::Node &holder) {
+                return holder.path == from && (titles.empty() || holder.titles == titles)
+                       && (!pioneerSide || holder.folder) && node.titles.size() > holder.titles.size()
+                       && std::equal(holder.titles.begin(), holder.titles.end(), node.titles.begin());
+            });
+        };
+        for (const auto &node : nodes) {
+            if (isInside(node)) {
+                if (!reach.inside.contains(QString::fromStdString(node.path))) {
+                    reach.inside << QString::fromStdString(node.path);
+                }
+            } else {
+                spelled.insert(node.path);
+            }
+        }
     };
     std::set<std::string> spelled;
-    for (const auto &node : nodes) {
-        if (isInside(node)) {
-            reach.inside << QString::fromStdString(node.path);
-        } else {
-            spelled.insert(node.path);
-        }
+    if (!engine.empty()) {
+        collect(read("engine", engineDbOf(engine), engine), false, spelled);
     }
-    if (reach.inside.isEmpty()) {
+    if (reach.inside.isEmpty() && !folder) {
         return reach;
     }
     const std::string pioneer = pioneerRoot.toStdString();
     if (!pioneer.empty()) {
-        for (const auto &node : read("rekordbox", exportPdbOf(pioneer), pioneer)) {
-            spelled.insert(node.path);
-        }
-        for (const auto &node : read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer)) {
-            spelled.insert(node.path);
+        for (const auto &nodes : {read("rekordbox", exportPdbOf(pioneer), pioneer),
+                                  read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer),
+                                       pioneer)}) {
+            if (folder) {
+                collect(nodes, true, spelled);
+            } else {
+                for (const auto &node : nodes) {
+                    spelled.insert(node.path);
+                }
+            }
         }
     }
     for (const QString &path : reach.inside) {
@@ -3686,10 +3700,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         std::vector<std::string> titles;  // OneLibrary: which playlist it is
         // Engine: `renamed` as titles, top level first (#324).
         std::vector<std::string> renamedTitles;
-        // Engine: the path before the rename, as the pairs store spells it.
-        std::string was;
         uint32_t pdbId = 0;
-        std::int64_t id = 0;  // Engine: Playlist.id
+        std::int64_t id = 0;  // Engine: Playlist.id; OneLibrary: the row's id
+        // A folder rename (#405): its paired "<old> tracks" child (#361),
+        // renamed "<new> tracks" with it. 0: none to rename.
+        std::int64_t tracksChildId = 0;
     };
     Plan pdbPlan;
     Plan oneLibraryPlan;
@@ -3703,6 +3718,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     // at `renamed` has anything to do (refusals and nothing-to-do said).
     // Nor those where it is another playlist that only reads the same.
     QStringList others;
+    // A folder rename: the libraries whose paired "<old> tracks" child
+    // keeps its name, the new one taken in the folder already.
+    QStringList leftAloneTracksChild;
+    const std::string oldChildName = m_titles.empty() ? std::string() : domain::playlistTracksChildName(m_titles.back());
+    const std::string newChildName = domain::playlistTracksChildName(m_newName);
     const auto check = [&](const std::string &library, const char *id, const std::vector<std::string> &titles,
                            const std::string &renamed, int atOld, int atNew, bool isFolder, bool newIsFolder) {
         if (atOld == 0) {
@@ -3761,6 +3781,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const auto nodes = nodesToRename(writer.playlistTree(), m_playlist, m_titles);
             const int atOld = static_cast<int>(nodes.size());
             oneLibraryPlan.titles = nodes.empty() ? std::vector<std::string>() : nodes.front().second;
+            oneLibraryPlan.id = nodes.empty() ? 0 : nodes.front().first.id;
             oneLibraryPlan.renamed = renamedPathOf(oneLibraryPlan.titles, m_newName);
             const bool isFolder = !nodes.empty() && nodes.front().first.isFolder != m_folder;
             oneLibraryPlan.write = check("OneLibrary", "onelibrary", oneLibraryPlan.titles, oneLibraryPlan.renamed, atOld,
@@ -3795,7 +3816,6 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 enginePlan.id = engineIds.front();
                 for (size_t i = 0; i < enginePlan.renamedTitles.size(); ++i) {
                     enginePlan.renamed += (i ? "/" : "") + enginePlan.renamedTitles[i];
-                    enginePlan.was += (i ? "/" : "") + engineTitles[i];
                 }
             } else {
                 // Several spell it, and none is the one asked for where its
@@ -3838,18 +3858,61 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                               .arg(QString::fromStdString(m_playlist), QString::fromStdString(joined)));
         }
         // #361: the pairings of the Engine playlist renamed, and of those
-        // inside it, follow it to its new path. Read before the first
-        // write, so a list Seabass cannot read changes nothing.
+        // inside it, follow it to its new path; a folder's paired "<old>
+        // tracks" child takes the new name with it (#405). Read before the
+        // first write, so a list Seabass cannot read changes nothing.
         std::optional<TracksChildren> children;
-        if (enginePlan.write && !m_pioneerRoot.isEmpty()
+        if ((enginePlan.write || (m_folder && (pdbPlan.write || oneLibraryPlan.write))) && !m_pioneerRoot.isEmpty()
             && std::filesystem::exists(
                 infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(stickRootOfPioneer(m_pioneerRoot))))) {
             children = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot));
+        }
+        // The child of `folderId` the pairing of `format` names, still a
+        // playlist in it by the name Seabass gave it: renamed along when no
+        // other playlist of the folder has the new name, else left, said.
+        const auto tracksChildToRename = [&](const char *format, const auto &tree, std::int64_t folderId) -> std::int64_t {
+            if (!m_folder || !children || folderId == 0 || oldChildName.empty()) {
+                return 0;
+            }
+            const domain::PlaylistTracksChild *pair = domain::pairedChildOf(children->pairs, format, folderId);
+            if (!pair) {
+                return 0;
+            }
+            const auto child = std::find_if(tree.begin(), tree.end(), [&](const auto &n) {
+                return static_cast<std::int64_t>(n.id) == pair->childId
+                       && static_cast<std::int64_t>(n.parentId) == folderId && !n.isFolder && n.name == oldChildName;
+            });
+            if (child == tree.end()) {
+                return 0;
+            }
+            if (std::any_of(tree.begin(), tree.end(), [&](const auto &n) {
+                    return static_cast<std::int64_t>(n.parentId) == folderId && n.name == newChildName;
+                })) {
+                leftAloneTracksChild << QString::fromLatin1(format);
+                return 0;
+            }
+            return pair->childId;
+        };
+        if (pdbPlan.write) {
+            pdbPlan.tracksChildId = tracksChildToRename(
+                "rekordbox",
+                sharedPdbRows(ctx, sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel)).playlistTree(),
+                pdbPlan.pdbId);
+        }
+        if (oneLibraryPlan.write) {
+            oneLibraryPlan.tracksChildId =
+                tracksChildToRename("onelibrary", sharedOneLibraryWriter(ctx, pioneer).playlistTree(), oneLibraryPlan.id);
         }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             if (rows.renamePlaylist(pdbPlan.pdbId, m_newName, /*titleMayHoldSlash=*/true)) {
+                if (pdbPlan.tracksChildId != 0
+                    && rows.renamePlaylist(static_cast<std::uint32_t>(pdbPlan.tracksChildId), newChildName,
+                                           /*titleMayHoldSlash=*/true)) {
+                    ctx.log().record("playlist-rename: rekordbox: \"" + oldChildName + "\" renamed \"" + newChildName
+                                     + "\" with its folder");
+                }
                 rows.endEdit();
                 session.noteItemApplied();
                 ++done;
@@ -3862,6 +3925,16 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             }
             if (sharedOneLibraryWriter(ctx, pioneer).renamePlaylist(*path, m_newName)) {
                 ++done;
+                if (oneLibraryPlan.tracksChildId != 0) {
+                    std::vector<std::string> childTitles = oneLibraryPlan.titles;
+                    childTitles.back() = m_newName;
+                    childTitles.push_back(oldChildName);
+                    const auto childPath = domain::PlaylistPath::of(childTitles);
+                    if (childPath && sharedOneLibraryWriter(ctx, pioneer).renamePlaylist(*childPath, newChildName)) {
+                        ctx.log().record("playlist-rename: OneLibrary: \"" + oldChildName + "\" renamed \""
+                                         + newChildName + "\" with its folder");
+                    }
+                }
             }
         }
         if (enginePlan.write) {
@@ -3884,14 +3957,21 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                                        "renaming \"" + m_playlist + "\" in Engine",
                                                        {enginePlan.id});
                 if (children) {
-                    const std::string &was = enginePlan.was;
+                    // By the Engine playlist each pairing names: the one
+                    // renamed, or one in it, takes its path now. Never by
+                    // spelling: a top-level "Box/x" is not in "Box" (#324).
                     bool followed = false;
                     for (auto &p : children->pairs) {
-                        // The old path itself, or one below it: "Box 2" is
-                        // not inside "Box".
-                        if (p.enginePath.compare(0, was.size(), was) == 0
-                            && (p.enginePath.size() == was.size() || p.enginePath[was.size()] == '/')) { // path-ok: the pairs store keeps enginePath joined
-                            p.enginePath = enginePlan.renamed + p.enginePath.substr(was.size());
+                        std::vector<std::string> now;
+                        try {
+                            now = infrastructure::engine::enginePlaylistTitlesOfId(root, p.engineId);
+                        } catch (const std::exception &) {
+                            continue;  // gone: the pairing is for Sync to settle
+                        }
+                        if (now.size() >= enginePlan.renamedTitles.size()
+                            && std::equal(enginePlan.renamedTitles.begin(), enginePlan.renamedTitles.end(), now.begin())
+                            && p.enginePath != joinedTitles(now)) {
+                            p.enginePath = joinedTitles(now);
                             followed = true;
                         }
                     }
@@ -3917,6 +3997,13 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                 : QStringLiteral("\"%1\" was not renamed in %2: there it is a folder, not a playlist, "
                                                  "and it keeps its name."))
                           .arg(QString::fromStdString(m_playlist), spokenLibraries(folders)));
+    }
+    if (!leftAloneTracksChild.isEmpty()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("In %1 \"%2\" keeps its name inside the renamed folder: the folder holds a "
+                                     "playlist \"%3\" already. Rename one of the two in Browse.")
+                          .arg(spokenLibraries(leftAloneTracksChild), QString::fromStdString(oldChildName),
+                               QString::fromStdString(newChildName)));
     }
     others = leftAloneIn(others, m_leftOutOthers);
     if (!others.isEmpty()) {

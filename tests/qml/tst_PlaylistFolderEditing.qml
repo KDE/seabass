@@ -2630,8 +2630,9 @@ TestCase {
         const tracksBefore = all.map(library => count(library, "Box/Picked"));
 
         // A name another node has: refused, nothing staged.
-        verify(!edits.renameFolder(pioneer, engine, ["Box"], "Other") || settledEdits(edits).length > 0,
-               "a taken name is refused");
+        edits.renameFolder(pioneer, engine, ["Box"], "Other");
+        compare(settledEdits(edits), "There is already a playlist or folder that reads \"Other\" (in rekordbox, " +
+                "OneLibrary, Engine DJ). Choose another name.", "a taken name is refused, saying why");
         compare(session.pendingCount, 0);
         // A name no playlist may have.
         verify(!edits.renameFolder(pioneer, engine, ["Box"], "A;B"));
@@ -2679,6 +2680,102 @@ TestCase {
             compare(count(library, "Crate/Picked"), tracksBefore[all.indexOf(library)],
                     "the playlist inside keeps its track in " + library);
         }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // #405 review: after a folder rename is staged, the playlists inside it
+    // are edited by their new path; one staged by the old path is refused,
+    // saying where it is now. Playlists only rekordbox and OneLibrary have
+    // go along like the others, and edits to them land at Save.
+    function test_editsInsideARenamedFolderUseTheNewPath() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const pioneerOnly = ["rekordbox", "onelibrary"];
+        // Every planted playlist starts with the fixture's first track:
+        // the add takes Picked's second, which "Only" lacks.
+        const picked = stickFixture.plantPlaylist(stick, "Box/Picked", all, 2, ["Box", "Picked"]);
+        compare(picked.length, 2);
+        compare(stickFixture.plantPlaylist(stick, "Box/Only", pioneerOnly, 1, ["Box", "Only"]).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/Zed", pioneerOnly, 1, ["Box", "Zed"]).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const under = (library, folder) => stickFixture.playlistsIn(stick, library)
+            .filter(p => p.indexOf(folder + "/") === 0).sort().join(",");
+        compare(under("rekordbox", "Box"), "Box/Only,Box/Picked,Box/Zed");
+        compare(under("engine", "Box"), "Box/Picked");
+
+        verify(edits.renameFolder(pioneer, engine, ["Box"], "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+
+        // By the old path: refused, nothing staged.
+        edits.renamePlaylist(pioneer, engine, "Box/Only", "Solo", ["Box", "Only"]);
+        compare(settledEdits(edits), "\"Box/Only\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
+                "Save it is \"Crate/Only\". Edit it there, or Save first.", "a rename by the old path");
+        edits.deletePlaylist(pioneer, engine, "Box/Zed", ["Box", "Zed"]);
+        compare(settledEdits(edits), "\"Box/Zed\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
+                "Save it is \"Crate/Zed\". Edit it there, or Save first.", "a delete by the old path");
+        compare(session.pendingCount, 1, "nothing staged by the old path");
+
+        // A rename inside the renamed folder waits for Save, as for a
+        // renamed playlist (0291d80fe).
+        edits.renamePlaylist(pioneer, engine, "Crate/Only", "Solo", ["Crate", "Only"]);
+        compare(settledEdits(edits), "\"Box\" is being renamed to \"Crate\". Save that first to rename \"Crate/Only\".");
+        compare(session.pendingCount, 1);
+
+        // By the new path: staged, and they land at Save.
+        const onlyBefore = stickFixture.playlistTrackCountIn(stick, "rekordbox", "Box/Only");
+        edits.addToPlaylist(pioneer, engine, "Crate/Only", picked[1], "Picked's", -1);
+        compare(settledEdits(edits), "", "an add by the new path");
+        edits.deletePlaylist(pioneer, engine, "Crate/Zed", ["Crate", "Zed"]);
+        compare(settledEdits(edits), "", "a delete by the new path");
+        compare(session.pendingCount, 3);
+        saved(session);
+        for (const library of pioneerOnly) {
+            compare(under(library, "Crate"), "Crate/Only,Crate/Picked", "the delete landed in " + library);
+            compare(stickFixture.playlistTrackCountIn(stick, library, "Crate/Only"), onlyBefore + 1,
+                    "the add landed in " + library);
+            compare(under(library, "Box"), "", "nothing left under the old name in " + library);
+        }
+        compare(under("engine", "Crate"), "Crate/Picked");
+        compare(edits.lastSavedSummary, "3 playlists saved: 1 folder renamed, 1 track added, 1 deleted");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // #405 review: where Engine has a plain playlist by the folder's name,
+    // holding no others, it is not that folder: rekordbox's and OneLibrary's
+    // folder are renamed, Engine's playlist keeps its name.
+    function test_anEnginePlaylistOfTheFoldersNameIsNotRenamed() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const pioneerOnly = ["rekordbox", "onelibrary"];
+        verify(stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Mix"], "mix.mp3").length > 0);
+        for (const library of pioneerOnly) {
+            verify(stickFixture.plantFolder(stick, "Mix", library), library);
+        }
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Mix") >= 0);
+
+        verify(edits.renameFolder(pioneer, engine, ["Mix"], "Max"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        for (const library of pioneerOnly) {
+            compare(stickFixture.topLevelFoldersIn(stick, library).filter(f => f === "Mix" || f === "Max").join(","),
+                    "Max", "renamed in " + library);
+        }
+        const inEngine = stickFixture.playlistsIn(stick, "engine");
+        verify(inEngine.indexOf("Mix") >= 0 && inEngine.indexOf("Max") < 0,
+               "Engine's playlist keeps its name: " + JSON.stringify(inEngine));
         edits.discardLeftOverEdits(pioneer, engine);
     }
 }
