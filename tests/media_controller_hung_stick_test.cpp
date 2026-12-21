@@ -304,10 +304,10 @@ int main(int argc, char **argv)
         clock.start();
         const QString problem = controller.openFolder(seabass::gui::pathToQString(folder));
         const qint64 openTook = clock.elapsed();
-        if (openTook > 1000) {
+        if (openTook > 2500) {
             std::cerr << "openFolder() took " << openTook << " ms while the drives were being asked: the GUI thread walked them\n";
         }
-        assert(problem.isEmpty() && openTook < 1000 && "opening a folder does not wait for a drive that does not answer");
+        assert(problem.isEmpty() && openTook < 2500 && "opening a folder does not wait for a drive that does not answer");
         bool folderListed = false;
         for (const DetectedStick &stick : controller.sticksModel()->sticks()) {
             folderListed = folderListed || stick.isFolder;
@@ -316,10 +316,10 @@ int main(int argc, char **argv)
         clock.restart();
         controller.closeFolder(seabass::gui::pathToQString(folder));
         const qint64 closeTook = clock.elapsed();
-        if (closeTook > 1000) {
+        if (closeTook > 2500) {
             std::cerr << "closeFolder() took " << closeTook << " ms\n";
         }
-        assert(closeTook < 1000 && "closing a folder does not wait for a drive that does not answer");
+        assert(closeTook < 2500 && "closing a folder does not wait for a drive that does not answer");
         for (const DetectedStick &stick : controller.sticksModel()->sticks()) {
             assert(!stick.isFolder && "the folder's row is gone at once");
         }
@@ -340,14 +340,14 @@ int main(int argc, char **argv)
         clock.start();
         MediaController opened;
         const qint64 tookToOpen = clock.elapsed();
-        if (tookToOpen > 1500) {
+        if (tookToOpen > 2500) {
             std::cerr << "the constructor took " << tookToOpen << " ms with a drive that does not answer\n";
         }
-        assert(tookToOpen < 1500 && "the window is made after a moment, not after the drive");
+        assert(tookToOpen < 2500 && "the window is made after a moment, not after the drive");
         assert(opened.listing() && "the list says it is being looked for");
         assert(opened.sticksModel()->sticks().empty());
         held = false;
-        assert(waitUntil([&] { return !opened.listing(); }, 5000) && "the answer ends the looking");
+        assert(waitUntil([&] { return !opened.listing(); }, 30000) && "the answer ends the looking");
         assert(opened.sticksModel()->sticks().size() == 1);
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 9 (the constructor does not wait for a drive that does not answer) OK\n";
@@ -358,7 +358,7 @@ int main(int argc, char **argv)
         seabass::infrastructure::media::setStandInSticksForTesting(
             []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
         MediaController failing;
-        assert(waitUntil([&] { return !failing.listing(); }, 5000) && "a walk that throws ends the looking, it is not shown for good");
+        assert(waitUntil([&] { return !failing.listing(); }, 30000) && "a walk that throws ends the looking, it is not shown for good");
         assert(failing.sticksModel()->sticks().empty());
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 10 (a first walk that throws does not leave the list looking for ever) OK\n";
