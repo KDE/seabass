@@ -29,6 +29,10 @@ struct StickPerformanceRecord
     int outliers = 0;  // random-read plus small-file tail outliers
     std::string wearState;  // "healthy", "watch", "failing", or "" when the wear check did not run
     double usbSpeedMbps = 0.0;  // the negotiated link of that run; 0 when unknown
+    // The port of this computer the stick was in (StickHardwareInfo::usbPort,
+    // "2-1.3" on Linux); "" when it could not be told, and for every record
+    // written before the column existed.
+    std::string port;
 };
 
 // A plain text file, one record per line, tab-separated, under the app

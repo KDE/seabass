@@ -613,6 +613,7 @@ add_library(seabass_core STATIC
     src/domain/stick_trouble.cpp
     src/domain/stick_write_speed.cpp
     src/domain/stick_speed_advice.cpp
+    src/domain/stick_speed_series.cpp
     src/domain/local_restore.cpp
     src/domain/metadata_backup_plan.cpp
     src/domain/metadata_merge.cpp
@@ -868,6 +869,7 @@ add_library(seabass_core_testing STATIC
     src/domain/stick_performance.cpp
     src/domain/stick_write_speed.cpp
     src/domain/stick_speed_advice.cpp
+    src/domain/stick_speed_series.cpp
     src/domain/engine_cue_translation.cpp
     src/domain/hidden_engine_cues.cpp
     src/domain/playlist_order.cpp
@@ -6661,6 +6663,11 @@ add_executable(stick_speed_advice_test tests/stick_speed_advice_test.cpp)
 target_link_libraries(stick_speed_advice_test PRIVATE seabass_core_testing)
 target_include_directories(stick_speed_advice_test PRIVATE src)
 add_test(NAME stick_speed_advice_test COMMAND stick_speed_advice_test)
+
+add_executable(stick_speed_series_test tests/stick_speed_series_test.cpp)
+target_link_libraries(stick_speed_series_test PRIVATE seabass_core_testing)
+target_include_directories(stick_speed_series_test PRIVATE src)
+add_test(NAME stick_speed_series_test COMMAND stick_speed_series_test)
 
 # Both probes against a real stick; skips itself unless SEABASS_LIVE_STICK
 # (and, for the write half, SEABASS_LIVE_WRITE=1) is set.

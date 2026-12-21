@@ -5,6 +5,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -409,6 +410,70 @@ int main()
         assert(reopened.forStick("ABCD-1234").size() == StickPerformanceHistory::kKeepPerStick);
         assert(reopened.forStick("RV2-5000").size() == 1);
         std::cout << "case 10 (history recorded under the legacy identifier is adopted) OK\n";
+    }
+
+    // Case 11 (#352): the port column. A file written before it (ten columns, or nine from before the link
+    // speed) is read with no port and keeps every line when rewritten; a line with the column still reads, in
+    // the way the builds that know nothing of it read, by the first ten columns, with the same numbers.
+    {
+        using seabass::infrastructure::local::StickPerformanceHistory;
+        using seabass::infrastructure::local::StickPerformanceRecord;
+        fs::path file = root / "history-port" / "stick-performance-history.tsv";
+        fs::create_directories(file.parent_path());
+        {
+            std::ofstream out(file);
+            out << "# Seabass stick performance history: measured-at, stick id, label, score, streaming B/s, random read ms, "
+                   "small file ms, tail outliers, wear state, usb link mbps\n"
+                << "2026-08-01T10:00:00Z\tP\tPORTED\t70\t40000000\t1.1\t1.2\t0\thealthy\t480\n"
+                ;
+        }
+        {
+            std::ofstream out(file, std::ios::app);
+            out << "2026-08-02T10:00:00Z\tP\tPORTED\t71\t41000000\t1.1\t1.2\t1\n";  // nine columns, before the link was kept
+        }
+        StickPerformanceHistory history(file);
+        auto before = history.forStick("P");
+        assert(before.size() == 2 && before[0].port.empty() && before[1].port.empty() && before[0].usbSpeedMbps == 480.0);
+        StickPerformanceRecord fresh;
+        fresh.measuredAtUtc = "2026-08-03T10:00:00Z";
+        fresh.stickIdentifier = "P";
+        fresh.stickLabel = "PORTED";
+        fresh.score = 72;
+        fresh.streamingBytesPerSecond = 42e6;
+        fresh.usbSpeedMbps = 5000.0;
+        fresh.port = "2-1.3";
+        history.append(fresh);
+        StickPerformanceHistory reopened(file);
+        auto after = reopened.forStick("P");
+        assert(after.size() == 3 && after[0].port.empty() && after[1].port.empty() && after[2].port == "2-1.3");
+        assert(after[0].score == 70 && after[1].score == 71 && after[0].usbSpeedMbps == 480.0 && "the old lines are kept whole");
+
+        // What the builds before the column do with this file: the first ten columns, as they always read them.
+        std::ifstream in(file);
+        std::string line;
+        int accepted = 0;
+        std::vector<int> scores;
+        while (std::getline(in, line)) {
+            if (line.empty() || line[0] == '#') {
+                continue;
+            }
+            std::vector<std::string> fields;
+            std::string cell;
+            std::istringstream lineStream(line);
+            while (std::getline(lineStream, cell, '\t')) {
+                fields.push_back(cell);
+            }
+            if (fields.size() < 8) {
+                continue;
+            }
+            ++accepted;
+            scores.push_back(std::stoi(fields[3]));
+            if (fields.size() > 9 && !fields[9].empty()) {
+                (void)std::stod(fields[9]);
+            }
+        }
+        assert(accepted == 3 && scores == (std::vector<int>{70, 71, 72}) && "a build without the column loses no line");
+        std::cout << "case 11 (the port column: old files read, old readers keep every line) OK\n";
     }
 
     fs::remove_all(root);

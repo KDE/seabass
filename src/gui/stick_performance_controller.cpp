@@ -60,6 +60,7 @@ QVariantMap toVariant(const infrastructure::system::StickHardwareInfo &hw,
     m["clusterBytes"] = QVariant::fromValue<qulonglong>(hw.clusterBytes);
     m["usbSpeedLabel"] = QString::fromStdString(hw.usbSpeedLabel);
     m["usbSpeedMbps"] = hw.usbSpeedMbps;
+    m["usbPort"] = QString::fromStdString(hw.usbPort);
     m["stickIdentifier"] = QString::fromStdString(hw.stickIdentifier);
     return m;
 }
@@ -631,6 +632,7 @@ StickPerformanceResult runMeasureTask(QString stickLabel, QString rekordboxPath,
                 line.smallFileMedianMs = measurement.smallFileMedianMs;
                 line.outliers = measurement.randomReadOutliers + measurement.smallFileOutliers;
                 line.usbSpeedMbps = hwInfo.usbSpeedMbps;
+                line.port = hwInfo.usbPort;
                 history.append(line);
                 result.recordedAtUtc = QString::fromStdString(line.measuredAtUtc);
             }
@@ -669,7 +671,7 @@ QString wearStateKey(domain::WearState state)
 // queued calls, the same way StickBackupController's backup does.
 StickWearResult runWearTask(std::string stickRoot, std::string stickLabel, std::string stickIdentifier,
                             std::string sessionRecordedAtUtc, domain::StickPerformanceMeasurement probe,
-                            int currentScore, double usbSpeedMbps, application::CancellationToken cancel,
+                            int currentScore, double usbSpeedMbps, std::string usbPort, application::CancellationToken cancel,
                             StickPerformanceController *controller)
 {
     StickWearResult result;
@@ -759,6 +761,7 @@ StickWearResult runWearTask(std::string stickRoot, std::string stickLabel, std::
                     line.outliers = probe.randomReadOutliers + probe.smallFileOutliers;
                     line.wearState = wear;
                     line.usbSpeedMbps = usbSpeedMbps;
+                    line.port = usbPort;
                     history.append(line);
                     records = history.forStick(stickIdentifier);
                 }
@@ -860,7 +863,7 @@ void StickPerformanceController::checkWear(const QString &stickLabel, const QStr
     m_wearWatcher.setFuture(QtConcurrent::run(runWearTask, stickRoot, stickLabel.toStdString(),
                                               m_filesystemInfo.value("stickIdentifier").toString().toStdString(),
                                               m_lastRecordedAtUtc.toStdString(), probe, m_score.value("score").toInt(),
-                                              m_usbSpeedMbps, m_wearCancel, this));
+                                              m_usbSpeedMbps, m_usbPort.toStdString(), m_wearCancel, this));
 }
 
 void StickPerformanceController::cancelWearCheck()
@@ -1222,6 +1225,7 @@ void StickPerformanceController::applyResult(StickPerformanceResult &&result)
         m_lastRecordedAtUtc = result.recordedAtUtc;
     }
     m_usbSpeedMbps = result.filesystemInfo.value("usbSpeedMbps").toDouble();
+    m_usbPort = result.filesystemInfo.value("usbPort").toString();
     m_measuredAt = QDateTime::currentDateTime().toString(QStringLiteral("d MMM yyyy, HH:mm"));
     emit resultsChanged();
     if (!result.writeEstimate.isEmpty()) {

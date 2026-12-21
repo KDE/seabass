@@ -275,6 +275,7 @@ private:
     QVariantMap m_trend;
     QString m_lastRecordedAtUtc;  // the history line the last measurement appended, for the wear check to stamp
     double m_usbSpeedMbps = 0.0;
+    QString m_usbPort;
     int m_measureCurrent = 0;
     int m_measureTotal = 0;
     QString m_measureLabel;
