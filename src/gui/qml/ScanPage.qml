@@ -2006,6 +2006,9 @@ Page {
     Menu {
         id: folderMenu
         objectName: "folderMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         property string path: ""
         property string folderName: ""
         property var playlists: []
@@ -3117,6 +3120,9 @@ Page {
     Menu {
         id: trackMenu
         objectName: "trackMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         // The row it was opened for: its delegate carries filePath, title,
         // streamingSource and what Merge and Find need.
         property var row: null
@@ -3304,6 +3310,9 @@ Page {
     Menu {
         id: trackAnalysisMenu
         objectName: "trackAnalysisMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         title: qsTr("Track Analysis")
         MenuItem {
             id: trackAnalyseItem
@@ -3380,6 +3389,9 @@ Page {
     Menu {
         id: addToMenu
         objectName: "addToMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         title: qsTr("Add to...")
 
         // playlist name -> its MenuItem: in the menu (entries) or taken
@@ -3745,6 +3757,9 @@ Page {
     Menu {
         id: ownRecordingsMenu
         objectName: "ownRecordingsMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         // Read when it opens, and while open as the staging changes.
         readonly property int importing: root.trackImportController.pendingRevision >= 0
             ? root.trackImportController.trackCountChange(root.ownRecordingsPlaylist) : 0
@@ -3793,6 +3808,9 @@ Page {
     Menu {
         id: allTracksMenu
         objectName: "allTracksMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         // Tracks of the whole library waiting for Save with a new analysis.
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0
             && ("reanalysisCount" in root.trackImportController)
@@ -3850,6 +3868,9 @@ Page {
     Menu {
         id: recordingMenu
         objectName: "recordingMenu"
+        // No opening animation, as playlistMenu: Fluent's grows the menu from a third of its height and
+        // can leave it there, the entries below the top clipped (Qt 6.8.3).
+        enter: Transition {}
         property var row: null
         onClosed: row = null
         readonly property string filePath: row ? row.filePath : ""

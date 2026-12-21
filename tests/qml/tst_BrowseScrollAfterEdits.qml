@@ -124,7 +124,21 @@ TestCase {
         tryVerify(() => !view.moving, 5000);
         return moved();
     }
+    // The playlist summary that opens beside the row the pointer rested on (a drop, a click) can lie over
+    // the middle of the track list, and a wheel turn over it is the popup's, not the list's: where hover
+    // timing lets it open before the turn (macOS under Fluent), it is closed first, as a pointer leaving
+    // the sidebar does.
+    function settleSummary(t) {
+        if (typeof t.sidebar.closeSummary === "function") {
+            t.sidebar.closeSummary();
+        }
+        const popup = t.sidebar.summaryPopup;
+        if (popup) {
+            tryVerify(() => !popup.visible, 3000, "the playlist summary is closed");
+        }
+    }
     function bothScroll(t, after, attempts) {
+        settleSummary(t);
         for (const kind of ["wheel", "touchpad"]) {
             scrollsWith(t.list, kind, "the track list, " + after + ",", attempts);
             scrollsWith(t.sidebar, kind, "the sidebar, " + after + ",", attempts);

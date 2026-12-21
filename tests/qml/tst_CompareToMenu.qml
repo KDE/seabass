@@ -198,8 +198,16 @@ TestCase {
     function openSubmenu(parentMenu, submenu) {
         const item = itemOf(parentMenu, submenu);
         verify(item !== null && shown(item) && item.enabled, submenu.title + " is offered");
-        reveal(parentMenu, item);
-        mouseMove(item, item.width / 2, item.height / 2);
+        if (Qt.styleHints.useHoverEffects) {
+            reveal(parentMenu, item);
+            mouseMove(item, item.width / 2, item.height / 2);
+        } else {
+            // No hover is delivered here (macOS offscreen sets useHoverEffects off, and a control's hover
+            // is off with it): the entry is opened by the click a hand makes, which opens it everywhere
+            // (test_aClickOpensTheSubmenusWithoutAHover). Where hover is delivered, the pointer's rest
+            // opens it, as above.
+            handClick(parentMenu, item);
+        }
         tryCompare(submenu, "opened", true, 5000, submenu.title + " opens");
         wait(500);
         verify(submenu.opened, submenu.title + " stays open");
