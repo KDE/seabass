@@ -11,6 +11,8 @@ import SeabassGui
 // entry, a row dragged onto a folder or between rows (what it asks of the
 // host, the drop mark), drag off while the filter is on, a click that is
 // still a click, and the staged moves and new folders shown before Save.
+// A drop within a folder, or between rows of another, asks for that
+// folder's new order (#384), saved in every library on a stick copy.
 // Against a stand-in controller, and a moved row dragged again against the
 // real one; the page's own wiring is in tst_ScanPage.
 TestCase {
@@ -80,9 +82,41 @@ TestCase {
             property bool refuseMoves: false
             onTreeMoveRequested: (titles, parentTitles, before) => {
                 moves = moves.concat([titles.join("/") + " > " + parentTitles.join("/") + " > " + before]);
+                asks = asks.concat(["move"]);
                 if (!refuseMoves) {
                     Qt.callLater(() => treeEdits = treeEdits.concat(
                         [{kind: "move", titles: titles, parent: parentTitles, before: before}]));
+                }
+            }
+            // A drop within its own folder asks for that folder's new order
+            // (#384), one between rows of another for the move and that
+            // order. Noted in `moves` as the place it lands, before the
+            // child after it in the order, and in `asks` by kind.
+            property var asks: []
+            property var orders: []
+            function after(order, title) {
+                const at = order.indexOf(title);
+                return at >= 0 && at + 1 < order.length ? order[at + 1] : "";
+            }
+            onTreeOrderRequested: (parentTitles, order, dragged) => {
+                moves = moves.concat([parentTitles.concat([dragged]).join("/") + " > " + parentTitles.join("/")
+                                      + " > " + after(order, dragged)]);
+                asks = asks.concat(["order"]);
+                orders = orders.concat([order.join(",")]);
+                if (!refuseMoves) {
+                    Qt.callLater(() => treeEdits = treeEdits.concat(
+                        [{kind: "order", parent: parentTitles, order: order, dragged: dragged}]));
+                }
+            }
+            onTreeMoveInOrderRequested: (titles, parentTitles, order) => {
+                const dragged = titles[titles.length - 1];
+                moves = moves.concat([titles.join("/") + " > " + parentTitles.join("/") + " > " + after(order, dragged)]);
+                asks = asks.concat(["move-in-order"]);
+                orders = orders.concat([order.join(",")]);
+                if (!refuseMoves) {
+                    Qt.callLater(() => treeEdits = treeEdits.concat(
+                        [{kind: "move", titles: titles, parent: parentTitles, before: ""},
+                         {kind: "order", parent: parentTitles, order: order, dragged: dragged}]));
                 }
             }
         }
@@ -470,6 +504,52 @@ TestCase {
 
     // ---- Staged moves and new folders, before Save ----
 
+    // #384: a drop among the rows of its own folder asks for that folder's
+    // new order, the children's titles as they stand after the drop.
+    function test_aDropWithinItsFolderAsksForThatFoldersNewOrder() {
+        const m = makeList();
+        dragDrop(m.list, "Sets/Peak", "Sets/Warmup", 0.2);
+        compare(m.list.asks.join(), "order");
+        compare(m.list.orders.join("|"), "Peak,Warmup");
+        tryVerify(() => names(m.list) === "All tracks|Sets|Sets/Peak|Sets/Warmup|Solo|Crate|Crate/Inner|Empty", 2000,
+                  "shown in the new order: " + names(m.list));
+        verify(row(m.list, "Sets/Peak").pendingMove, "the row dragged is marked moved");
+        verify(!row(m.list, "Sets/Warmup").pendingMove);
+        // At the top level the same: Empty before Solo.
+        dragDrop(m.list, "Empty", "Solo", 0.2);
+        compare(m.list.asks.join(), "order,order");
+        compare(m.list.orders[1], "Sets,Empty,Solo,Crate");
+    }
+
+    // A drop between two rows of another folder asks for the move and that
+    // folder's new order in one.
+    function test_aDropBetweenRowsOfAnotherFolderAsksForTheMoveAndItsOrder() {
+        const m = makeList();
+        dragDrop(m.list, "Solo", "Sets/Peak", 0.2);
+        compare(m.list.asks.join(), "move-in-order");
+        compare(m.list.orders.join("|"), "Warmup,Solo,Peak");
+        tryVerify(() => names(m.list) === "All tracks|Sets|Sets/Warmup|Solo|Sets/Peak|Crate|Crate/Inner|Empty", 2000,
+                  "shown where it lands: " + names(m.list));
+        compare(row(m.list, "Solo").depth, 1);
+        // On a folder's middle it is still a move, last.
+        dragDrop(m.list, "Crate/Inner", "Empty", 0.5);
+        compare(m.list.asks.join(), "move-in-order,move");
+    }
+
+    // A staged order sorts the folder's rows as Save sorts each library's:
+    // a child the order lacks stays right after the one it followed, and
+    // a title the folder lacks changes nothing.
+    function test_aStagedOrderSortsTheRowsAsSaveDoes() {
+        const m = makeList();
+        m.list.treeEdits = [{kind: "order", parent: ["Sets"], order: ["Peak", "Gone", "Warmup"], dragged: "Peak"},
+                            {kind: "order", parent: [], order: ["Crate", "Sets"], dragged: "Crate"}];
+        compare(names(m.list), "All tracks|Crate|Crate/Inner|Empty|Sets|Sets/Peak|Sets/Warmup|Solo");
+        verify(row(m.list, "Crate").pendingMove && row(m.list, "Sets/Peak").pendingMove);
+        verify(!row(m.list, "Solo").pendingMove && !row(m.list, "Empty").pendingMove);
+        compare(row(m.list, "Sets/Peak").depth, 1);
+        compare(JSON.stringify(m.list.orderFollowing(["a", "b", "c"], ["x", "c", "y", "a"])), JSON.stringify([0, 3, 1, 2]));
+    }
+
     function test_aStagedMoveShowsTheRowInItsNewPlaceBeforeSave() {
         const m = makeList();
         m.list.treeEdits = [{kind: "move", titles: ["Solo"], parent: ["Sets"], before: "Peak"}];
@@ -776,6 +856,10 @@ TestCase {
             treeEdits: edits !== null && edits.pendingRevision >= 0 ? edits.stagedTreeEdits() : []
             onTreeMoveRequested: (titles, parentTitles, before) => edits.movePlaylist(pioneer, engine, titles,
                                                                                       parentTitles, before)
+            onTreeOrderRequested: (parentTitles, order, dragged) => edits.reorderPlaylists(pioneer, engine, parentTitles,
+                                                                                           order, dragged)
+            onTreeMoveInOrderRequested: (titles, parentTitles, order) => edits.movePlaylistInOrder(pioneer, engine, titles,
+                                                                                               parentTitles, order)
             // Wired like the page: the drop on "New Folder..." stages the
             // folder and the move into it as one ask.
             onNewFolderDropRequested: (titles, parentTitles) => edits.createFolderHolding(pioneer, engine, "Fresh",
@@ -815,17 +899,137 @@ TestCase {
         };
         dragDrop(list, "Picked", "Crate", 0.5);
         moved(1, 2);
-        // Moved, and dragged again: out of the folder, before it.
+        // Moved, and dragged again: out of the folder, before it, which is
+        // the move in last and the top level's new order (#384).
         dragDrop(list, "Picked", "Crate", 0.1);
-        moved(0, 3);
+        moved(0, 4);
         compare(names(list), "All tracks|Picked|Crate");
         // And back in.
         dragDrop(list, "Picked", "Crate", 0.5);
-        moved(1, 4);
+        moved(1, 5);
         compare(names(list), "All tracks|Crate|Picked");
         compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
+                                                         : e.kind === "order" ? "order:" + e.order.join(",")
                                                          : e.titles.join("/") + ">" + e.parent.join("/"))),
-                JSON.stringify(["Crate", "Picked>Crate", "Crate/Picked>", "Picked>Crate"]));
+                JSON.stringify(["Crate", "Picked>Crate", "Crate/Picked>", "order:Picked,Crate", "Picked>Crate"]));
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // ---- #384: a folder's playlists in the order shown, in every library ----
+
+    // Box holds A, B and C in three orders, one per library.
+    function boxStick() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantPlaylistsInOrder(stick, "rekordbox", ["Box/A", "Box/B", "Box/C"]));
+        verify(stickFixture.plantPlaylistsInOrder(stick, "onelibrary", ["Box/C", "Box/A", "Box/B"]));
+        verify(stickFixture.plantPlaylistsInOrder(stick, "engine", ["Box/B", "Box/C", "Box/A"]));
+        return stick;
+    }
+    function spokenTreeEdits(edits) {
+        return edits.stagedTreeEdits().map(e => e.kind === "order"
+                                           ? "order " + e.parent.join("/") + ": " + e.order.join(",") + " (" + e.dragged + ")"
+                                           : e.kind).join(" | ");
+    }
+    function boxOrderIn(stick, library) {
+        return stickFixture.playlistsIn(stick, library).filter(p => p.indexOf("Box/") === 0).join(",");
+    }
+    function boxList(edits, pioneer, engine) {
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Box", 0, true, false), node("Box/A", 1, false, true), node("Box/B", 1, false, true),
+                               node("Box/C", 1, false, true)],
+            playlistTrackCounts: ({})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C");
+        return list;
+    }
+
+    // C dragged above A by the pointer, wired like the page, and saved:
+    // Box reads C, A, B in rekordbox, OneLibrary and Engine alike, and
+    // Undo Last Save puts each library's own order back.
+    function test_aDragWithinAFolderSavesThatOrderInEveryLibrary() {
+        const stick = boxStick();
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        compare(boxOrderIn(stick, "rekordbox"), "Box/A,Box/B,Box/C");
+        compare(boxOrderIn(stick, "onelibrary"), "Box/C,Box/A,Box/B");
+        compare(boxOrderIn(stick, "engine"), "Box/B,Box/C,Box/A");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const list = boxList(edits, pioneer, engine);
+        dragDrop(list, "Box/C", "Box/A", 0.2);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 1, 5000);
+        compare(spokenTreeEdits(edits), "order Box: C,A,B (C)");
+        tryVerify(() => names(list) === "All tracks|Box|Box/C|Box/A|Box/B", 2000, "shown in the new order");
+        verify(row(list, "Box/C").pendingMove);
+        saved(session);
+        compare(edits.lastSavedSummary, "The playlists in \"Box\" put in the new order");
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            compare(boxOrderIn(stick, library), "Box/C,Box/A,Box/B", "the order shown in " + library);
+        }
+        verify(session.canUndo);
+        undone(session);
+        compare(boxOrderIn(stick, "rekordbox"), "Box/A,Box/B,Box/C");
+        compare(boxOrderIn(stick, "onelibrary"), "Box/C,Box/A,Box/B");
+        compare(boxOrderIn(stick, "engine"), "Box/B,Box/C,Box/A");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // Two of one title in the order are refused when it is staged (Save
+    // would leave the folder alone everywhere); a rename or delete inside
+    // a folder whose order waits is refused until it is saved or undone;
+    // the order is kept over a crash and staged again.
+    function test_aFolderOrderIsRefusedGuardedAndKeptOverACrash() {
+        const stick = boxStick();
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(!edits.reorderPlaylists(pioneer, engine, ["Box"], ["A", "A", "B"], "A"));
+        compare(edits.errorMessage, "The new order of \"Box\" was not staged: two playlists there are called \"A\", "
+                + "and Seabass cannot tell them apart in every library. Rename one of them, then drag again.");
+        compare(session.pendingCount, 0, "nothing staged");
+
+        verify(edits.reorderPlaylists(pioneer, engine, ["Box"], ["B", "C", "A"], "B"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        edits.renamePlaylist(pioneer, engine, "Box/A", "Z", ["Box", "A"]);
+        let said = settledEdits(edits);
+        verify(said.indexOf("Save or undo the new order of \"Box\" first") > 0, said);
+        verify(said.indexOf("--") < 0 && said.indexOf("\u2014") < 0, said);
+        edits.deletePlaylist(pioneer, engine, "Box/C", ["Box", "C"]);
+        said = settledEdits(edits);
+        verify(said.indexOf("Save or undo the new order of \"Box\" first") > 0, said);
+        compare(session.pendingCount, 1, "neither the rename nor the delete is staged");
+
+        // Kept over a crash: staged again from the kept batch.
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const batch = JSON.parse(stickFixture.readText(file));
+        compare(batch.edits.length, 1);
+        compare(batch.edits[0].kind, "order-playlists");
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 1]), JSON.stringify(refusals));
+        compare(spokenTreeEdits(edits), "order Box: B,C,A (B)");
+        const again = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        saved(again);
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            compare(boxOrderIn(stick, library), "Box/B,Box/C,Box/A", "the kept order in " + library);
+        }
         edits.discardLeftOverEdits(pioneer, engine);
     }
 

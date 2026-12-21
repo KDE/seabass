@@ -177,6 +177,15 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
+            function reorderPlaylists(rekordboxPath, enginePath, parentTitles, orderTitles, draggedTitle) {
+                calls.push(["order", rekordboxPath, enginePath, parentTitles.join("/"), orderTitles.join(","), draggedTitle]);
+                return true;
+            }
+            function movePlaylistInOrder(rekordboxPath, enginePath, titles, parentTitles, orderTitles) {
+                calls.push(["moveInOrder", rekordboxPath, enginePath, titles.join("/"), parentTitles.join("/"),
+                            orderTitles.join(",")]);
+                return true;
+            }
             function stagedTreeEdits() { return treeEdits; }
             function dropNewPlaylist(name) {
                 calls.push(["dropNew", name]);
@@ -2101,6 +2110,21 @@ TestCase {
     // A folder row dropped on the list's "New Folder..." (#365): the same
     // name dialog opens, and OK stages the new folder and the move of the
     // dragged row into it as one ask; Cancel stages nothing.
+    // #384: a folder's new order asked by the list goes to the controller
+    // with the stick's paths, and so does a move with an order.
+    function test_aFolderOrderAndAMoveInOrderReachTheController() {
+        const page = makeEditingPage();
+        const list = findChild(page, "playlistList");
+        list.treeOrderRequested(["Box"], ["C", "A", "B"], "C");
+        list.treeMoveInOrderRequested(["Solo"], ["Box"], ["A", "Solo", "B"]);
+        const calls = page.playlistEditController.calls;
+        compare(JSON.stringify(calls), JSON.stringify([
+            ["order", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Box", "C,A,B", "C"],
+            ["moveInOrder", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Solo", "Box",
+             "A,Solo,B"]]));
+        cleanupExperimental();
+    }
+
     function test_aFolderDroppedOnNewFolderRowAsksForTheNameAndStagesBoth() {
         const page = makeEditingPage();
         const list = findChild(page, "playlistList");

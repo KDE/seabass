@@ -511,6 +511,28 @@ ListView {
         };
         const holds = (node, other) => node === other || node.children.some(c => holds(c, other));
         for (const edit of edits) {
+            if (edit.kind === "order") {
+                // A folder's new order (#384): its children sorted as Save
+                // sorts them in each library, a child the order lacks
+                // right after the one it followed; the row dragged is
+                // marked moved.
+                const parentTitles = edit.parent ?? [];
+                let level = roots;
+                if (parentTitles.length > 0) {
+                    const target = locate(parentTitles);
+                    if (target === null) {
+                        continue;
+                    }
+                    level = target.node.children;
+                }
+                const sorted = root.orderFollowing(edit.order ?? [], level.map(n => n.row.name)).map(i => level[i]);
+                level.splice(0, level.length, ...sorted);
+                const dragged = level.find(n => n.row.name === edit.dragged);
+                if (dragged !== undefined) {
+                    dragged.row = Object.assign({}, dragged.row, {moved: true});
+                }
+                continue;
+            }
             if (edit.kind === "folder") {
                 // Last in the folder it is made in (its parent's titles),
                 // or at the top level; not shown when that folder is gone.
@@ -554,6 +576,38 @@ ListView {
         };
         flatten(roots, 0, "");
         return out;
+    }
+    // domain::orderFollowing on titles: the places in `held`, in the order
+    // of `shown`, each once. A title `shown` lacks stays right after the
+    // one it followed (or first); one held more often than shown goes
+    // after the last shown copy.
+    function orderFollowing(shown, held) {
+        const placesOf = new Map();
+        shown.forEach((title, i) => {
+            if (!placesOf.has(title)) {
+                placesOf.set(title, []);
+            }
+            placesOf.get(title).push(i);
+        });
+        const used = new Map();
+        const first = [];
+        const at = shown.map(() => []);
+        let last = first;
+        for (let i = 0; i < held.length; ++i) {
+            const places = placesOf.get(held[i]);
+            if (places !== undefined) {
+                const nth = used.get(held[i]) ?? 0;
+                if (nth < places.length) {
+                    used.set(held[i], nth + 1);
+                    last = at[places[nth]];
+                } else {
+                    at[places[places.length - 1]].push(i);
+                    continue;
+                }
+            }
+            last.push(i);
+        }
+        return first.concat(...at);
     }
     readonly property var treeRowByPath: {
         const byPath = new Map();
@@ -678,6 +732,12 @@ ListView {
     property bool treeDragEnabled: false
     readonly property bool canMoveTree: root.treeDragEnabled && !root.filtering
     signal treeMoveRequested(var titles, var parentTitles, string beforeSibling)
+    // A drop among the rows of the row's own folder puts that folder in
+    // a new order (#384): its children's titles as they stand after the
+    // drop, and the row dragged. A drop between two rows of another
+    // folder asks for the move and that folder's new order in one.
+    signal treeOrderRequested(var parentTitles, var orderTitles, string draggedTitle)
+    signal treeMoveInOrderRequested(var titles, var parentTitles, var orderTitles)
     // The tree row being dragged (null when none), and what a drop at the
     // pointer would do now (null: nothing): {intoPath: the folder it goes
     // into when the pointer is on its middle, else "", parentTitles,
@@ -705,6 +765,47 @@ ListView {
             ++end;
         }
         return end;
+    }
+    // The places in `rows` of the children of the folder `parentTitles`
+    // names (empty: the top level), found by titles level by level;
+    // null when there is no such folder.
+    function childIndexes(rows, parentTitles) {
+        let from = 0;
+        let end = rows.length;
+        for (let depth = 0; depth < parentTitles.length; ++depth) {
+            let at = -1;
+            for (let i = from; i < end; ++i) {
+                if (rows[i].depth === depth && rows[i].name === parentTitles[depth]) {
+                    at = i;
+                    break;
+                }
+            }
+            if (at < 0) {
+                return null;
+            }
+            from = at + 1;
+            end = root.subtreeEnd(rows, at);
+        }
+        const out = [];
+        for (let i = from; i < end; ++i) {
+            if (rows[i].depth === parentTitles.length) {
+                out.push(i);
+            }
+        }
+        return out;
+    }
+    // The titles of the children of `parentTitles` once the row at
+    // `index` is dropped there before the child `before` (empty: last);
+    // null when that folder is not found.
+    function orderAfterDrop(rows, index, parentTitles, before) {
+        const kids = root.childIndexes(rows, parentTitles);
+        if (kids === null) {
+            return null;
+        }
+        const names = kids.filter(i => i !== index).map(i => rows[i].name);
+        const at = before.length > 0 ? names.indexOf(before) : -1;
+        names.splice(at < 0 ? names.length : at, 0, rows[index].name);
+        return names;
     }
     function nextSiblingName(rows, index) {
         const end = root.subtreeEnd(rows, index);
@@ -924,6 +1025,22 @@ ListView {
             if (folder && root.closedFolders.has(folder.key)) {
                 root.folderToOpen = {key: folder.key, titles: titles, parent: plan.parentTitles,
                                      count: root.stagedMoveCount(titles, plan.parentTitles)};
+            }
+        }
+        // Within its own folder: that folder's new order. Between two rows
+        // of another folder: moved in, then that folder's new order. On a
+        // folder's middle or last in another folder: a move, last.
+        const sourceParent = titles.slice(0, titles.length - 1);
+        const sameParent = sourceParent.join("\u001f") === plan.parentTitles.join("\u001f");
+        if (sameParent || plan.before.length > 0) {
+            const order = root.orderAfterDrop(rows, at, plan.parentTitles, plan.before);
+            if (order !== null) {
+                if (sameParent) {
+                    root.treeOrderRequested(plan.parentTitles, order, titles[titles.length - 1]);
+                } else {
+                    root.treeMoveInOrderRequested(titles, plan.parentTitles, order);
+                }
+                return;
             }
         }
         root.treeMoveRequested(titles, plan.parentTitles, plan.before);

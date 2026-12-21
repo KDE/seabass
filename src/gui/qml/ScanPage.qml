@@ -6016,6 +6016,21 @@ Page {
                         && root.playlistEditController.madeAsFolder(name) === true
                     onTreeMoveRequested: (titles, parentTitles, beforeSibling) => root.playlistEditController.movePlaylist(
                         root.rekordboxPath, root.enginePath, titles, parentTitles, beforeSibling)
+                    // A drop within a folder puts it in the order shown in
+                    // every library on the stick (#384); between rows of
+                    // another folder, the move and that folder's order.
+                    onTreeOrderRequested: (parentTitles, orderTitles, draggedTitle) => {
+                        if ("reorderPlaylists" in root.playlistEditController) {
+                            root.playlistEditController.reorderPlaylists(root.rekordboxPath, root.enginePath,
+                                                                         parentTitles, orderTitles, draggedTitle);
+                        }
+                    }
+                    onTreeMoveInOrderRequested: (titles, parentTitles, orderTitles) => {
+                        if ("movePlaylistInOrder" in root.playlistEditController) {
+                            root.playlistEditController.movePlaylistInOrder(root.rekordboxPath, root.enginePath,
+                                                                            titles, parentTitles, orderTitles);
+                        }
+                    }
                     // A dragged track is dropped on a playlist row; the card
                     // then asks what to do (TrackDragItem).
                     trackDropsEnabled: true
