@@ -99,6 +99,13 @@ TestCase {
              signalName: "rekordboxExportSyncRequested"},
             {engineUpdate: "library", syncNeeded: true, visible: true, label: "Engine DJ needs syncing",
              signalName: "rekordboxExportSyncRequested"},
+            // Only Seabass's record is behind (both libraries level): the
+            // export page compares in full and can remember the export;
+            // Sync Cue Points has nothing for it.
+            {engineUpdate: "record", syncNeeded: false, visible: true, label: "Record out of date",
+             signalName: "rekordboxExportSyncRequested"},
+            // The player will offer its import: that is Sync Cue Points'.
+            {engineUpdate: "record", syncNeeded: true, visible: true, label: "Sync Needed", signalName: "syncRequested"},
         ];
         for (const c of cases) {
             const name = "engineUpdate \"" + c.engineUpdate + "\", syncNeeded " + c.syncNeeded;

@@ -750,6 +750,9 @@ void testProposal()
     analyze(controller, stick);
     assertGoldenProposal(controller);
     assert(testing::fileBytes(stick.db) == before && "the analysis wrote nothing");
+    // The record is behind (40 against 128), but the libraries differ:
+    // the rows settle it, never a bare Remember this export.
+    assert(!controller.canRememberExport());
     std::cout << "proposal: export 128 against the record at 40 is R3b-proposal-final.txt's 24 rows OK\n";
 }
 
@@ -867,6 +870,49 @@ void testInSync()
         assert(session->pendingCount() == 0 && !session->writing() && "the record is there already");
         assert(fileBytes(recordOf(stick)) == record);
         std::cout << "insync: with the record, nothing to stage and nothing saved OK\n";
+    }
+
+    // The record behind the stick (export 120), both libraries level: the
+    // stick card says "record out of date" and leads here, and nothing but
+    // Remember this export ever brings the record forward. One click,
+    // saved through the session (backed up first), from the old record.
+    {
+        const auto stick = makeStick("t73_insync_behind", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        {
+            std::string error;
+            auto old = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+            assert(old && error.empty() && old->pdbSequence == 128);
+            old->pdbSequence = 120;
+            const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+                stick.root, *old, [](const std::string &) {}, &error);
+            assert(written && error.empty());
+            (void)written;
+        }
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.hasBaseline() && controller.proposalEmpty() && controller.baselineSequence() == 120
+               && controller.currentSequence() == 128);
+        assert(controller.canRememberExport() && "an empty page with a record behind offers Remember this export");
+        LibraryEditSession *session = sessionOf(stick);
+        assert(!session->canUndo());
+        QSignalSpy recorded(&controller, &RekordboxExportSyncController::recordSaved);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        controller.rememberExport();
+        assert(session->writing() && "saved at once");
+        for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+            finished.wait(100);
+        }
+        assert(!finished.isEmpty() && "the save finished");
+        waitUntilIdle(controller);
+        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        std::string error;
+        const auto now = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+        assert(error.empty() && now && now->pdbSequence == 128 && "the record is at the stick's export");
+        assert(recorded.size() == 1);
+        assert(session->canUndo() && "backed up first: Undo Last Save takes it back");
+        assert(controller.hasBaseline() && controller.proposalEmpty() && !controller.canRememberExport()
+               && "current now: nothing more to remember");
+        std::cout << "insync: a record behind the stick, Remember this export brings it to export 128 OK\n";
     }
 
     // No record yet: the first visit after Create Engine Library.

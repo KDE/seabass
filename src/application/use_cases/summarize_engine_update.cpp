@@ -16,6 +16,8 @@ std::string engineUpdateNeedName(EngineUpdateNeed need)
         return "cues";
     case EngineUpdateNeed::Library:
         return "library";
+    case EngineUpdateNeed::Record:
+        return "record";
     case EngineUpdateNeed::None:
         break;
     }
@@ -40,8 +42,11 @@ EngineUpdateNeed summarizeEngineUpdate(const domain::EngineUpdateProposal &track
     if (engineUpdateTouchesLibrary(tracksStagePlan)) {
         return EngineUpdateNeed::Library;
     }
-    const std::uint64_t level = tracksStagePlan.hasBaseline ? tracksStagePlan.baselineSequence : engineCounter;
-    return tracksStagePlan.currentSequence != level ? EngineUpdateNeed::Cues : EngineUpdateNeed::None;
+    if (tracksStagePlan.hasBaseline) {
+        return tracksStagePlan.currentSequence != tracksStagePlan.baselineSequence ? EngineUpdateNeed::Record
+                                                                                   : EngineUpdateNeed::None;
+    }
+    return tracksStagePlan.currentSequence != engineCounter ? EngineUpdateNeed::Cues : EngineUpdateNeed::None;
 }
 
 }  // namespace seabass::application

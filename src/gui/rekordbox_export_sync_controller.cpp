@@ -1077,6 +1077,62 @@ QString RekordboxExportSyncController::introText() const
     return text;
 }
 
+// What a record made from `analysis` keeps of the old one beyond the
+// items offered (stageSelected's save, and rememberExport's).
+//
+// The analysis answers the record holds (#136) stay in it, whether or
+// not this save offered their track: nextBaseline keeps only the
+// declines of items offered. A key this save answered anew, either
+// way, takes the new answer (rekordbox's side: no entry, the two agree
+// once it is written).
+//
+// So do a rating kept as Engine's (keptRatingAnswer) and the mark of a
+// comment Seabass wrote (seabassCommentMarker), #108, but only while
+// rekordbox still holds the value they stand for: the stars written
+// back, the comment written. A track this save did not offer has
+// rekordbox and Engine level, so a rekordbox value that moved on means
+// both did; the entry would only hold the record at the old value
+// (nextBaseline keeps a declined item's recorded value), and a later
+// change of either side would then read as both. Dropped, the record
+// takes the value both now have. A question left open is offered and
+// not applied, and nextBaseline carries its entry by itself.
+static void carryRememberedAnswers(const RekordboxExportSyncAnalysis &analysis,
+                                   const std::set<std::string> &applied, std::map<std::string, std::string> &declined)
+{
+    const auto stickRelativeOf = [root = analysis.stickRoot](const std::string &filePath) {
+        return baselineStickRelativePath(root, filePath);
+    };
+    const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
+    std::map<std::string, const domain::Track *> rekordboxNow;  // by pathKey, built when first needed
+    const auto rekordboxTrack = [&](const std::string &itemKey) -> const domain::Track * {
+        if (rekordboxNow.empty()) {
+            for (const auto &track : analysis.rekordbox) {
+                rekordboxNow.emplace(pathKeyOf(stickRelativeOf(track.filePath)), &track);
+            }
+        }
+        const auto parsed = domain::parseItemKey(itemKey);
+        const auto it = parsed ? rekordboxNow.find(parsed->pathKey) : rekordboxNow.end();
+        return it == rekordboxNow.end() ? nullptr : it->second;
+    };
+    if (analysis.baseline) {
+        for (const auto &[key, state] : analysis.baseline->declined) {
+            bool remembered = key.rfind("analysis:", 0) == 0;
+            if (state.rfind("kept ", 0) == 0) {
+                const domain::Track *now = rekordboxTrack(key);
+                const auto stars = now ? domain::effectiveRating(now->rating) : std::nullopt;
+                const std::string held = stars ? std::to_string(*stars) : std::string("none");
+                remembered = now && state.rfind("kept " + held + " over ", 0) == 0;
+            } else if (state.rfind("written ", 0) == 0) {
+                const domain::Track *now = rekordboxTrack(key);
+                remembered = now && domain::seabassCommentMarker(now->comment) == state;
+            }
+            if (remembered && !declined.count(key) && !applied.count(key)) {
+                declined.emplace(key, state);
+            }
+        }
+    }
+}
+
 bool RekordboxExportSyncController::proposalEmpty() const
 {
     return m_analysis && m_analysis->proposal.empty();
@@ -1096,10 +1152,22 @@ bool RekordboxExportSyncController::canStage() const
     return record.anyTicked || !record.declined.empty() || record.answeredWithoutAWrite;
 }
 
+// Nothing to write or decide, and the stick's record is missing or
+// older than export.pdb: nothing else ever brings it forward, so the
+// badge would keep asking for a sync this page has nothing for.
+bool RekordboxExportSyncController::canRememberExport() const
+{
+    if (!m_analysis || !m_analysis->proposal.empty()) {
+        return false;
+    }
+    const auto &proposal = m_analysis->proposal;
+    return !proposal.hasBaseline || proposal.baselineSequence != proposal.currentSequence;
+}
+
 void RekordboxExportSyncController::rememberExport()
 {
-    if (busy() || !m_analysis || !m_analysis->proposal.empty() || m_analysis->proposal.hasBaseline) {
-        return;  // only for matching libraries on a stick without a record
+    if (busy() || !canRememberExport()) {
+        return;  // only for matching libraries, and a record missing or behind
     }
     attachSession();
     LibraryEditSession *s = session();
@@ -1125,9 +1193,13 @@ void RekordboxExportSyncController::rememberExport()
         return baselineStickRelativePath(root, filePath);
     };
     const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
-    domain::RekordboxBaseline next =
-        domain::nextBaseline(nullptr, analysis.rekordbox, analysis.rekordboxPlaylists, analysis.currentSequence,
-                             record.offered, record.applied, record.declined, stickRelativeOf, pathKeyOf);
+    // From the old record where there is one, so what it declined, and the
+    // answers it remembers, stay declined.
+    std::map<std::string, std::string> declined = record.declined;
+    carryRememberedAnswers(analysis, record.applied, declined);
+    domain::RekordboxBaseline next = domain::nextBaseline(
+        analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox, analysis.rekordboxPlaylists,
+        analysis.currentSequence, record.offered, record.applied, declined, stickRelativeOf, pathKeyOf);
     // Said as what the user knows of the export, not as "1 record".
     const auto tracks = static_cast<int>(next.tracks.size());
     const auto playlists = static_cast<int>(
@@ -1926,50 +1998,7 @@ void RekordboxExportSyncController::stageSelected()
         return baselineStickRelativePath(root, filePath);
     };
     const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
-    // The analysis answers the record holds (#136) stay in it, whether or
-    // not this save offered their track: nextBaseline keeps only the
-    // declines of items offered. A key this save answered anew, either
-    // way, takes the new answer (rekordbox's side: no entry, the two agree
-    // once it is written).
-    //
-    // So do a rating kept as Engine's (keptRatingAnswer) and the mark of a
-    // comment Seabass wrote (seabassCommentMarker), #108, but only while
-    // rekordbox still holds the value they stand for: the stars written
-    // back, the comment written. A track this save did not offer has
-    // rekordbox and Engine level, so a rekordbox value that moved on means
-    // both did; the entry would only hold the record at the old value
-    // (nextBaseline keeps a declined item's recorded value), and a later
-    // change of either side would then read as both. Dropped, the record
-    // takes the value both now have. A question left open is offered and
-    // not applied, and nextBaseline carries its entry by itself.
-    std::map<std::string, const domain::Track *> rekordboxNow;  // by pathKey, built when first needed
-    const auto rekordboxTrack = [&](const std::string &itemKey) -> const domain::Track * {
-        if (rekordboxNow.empty()) {
-            for (const auto &track : analysis.rekordbox) {
-                rekordboxNow.emplace(pathKeyOf(stickRelativeOf(track.filePath)), &track);
-            }
-        }
-        const auto parsed = domain::parseItemKey(itemKey);
-        const auto it = parsed ? rekordboxNow.find(parsed->pathKey) : rekordboxNow.end();
-        return it == rekordboxNow.end() ? nullptr : it->second;
-    };
-    if (analysis.baseline) {
-        for (const auto &[key, state] : analysis.baseline->declined) {
-            bool remembered = key.rfind("analysis:", 0) == 0;
-            if (state.rfind("kept ", 0) == 0) {
-                const domain::Track *now = rekordboxTrack(key);
-                const auto stars = now ? domain::effectiveRating(now->rating) : std::nullopt;
-                const std::string held = stars ? std::to_string(*stars) : std::string("none");
-                remembered = now && state.rfind("kept " + held + " over ", 0) == 0;
-            } else if (state.rfind("written ", 0) == 0) {
-                const domain::Track *now = rekordboxTrack(key);
-                remembered = now && domain::seabassCommentMarker(now->comment) == state;
-            }
-            if (remembered && !declined.count(key) && !applied.count(key)) {
-                declined.emplace(key, state);
-            }
-        }
-    }
+    carryRememberedAnswers(analysis, applied, declined);
     domain::RekordboxBaseline next =
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,

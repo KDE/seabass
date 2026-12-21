@@ -390,6 +390,8 @@ TestCase {
              other: "syncRequested"},
             {engineUpdate: "cues", label: "Sync Needed", signalName: "syncRequested",
              other: "rekordboxExportSyncRequested"},
+            {engineUpdate: "record", label: "Record out of date", signalName: "rekordboxExportSyncRequested",
+             other: "syncRequested"},
         ];
         for (const route of routes) {
             model.setProperty(0, "engineUpdate", route.engineUpdate);

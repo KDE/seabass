@@ -622,22 +622,27 @@ Page {
                 }
             }
 
-            // The libraries match and the stick has no record yet: the
-            // record is what the next sync compares against, so it gets a
-            // button of its own that saves it at once, not an empty stage
-            // and a Save (#97).
+            // The libraries match and the stick has no record yet, or one
+            // older than its export (rekordbox and Engine both moved on
+            // alike): the record is what the next sync and the stick's badge
+            // compare against, so it gets a button of its own that saves it
+            // at once, not an empty stage and a Save (#97).
             RowLayout {
                 objectName: "rememberRow"
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
-                visible: root.controller.analyzed && root.controller.proposalEmpty && !root.controller.hasBaseline
+                visible: root.controller.analyzed && root.controller.canRememberExport
                 Label {
                     objectName: "rememberExportText"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted
-                    text: "Records this rekordbox export as the starting point, so the next sync can tell what "
-                        + "changed."
+                    text: root.controller.hasBaseline
+                        ? qsTr("Seabass's record of this stick is from export %1, older than the stick's export %2. "
+                          + "Nothing differs, so remembering this export brings the record up to date.")
+                            .arg(root.controller.baselineSequence).arg(root.controller.currentSequence)
+                        : "Records this rekordbox export as the starting point, so the next sync can tell what "
+                          + "changed."
                 }
                 Button {
                     objectName: "rememberExportButton"

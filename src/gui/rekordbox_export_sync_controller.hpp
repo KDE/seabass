@@ -82,6 +82,9 @@ class RekordboxExportSyncController : public StagedCueEditController
     // Analysed, and nothing to write or decide
     // (domain::EngineUpdateProposal::empty).
     Q_PROPERTY(bool proposalEmpty READ proposalEmpty NOTIFY analysisChanged)
+    // Analysed, nothing to write or decide, and the stick's record missing
+    // or older than export.pdb: rememberExport() is offered.
+    Q_PROPERTY(bool canRememberExport READ canRememberExport NOTIFY analysisChanged)
     // Writable rows ticked.
     Q_PROPERTY(int checkedCount READ checkedCount NOTIFY listChanged)
     // Conflicts not answered yet.
@@ -128,6 +131,7 @@ public:
     QVariantMap summaryCounts() const { return m_model.summaryCounts(); }
     QVariantMap legendTexts() const { return RekordboxExportSyncListModel::legendTexts(m_model.summaryCounts()); }
     bool proposalEmpty() const;
+    bool canRememberExport() const;
     int checkedCount() const { return m_model.checkedCount(); }
     int conflictCount() const { return m_model.unresolvedConflictCount(); }
     int startCueOverEngineCount() const { return m_model.startCueOverEngineCount(); }
@@ -158,7 +162,8 @@ public:
     Q_INVOKABLE void stageSelected();
     // Takes back what stageSelected() staged.
     Q_INVOKABLE void unstageAll();
-    // The libraries match and the stick has no record yet: records this
+    // The libraries match and the stick has no record yet, or one older
+    // than export.pdb (canRememberExport): records this
     // rekordbox export as the starting point of the next comparison, and
     // saves it at once through the session's save (backed up first, Undo
     // Last Save takes it away again). Nothing for the user to stage

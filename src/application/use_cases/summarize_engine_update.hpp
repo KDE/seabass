@@ -13,12 +13,14 @@ namespace seabass::application
 {
 
 // What the stick card's badge says about Sync after Rekordbox Export, in
-// one word: nothing to do, cues to look at, or a library change Engine
-// has not caught up with. See docs/sync-after-rekordbox-export-plan.md,
-// "The page", the badge paragraph.
-enum class EngineUpdateNeed { None, Cues, Library };
+// one word: nothing to do, cues to look at (no record: the player's import
+// counter is behind), a library change Engine has not caught up with, or
+// only Seabass's record of the stick behind its export. See
+// docs/sync-after-rekordbox-export-plan.md, "The page", the badge
+// paragraph.
+enum class EngineUpdateNeed { None, Cues, Library, Record };
 
-// The role's spelling: "", "cues", "library".
+// The role's spelling: "", "cues", "library", "record".
 std::string engineUpdateNeedName(EngineUpdateNeed need);
 
 // Whether the plan holds anything for the library: an edit, or a
@@ -34,12 +36,15 @@ bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
 // record and Engine already has the change, a track the record holds and
 // neither library does, a declined item.
 //
-// Library when the plan touches the library. Else Cues when rekordbox
-// exported since the record (its sequence is not the record's) or,
-// without a record, when Engine's import counter is not export.pdb's
-// sequence (the player would offer its import): only the cue pass can say
-// whether a cue changed. Else None. The plan's cue items are not looked
-// at: the Tracks stage read no cues, so they mean nothing here.
+// Library when the plan touches the library. Else Record when rekordbox
+// exported since the record (its sequence is not the record's): the
+// export page reads the cues in full, and when it finds nothing it offers
+// Remember this export, the one thing that brings the record forward.
+// Without a record, Cues when Engine's import counter is not export.pdb's
+// sequence (the player would offer its import). Else None. The plan's cue
+// items are not looked at: the Tracks stage read no cues, so they mean
+// nothing here. Nor are the analysis (grid, waveform) questions the page
+// adds on its own (raiseAnalysisConflicts): they never raise "library".
 EngineUpdateNeed summarizeEngineUpdate(const domain::EngineUpdateProposal &tracksStagePlan,
                                        std::uint64_t engineCounter);
 

@@ -297,17 +297,19 @@ int main(int argc, char **argv)
         std::cout << "case 2 (a current baseline: \"\" with no catalog read) OK\n";
 
         // rekordbox exported: the sequence moved, the library did not. The
-        // role flips to "cues" on the next refresh, not before.
+        // role flips to "record" (only Seabass's record is behind; the export
+        // page compares the cues and can remember the export) on the next
+        // refresh, not before.
         writePdbSequence(pioneer, 15133);
         assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole).isEmpty()
                && "the model holds the last answer until it is asked again");
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 3);
-        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("record"));
         // Both Tracks stages: the page's plan, which the badge runs, compares
         // rekordbox with Engine too, and case 1 dropped both from the cache.
         assert(g_passes.load() == afterInsert + 2 && "rekordbox's and Engine's Tracks stage, once each");
-        std::cout << "case 3 (the pdb sequence moved: \"cues\" after refreshSyncNeeded) OK\n";
+        std::cout << "case 3 (the pdb sequence moved: \"record\" after refreshSyncNeeded) OK\n";
 
         // The player's counter levelled (what any save with both catalogs
         // does): syncNeeded goes quiet on the next refresh, the
@@ -324,13 +326,13 @@ int main(int argc, char **argv)
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 4);
         assert(!model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool());
-        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("record"));
         std::cout << "case 4 (syncNeeded follows the counter through the same request) OK\n";
 
         // A track the record holds and neither library lists: the page has
         // nothing to remove, so the badge does not say "library" (it did,
         // and clicking it opened an empty page). rekordbox exported since
-        // the record (15133 against 15132): "cues".
+        // the record (15133 against 15132): "record".
         {
             std::string error;
             auto baseline = seabass::infrastructure::local::readRekordboxBaseline(root, &error);
@@ -346,7 +348,7 @@ int main(int argc, char **argv)
         }
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 5);
-        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues"));
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("record"));
         std::cout << "case 5 (a track the record holds and neither library lists: not \"library\") OK\n";
 
         // The stick from the report: the record is behind both libraries.
@@ -411,9 +413,27 @@ int main(int argc, char **argv)
         }
         controller.refreshSyncNeeded();
         waitForAnswer(model, mountPoint, answers, 6);
-        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("cues")
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole) == QStringLiteral("record")
                && "the badge agrees with the page");
         std::cout << "case 5b (the record behind both libraries: the badge agrees with the page) OK\n";
+
+        // The record brought up to the stick's export (what Remember this
+        // export saves when the page finds nothing): the badge clears.
+        {
+            std::string error;
+            auto baseline = seabass::infrastructure::local::readRekordboxBaseline(root, &error);
+            assert(baseline && error.empty());
+            baseline->pdbSequence = 15133;
+            const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+                root, *baseline, [](const std::string &) {}, &error);
+            assert(written && error.empty());
+            (void)written;
+        }
+        controller.refreshSyncNeeded();
+        waitForAnswer(model, mountPoint, answers, 7);
+        assert(roleText(model, row, DetectedStickListModel::EngineUpdateRole).isEmpty());
+        assert(!model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool());
+        std::cout << "case 5c (the record brought up to date: no badge) OK\n";
 
 
         // export.pdb rewritten outside Seabass while the stick stays
@@ -425,11 +445,11 @@ int main(int argc, char **argv)
             while (quiet.elapsed() < MediaController::CatalogStampIntervalMs + 1500) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             }
-            assert(answers == 6 && "catalogs untouched: the timer restarts nothing");
+            assert(answers == 7 && "catalogs untouched: the timer restarts nothing");
         }
         assert(!model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool());
         writePdbSequence(pioneer, 15134);
-        waitForAnswer(model, mountPoint, answers, 7);
+        waitForAnswer(model, mountPoint, answers, 8);
         assert(model.data(model.index(row), DetectedStickListModel::SyncNeededRole).toBool()
                && "15134 against 15133: the timer saw export.pdb change and asked again");
         std::cout << "case 6 (export.pdb changed outside Seabass: syncNeeded flips on the stat timer) OK\n";

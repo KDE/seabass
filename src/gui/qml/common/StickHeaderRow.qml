@@ -58,8 +58,9 @@ Rectangle {
     // a save settles that.
     signal syncRequested(string stickLabel, string rekordboxPath, string enginePath)
     // The same badge when rekordbox changed tracks, playlists or ratings
-    // Engine has not caught up with (engineUpdate "library"): Sync after
-    // Rekordbox Export is where that is settled.
+    // Engine has not caught up with (engineUpdate "library"), or when only
+    // Seabass's record of the stick is behind its export ("record"): Sync
+    // after Rekordbox Export is where that is settled.
     signal rekordboxExportSyncRequested(string stickLabel, string rekordboxPath, string enginePath)
     // The "Writes slowly" badge: USB Stick Performance is where the stick's
     // speed is measured and its wear checked.
@@ -83,9 +84,15 @@ Rectangle {
     readonly property bool hasEngine: root.hasRow && root.row.hasEngine === true
     readonly property bool hasOneLibrary: root.hasRow && root.row.hasOneLibrary === true
     readonly property bool syncNeeded: root.hasRow && root.row.syncNeeded === true
-    // "", "cues" or "library": DetectedStickListModel's EngineUpdateRole.
+    // "", "cues", "library" or "record": DetectedStickListModel's
+    // EngineUpdateRole.
     readonly property string engineUpdate: root.hasRow ? String(root.row.engineUpdate || "") : ""
     readonly property bool libraryNeedsSync: root.engineUpdate === "library"
+    // Both libraries level as far as the cheap read can tell, but rekordbox
+    // exported since Seabass last recorded the stick. The player's import
+    // offer (syncNeeded) is Sync Cue Points' and goes first.
+    readonly property bool recordBehind: root.engineUpdate === "record" && !root.syncNeeded
+    readonly property bool opensExportSync: root.libraryNeedsSync || root.recordBehind
     // Saves in this port lately write at half its usual speed or less:
     // DetectedStickListModel's SlowWriteRole, with nowMBps, wasMBps,
     // untilMonth and, when another port still writes fast, otherMBps.
@@ -386,7 +393,8 @@ Rectangle {
                             StatusBadge {
                                 objectName: "syncNeededBadge"
                                 visible: root.mounted && (root.engineUpdate !== "" || root.syncNeeded)
-                                label: root.libraryNeedsSync ? qsTr("%1 needs syncing").arg(FormatLabels.label("engine")) : "Sync Needed"
+                                label: root.libraryNeedsSync ? qsTr("%1 needs syncing").arg(FormatLabels.label("engine"))
+                                    : root.recordBehind ? qsTr("Record out of date") : "Sync Needed"
                                 badgeColor: Theme.warnIcon
                                 clickable: true
                                 tooltipText: root.libraryNeedsSync
@@ -394,6 +402,11 @@ Rectangle {
                                       + "this stick, and %2 has not caught up. Click to open Sync after "
                                       + "%1 Export, which brings %2 in line.")
                                         .arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
+                                    : root.recordBehind
+                                    ? qsTr("Seabass's record of this stick is older than the stick: %1 exported "
+                                      + "since Seabass last saved it. Click to open Sync after %1 Export, which "
+                                      + "compares both libraries and, if nothing differs, remembers this export.")
+                                        .arg(FormatLabels.rekordbox)
                                     : qsTr("%1 exported since %2 last caught up, so cue points may differ "
                                       + "and the player may offer an import that replaces the "
                                       + "%2 side. Click "
@@ -402,7 +415,7 @@ Rectangle {
                                 onClicked: {
                                     const rekordboxPath = root.hasRow ? String(root.row.rekordboxPath || "") : "";
                                     const enginePath = root.hasRow ? String(root.row.enginePath || "") : "";
-                                    if (root.libraryNeedsSync) {
+                                    if (root.opensExportSync) {
                                         root.rekordboxExportSyncRequested(root.label, rekordboxPath, enginePath);
                                     } else {
                                         root.syncRequested(root.label, rekordboxPath, enginePath);

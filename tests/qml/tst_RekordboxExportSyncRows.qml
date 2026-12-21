@@ -213,6 +213,7 @@ TestCase {
             property bool canUndo: false
             property bool onlyCues: false
             property bool proposalEmpty: true
+            property bool canRememberExport: false
             property bool hasBaseline: true
             property bool canStage: false
             property bool scanCancellable: false
@@ -331,6 +332,7 @@ TestCase {
             property bool canUndo: false
             property bool onlyCues: false
             property bool proposalEmpty: false
+            property bool canRememberExport: false
             property bool hasBaseline: true
             property bool scanCancellable: false
             property int checkedCount: 0

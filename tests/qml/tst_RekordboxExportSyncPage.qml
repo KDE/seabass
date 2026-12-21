@@ -687,7 +687,10 @@ TestCase {
             property bool canUndo: false
             property bool onlyCues: false
             property bool proposalEmpty: true
+            property bool canRememberExport: false
             property bool hasBaseline: true
+            property int baselineSequence: 15851
+            property int currentSequence: 15851
             property bool canStage: false
             property bool scanCancellable: false
             property int checkedCount: 0
@@ -735,12 +738,33 @@ TestCase {
         verify(save === null || !save.visible, "no save");
     }
 
+    // A record older than the stick's export, both libraries level (the
+    // stick card's "record out of date" badge leads here): the same
+    // button, saying why, so one click brings the record up to date.
+    function test_matchingLibrariesWithAnOldRecordOfferToRememberTheExport() {
+        const fake = createTemporaryObject(matchingControllerComponent, testCase,
+                                           {rows: stickFixture.emptyExportSyncRows(), canRememberExport: true,
+                                            baselineSequence: 15836, currentSequence: 15851});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        waitForRendering(page);
+        compare(findChild(page.header, "stageButton").visible, false, "nothing to stage");
+        const row = findChild(page.header, "rememberRow");
+        verify(row.visible, "the page offers to bring the record up to date");
+        compare(findChild(row, "rememberExportText").text,
+                "Seabass's record of this stick is from export 15836, older than the stick's export 15851. "
+                + "Nothing differs, so remembering this export brings the record up to date.");
+        mouseClick(findChild(row, "rememberExportButton"));
+        compare(fake.rememberCalls, 1);
+        compare(fake.stageCalls, 0);
+    }
+
     // Without a record: its own button, saying what it does, and the toast
     // after it in the controller's words.
     function test_matchingLibrariesWithoutARecordOfferToRememberTheExport() {
         const fake = createTemporaryObject(matchingControllerComponent, testCase,
                                            {rows: stickFixture.emptyExportSyncRows(), hasBaseline: false,
-                                            canStage: true});
+                                            canRememberExport: true, canStage: true});
         const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
         verify(page !== null);
         waitForRendering(page);
@@ -944,6 +968,7 @@ TestCase {
             property bool canUndo: false
             property bool onlyCues: false
             property bool proposalEmpty: false
+            property bool canRememberExport: false
             property bool hasBaseline: true
             property bool scanCancellable: false
             property int checkedCount: 0

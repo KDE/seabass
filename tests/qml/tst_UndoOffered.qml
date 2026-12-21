@@ -134,6 +134,7 @@ TestCase {
             property int undoCalls: 0
             property bool onlyCues: false
             property bool proposalEmpty: true
+            property bool canRememberExport: false
             property bool hasBaseline: true
             property bool scanCancellable: false
             property int checkedCount: 0

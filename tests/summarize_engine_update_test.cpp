@@ -129,6 +129,7 @@ void testNames()
     assert(engineUpdateNeedName(EngineUpdateNeed::None).empty());
     assert(engineUpdateNeedName(EngineUpdateNeed::Cues) == "cues");
     assert(engineUpdateNeedName(EngineUpdateNeed::Library) == "library");
+    assert(engineUpdateNeedName(EngineUpdateNeed::Record) == "record");
     std::cout << "names OK\n";
 }
 
@@ -168,9 +169,10 @@ void testWithBaseline()
     assert(summarize(r, engine(), b, 500, 500) == EngineUpdateNeed::None);
     // Engine's counter plays no part with a record.
     assert(summarize(r, engine(), b, 500, 14) == EngineUpdateNeed::None);
-    // rekordbox exported, nothing in the library moved: only the cue pass
-    // can tell whether a cue did.
-    assert(summarize(r, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
+    // rekordbox exported, nothing in the library moved: Seabass's record is
+    // behind, and the export page (which reads the cues in full, and can
+    // remember the export) is where that is settled.
+    assert(summarize(r, engine(), b, 501, 500) == EngineUpdateNeed::Record);
 
     // A track rekordbox added that Engine lacks: an add on the page.
     {
@@ -180,7 +182,7 @@ void testWithBaseline()
         // Declined at that state: quiet, the page leaves it out too.
         auto declined = b;
         declined.declined[trackItemKey("contents/d.mp3")] = engineUpdateStateHash("track:present:Contents/d.mp3");
-        assert(summarize(more, engine(), declined, 501, 500) == EngineUpdateNeed::Cues);
+        assert(summarize(more, engine(), declined, 501, 500) == EngineUpdateNeed::Record);
     }
     // A rating rekordbox changed: an edit on the page.
     {
@@ -201,7 +203,7 @@ void testWithBaseline()
     // both, or an import the player did). rekordbox differs from the
     // record, but Engine already has every change, so the page finds
     // nothing; the badge said "library" all the same, and clicking it
-    // opened an empty page. Now it says only that rekordbox exported.
+    // opened an empty page. Now it says only that the record is behind.
     {
         std::vector<Track> before = r;
         before.pop_back();
@@ -214,7 +216,7 @@ void testWithBaseline()
         assert(behind.findPlaylist(3)->path == "Old" && behind.findTrack("contents/c.mp3") == nullptr);
         const EngineUpdateProposal plan = planOf(r, engine(), behind, 501);
         assert(plan.empty() && "the page finds nothing to sync");
-        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Cues);
+        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Record);
         assert(summarize(r, engine(), behind, 501, 500) != EngineUpdateNeed::Library);
     }
     // A track the record holds and neither library lists any more: the
@@ -227,7 +229,7 @@ void testWithBaseline()
         gone.tracks.push_back(old);
         const EngineUpdateProposal plan = planOf(r, engine(), gone, 501);
         assert(plan.empty());
-        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Cues);
+        assert(application::summarizeEngineUpdate(plan, 500) == EngineUpdateNeed::Record);
     }
     // A cue rekordbox has and Engine lacks is the cue pass's, never the
     // library's: on the Tracks stage the plan's cue items mean nothing.
@@ -238,7 +240,7 @@ void testWithBaseline()
         hot.hotCueNumber = 1;
         hot.positionMs = 1000.0;
         cued[2].cues.push_back(hot);
-        assert(summarize(cued, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
+        assert(summarize(cued, engine(), b, 501, 500) == EngineUpdateNeed::Record);
         assert(summarize(cued, engine(), b, 500, 500) == EngineUpdateNeed::None);
     }
     std::cout << "with a baseline OK\n";
