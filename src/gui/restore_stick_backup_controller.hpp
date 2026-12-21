@@ -120,6 +120,12 @@ public:
     // restore(), after the user was told the drive at targetRoot is not the
     // one the preview was worked out for, and chose to go on anyway.
     Q_INVOKABLE void restoreAnyway(const QString &targetRoot, bool exact);
+    // Why a restore of the chosen backup onto `targetRoot` may not start
+    // now because a Clone or an Update copies from a stick it touches
+    // (#342): the stick restored to, the stick the backup lies on, or the
+    // stick it is a backup of, which the copy backs up first. Empty when
+    // none runs. restore() refuses with it; the Restore button says it.
+    Q_INVOKABLE QString copyRefusal(const QString &targetRoot) const;
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last restore's report and messages (the page's "Start Over").

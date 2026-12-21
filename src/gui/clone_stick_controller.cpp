@@ -394,7 +394,10 @@ void CloneStickController::start(bool exact)
     // reading that very backup; its lock would only refuse the copy
     // halfway, in words about a stick being written.
     if (const QString busySource = registry->copyFromRefusal(sourceId, m_sourceRoot); !busySource.isEmpty()) {
-        emit registry->directWriteRefused(sourceId, busySource, QStringLiteral("held"));
+        // Busy, when a job has the source; otherwise nothing holds it and
+        // only the restore of its backup has to end first.
+        const bool held = !registry->jobRefusal(sourceId, QStringLiteral("copyFrom"), m_sourceRoot).isEmpty();
+        emit registry->directWriteRefused(sourceId, busySource, held ? QStringLiteral("held") : QStringLiteral("waits"));
         return;
     }
     const QString archiveDir = QFileInfo(m_archivePath).absolutePath();
@@ -413,6 +416,7 @@ void CloneStickController::start(bool exact)
         }
         return;
     }
+    m_copyFrom = registry->holdCopyFrom(sourceId, m_sourceRoot, m_sourceLabel);
     setErrorMessage({});
     setStatusMessage({});
     m_result.clear();
@@ -552,6 +556,7 @@ void CloneStickController::onRunFinished()
     } else {
         m_writeHold.release();
     }
+    m_copyFrom.reset();
     // Runs again only when the target was never touched and the archive is
     // on neither stick (then the backup step wrote only to this computer),
     // and not when the user stopped it.

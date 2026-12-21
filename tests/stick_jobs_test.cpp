@@ -1088,6 +1088,122 @@ void aBackupOnAStickKeepsThatStickFromSaving()
     }
 }
 
+// A copy held after it has started, where it reads the source stick's
+// identity, until let go of or cancelled.
+std::atomic<bool> holdCopies{false};
+std::atomic<bool> copyHeld{false};
+
+void holdCopiesAtTheSourceRead()
+{
+    holdCopies = false;
+    copyHeld = false;
+    seabass::gui::CloneStickController::setStickReaderForTesting([](const QString &stickRoot) {
+        while (holdCopies) {
+            copyHeld = true;
+            QThread::msleep(5);
+        }
+        seabass::infrastructure::system::StickHardwareInfo info;
+        info.stickIdentifier = EditSessionRegistry::libraryIdReadFromMount(stickRoot).toStdString();
+        return info;
+    });
+}
+
+// The restore of `archive` onto `target` asked for, previewed first, and
+// whatever it did about it.
+QPointer<RestoreStickBackupController> askForARestore(Fixture &f, const fs::path &archive, const fs::path &target)
+{
+    auto *page = qobject_cast<RestoreStickBackupController *>(StickJobs::instance()->openRestore(pathToQString(f.backups)));
+    QPointer<RestoreStickBackupController> controller(page);
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(pathToQString(target));
+    spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+    page->restore(pathToQString(target), false);
+    spinABit();
+    return controller;
+}
+
+void letTheRestoreGo(QPointer<RestoreStickBackupController> controller)
+{
+    if (controller && controller->restoring()) {
+        endTheRestore(controller);
+        return;
+    }
+    StickJobs *jobs = StickJobs::instance();
+    if (controller) {
+        jobs->close(controller.data());
+    }
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+}
+
+// The other order (#342): a Clone or an Update copying from stick A runs,
+// and a restore that would read stick A's backup, write to stick A or read
+// a backup lying on stick A is asked for. Refused before it locks, holds
+// or opens anything, through the window's dialog, with what runs, why
+// and what to do next, and the Restore button says it first. A backup or
+// a restore beside another backup or restore is refused as one at a time
+// already (aSecondJobIsRefused).
+void aRestoreWaitsForACopyFromAStickItTouches()
+{
+    struct Case
+    {
+        const char *what;
+        bool archiveOnStickA;  // stick B's backup, lying on stick A
+        bool ontoStickA;
+        const char *sentence;
+    };
+    const Case cases[] = {
+        {"stick A's backup onto stick B", false, false,
+         "Seabass is copying STICKA to another stick right now. The copy first brings the backup of STICKA up to "
+         "date. Restore that backup when the copy is done, or cancel the copy."},
+        {"stick A's backup onto stick A", false, true,
+         "Seabass is copying STICKA to another stick right now. Restore a backup onto it when the copy is done, or "
+         "cancel the copy."},
+        {"stick B's backup, lying on stick A, onto stick B", true, false,
+         "Seabass is copying STICKA to another stick right now. Restore the backup on it when the copy is done, or "
+         "cancel the copy."},
+    };
+    for (const Case &c : cases) {
+        Fixture f;
+        const fs::path stickC = f.root / "STICKC";
+        makeStick(stickC);
+        listTheSticks({f.stickA, f.stickB, stickC});
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const fs::path archive = c.archiveOnStickA
+            ? moveBackupInto(backUpToTheComputer(f, f.stickB, "STICKB"), f.stickA / "Seabass Backups")
+            : backUpStickAToTheComputer(f);
+        const fs::path target = c.ontoStickA ? f.stickA : f.stickB;
+        holdCopiesAtTheSourceRead();
+        std::unique_ptr<seabass::gui::CloneStickController> clone =
+            configureAClone(f, f.stickA, "STICKA", stickC, "STICKC");
+        holdCopies = true;
+        clone->start(false);
+        expect(spinUntil([] { return copyHeld.load(); }) && clone->cloning(),
+               std::string(c.what) + ": a copy from stick A runs");
+        QSignalSpy refused(registry, &EditSessionRegistry::directWriteRefused);
+        QPointer<RestoreStickBackupController> controller = askForARestore(f, archive, target);
+        expect(controller && !controller->restoring() && !restoreHeld.load(),
+               std::string(c.what) + ": the restore does not start");
+        expect(!seabass::infrastructure::StickJobGate::instance().holds(target),
+               std::string(c.what) + ": and holds nothing");
+        const QString said = refused.isEmpty() ? QString() : refused.front().at(1).toString();
+        expect(refused.count() == 1 && said == QString::fromLatin1(c.sentence),
+               std::string(c.what) + ": refused at once, saying why", said.toStdString());
+        const QString button = controller ? controller->copyRefusal(pathToQString(target)) : QString();
+        expect(button == QString::fromLatin1(c.sentence), std::string(c.what) + ": the Restore button says it first",
+               button.toStdString());
+        letTheRestoreGo(controller);
+        clone->cancel();
+        holdCopies = false;
+        spinUntil([&] { return !clone->busy(); });
+        expect(registry->copyRunningRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA), QStringLiteral("restore"))
+                   .isEmpty(),
+               std::string(c.what) + ": the copy done, a restore may start");
+        clone.reset();
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
+        EditSessionRegistry::setStickRootOfFolderForTesting({});
+    }
+}
+
 void aBackupKeepsOnlyItsStickFromSaving()
 {
     Fixture f;
@@ -1169,6 +1285,7 @@ int main(int argc, char **argv)
     aBackupKeepsOnlyItsStickFromSaving();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
+    aRestoreWaitsForACopyFromAStickItTouches();
     theDjSoftwareGuardWatchesDuringABackup();
 
     fs::remove_all(sandbox, ec);

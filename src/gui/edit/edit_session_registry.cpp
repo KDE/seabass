@@ -869,6 +869,9 @@ QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &
     if (purpose == QLatin1String("restore-archive")) {
         return QStringLiteral("Seabass is restoring a backup of %1 right now.").arg(name);
     }
+    if (purpose == QLatin1String("copy")) {
+        return QStringLiteral("Seabass is copying %1 to another stick right now.").arg(name);
+    }
     return QStringLiteral("Seabass is backing up %1 right now.").arg(name);
 }
 
@@ -878,6 +881,9 @@ namespace
 // every sentence jobRefusalSentence() says.
 QString jobDoneWhen(const QString &purpose)
 {
+    if (purpose == QLatin1String("copy")) {
+        return QStringLiteral("when the copy is done, or cancel the copy.");
+    }
     return purpose == QLatin1String("backup") ? QStringLiteral("when the backup is done, or cancel the backup.")
                                               : QStringLiteral("when the restore is done.");
 }
@@ -963,6 +969,11 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
         next = QStringLiteral("A copy from %1 first brings that backup up to date. Copy from it ").arg(name);
     } else if (action == QLatin1String("copyFrom")) {
         next = QStringLiteral("Copy from it ");
+    } else if (action == QLatin1String("restoreFrom")) {
+        next = QStringLiteral("Restore the backup on it ");
+    } else if (action == QLatin1String("restoreBackupOf")) {
+        // The stick restored to is another: say why the restore waits.
+        next = QStringLiteral("The copy first brings the backup of %1 up to date. Restore that backup ").arg(name);
     } else if (action == QLatin1String("freeUp")) {
         next = QStringLiteral("Free up space on it ");
     } else if (action == QLatin1String("speedTest")) {
@@ -1039,6 +1050,50 @@ QString EditSessionRegistry::copyFromRefusal(const QString &libraryId, const QSt
         name = QStringLiteral("this stick");
     }
     return jobRefusalSentence(QStringLiteral("restore-archive"), name, QStringLiteral("copyFrom"));
+}
+
+std::shared_ptr<void> EditSessionRegistry::holdCopyFrom(const QString &libraryId, const QString &mountPoint,
+                                                        const QString &stickLabel)
+{
+    if (libraryId.isEmpty()) {
+        return {};
+    }
+    CopiesFrom &copies = m_copiesFrom[libraryId];
+    ++copies.count;
+    copies.mountPoint = mountPoint;
+    copies.stickLabel = stickLabel;
+    emit stateChanged();
+    QPointer<EditSessionRegistry> self(this);
+    return std::shared_ptr<void>(nullptr, [self, libraryId](void *) {
+        if (!self) {
+            return;
+        }
+        const auto it = self->m_copiesFrom.find(libraryId);
+        if (it != self->m_copiesFrom.end() && --it->second.count <= 0) {
+            self->m_copiesFrom.erase(it);
+        }
+        emit self->stateChanged();
+    });
+}
+
+QString EditSessionRegistry::copyRunningRefusal(const QString &libraryId, const QString &mountPoint,
+                                                const QString &action) const
+{
+    auto it = libraryId.isEmpty() ? m_copiesFrom.end() : m_copiesFrom.find(libraryId);
+    if (it == m_copiesFrom.end() && !mountPoint.isEmpty()) {
+        const std::string mount = mountPoint.toStdString();
+        it = std::find_if(m_copiesFrom.begin(), m_copiesFrom.end(), [&](const auto &entry) {
+            return !entry.second.mountPoint.isEmpty() && application::samePath(entry.second.mountPoint.toStdString(), mount);
+        });
+    }
+    if (it == m_copiesFrom.end()) {
+        return {};
+    }
+    QString name = stickNameFor(it->first, it->second.stickLabel);
+    if (name.isEmpty()) {
+        name = QStringLiteral("this stick");
+    }
+    return jobRefusalSentence(QStringLiteral("copy"), name, action);
 }
 
 QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const

@@ -165,6 +165,10 @@ private:
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
     DirectWriteHold m_writeHold;
+    // While the copy runs: a restore that would read the source's backup,
+    // write to the source or read a backup lying on it waits for the copy
+    // (EditSessionRegistry::holdCopyFrom, #342).
+    std::shared_ptr<void> m_copyFrom;
     // A copy stopped by a pulled stick before it wrote anything starts
     // again once that stick is back (#232).
     PulledTaskRerun m_rerun;

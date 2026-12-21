@@ -102,7 +102,8 @@ Page {
         && root.preview.filesToWrite !== undefined && root.preview.enoughFreeSpace !== false && root.controller.busy !== true
         && root.otherJobRefusal.length === 0
     // Another restore or a backup runs, of any stick: one at a time
-    // (#342). Or an import writes to the chosen drive. The sentence the
+    // (#342). Or an import writes to the chosen drive, or a copy runs
+    // from a stick this restore touches (copyRefusal). The sentence the
     // code refuses with, shown by the button.
     property var stickJobs: StickJobs
     // This page shows its job itself: the bar at the foot of the window
@@ -110,7 +111,23 @@ Page {
     readonly property bool showsStickJob: true
     readonly property string otherJobRefusal: !root.stickJobs ? ""
         : (root.stickJobs.startRefusal || (root.stickJobs.importing && root.selectedDisk
-            ? root.stickJobs.importRefusal("restore", root.selectedDisk.mountPoint || "") : ""))
+            ? root.stickJobs.importRefusal("restore", root.selectedDisk.mountPoint || "") : "")
+           || root.copyRefusal)
+    // A Clone or an Update copies from a stick this restore touches: the
+    // stick restored to, the one the backup lies on, or the one it is a
+    // backup of (#342).
+    readonly property string copyRefusal: {
+        if (!root.controller || typeof root.controller.copyRefusal !== "function") {
+            return "";
+        }
+        // Read again when a write comes or goes, or another backup is chosen.
+        const writes = EditSessionRegistry.writesRunning;
+        const archive = root.controller.archiveInfo;
+        if (writes < 0 || !archive) {
+            return "";
+        }
+        return root.controller.copyRefusal(root.selectedDisk ? (root.selectedDisk.mountPoint || "") : "");
+    }
     // Opened again on a restore that went on without its page, or that
     // ended meanwhile (#342): the same controller, which is not set up
     // afresh from the preselection.

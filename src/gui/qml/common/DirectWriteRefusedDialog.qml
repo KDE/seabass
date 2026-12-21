@@ -17,12 +17,14 @@ MessageDialog {
     id: dialog
     objectName: "directWriteRefusedDialog"
     property string reason: ""
-    // "readOnly", "held" or "oneAtATime" (a second backup or restore,
-    // #342), as directWriteRefused() says.
+    // "readOnly", "held", "oneAtATime" (a second backup or restore,
+    // #342) or "waits" (nothing holds the stick, but a task on its backup
+    // has to end first, #342), as directWriteRefused() says.
     property string kind: "readOnly"
     severity: SeabassDialog.Warning
     closePolicy: Popup.NoAutoClose
     title: dialog.kind === "oneAtATime" ? "One at a time"
+        : dialog.kind === "waits" ? "Wait for it to finish"
         : (dialog.kind === "held" ? "This stick is busy" : "This library is read-only")
     headline: dialog.reason
     detailText: dialog.kind === "readOnly" ? "Nothing was changed." : ""

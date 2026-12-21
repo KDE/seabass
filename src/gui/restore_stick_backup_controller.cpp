@@ -535,6 +535,33 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     emit progressChanged();
 }
 
+QString RestoreStickBackupController::copyRefusal(const QString &targetRoot) const
+{
+    auto *registry = EditSessionRegistry::instance();
+    if (!targetRoot.isEmpty()) {
+        const QString onTarget =
+            registry->copyRunningRefusal(registry->libraryIdForPath(targetRoot), targetRoot, QStringLiteral("restore"));
+        if (!onTarget.isEmpty()) {
+            return onTarget;
+        }
+    }
+    if (m_archivePath.isEmpty()) {
+        return {};
+    }
+    const QString folder = QFileInfo(m_archivePath).absolutePath();
+    const QString archiveStick = registry->listedStickRootHolding(folder);
+    if (!archiveStick.isEmpty()) {
+        const QString onIt = registry->copyRunningRefusal(registry->libraryIdForPath(archiveStick), archiveStick,
+                                                          QStringLiteral("restoreFrom"));
+        if (!onIt.isEmpty()) {
+            return onIt;
+        }
+    }
+    const QString archiveId = m_archiveInfo.value("identifier").toString();
+    return archiveId.isEmpty() ? QString()
+                               : registry->copyRunningRefusal(archiveId, QString(), QStringLiteral("restoreBackupOf"));
+}
+
 void RestoreStickBackupController::restore(const QString &targetRoot, bool exact)
 {
     // Consumed first, before anything can return. restoreAnyway() confirms
@@ -548,6 +575,13 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     if (busy() || m_archivePath.isEmpty() || targetRoot.isEmpty()) {
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true,
                             QString());
+        return;
+    }
+    // Before anything is locked, held or opened: a copy from a stick this
+    // restore touches would only refuse it halfway, by the backup's lock.
+    if (const QString copying = copyRefusal(targetRoot); !copying.isEmpty()) {
+        auto *registry = EditSessionRegistry::instance();
+        emit registry->directWriteRefused(registry->libraryIdForPath(targetRoot), copying, QStringLiteral("waits"));
         return;
     }
     // The drive about to be written has to be the drive the user saw the

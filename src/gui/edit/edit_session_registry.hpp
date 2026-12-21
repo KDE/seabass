@@ -353,7 +353,8 @@ public:
     // library is not held for that: its saves go on. Only a Clone or an
     // Update from its stick waits (copyFromRefusal), since that backs the
     // stick up first, into the very backup the restore reads. Given back
-    // when the returned token goes.
+    // when the returned token goes. The token itself is empty: test
+    // whether it is held by keeping it, not by its value.
     std::shared_ptr<void> holdArchiveRead(const QString &libraryId, const QString &stickLabel);
     // Why a Clone or an Update from the stick with this library (or at
     // `mountPoint`) may not start now, as jobRefusal() says it with
@@ -361,6 +362,19 @@ public:
     // a backup of it (holdArchiveRead). Empty when it may. The card says
     // it before the click, CloneStickController::start() refuses with it.
     Q_INVOKABLE QString copyFromRefusal(const QString &libraryId, const QString &mountPoint = QString()) const;
+    // A Clone or an Update copies from the stick with this library, at
+    // `mountPoint`, for as long as the returned token is held (#342).
+    // What a restore asks before it starts (copyRunningRefusal): the copy
+    // backs that stick up first, maybe into the very backup the restore
+    // would read. Given back when the token goes. The token itself is
+    // empty: test whether it is held by keeping it, not by its value.
+    std::shared_ptr<void> holdCopyFrom(const QString &libraryId, const QString &mountPoint, const QString &stickLabel);
+    // Why a restore may not start now because a copy from a stick it
+    // touches runs, or empty. `action`: "restore" (onto that stick),
+    // "restoreFrom" (the backup lies on that stick) or "restoreBackupOf"
+    // (the backup is of that stick's library). The stick is found by its
+    // library id or at `mountPoint`.
+    QString copyRunningRefusal(const QString &libraryId, const QString &mountPoint, const QString &action) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has
@@ -514,6 +528,15 @@ private:
         QString stickLabel;
     };
     std::map<QString, ArchiveReads> m_archiveReads;
+    // library id -> the copies running from its stick, where that stick
+    // is mounted and its name (holdCopyFrom).
+    struct CopiesFrom
+    {
+        int count = 0;
+        QString mountPoint;
+        QString stickLabel;
+    };
+    std::map<QString, CopiesFrom> m_copiesFrom;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;
