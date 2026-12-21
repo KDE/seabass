@@ -140,7 +140,7 @@ Counted restoreCounted(const RestoreOptions &options)
     return out;
 }
 
-void print(const std::string &what, const Counted &c)
+void report(const std::string &what, const Counted &c)
 {
     std::cout << what << ": " << c.summary.filesWritten << " files written, " << c.counts.fileFlushes
               << " file flushes, " << c.counts.directorySyncs << " directory flushes, " << c.counts.filesystemFlushes
@@ -163,7 +163,7 @@ int main()
         for (int run = 0; run < 3; ++run) {
             fs::remove_all(options.targetRoot, ec);
             fs::create_directories(options.targetRoot);
-            print("timing run " + std::to_string(run + 1) + " on " + seabass::pathToUtf8(options.targetRoot),
+            report("timing run " + std::to_string(run + 1) + " on " + seabass::pathToUtf8(options.targetRoot),
                   restoreCounted(options));
         }
         fs::remove_all(options.targetRoot, ec);
@@ -174,7 +174,7 @@ int main()
         Fixture small("small", 20, 30);
         assert(BackupStick::execute(small.backup).status == BackupOutcomeStatus::Complete);
         const Counted few = restoreCounted(small.restore);
-        print("small restore", few);
+        report("small restore", few);
         assert(few.summary.status == RestoreSummary::Status::Restored);
         assertSameTree(small.stick, small.target);
 
@@ -183,7 +183,7 @@ int main()
         Fixture big("big", 1500, 2000);
         assert(BackupStick::execute(big.backup).status == BackupOutcomeStatus::Complete);
         const Counted many = restoreCounted(big.restore);
-        print("big restore", many);
+        report("big restore", many);
         assert(many.summary.status == RestoreSummary::Status::Restored);
         assert(many.summary.filesWritten > 5000);
         assertSameTree(big.stick, big.target);
