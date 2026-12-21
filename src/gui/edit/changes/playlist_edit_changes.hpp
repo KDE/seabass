@@ -1092,6 +1092,8 @@ public:
     QStringList playlistNamesReliedOn() const override;
     QStringList playlistNamesMade() const override;
     QStringList playlistFoldersMoved() const override { return m_isFolder ? playlistNamesMade() : QStringList{}; }
+    // The playlist moved, by its titles as staged (Browse's staging checks).
+    const std::vector<std::string> &playlistTitles() const { return m_playlist; }
     // What is moved is a folder, as the stick was read.
     void movesFolder(bool folder) { m_isFolder = folder; }
 

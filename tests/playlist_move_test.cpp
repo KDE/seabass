@@ -901,6 +901,20 @@ int main(int argc, char **argv)
         std::cout << "case 6b (a same-title sibling) done\n";
     }
     {
+        // The same in one library alone (F2/P2 in Engine only): Save still
+        // refuses the whole move, names that library, and writes nothing
+        // anywhere. Browse refuses such a move when it is staged
+        // (moveIntoTwinRefusal); this pins Save's net under it.
+        const Stick k = stick("clash-one");
+        made.push_back(k.root);
+        infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), std::vector<std::string>{"F2", "P2"});
+        expectRefused(k, "a same-title sibling in one library", {move(k, "P2", "F2", "")},
+                      {"\"P2\" is not moved, nothing was changed: Engine DJ already has a \"P2\" in \"F2\"; rename "
+                       "one of them first."},
+                      {"rekordbox already has", "OneLibrary already has"});
+        std::cout << "case 6b' (a same-title sibling in one library) done\n";
+    }
+    {
         // A library lacking the playlist is left alone; one lacking the
         // target folder refuses the whole move.
         const Stick k = stick("partial");

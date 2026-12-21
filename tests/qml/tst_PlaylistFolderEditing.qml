@@ -1212,6 +1212,85 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // A playlist moved into a folder that already holds one of its title
+    // would make two of one name side by side, and Save refuses the whole
+    // move (and the save with it). It is refused when it is dropped or
+    // asked for, says where, what and in which library, and nothing is
+    // staged: not the move on a folder's middle, not the move and order of
+    // a drop between rows, not a move asked by name. A clash in one
+    // library alone is said for that one. A move into a folder without
+    // one of its title is still staged.
+    function test_aMoveIntoAFolderHoldingItsTitleIsRefusedWhenDropped() {
+        const stick = boxAndSoloStick();
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(stickFixture.plantPlaylistsInOrder(stick, library, ["A", "Z"]), "A and Z in " + library);
+        }
+        verify(stickFixture.plantPlaylistsInOrder(stick, "engine", ["Box/Z"]), "Box/Z in Engine alone");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Box", 0, true, false), node("Box/A", 1, false, true), node("Box/B", 1, false, true),
+                               node("Box/C", 1, false, true), node("Solo", 0, false, true), node("A", 0, false, true)],
+            playlistTrackCounts: ({})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C|Solo|A");
+        const everywhere = "Not moved: \"Box\" already holds a playlist called \"A\" in rekordbox, OneLibrary and "
+                           + "Engine DJ, and two of one name side by side cannot be told apart. Rename one of them, "
+                           + "then move it again.";
+        const nothingStaged = (what) => {
+            compare(session.pendingCount, 0, what + ": nothing is staged");
+            compare(spokenMoveAndOrder(edits), "", what);
+            compare(names(list), "All tracks|Box|Box/A|Box/B|Box/C|Solo|A", what + ": the rows stay");
+        };
+
+        // On Box's middle: the move in last.
+        dragDrop(list, "A", "Box", 0.5);
+        compare(settledEdits(edits), everywhere);
+        nothingStaged("on the folder's middle");
+        // Between two rows of Box: the move in last and Box's order.
+        dragDrop(list, "A", "Box/B", 0.2);
+        compare(settledEdits(edits), everywhere);
+        nothingStaged("between two rows");
+        // Asked by name, as a kept move is staged again.
+        verify(edits.movePlaylist(pioneer, engine, ["A"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), everywhere);
+        nothingStaged("asked by name");
+        // Box/Z is in Engine DJ alone: that is the one said.
+        verify(edits.movePlaylist(pioneer, engine, ["Z"], ["Box"], ""), edits.errorMessage);
+        const said = settledEdits(edits);
+        compare(said, "Not moved: \"Box\" already holds a playlist called \"Z\" in Engine DJ, and two of one name "
+                + "side by side cannot be told apart. Rename one of them, then move it again.");
+        verify(said.indexOf("--") < 0 && said.indexOf("\u2014") < 0, said);
+        nothingStaged("in one library");
+
+        // Box holds no Solo: that move is staged.
+        dragDrop(list, "Solo", "Box", 0.5);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 1, 5000);
+        compare(spokenMoveAndOrder(edits), "move Solo > Box");
+
+        // Box's A moved out first, into a new folder, by a staged move:
+        // Save writes that before, so the move in is Save's to decide, and
+        // staged. A staged rename of Box's A would not let it through: a
+        // move relying on a name a waiting edit takes away is refused.
+        verify(edits.createFolder(pioneer, engine, "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.movePlaylist(pioneer, engine, ["Box", "A"], ["Crate"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 3, 5000);
+        verify(edits.movePlaylist(pioneer, engine, ["A"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        tryCompare(session, "pendingCount", 4, 5000);
+        compare(spokenMoveAndOrder(edits), "move Solo > Box | folder | move Box/A > Crate | move A > Box");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // A "/" in a title is no level (#324): folder AC holds DC and Other in
     // Engine DJ, and a playlist "AC/DC" is at the top level. DC dragged
     // within AC is told apart from the top-level one by its titles, so its

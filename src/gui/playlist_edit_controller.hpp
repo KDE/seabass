@@ -781,6 +781,14 @@ private:
     // top level), as the stick (`into`) and this session tell; empty when
     // it can, or when only Save can tell (a move or new folder waits).
     QString moveTargetRefusal(const QString &target, const PlaylistWhereabouts &into) const;
+    // Why `title` cannot be moved into the folder `parentTitles` (empty:
+    // the top level): `there` (looked up by those titles and `title`)
+    // finds a playlist or folder of that title in a library that also
+    // holds the one moved (`having`), and Save would refuse the whole move
+    // for it. Empty when none does, or when a change staged before takes
+    // that one away first (Save decides then).
+    QString moveIntoTwinRefusal(const QString &title, const QStringList &parentTitles, const QStringList &having,
+                                const PlaylistWhereabouts &there) const;
     // createFolder's checks and staging; `moveTitles` (empty for a plain
     // createFolder) names a row to move into the folder once it is staged.
     bool createFolderImpl(const QString &rekordboxPath, const QString &enginePath, const QString &name,

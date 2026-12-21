@@ -780,49 +780,83 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                        return;
                    }
                }
-               auto change = std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent, before,
-                                                                  where.onStick, staging);
-               change->movesFolder(isFolder);
-               if (!m_session->stage(std::move(change))) {
-                   // The session refused the change itself: the stick locked
-                   // by another Seabass, or another page's edits (one library
-                   // is edited by one page at a time). Say what happened, why
-                   // and what next, and take back whatever was staged for the
-                   // move through onRefused (createFolderHolding's folder).
-                   QString why;
-                   QString next;
-                   if (m_session->writing()) {
-                       why = m_session->writeRefusalText();
-                   } else if (m_session->editsBrowsedBackup()) {
-                       why = QStringLiteral("this is a backup being browsed, and a backup is never changed");
-                       next = QStringLiteral("Make the move on the stick itself. ");
-                   } else if (const QString libraryId = libraryIdFor(rekordboxPath, enginePath);
-                              EditSessionRegistry::instance()->isLockedByOther(libraryId)) {
-                       why = QStringLiteral("another Seabass has the stick locked");
-                       next = QStringLiteral("Remove the lock in the stick's lock dialog, or wait for the other "
-                                             "Seabass to finish, then try again. ");
-                   } else {
-                       why = QStringLiteral("another page is editing this stick's playlists now");
-                       next = QStringLiteral("Save or discard that page's edits, then try again. ");
+               const auto stageMove = [=, this]() {
+                   auto change = std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent,
+                                                                      before, where.onStick, staging);
+                   change->movesFolder(isFolder);
+                   if (!m_session->stage(std::move(change))) {
+                       // The session refused the change itself: the stick
+                       // locked by another Seabass, or another page's edits
+                       // (one library is edited by one page at a time). Say
+                       // what happened, why and what next, and take back
+                       // whatever was staged for the move through onRefused
+                       // (createFolderHolding's folder).
+                       QString why;
+                       QString next;
+                       if (m_session->writing()) {
+                           why = m_session->writeRefusalText();
+                       } else if (m_session->editsBrowsedBackup()) {
+                           why = QStringLiteral("this is a backup being browsed, and a backup is never changed");
+                           next = QStringLiteral("Make the move on the stick itself. ");
+                       } else if (const QString libraryId = libraryIdFor(rekordboxPath, enginePath);
+                                  EditSessionRegistry::instance()->isLockedByOther(libraryId)) {
+                           why = QStringLiteral("another Seabass has the stick locked");
+                           next = QStringLiteral("Remove the lock in the stick's lock dialog, or wait for the other "
+                                                 "Seabass to finish, then try again. ");
+                       } else {
+                           why = QStringLiteral("another page is editing this stick's playlists now");
+                           next = QStringLiteral("Save or discard that page's edits, then try again. ");
+                       }
+                       refuse(QStringLiteral("Moving \"%1\" into \"%2\" was not staged: %3 %4Nothing is waiting "
+                                             "to be saved for the move.")
+                                  .arg(playlistTitles.back(),
+                                       target.isEmpty() ? QStringLiteral("the top level") : target, why, next));
+                       return;
                    }
-                   refuse(QStringLiteral("Moving \"%1\" into \"%2\" was not staged: %3 %4Nothing is waiting to be "
-                                         "saved for the move.")
-                              .arg(playlistTitles.back(),
-                                   target.isEmpty() ? QStringLiteral("the top level") : target, why, next));
+                   m_staged.insert(id);
+                   record(id, {QStringLiteral("move-playlist"), playlistTitles.join(PlaylistFileSeparator), QString(),
+                               parentTitles.join(PlaylistFileSeparator), -1, beforeSibling});
+                   if (m_replaying) {
+                       // An order kept as one drop with this move finds it
+                       // here.
+                       m_replayMoves[playlistTitles.join(PlaylistFileSeparator)] = id;
+                   }
+                   ++m_pendingRevision;
+                   emit pendingChanged();
+                   if (onStaged) {
+                       onStaged(id);
+                   }
+               };
+               if (playlistTitles.mid(0, playlistTitles.size() - 1) == parentTitles) {
+                   stageMove();  // within its own folder: it is the one of that title there
                    return;
                }
-               m_staged.insert(id);
-               record(id, {QStringLiteral("move-playlist"), playlistTitles.join(PlaylistFileSeparator), QString(),
-                           parentTitles.join(PlaylistFileSeparator), -1, beforeSibling});
-               if (m_replaying) {
-                   // An order kept as one drop with this move finds it here.
-                   m_replayMoves[playlistTitles.join(PlaylistFileSeparator)] = id;
-               }
-               ++m_pendingRevision;
-               emit pendingChanged();
-               if (onStaged) {
-                   onStaged(id);
-               }
+               // Into another folder that already holds one of its title,
+               // in a library holding it: Save would refuse the whole move
+               // (and the save with it), so it is refused now. Found by
+               // titles: a "/" in one (#324) is no level.
+               std::vector<std::string> landedTitles = parent;
+               landedTitles.push_back(playlist.back());
+               lookUpByTitles(rekordboxPath, enginePath, landedTitles,
+                      [=, this](const PlaylistWhereabouts &there) {
+                          if (const QString refusal =
+                                  moveIntoTwinRefusal(playlistTitles.back(), parentTitles, where.having, there);
+                              !refusal.isEmpty()) {
+                              refuse(refusal);
+                              return;
+                          }
+                          // Asked again: another page may have staged since.
+                          if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {
+                              refuse(refusal);
+                              return;
+                          }
+                          if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
+                              refuse(refusal);
+                              return;
+                          }
+                          stageMove();
+                      },
+                      refuse);
            },
            /*withReach=*/false, refuse);
     return true;
@@ -1002,6 +1036,50 @@ bool PlaylistEditController::movePlaylistInOrder(const QString &rekordboxPath, c
                 },
                 playlistTitles);
         });
+}
+
+QString PlaylistEditController::moveIntoTwinRefusal(const QString &title, const QStringList &parentTitles,
+                                                   const QStringList &having, const PlaylistWhereabouts &there) const
+{
+    QStringList clash;
+    for (const QString &library : having) {
+        if (there.having.contains(library)) {
+            clash << library;
+        }
+    }
+    if (clash.isEmpty()) {
+        return {};
+    }
+    const QString target = parentTitles.join(QLatin1Char('/'));
+    const QString taken = target.isEmpty() ? title : target + QLatin1Char('/') + title;
+    // A move staged before this one that takes that one out of the folder:
+    // Save writes it first, and decides then. Any other change touching it
+    // leaves it there, and the refusal stands. (A staged rename or delete
+    // of it never gets here: treeEditReliesOnRemoved refuses the move
+    // first.)
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            const auto *move = dynamic_cast<const MovePlaylistChange *>(change.get());
+            if (move == nullptr) {
+                continue;
+            }
+            QStringList moved;
+            for (const std::string &t : move->playlistTitles()) {
+                moved << QString::fromStdString(t);
+            }
+            const QStringList made = move->playlistNamesMade();
+            if (moved.join(QLatin1Char('/')) == taken && !made.isEmpty() && !made.contains(taken)) {
+                return {};
+            }
+        }
+    }
+    const QString place = target.isEmpty() ? QStringLiteral("The top level")
+                                           : QStringLiteral("\"%1\"").arg(target);
+    const bool folder = !there.folders.isEmpty() || there.holdingOthers.contains(QLatin1String("engine"));
+    const QString kind = folder ? QStringLiteral("a folder") : QStringLiteral("a playlist");
+    return QStringLiteral("Not moved: %1 already holds %2 called \"%3\" in %4, and two of one name side by side "
+                          "cannot be told apart. Rename one of them, then move it again.")
+        .arg(place, kind, title, spokenNames(clash));
 }
 
 QString PlaylistEditController::moveTargetRefusal(const QString &target, const PlaylistWhereabouts &into) const
