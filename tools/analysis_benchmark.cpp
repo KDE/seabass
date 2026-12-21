@@ -232,6 +232,40 @@ private:
             || relative == fs::path("Engine Library") / "Database2";
     }
 
+    // A link to the original, so nothing of the stick is copied. Where
+    // symlinks are not to be had (MinGW's libstdc++ has none on Windows; the
+    // MSVC ones need a privilege), a folder is made again and every file in
+    // it hard linked: the same bytes, not a copy. Where even that fails (the
+    // scratch on another volume), the first error stands.
+    static void linkTo(const fs::path &original, const fs::path &link)
+    {
+        std::error_code ec;
+        if (fs::is_directory(original)) {
+            fs::create_directory_symlink(original, link, ec);
+        } else {
+            fs::create_symlink(original, link, ec);
+        }
+        if (!ec) {
+            return;
+        }
+        std::error_code ignored;
+        if (fs::is_directory(original)) {
+            fs::create_directory(link);
+            for (const fs::directory_entry &entry : fs::directory_iterator(original)) {
+                try {
+                    linkTo(entry.path(), link / entry.path().filename());
+                } catch (const fs::filesystem_error &) {
+                    throw fs::filesystem_error("cannot link", original, link, ec);
+                }
+            }
+            return;
+        }
+        fs::create_hard_link(original, link, ignored);
+        if (ignored) {
+            throw fs::filesystem_error("cannot link", original, link, ec);
+        }
+    }
+
     void mirror(const fs::path &from, const fs::path &to, int depth)
     {
         for (const fs::directory_entry &entry : fs::directory_iterator(from)) {
@@ -246,7 +280,7 @@ private:
                 fs::copy_file(entry.path(), to / name);
                 ++m_copied;
             } else {
-                fs::create_symlink(entry.path(), to / name);
+                linkTo(entry.path(), to / name);
             }
         }
     }
