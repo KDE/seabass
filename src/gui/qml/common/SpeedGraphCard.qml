@@ -35,14 +35,16 @@ ColumnLayout {
         return out;
     }
     function latest(write) {
-        let at = "", mbps = -1;
+        // By the instant, not by the text: stamps with and without milliseconds do not sort as strings.
+        let at = -Infinity, mbps = -1;
         for (const line of root.lines) {
             if (line.write !== write) {
                 continue;
             }
             for (const p of line.points) {
-                if (p.atUtc >= at) {
-                    at = p.atUtc;
+                const t = Date.parse(p.atUtc);
+                if (t >= at) {
+                    at = t;
                     mbps = p.mbps;
                 }
             }

@@ -149,6 +149,8 @@ public:
     // Asks for the graph of the stick last measured: scope "this" (the port it is in),
     // "port" (the one named) or "all". Read off the GUI thread; the newest ask wins.
     Q_INVOKABLE void showSpeeds(const QString &scope, const QString &port = QString());
+    // Tests: a measurement's result applied as the page would.
+    void applyResultForTesting(StickPerformanceResult &&result) { applyResult(std::move(result)); }
     // Tests: the stick a measurement would have read (filesystemInfo's keys).
     void setMeasuredStickForTesting(const QVariantMap &filesystemInfo)
     {

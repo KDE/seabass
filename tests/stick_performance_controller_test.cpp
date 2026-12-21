@@ -388,8 +388,19 @@ void speedSeriesTest()
           "the sentence says the same in words: " + series.value("sentence").toString().toStdString());
     check(series.value("portChoiceAvailable").toBool() && series.value("ports").toStringList() == QStringList({"2-1", "3-2"}), "both ports to choose from");
 
+    // A blank stick measured next: its own (unknown) port, not the last stick's.
+    seabass::gui::StickPerformanceResult blank;
+    blank.filesystemInfo = {{"stickIdentifier", "BLANK-STICK"}, {"usbPort", ""}, {"usbSpeedMbps", 480.0}};
+    blank.needsScratchFiles = true;
+    controller.applyResultForTesting(std::move(blank));
+    controller.showSpeeds("this");
+    check(waitUntil([&] { return changed.count() >= 2; }, 20000), "the blank stick's graph arrives");
+    check(controller.speedSeries().value("currentPort").toString().isEmpty(), "it is of the blank stick's port, not the last one's");
+    controller.setMeasuredStickForTesting(
+        {{"stickIdentifier", QString::fromStdString(id)}, {"usbPort", "2-1"}, {"usbSpeedMbps", 5000.0}});
+
     controller.showSpeeds("all");
-    check(waitUntil([&] { return changed.count() >= 2; }, 20000), "all ports arrives");
+    check(waitUntil([&] { return changed.count() >= 3; }, 20000), "all ports arrives");
     series = controller.speedSeries();
     check(series.value("scope").toString() == "all" && series.value("slowSinceUtc").toString().isEmpty()
               && series.value("usualWriteMbps").toDouble() < 0.0,

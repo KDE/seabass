@@ -149,7 +149,8 @@ TestCase {
         verify(m !== undefined);
         mouseMove(graph, m.x, m.y);
         tryVerify(() => graph.hovered !== null, 3000);
-        compare(graph.describe(graph.hovered), "Write 96 MB/s, 2 Nov, port 2-1");
+        // The day is the viewer's own, whatever zone that is.
+        compare(graph.describe(graph.hovered), "Write 96 MB/s, " + Qt.formatDate(new Date(m.at), "d MMM") + ", port 2-1");
     }
 
     // No dash on screen: the texts the graph says have none.
@@ -161,6 +162,13 @@ TestCase {
         shot(series({lines: [line("", false, [80, 82])], ports: [], portChoiceAvailable: false, usualWriteMbps: -1,
                      bandBelowMbps: -1, slowSinceUtc: "", sentence: "", enoughForTrend: false, scope: "all"}), "two-points");
         shot({lines: [], ports: [], portChoiceAvailable: false, enoughForTrend: false}, "empty");
+    }
+
+    // The newest figure is the newest by the instant: a stamp with milliseconds is later than the same second without.
+    function test_latestComparesInstantsNotText() {
+        const c = card(series({lines: [{port: "2-1", write: false, points: [
+            {atUtc: "2026-11-05T10:00:00Z", mbps: 80}, {atUtc: "2026-11-05T10:00:00.500Z", mbps: 70}]}]}));
+        verify(findChild(c, "speedLatest").text.indexOf("Read 70 MB/s") === 0, findChild(c, "speedLatest").text);
     }
 
     function test_noEmDash() {

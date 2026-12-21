@@ -1308,6 +1308,10 @@ void StickPerformanceController::applyResult(StickPerformanceResult &&result)
         return;
     }
     m_filesystemInfo = result.filesystemInfo;
+    // With the stick's own link and port, before the blank-stick return below: the graph asks as the
+    // results change, and must not take the last stick's port for this one's.
+    m_usbSpeedMbps = result.filesystemInfo.value("usbSpeedMbps").toDouble();
+    m_usbPort = result.filesystemInfo.value("usbPort").toString();
     m_needsScratchFiles = result.needsScratchFiles;
     if (result.needsScratchFiles) {
         emit resultsChanged();
@@ -1321,8 +1325,6 @@ void StickPerformanceController::applyResult(StickPerformanceResult &&result)
     if (!result.recordedAtUtc.isEmpty()) {
         m_lastRecordedAtUtc = result.recordedAtUtc;
     }
-    m_usbSpeedMbps = result.filesystemInfo.value("usbSpeedMbps").toDouble();
-    m_usbPort = result.filesystemInfo.value("usbPort").toString();
     m_measuredAt = QDateTime::currentDateTime().toString(QStringLiteral("d MMM yyyy, HH:mm"));
     emit resultsChanged();
     if (!result.writeEstimate.isEmpty()) {
