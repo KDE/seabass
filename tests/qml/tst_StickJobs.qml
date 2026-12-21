@@ -548,4 +548,26 @@ TestCase {
         compare(controller.pendingCancelDecision, false);
         compare(controller.statusMessage, "Kept. The next backup continues from here.", "kept, not discarded");
     }
+
+    // A keep or discard runs (it may be a discard the page started): the
+    // question does not promise Stop and close keeps anything, only that
+    // the choice made finishes first.
+    function test_l_aRunningKeepOrDiscardIsNotPromisedAKeep() {
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {runningKind: "decide", runningName: "JOBL"});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs});
+        verify(guard.ask());
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        compare(dialog.detailText, "The keep or discard that was chosen finishes first, either way; then the window "
+                + "can close.");
+        findChild(dialog, "stopAndCloseButton").clicked();
+        const stopping = findChild(guard, "stickJobStoppingDialog");
+        tryCompare(stopping, "opened", true, 5000);
+        compare(stopping.detailText, "The keep or discard that was chosen finishes first. The window closes by itself "
+                + "once it is done.");
+        jobs.runningKind = "";
+        compare(stopping.detailText, "The keep or discard that was chosen finishes first. The window closes by itself "
+                + "once it is done.", "said as it was when stopped");
+        jobs.running = false;
+    }
 }

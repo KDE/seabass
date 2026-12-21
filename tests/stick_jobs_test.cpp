@@ -486,6 +486,67 @@ void aRefusedKeepIsForgottenOnceAnswered()
     expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
 }
 
+// The same, answered keep (as the page's dialog and the bar's "Keep what
+// was copied" both do, through keepPartial), and seen only through what
+// the window does: a later cancelled backup's open question holds the
+// window again (closing asks), and Close when done keeps it.
+void aRefusedKeepAnsweredKeepIsAskedAboutAgain()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    holdAfterFiles = 1;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    jobs->close(page);
+    page->cancel();
+    expect(spinUntil([&] { return controller && !controller->busy() && controller->pendingCancelDecision(); }),
+           "cancelled with no page: the bar asks keep or discard");
+    seabass::gui::DirectWriteHold other;
+    expect(!other.acquire({registry->libraryIdForPath(pathToQString(f.stickA))}, QStringLiteral("STICKA"), {})
+                .has_value(),
+           "another task holds it for a write");
+    jobs->stopAll();
+    expect(spinUntil([&] { return !jobs->running(); }) && controller && controller->pendingCancelDecision(),
+           "the automatic keep is refused: the window would go");
+    other.release();
+    controller->keepPartial();
+    expect(spinUntil([&] { return controller && !controller->busy() && !controller->pendingCancelDecision(); })
+               && controller->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "answered keep: kept");
+    spinABit();
+
+    writeFile(f.stickA / "Contents" / "d.mp3", std::string(300'000, 'd'));
+    writeFile(f.stickA / "Contents" / "e.mp3", std::string(300'000, 'e'));
+    held = false;
+    controller->backUp();
+    expect(spinUntil([] { return held.load(); }), "a new backup runs");
+    controller->cancel();
+    expect(spinUntil([&] { return controller && !controller->busy() && controller->pendingCancelDecision(); }),
+           "cancelled again: its question is open");
+    spinABit();
+    expect(jobs->running() && jobs->runningKind() == QStringLiteral("pending"),
+           "it holds the window: closing asks about it", jobs->runningKind().toStdString());
+    jobs->setCloseWhenDone(true);
+    expect(spinUntil([&] { return !jobs->running(); }) && controller && !controller->pendingCancelDecision()
+               && controller->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "and Close when done keeps it", controller ? controller->statusMessage().toStdString() : std::string());
+    jobs->setCloseWhenDone(false);
+    for (const QVariant &value : jobs->items()) {
+        if (auto *item = qobject_cast<seabass::gui::StickJobItem *>(value.value<QObject *>())) {
+            item->dismiss();
+        }
+    }
+    if (controller) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+    }
+    expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
 // A cancelled backup whose keep or discard waits on its page holds the
 // window as a run does: closing asks first. Close when done then keeps it.
 void anOpenQuestionHoldsTheWindow()
@@ -739,6 +800,7 @@ int main(int argc, char **argv)
     stopAllKeepsWhatWasCopied();
     aRefusedKeepStillLetsTheWindowClose();
     aRefusedKeepIsForgottenOnceAnswered();
+    aRefusedKeepAnsweredKeepIsAskedAboutAgain();
     anOpenQuestionHoldsTheWindow();
     closeWhenDoneKeepsACancelledBackup();
     aRunningRestoreOutlivesItsPage();

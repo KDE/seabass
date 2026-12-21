@@ -30,6 +30,8 @@ Item {
 
     readonly property bool jobsRunning: guard.jobs !== null && guard.jobs.running === true
     readonly property string kind: guard.jobs !== null ? (guard.jobs.runningKind || "") : ""
+    // What ran when Stop and close was pressed, for the line while it stops.
+    property string stoppedKind: ""
     readonly property string name: guard.jobs !== null && (guard.jobs.runningName || "").length > 0
         ? guard.jobs.runningName : "a USB stick"
     readonly property bool restoring: guard.kind === "restore"
@@ -87,6 +89,8 @@ Item {
             : guard.kind === "pending"
             ? "Close when done and Stop and close both keep what was copied so far, and the next backup goes on "
               + "from there."
+            : guard.kind === "decide"
+            ? "The keep or discard that was chosen finishes first, either way; then the window can close."
             : "Stop and close keeps what was copied so far, and the next backup goes on from there."
         acceptText: "Close when done"
         acceptObjectName: "closeWhenDoneButton"
@@ -108,6 +112,7 @@ Item {
         }
         onAlternateRequested: {
             guard.closeWhenEnded = true;
+            guard.stoppedKind = guard.kind;
             guard.jobs.stopAll();
             stoppingDialog.open();
             guard.closeIfEnded();
@@ -126,6 +131,8 @@ Item {
         detailText: guard.notice.length > 0 ? "The window closes in a moment."
             : guard.restoring
             ? "The window closes by itself once the file in hand is done."
+            : guard.stoppedKind === "decide"
+            ? "The keep or discard that was chosen finishes first. The window closes by itself once it is done."
             : "What was copied is kept. The window closes by itself once the backup has stopped."
         // The window is not closing after all: no close a moment later.
         onClosed: noticeTimer.stop()
