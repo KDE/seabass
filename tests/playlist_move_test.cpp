@@ -1732,7 +1732,8 @@ int main(int argc, char **argv)
         check(r.error.contains(QStringLiteral("folder-marks file")),
               "marks-garbage: the error names the folder-marks file as the cause (got \"" + r.error.toStdString()
                   + "\")");
-        check(r.error.contains(pathToQString(file)),
+        // The message spells the file as the system does (backslashes on Windows), not as Qt paths are.
+        check(r.error.contains(QString::fromStdString(pathToUtf8(file))),
               "marks-garbage: the error says where that file is (got \"" + r.error.toStdString() + "\")");
         check(r.error.contains(QStringLiteral("not a folder-marks file")),
               "marks-garbage: the error says what is wrong with it (got \"" + r.error.toStdString() + "\")");
@@ -1753,7 +1754,7 @@ int main(int argc, char **argv)
         }
         const SaveLoopResult r99 = save(k, {folder(k, "Fresh")});
         check(!r99.error.isEmpty(), "marks-garbage: a newer-version store fails the save too");
-        check(r99.error.contains(QStringLiteral("folder-marks file")) && r99.error.contains(pathToQString(file)),
+        check(r99.error.contains(QStringLiteral("folder-marks file")) && r99.error.contains(QString::fromStdString(pathToUtf8(file))),
               "marks-garbage: the newer-version error names the file and where it is (got \""
                   + r99.error.toStdString() + "\")");
         check(r99.error.contains(QStringLiteral("newer than this build reads")),
