@@ -54,6 +54,8 @@ Item {
     // saves, and a click says blockedClicked() for the page to show what
     // it waits for. A page with no button at all looks unfinished.
     property string blockedText: ""
+    // What the tooltip says over a blocked button.
+    property string blockedToolTip: "Show what is still to answer"
     readonly property bool blocked: root.blockedText.length > 0 && root.pendingCount === 0
         && !(root.hasSession && root.session.state === "writing")
     signal blockedClicked()
@@ -158,7 +160,7 @@ Item {
         // less than the count already did. The tooltip's job is "what am
         // I about to save"; the page itself lists the detail.
         ToolTip.text: {
-            if (root.blocked) return "Show what is still to answer";
+            if (root.blocked) return root.blockedToolTip;
             if (!root.hasSession) return "";
             if (root.pendingCount === 0) return "No unsaved changes";
             var shown = 3;

@@ -58,6 +58,8 @@ Item {
     // question left"), said on the button; a click on it then says
     // saveBlockedClicked().
     property string saveBlockedText: ""
+    // The button's tooltip while it is blocked.
+    property string saveBlockedToolTip: "Show what is still to answer"
     // No save for the moment: see SaveOverlayButton.held.
     property bool saveHeld: false
     // A page whose Save removes something for good says what, in a few
@@ -436,6 +438,7 @@ Item {
         label: host.shownSaveLabel
         savesInBackground: host.savesInBackground
         blockedText: host.saveBlockedText
+        blockedToolTip: host.saveBlockedToolTip
         held: host.saveHeld
         asksFirst: host.asksBeforeSave
         onBlockedClicked: host.saveBlockedClicked()

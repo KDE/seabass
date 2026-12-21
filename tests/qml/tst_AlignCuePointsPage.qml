@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
@@ -1473,5 +1474,279 @@ TestCase {
 
         page.destroy();
         wait(0);
+    }
+
+    // #393: the page as Main.qml shows it, pushed on the app's stack with
+    // the player bar under it and the watermark (the brand mark and the
+    // playing track's ring) drawn over it, so a click goes through
+    // whatever sits over a row in the app.
+    Component {
+        id: shellPageComponent
+        AlignCuePointsPage { stickLabel: "TESTSTICK" }
+    }
+    Component {
+        id: mainShellComponent
+        Item {
+            id: shell
+            width: testCase.width
+            height: testCase.height
+            required property var player
+            readonly property alias stack: shellStack
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.background
+            }
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+                FadeStackView {
+                    id: shellStack
+                    objectName: "stackView"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    arriveDuration: 0
+                    leaveDuration: 0
+                }
+                PlayerBar {
+                    objectName: "playerBar"
+                    Layout.fillWidth: true
+                    visible: shell.player.hasTrack
+                    controller: shell.player
+                }
+            }
+            WatermarkLayer {
+                objectName: "watermarkLayer"
+                source: "qrc:/qt/qml/SeabassGui/qml/icons/seabass_mascot.png"
+            }
+            WatermarkRing {
+                objectName: "watermarkRing"
+                playbackController: shell.player
+            }
+        }
+    }
+    // A player with a track loaded and playing: the bar shows, and so does
+    // the ring where a shader runs.
+    Component {
+        id: loadedPlayerComponent
+        QtObject {
+            signal seeked()
+            property bool hasTrack: true
+            property string title: "Click track"
+            property string artist: "Seabass"
+            property string artworkPath: ""
+            property string fallbackArtworkPath: ""
+            property real position: 20000
+            property real duration: 180000
+            property bool playing: true
+            property string errorMessage: ""
+            property var waveform: []
+            property var cues: []
+            property int trackSerial: 1
+            property int durationSerial: 1
+            property real bpm: 120
+            property string musicKey: "8A"
+            property string currentFormat: "rekordbox"
+            function beatTicksAt(durationMs, widthPx) { return []; }
+            function togglePlay() {}
+            function seek(ms) {}
+            function stop() {}
+        }
+    }
+    function openInShell(stick, fake) {
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const player = createTemporaryObject(loadedPlayerComponent, testCase);
+        const shell = createTemporaryObject(mainShellComponent, testCase, {player: player});
+        verify(shell !== null, "the app's frame must instantiate");
+        const props = {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library",
+                       playbackController: fake ? null : realPlayback};
+        if (fake) {
+            props.controllerForTesting = fake;
+        }
+        const page = shell.stack.push(shellPageComponent, props);
+        verify(page !== null, "the page must instantiate");
+        tryVerify(() => !shell.stack.busy, 5000, "the page has arrived");
+        const c = page.controller;
+        tryVerify(() => c.checked && !c.busy, 120000, "the stick is measured");
+        const bar = findChild(shell, "playerBar");
+        verify(bar.visible && bar.height > 0, "the player bar is up");
+        verify(page.height < shell.height, "the page is above the bar");
+        verify(findChild(shell, "watermarkRing") !== null);
+        verify(waitForPolish(testCase.Window.window));
+        return {shell: shell, page: page, c: c, libraryId: libraryId, list: findChild(page, "alignList")};
+    }
+    // The page off the stack before the frame (and a fake controller) go.
+    function closeShell(o) {
+        o.shell.stack.clear();
+        o.shell.destroy();
+        wait(0);
+    }
+
+    // #393: a real click on a row's tick ticks it, past the player bar and
+    // the watermark over the page, and opens nothing. With nothing ticked
+    // Align is greyed and says why; a click on it writes nothing. Ticked,
+    // it writes the row.
+    function test_aClickOnATickTicksItOnThePageAsTheAppShowsIt() {
+        const o = openInShell(freshStick());
+        o.c.toleranceMs = 100;
+        verify(waitForPolish(testCase.Window.window));
+        const overlay = findChild(o.page, "saveOverlay");
+        const save = findChild(overlay, "saveButton");
+        const reason = findChild(overlay, "saveBlockedLabel");
+        compare(overlay.visible, true, "Align is there before anything is ticked");
+        compare(overlay.canSave, false, "and greyed");
+        compare(reason.visible, true, "saying why");
+        compare(reason.text, "Tick a track first");
+        mouseClick(save);
+        compare(o.c.stagedCount, 0, "a click on it ticks nothing");
+        compare(EditSessionRegistry.sessionFor(o.libraryId).pendingCount, 0, "and stages nothing");
+
+        showRow(o, "rekordbox:102");
+        const row = rowItem(o, "rekordbox:102");
+        const tick = findChild(row, "rowTick");
+        compare(tick.enabled, true);
+        mouseClick(tick);
+        compare(tick.checked, true, "the click ticks it");
+        compare(byKey(o.c)["rekordbox:102"].ticked, true);
+        compare(o.c.stagedCount, 1);
+        compare(row.expanded, false, "the row does not take the tick's click");
+        compare(overlay.canSave, true, "Align is enabled");
+        compare(reason.visible, false);
+
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        mouseClick(save);
+        tryVerify(() => summary !== null, 120000, "a click on Align writes it");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        tryVerify(() => !o.c.busy, 120000);
+        compare(byKey(o.c)["rekordbox:102"], undefined, "aligned, and gone from the list");
+        closeShell(o);
+    }
+
+    // #393: a held-back row says why on its own line, not only in the
+    // tooltip of a tick that takes no hover, and a real click on its tick
+    // ticks nothing and opens nothing.
+    function test_aHeldRowSaysWhyAndItsTickTakesNoClick() {
+        const o = openInShell(freshStick());
+        o.c.toleranceMs = 100;
+        showRow(o, "engine:103");
+        const row = rowItem(o, "engine:103");
+        compare(row.sameOffset, true);
+        compare(row.libraryOffset, true);
+        const why = findChild(row, "rowHeldReason");
+        verify(why !== null, "the row has a reason line");
+        compare(why.visible, true);
+        compare(why.text, "Can't be ticked: off by exactly what this MP3 sits apart in rekordbox and in Engine DJ. "
+                + "Sync Cue Points puts that right.");
+        const tick = findChild(row, "rowTick");
+        compare(tick.enabled, false);
+        mouseClick(tick);
+        compare(tick.checked, false, "the click ticks nothing");
+        compare(o.c.stagedCount, 0);
+        compare(row.expanded, false, "and opens nothing");
+        compare(findChild(rowItem(o, "rekordbox:102"), "rowHeldReason").visible, false, "a row that can be ticked has none");
+        closeShell(o);
+    }
+
+    // #393: Select All ticks the rows that can be ticked and no other, and
+    // it and Select None look alike.
+    function test_selectAllTicksOnlyTheTickableRowsOnThePageAsTheAppShowsIt() {
+        const o = openInShell(freshStick());
+        o.c.toleranceMs = 100;
+        verify(waitForPolish(testCase.Window.window));
+        const all = findChild(o.page, "selectAllButton");
+        const none = findChild(o.page, "selectNoneButton");
+        compare(all.flat, none.flat, "alike");
+        compare(all.flat, false);
+        compare(String(all).replace(/\(.*$/, "").replace(/_QML.*$/, ""),
+                String(none).replace(/\(.*$/, "").replace(/_QML.*$/, ""), "one control");
+        mouseClick(all);
+        compare(tickedKeys(o), ["engine:107", "rekordbox:102", "rekordbox:105"]);
+        for (const r of rows(o.c)) {
+            compare(r.ticked, !r.sameOffset, r.key);
+        }
+        mouseClick(none);
+        compare(tickedKeys(o), []);
+        closeShell(o);
+    }
+
+    // #393: where no row shown can be ticked (here a playlist of held rows,
+    // with rows to tick in other playlists), Select All, Select None and
+    // Align are greyed, and the page says why. Each row says its own why.
+    Component {
+        id: recordingFakeComponent
+        QtObject {
+            property bool busy: false
+            property bool writing: false
+            property bool checked: true
+            property int stagedCount: 0
+            property int toleranceMs: 20
+            property int maximumToleranceMs: 250
+            property int cuePointCount: 2
+            property int tickableCount: 2
+            property int tickedCount: 0
+            property int hiddenTickedCount: 0
+            property int tracksMeasured: 6
+            property string errorMessage: ""
+            property string playlistName: "Warm-up"
+            property var playlistNames: ["Warm-up", "Peak"]
+            property var playlistTrackCounts: ({"Warm-up": 2, "Peak": 2})
+            property int scanCurrent: 0
+            property int scanTotal: 0
+            property string scanLabel: ""
+            property var tracks: ListModel {}
+            property var calls: []
+            function scan(a, b) {}
+            function cancelScan() {}
+            function setTicked(i, t) { calls.push("setTicked"); }
+            function tickAll(t) { calls.push("tickAll"); }
+            function stage() {}
+            function unstage() {}
+        }
+    }
+    function test_onlyHeldRowsGreySelectAllAndSayWhy() {
+        const fake = createTemporaryObject(recordingFakeComponent, testCase);
+        const grid = fakeTrackRow(0, true);
+        const mp3 = fakeTrackRow(1, true);
+        mp3.libraryOffset = true;
+        fake.tracks.append(grid);
+        fake.tracks.append(mp3);
+        const o = openInShell("/nonexistent/TESTSTICK", fake);
+        tryCompare(o.list, "count", 2);
+        verify(waitForPolish(testCase.Window.window));
+        const all = findChild(o.page, "selectAllButton");
+        const none = findChild(o.page, "selectNoneButton");
+        compare(all.visible && none.visible, true);
+        compare(all.enabled, false, "Select All has nothing shown to tick");
+        compare(none.enabled, false, "nor Select None to untick");
+        const note = findChild(o.page, "alignNothingTickable");
+        compare(note.visible, true, "the page says why");
+        verify(note.text.startsWith("None of these tracks can be ticked: "), note.text);
+        mouseClick(all);
+        mouseClick(none);
+        compare(fake.calls, [], "the greyed buttons do nothing");
+        const overlay = findChild(o.page, "saveOverlay");
+        compare(overlay.visible, true);
+        compare(overlay.canSave, false);
+        compare(findChild(overlay, "saveBlockedLabel").text, "Nothing here can be aligned");
+        mouseClick(findChild(overlay, "saveButton"));
+        compare(fake.calls, []);
+        const gridRow = findChild(o.page, "alignRow_engine:0");
+        compare(findChild(gridRow, "rowHeldReason").visible, true);
+        compare(findChild(gridRow, "rowHeldReason").text,
+                "Can't be ticked: every cue point is off by the same amount, so the beat grid is more likely "
+                + "shifted. Analyse the track again, or copy rekordbox's beat grid.");
+        mouseClick(findChild(gridRow, "rowTick"));
+        compare(fake.calls, [], "a greyed tick takes no click");
+        compare(gridRow.expanded, false);
+        compare(findChild(findChild(o.page, "alignRow_engine:1"), "rowHeldReason").text,
+                "Can't be ticked: off by exactly what this MP3 sits apart in rekordbox and in Engine DJ. "
+                + "Sync Cue Points puts that right.");
+        closeShell(o);
     }
 }

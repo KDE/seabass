@@ -17,7 +17,12 @@ import SeabassGui
 //
 // A track whose cue points are all off by one amount is listed and cannot
 // be ticked: its grid is more likely shifted than its cues misplaced, and
-// moving the cues onto it would move them all off the music.
+// moving the cues onto it would move them all off the music. Nor can one
+// off by its MP3's offset between the libraries, which is Sync Cue Points'
+// to put right. Such a row says why on a line of its own (#393): a greyed
+// tick takes no hover, so its tooltip alone was never seen. Select All
+// and Align, with no row shown that can be ticked, are greyed and say why
+// too, never a click that does nothing.
 //
 // A row's tick is its staging (#225): ticked, its listed cue points are
 // staged onto their nearest beats; a cue placed by hand ticks its row.
@@ -57,6 +62,20 @@ Page {
         feature: "align-cues"
         saveLabel: "Align"
         quietCleanSaves: true
+        // Up from the start, saying what it waits for (#393): a tick, or,
+        // with no row shown that can be ticked, nothing at all.
+        saveBlockedText: !root.controller.checked || root.controller.busy || alignList.count === 0
+            || root.controller.stagedCount > 0 ? ""
+            : root.shownTickableCount > 0 ? "Tick a track first" : "Nothing here can be aligned"
+        saveBlockedToolTip: root.shownTickableCount > 0 ? "Show the first track that can be ticked"
+            : "No track shown can be ticked: each row says why."
+        onSaveBlockedClicked: {
+            const first = root.firstTickableRow();
+            if (first >= 0) {
+                root.focusByKeyboard = true;
+                root.focusRow(first);
+            }
+        }
         anchors.fill: parent
         libraryId: typeof EditSessionRegistry !== "undefined"
             ? EditSessionRegistry.libraryIdForPath(root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath) : ""
@@ -74,6 +93,30 @@ Page {
     function formatLabel(format) { return FormatLabels.label(format); }
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
+    }
+
+    // The rows shown that can be ticked: not held back (sameOffset is the
+    // model's word for held, whatever the reason).
+    function firstTickableRow() {
+        void root.controller.tickableCount;
+        for (let i = 0; i < alignList.count; ++i) {
+            const t = root.controller.tracks.get(i);
+            if (t && !t.sameOffset) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    readonly property int shownTickableCount: {
+        void root.controller.tickableCount;
+        let count = 0;
+        for (let i = 0; i < alignList.count; ++i) {
+            const t = root.controller.tracks.get(i);
+            if (t && !t.sameOffset) {
+                ++count;
+            }
+        }
+        return count;
     }
 
     // The open rows, by key: kept here, so that a row read again (after a
@@ -238,7 +281,9 @@ Page {
             }
         }
 
-        // Select All and Select None: every track, shown or not.
+        // Select All and Select None: every track, shown or not, that can
+        // be ticked. Alike, and greyed, with alignNothingTickable below
+        // saying why, while no row shown can be ticked.
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
@@ -254,7 +299,8 @@ Page {
             Button {
                 objectName: "selectAllButton"
                 text: "Select All"
-                enabled: !root.controller.busy && !root.controller.writing
+                flat: false
+                enabled: !root.controller.busy && !root.controller.writing && root.shownTickableCount > 0
                     && root.controller.tickedCount < root.controller.tickableCount
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
@@ -265,6 +311,7 @@ Page {
             Button {
                 objectName: "selectNoneButton"
                 text: "Select None"
+                flat: false
                 enabled: !root.controller.busy && !root.controller.writing && root.controller.stagedCount > 0
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
@@ -284,17 +331,13 @@ Page {
             color: Theme.warnText
             text: {
                 const count = alignList.count;
-                void root.controller.tickableCount;
-                if (count === 0) {
+                if (count === 0 || root.shownTickableCount > 0) {
                     return "";
                 }
                 let library = 0;
                 for (let i = 0; i < count; ++i) {
                     const t = root.controller.tracks.get(i);
-                    if (!t || !t.sameOffset) {
-                        return "";
-                    }
-                    if (t.libraryOffset) {
+                    if (t && t.libraryOffset) {
                         ++library;
                     }
                 }
@@ -452,7 +495,14 @@ Page {
                     width: parent.width
                     height: rowColumn.y + rowLayout.height
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
+                    onClicked: (mouse) => {
+                        // A greyed tick takes no click, and it falls
+                        // through to here: it is the tick's, not the
+                        // row's, and opens nothing (#393).
+                        const onTick = mapToItem(rowTickBox, mouse.x, mouse.y);
+                        if (rowTickBox.contains(onTick)) {
+                            return;
+                        }
                         root.focusByKeyboard = false;
                         alignRow.forceActiveFocus();
                         root.setExpanded(alignRow.key, !alignRow.expanded);
@@ -565,6 +615,24 @@ Page {
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                                 elide: Text.ElideRight
+                            }
+                            // Held back: why the tick is greyed, on the
+                            // row itself (#393), as its tooltip says.
+                            Label {
+                                objectName: "rowHeldReason"
+                                Layout.fillWidth: true
+                                visible: alignRow.sameOffset
+                                text: !alignRow.sameOffset ? ""
+                                    : alignRow.libraryOffset
+                                    ? "Can't be ticked: off by exactly what this MP3 sits apart in "
+                                      + FormatLabels.rekordbox + " and in " + FormatLabels.engineDj
+                                      + ". Sync Cue Points puts that right."
+                                    : "Can't be ticked: every cue point is off by the same amount, so the beat grid "
+                                      + "is more likely shifted. Analyse the track again, or copy "
+                                      + FormatLabels.rekordbox + "'s beat grid."
+                                color: Theme.warnText
+                                font.pointSize: Theme.fontSmall
+                                wrapMode: Text.WordWrap
                             }
                         }
                         Label {
