@@ -89,7 +89,7 @@ int main(int argc, char **argv)
         });
         QString libraryNow = QStringLiteral("lib-1");
         watch.setLibraryIdAt([&](const QString &mountPoint) {
-            assert(QDir::cleanPath(mountPoint) == place);
+            assert(QDir::cleanPath(mountPoint) == QDir::cleanPath(place));
             return libraryNow;
         });
         QSignalSpy clean(&watch, &StickReturnWatch::cameBackClean);
