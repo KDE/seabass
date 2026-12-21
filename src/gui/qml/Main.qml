@@ -113,6 +113,14 @@ ApplicationWindow {
         if (window.quitting) {
             return;
         }
+        // A full stick backup or a restore goes on without its page
+        // (#342): asked whether to close when it is done, stop it, or
+        // keep working. Before the writes below, where a restore counts.
+        if (StickJobs.running) {
+            close.accepted = false;
+            stickJobCloseGuard.ask();
+            return;
+        }
         // A save that only waits for another program, to put the stick
         // back, may be left: Undo Last Save is offered next time (#271).
         if (EditSessionRegistry.anyWriting && EditSessionRegistry.onlyWaitingToPutBack()) {
@@ -198,6 +206,27 @@ ApplicationWindow {
         window.close();
     }
 
+    // Full Stick Backup and Restore a Stick Backup with their controller
+    // from StickJobs, which keeps a running job when the page is left and
+    // hands the same one to the page opened on it again (#342). A test
+    // opens them the same way.
+    function openStickBackup(props) {
+        props.controller = StickJobs.openBackup(props.rekordboxPath || "", props.enginePath || "");
+        return stackView.push(stickBackupPageComponent, props);
+    }
+    function openRestoreStickBackup(props) {
+        props.controller = StickJobs.openRestore(appSettingsCtrl.stickBackupDirectory);
+        return stackView.push(restoreStickBackupPageComponent, props);
+    }
+    // A restore rewrites the stick's whole library. The controller
+    // invalidates the catalog cache, but that only stops the stale answer
+    // being handed out again: Home reads on detect(), so without this it
+    // went on showing the track counts the stick had before the restore.
+    Connections {
+        target: StickJobs
+        function onStickContentsChanged() { mediaCtrl.detect(); }
+    }
+
     // The page components the Sync pages' signals push, reachable from
     // outside the window (ids are not): a test drives the same pushes the
     // pages' links make.
@@ -239,6 +268,12 @@ ApplicationWindow {
     // ever).
     ListenCloseGuard {
         id: listenCloseGuard
+        onCloseRequested: window.close()
+    }
+
+    // Closing while a full stick backup or a restore runs (#342).
+    StickJobCloseGuard {
+        id: stickJobCloseGuard
         onCloseRequested: window.close()
     }
 
@@ -808,7 +843,7 @@ ApplicationWindow {
                 enginePath: enginePath,
             })
             onAppSettingsRequested: stackView.push(appSettingsPageComponent)
-            onFullStickBackupRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(stickBackupPageComponent, {
+            onFullStickBackupRequested: (stickLabel, rekordboxPath, enginePath) => window.openStickBackup({
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
@@ -820,7 +855,7 @@ ApplicationWindow {
             onAboutRequested: stackView.push(aboutPageComponent)
             onDonationRequested: stackView.push(donationPageComponent)
             onFormatUsbRequested: stackView.push(formatUsbPageComponent)
-            onRestoreStickBackupRequested: (mountPoint, devicePath, archivePath, stickLabel) => stackView.push(restoreStickBackupPageComponent, {
+            onRestoreStickBackupRequested: (mountPoint, devicePath, archivePath, stickLabel) => window.openRestoreStickBackup({
                 preselectedMountPoint: mountPoint,
                 preselectedDevicePath: devicePath,
                 preselectedArchivePath: archivePath,
@@ -1131,7 +1166,7 @@ ApplicationWindow {
             // "Back up before repairing": straight to this stick's full
             // backup, the one copy that holds everything the check could
             // move or drop.
-            onBackupRequested: (mountPoint) => stackView.push(stickBackupPageComponent, {
+            onBackupRequested: (mountPoint) => window.openStickBackup({
                 stickLabel: healthHub.stickLabel,
                 rekordboxPath: healthHub.rekordboxPath,
                 enginePath: healthHub.enginePath,
@@ -1244,13 +1279,18 @@ ApplicationWindow {
         id: stickBackupPageComponent
         StickBackupPage {
             appSettingsController: appSettingsCtrl
-            controller: StickBackupController {}
+            // `controller` comes from StickJobs (openStickBackup()), so a
+            // backup goes on when this page is left, and is given back
+            // when the page goes (#342).
             // This page shows the live "X is running" status itself, so
             // it keeps the guard polling while it is open.
             conflictingSoftware: djGuardCtrl.conflictingSoftware
             Component.onCompleted: djGuardCtrl.addWatcher()
-            Component.onDestruction: djGuardCtrl.removeWatcher()
-            onRestoreRequested: (stickLabel, stickRoot, archivePath) => stackView.push(restoreStickBackupPageComponent, {
+            Component.onDestruction: {
+                djGuardCtrl.removeWatcher();
+                StickJobs.close(controller);
+            }
+            onRestoreRequested: (stickLabel, stickRoot, archivePath) => window.openRestoreStickBackup({
                 preselectedMountPoint: stickRoot,
                 preselectedArchivePath: archivePath,
                 preselectedLabel: stickLabel,
@@ -1278,15 +1318,10 @@ ApplicationWindow {
         RestoreStickBackupPage {
             appSettingsController: appSettingsCtrl
             backupAdvisor: backupAdvisorCtrl
-            controller: RestoreStickBackupController {
-                defaultBackupDirectory: appSettingsCtrl.stickBackupDirectory
-                // A restore rewrites the stick's whole library. The
-                // controller invalidates the catalog cache, but that only
-                // stops the stale answer being handed out again -- Home
-                // reads on detect(), so without this it went on showing
-                // the track counts the stick had before the restore.
-                onStickContentsChanged: mediaCtrl.detect()
-            }
+            // `controller` comes from StickJobs (openRestoreStickBackup()),
+            // as the backup page's does (#342); its stickContentsChanged
+            // reaches mediaCtrl through StickJobs, page or none.
+            Component.onDestruction: StickJobs.close(controller)
             onFormatUsbRequested: stackView.push(formatUsbPageComponent)
             onLibraryHealthRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(libraryHealthHubPageComponent, {
                 stickLabel: stickLabel,
@@ -1315,7 +1350,7 @@ ApplicationWindow {
             // Straight to the restore page with this archive chosen, and
             // the drive it came from if that drive is plugged in. Nothing
             // is written until that page's own preview and confirmation.
-            onRestoreRequested: (archivePath, mountPoint, label) => stackView.push(restoreStickBackupPageComponent, {
+            onRestoreRequested: (archivePath, mountPoint, label) => window.openRestoreStickBackup({
                 preselectedArchivePath: archivePath,
                 preselectedMountPoint: mountPoint,
                 preselectedLabel: label,

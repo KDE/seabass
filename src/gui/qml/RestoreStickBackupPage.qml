@@ -100,6 +100,15 @@ Page {
         && (root.selectedDisk.hasDjLibrary === true || root.exact || root.preview.extras > 0 || root.driveReportedFixed)
     readonly property bool canRestore: root.archiveReady && root.selectedDisk !== null && root.selectedDisk.usable === true
         && root.preview.filesToWrite !== undefined && root.preview.enoughFreeSpace !== false && root.controller.busy !== true
+        && root.otherJobRefusal.length === 0
+    // Another restore or a backup runs, of any stick: one at a time
+    // (#342). The sentence the code refuses with, shown by the button.
+    property var stickJobs: StickJobs
+    readonly property string otherJobRefusal: root.stickJobs ? (root.stickJobs.startRefusal || "") : ""
+    // Opened again on a restore that went on without its page, or that
+    // ended meanwhile (#342): the same controller, which is not set up
+    // afresh from the preselection.
+    property bool resumed: false
 
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
@@ -200,6 +209,18 @@ Page {
     // drive) before this runs; only re-analyze here when the archive to
     // restore from was changed by a preselection.
     Component.onCompleted: {
+        if ("objectName" in root.controller && root.stickJobs && root.stickJobs.takeUnseen) {
+            const unseen = root.stickJobs.takeUnseen(root.controller);
+            root.resumed = root.controller.restoring === true || unseen.length > 0;
+            for (const item of unseen) {
+                messagePopup.show(item.message, item.isError, root.feedbackTitle(item.isError, item.title),
+                                  !item.isError && (root.controller.result || {}).filesUnreadable > 0);
+            }
+            if (root.resumed) {
+                root.restoreStarted = true;
+                return;
+            }
+        }
         var archiveChanged = false;
         if (root.preselectedArchivePath.length > 0) {
             root.controller.archivePath = root.preselectedArchivePath;
@@ -326,6 +347,10 @@ Page {
         }
     }
     onDisksChanged: {
+        // A resumed restore, or its report, stays as it is until closed.
+        if (root.resumed) {
+            return;
+        }
         const force = root.freshPreviewWanted;
         root.freshPreviewWanted = false;
         if (root.mountPreselectedDrive()) {
@@ -416,8 +441,7 @@ Page {
                 stickLabel: root.stickLabel
                 middleLabel: root.hubLabel
                 title: "Restore a Stick Backup"
-                backEnabled: !root.controller.busy
-                backDisabledTooltip: "Wait for the restore to finish (or cancel it) before leaving this page"
+                // Always: the restore goes on without this page (#342).
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }
@@ -936,6 +960,14 @@ Page {
                 }
             }
 
+            Label {
+                objectName: "otherJobRefusalLabel"
+                visible: root.controller.busy !== true && root.otherJobRefusal.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                text: root.otherJobRefusal
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
@@ -979,7 +1011,9 @@ Page {
         anchors.fill: parent
         active: root.restoring || (!root.reportDismissed && (root.hasResult || root.failedWithoutReport))
         title: root.restoring
-            ? "Restoring onto " + (root.selectedDisk ? (root.selectedDisk.label.length > 0 ? root.selectedDisk.label : "the drive") : "the drive")
+            ? "Restoring onto " + (root.selectedDisk ? (root.selectedDisk.label.length > 0 ? root.selectedDisk.label : "the drive")
+                                                     : (root.resumed && root.stickJobs && (root.stickJobs.runningName || "").length > 0
+                                                        ? root.stickJobs.runningName : "the drive"))
             : (root.hasResult ? "Restore finished" : "Restore stopped")
 
         // Which backup this is, by its file, while it runs and in the
@@ -1096,6 +1130,7 @@ Page {
                     // If the list did not change, disksChanged never
                     // comes, so the preview is asked for here.
                     root.reportDismissed = true;
+                    root.resumed = false;
                     if (root.controller.clearResult) root.controller.clearResult();
                     root.freshPreviewWanted = true;
                     if (root.controller.refresh) root.controller.refresh();

@@ -91,6 +91,8 @@
 #include "gui/metadata_backup_controller.hpp"
 #include "gui/metadata_restore_controller.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
+#include "gui/stick_backup_controller.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/metadata_restore.hpp"
@@ -3917,6 +3919,9 @@ class ControllerFixture : public QObject
     // a test's stand-in for a filesystem's UUID, so it can mount a different
     // stick at the same path between a scan and a write.
     QHash<QString, QString> m_stickStrongIds;
+    // See holdBackupRuns() and holdStickJob().
+    std::shared_ptr<std::atomic<bool>> m_backupRunHeld;
+    std::map<QString, std::unique_ptr<seabass::gui::DirectWriteHold>> m_stickJobs;
 
 public:
     using QObject::QObject;
@@ -4249,6 +4254,70 @@ public:
         }
         return seabass::gui::pathToQString(root / "backups");
     }
+
+    // A small stick for a full stick backup (#342): one track and a
+    // rekordbox catalog in a folder of its own under scratch, named
+    // `label`. Its root, or empty when it could not be made.
+    Q_INVOKABLE QString jobStick(const QString &label)
+    {
+        namespace fs = std::filesystem;
+        const fs::path stick = seabass::testing::scratchRoot()
+            / ("seabass_job_stick_" + std::to_string(++m_stickCounter)) / label.toStdString();
+        std::error_code ec;
+        fs::remove_all(stick, ec);
+        fs::create_directories(stick / "Contents", ec);
+        fs::create_directories(stick / "PIONEER" / "rekordbox", ec);
+        std::ofstream(stick / "Contents" / "a.mp3", std::ios::binary) << std::string(300'000, 'a');
+        std::ofstream(stick / "PIONEER" / "rekordbox" / "export.pdb", std::ios::binary) << std::string(4096, 'p');
+        return fs::is_regular_file(stick / "Contents" / "a.mp3", ec) ? seabass::gui::pathToQString(stick) : QString();
+    }
+    // Full Stick Backup's runs wait at their first read until
+    // holdBackupRuns(false), or until cancelled: a backup that runs as
+    // long as the test needs (StickBackupController's progress hook).
+    // Only runs started after the call wait.
+    Q_INVOKABLE void holdBackupRuns(bool hold)
+    {
+        static std::shared_ptr<std::atomic<bool>> release;
+        if (release) {
+            release->store(true);
+        }
+        if (!hold) {
+            release.reset();
+            seabass::gui::StickBackupController::setBackupProgressHookForTesting({});
+            return;
+        }
+        release = std::make_shared<std::atomic<bool>>(false);
+        m_backupRunHeld = std::make_shared<std::atomic<bool>>(false);
+        seabass::gui::StickBackupController::setBackupProgressHookForTesting(
+            [release = release, held = m_backupRunHeld](const seabass::application::BackupProgress &progress,
+                                                        seabass::application::CancellationToken &cancel) {
+                if (progress.phase != seabass::application::BackupProgress::Phase::Reading) {
+                    return;
+                }
+                held->store(true);
+                while (!release->load() && !cancel.cancelled()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            });
+    }
+    // Whether a run has reached its first read and waits there.
+    Q_INVOKABLE bool backupRunHeld() const { return m_backupRunHeld && m_backupRunHeld->load(); }
+    // A backup's or a restore's hold on the stick at `root` (`purpose`
+    // "backup" or "restore"), as the controllers take it, without a run:
+    // for what must or must not wait for one. False when refused.
+    Q_INVOKABLE bool holdStickJob(const QString &root, const QString &purpose)
+    {
+        auto hold = std::make_unique<seabass::gui::DirectWriteHold>();
+        const QString id = QStringLiteral("stick-job-") + purpose + QStringLiteral("-") + root;
+        const auto kind = purpose == QLatin1String("backup") ? seabass::gui::DirectWriteHold::Kind::ExclusiveOfWrites
+                                                             : seabass::gui::DirectWriteHold::Kind::Exclusive;
+        if (hold->acquire({id}, QStringLiteral("JOBSTICK"), {}, {}, {}, kind, {}, purpose, root)) {
+            return false;
+        }
+        m_stickJobs[root] = std::move(hold);
+        return true;
+    }
+    Q_INVOKABLE void releaseStickJob(const QString &root) { m_stickJobs.erase(root); }
 
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"

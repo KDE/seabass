@@ -154,6 +154,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/ConfirmationToast.qml
     qml/common/FadeStackView.qml
     qml/common/ListenCloseGuard.qml
+    qml/common/StickJobCloseGuard.qml
     qml/common/QueueCloseGuard.qml
     qml/common/LockedLibraryDialog.qml
     qml/common/StickRemovedDialog.qml
@@ -357,6 +358,8 @@ set(SEABASS_GUI_SOURCES
     stick_backup_controller.cpp
     restore_stick_backup_controller.hpp
     restore_stick_backup_controller.cpp
+    stick_jobs.hpp
+    stick_jobs.cpp
     backup_advisor_controller.hpp
     backup_advisor_controller.cpp
     clone_stick_controller.hpp

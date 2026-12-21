@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QQmlEngine>
+#include <QString>
+#include <QVariantList>
+
+#include <vector>
+
+namespace seabass::gui
+{
+
+class StickBackupController;
+class RestoreStickBackupController;
+
+// The window's full stick backups and restores (#342). Owns their
+// controllers, so a backup or a restore goes on when its page is left:
+// a page asks for its controller here and gives it back when it goes,
+// counted per page as EditSessionRegistry::openSession/closeSession
+// count a library's pages.
+//
+// A controller outlives its last page while it has something to say:
+// a run (backup, verify, compact, the keep or discard of a cancelled
+// backup, a restore), a cancelled backup waiting for keep or discard,
+// or an outcome no page saw. It is let go of once it has none of these
+// and no page. A page opened again on the same stick (a backup), or
+// any restore page while a restore runs or has news, gets the same
+// controller, live, and the outcome it missed through takeUnseen().
+//
+// One backup or restore runs at a time (v1). The refusal itself is in
+// DirectWriteHold::acquire, which every backup and restore passes;
+// startRefusal is the same sentence for a page to show beside its
+// disabled button.
+//
+// GUI thread only.
+class StickJobs : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    // A backup or a restore of this window runs (verify and compact of a
+    // backup too, and the keep that Stop and close asks for).
+    Q_PROPERTY(bool running READ running NOTIFY changed)
+    // The controllers this keeps: those with a page, a run, a decision
+    // or an outcome to show.
+    Q_PROPERTY(QVariantList jobs READ jobs NOTIFY changed)
+    // Why a backup or a restore may not start now (one runs already),
+    // what, why and what next; empty when one may.
+    Q_PROPERTY(QString startRefusal READ startRefusal NOTIFY changed)
+    // What runs, for the window's question when it is closed: "backup",
+    // "verify", "compact", "decide", "restore", or "".
+    Q_PROPERTY(QString runningKind READ runningKind NOTIFY changed)
+    // The name of the stick the running job has, or "".
+    Q_PROPERTY(QString runningName READ runningName NOTIFY changed)
+    // Stop and close was asked: every run stops, and a cancelled backup
+    // keeps what it copied.
+    Q_PROPERTY(bool stopping READ stopping NOTIFY changed)
+
+public:
+    static StickJobs *instance();
+    static StickJobs *create(QQmlEngine *, QJSEngine *);
+
+    // The backup page's controller for the stick the paths are on (either
+    // one may be empty; the stick root is their parent, as
+    // StickBackupController::configure() has it). Give it back with
+    // close() when the page goes.
+    Q_INVOKABLE QObject *openBackup(const QString &rekordboxPath, const QString &enginePath);
+    // The restore page's: the one that restores now or has an outcome no
+    // page saw, else a new one.
+    Q_INVOKABLE QObject *openRestore(const QString &defaultBackupDirectory);
+    // A page gives its controller back.
+    Q_INVOKABLE void close(QObject *controller);
+    // What the controller said while no page had it, oldest first, each
+    // {kind: "feedback" | "verifyFailed", message, isError, title}; and
+    // forgotten here.
+    Q_INVOKABLE QVariantList takeUnseen(QObject *controller);
+    // Stop and close: every run is cancelled, and a backup cancelled so
+    // keeps what it copied (no keep or discard to ask: the window goes).
+    Q_INVOKABLE void stopAll();
+
+    bool running() const;
+    QVariantList jobs() const;
+    QString startRefusal() const;
+    QString runningKind() const;
+    QString runningName() const;
+    bool stopping() const { return m_stopping; }
+
+    // Tests: how many controllers this keeps.
+    int countForTesting() const { return static_cast<int>(m_jobs.size()); }
+
+signals:
+    void changed();
+    // A restore changed what is on a stick (RestoreStickBackupController::
+    // stickContentsChanged), page or none: the stick list reads again.
+    void stickContentsChanged(const QString &targetRoot);
+
+private:
+    StickJobs();
+
+    struct Job
+    {
+        QPointer<QObject> controller;
+        bool restore = false;
+        QString stickRoot;  // a backup's
+        int pages = 0;
+        QVariantList unseen;
+    };
+
+    Job *find(QObject *controller);
+    void watch(Job &job);
+    // Whether the controller runs something, or waits for keep or discard.
+    static bool busy(const Job &job);
+    static bool pendingDecision(const Job &job);
+    // After the signals of a change have all been sent: lets go of a
+    // controller with nothing left to show, keeps going with Stop and
+    // close, and says what changed.
+    void settleLater();
+    void settle();
+
+    std::vector<Job> m_jobs;
+    bool m_settleQueued = false;
+    bool m_stopping = false;
+    // What running, startRefusal and the rest said last, so changed() is
+    // sent once per change and not in the middle of one.
+    QString m_lastState;
+};
+
+}  // namespace seabass::gui

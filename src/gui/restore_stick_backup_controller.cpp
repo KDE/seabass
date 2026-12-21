@@ -159,7 +159,10 @@ RestoreStickBackupController::~RestoreStickBackupController()
     if (m_monitor) {
         m_monitor->stop();
     }
-    // A restore still going is asked to stop (it rolls back) and waited
+    // StickJobs, which has the window's controllers, lets go of one only
+    // once it restores nothing (#342), so leaving the page no longer comes
+    // here with a restore going. One made elsewhere (a test) still may:
+    // a restore still going is asked to stop (it rolls back) and waited
     // for, freeze or not (docs/async-requests.md, "Writes are
     // different"), and then what its finished handler would have done
     // without the page: the target's catalogs are forgotten and the stick

@@ -46,13 +46,18 @@ Page {
     // Not while the page is still working out what changed since the last
     // backup: the plan Back Up Now would run is that answer.
     readonly property bool canBackUp: !controller.busy && !controller.previewing && !controller.pendingCancelDecision
-        && root.blockedBy.length === 0
+        && root.blockedBy.length === 0 && root.otherJobRefusal.length === 0
         && since.enoughFreeSpace !== false && !(lastBackup.error && lastBackup.error.length > 0)
         && root.updateRefusal.length === 0
     // Why this backup is not updated or not compacted (write-protected, or
     // a link); empty for every other one. An error already says it.
     readonly property string updateRefusal: (lastBackup.error || "").length === 0 ? (lastBackup.updateRefusal || "") : ""
     readonly property string compactRefusal: lastBackup.compactRefusal || ""
+    // Another backup or a restore runs, of this stick or another one: one
+    // at a time (#342). The sentence the code refuses with, so the button
+    // says before it is pressed what pressing it would.
+    property var stickJobs: StickJobs
+    readonly property string otherJobRefusal: root.stickJobs ? (root.stickJobs.startRefusal || "") : ""
 
     SeabassDialog {
         id: replaceCollidingDialog
@@ -82,9 +87,26 @@ Page {
     }
 
     Component.onCompleted: {
-        if (controller.configure) {
+        // Opened again on a backup that went on without its page (#342):
+        // the same controller, live, is not configured afresh, and what
+        // it said meanwhile is said now.
+        const resumed = controller.busy === true || controller.pendingCancelDecision === true;
+        if (controller.configure && !resumed) {
             controller.configure(root.stickLabel, root.rekordboxPath, root.enginePath,
                                  root.appSettingsController.stickBackupDirectory);
+        }
+        if ("objectName" in root.controller && root.stickJobs && root.stickJobs.takeUnseen) {
+            for (const item of root.stickJobs.takeUnseen(root.controller)) {
+                if (item.kind === "verifyFailed") {
+                    verifyFailedDialog.detail = item.message;
+                    verifyFailedDialog.open();
+                } else {
+                    messagePopup.show(item.message, item.isError);
+                }
+            }
+        }
+        if (controller.pendingCancelDecision === true && controller.busy !== true) {
+            cancelDecisionDialog.open();
         }
     }
 
@@ -118,7 +140,7 @@ Page {
         }
     }
 
-    MessagePopup { id: messagePopup }
+    MessagePopup { id: messagePopup; objectName: "messagePopup" }
     // Another instance is editing one of the libraries this operation
     // would write; "Remove Lock" re-runs the refused action.
     LockedLibraryDialog {
@@ -170,8 +192,7 @@ Page {
                 stickLabel: root.stickLabel
                 middleLabel: root.hubLabel
                 title: "Full Stick Backup"
-                backEnabled: !root.controller.busy
-                backDisabledTooltip: "Wait for the backup to finish (or cancel it) before leaving this page"
+                // Always: the backup goes on without this page (#342).
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }
@@ -694,6 +715,15 @@ Page {
                                 text: "Close " + root.blockedBy + " to continue."
                             }
                         }
+                    }
+
+                    Label {
+                        objectName: "otherJobRefusalLabel"
+                        visible: root.controller.busy !== true && root.otherJobRefusal.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: root.otherJobRefusal
                     }
 
                     Label {

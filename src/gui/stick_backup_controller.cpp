@@ -161,7 +161,10 @@ StickBackupController::~StickBackupController()
     // A pending decision that never got made is left to journal recovery
     // (= discard) on the next open; nothing to do here but let it go.
     //
-    // A run still going is asked to stop and waited for, even if that
+    // The window's controllers are StickJobs', which lets go of one only
+    // once it runs nothing (#342): leaving the page no longer comes here
+    // with a run going. One made elsewhere (a test) still may:
+    // a run still going is asked to stop and waited for, even if that
     // freezes the window on a stick that hangs: a keep or a discard runs
     // through m_pending, which goes with this object, and handing either
     // on would leave it writing the archive through a freed pointer (see

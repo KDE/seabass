@@ -88,6 +88,8 @@ public:
     QVariantMap preview() const { return m_preview; }
     bool busy() const { return m_restoring || m_analyze.busy() || m_mounting; }
     bool restoring() const { return m_restoring; }
+    // The drive the running (or last) restore writes to.
+    QString restoreTarget() const { return m_restoreTarget; }
     bool analyzing() const { return m_analyze.busy(); }
     bool mounting() const { return m_mounting; }
     QString phase() const { return m_phase; }
