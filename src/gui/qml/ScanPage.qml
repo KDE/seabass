@@ -166,6 +166,7 @@ Page {
             if (!scanController.busy) {
                 root.playlistToReveal = "";
                 root.summaryPageToKeep = null;
+                root.playlistToKeep = null;
             }
         }
         onPlaylistNamesChanged: {
@@ -3310,11 +3311,47 @@ Page {
         function onAboutToSave() {
             const names = root.newPlaylistNames;
             root.createdBySave = names.length > 0 ? names[names.length - 1] : "";
+            root.playlistToKeep = root.playlistAfterSave();
         }
         // A save that wrote nothing, or another stick: no reveal to keep.
         function onSaveWroteNothing() {
             root.createdBySave = "";
         }
+    }
+    // The playlist shown when a Save starts, as {path, remember}: path is
+    // where the stick has it once the save is written ("" for All tracks),
+    // remember whether it is the playlist picked last. The reread after the
+    // save shows it again (restoreSelectedPlaylist()), or All tracks when
+    // the save deleted it (#400). Without it the reread went back to the
+    // playlist picked last by its old path: a playlist renamed or moved
+    // into a folder was not found, and one shown without being picked last
+    // was not even looked for, so the list showed every track. null when
+    // there is nothing to keep; dropped when the reread is over, and when
+    // no reread follows the save.
+    property var playlistToKeep: null
+    function playlistAfterSave() {
+        // Own Recordings, a folder and a summary page are kept as before.
+        if (root.showingRecordings || root.folderShown || root.summaryPageShown) {
+            return null;
+        }
+        // Shown under its new name already where a rename waits. A move
+        // waiting takes it (or the folder it is in) elsewhere: the moves in
+        // the order Save writes them, each naming the tree as the ones
+        // before it leave it.
+        let path = root.shownPlaylist;
+        const edits = path.length > 0 && ("stagedTreeEdits" in root.playlistEditController)
+            ? root.playlistEditController.stagedTreeEdits() : [];
+        for (const edit of edits) {
+            if (edit.kind !== "move" || edit.titles.length === 0) {
+                continue;
+            }
+            const from = edit.titles.join("/");
+            if (path === from || path.startsWith(from + "/")) {
+                path = edit.parent.concat([edit.titles[edit.titles.length - 1]]).join("/") + path.slice(from.length);
+            }
+        }
+        const last = root.appSettingsController.lastPlaylistName;
+        return {path: path, remember: path.length > 0 && scanController.currentPlaylistName(last) === root.shownPlaylist};
     }
     // Set when a Save finishes, to the playlist that Save created: the
     // reread of the stick then selects it where the stick lists it (last)
@@ -4142,7 +4179,15 @@ Page {
             // The page may be gone by the time this runs: a save finishing
             // as the user leaves (the storm walks off mid-save), and root
             // is null then.
-            Qt.callLater(() => { if (root) { root.showSaved(summary); } });
+            Qt.callLater(() => {
+                if (root) {
+                    // No reread followed the save: nothing to keep for a later one.
+                    if (!scanController.busy) {
+                        root.playlistToKeep = null;
+                    }
+                    root.showSaved(summary);
+                }
+            });
         }
     }
     // "Imported 3 tracks", "Wrote the new analyses of 2 tracks", or both.
@@ -4260,6 +4305,27 @@ Page {
         if (root.showingRecordings && root.ownRecordingsListed) {
             root.showOwnRecordings();
             return;
+        }
+        // The reread after a Save (busy until its list is in): the playlist
+        // shown when the save started, where the save put it, or All tracks
+        // when the save deleted it (playlistToKeep).
+        const kept = root.playlistToKeep;
+        if (kept !== null && scanController.busy) {
+            root.playlistToKeep = null;
+            const keptIndex = kept.path.length > 0 ? scanController.playlistNames.indexOf(kept.path) : -1;
+            root.selectPlaylist(keptIndex + 1, kept.path, keptIndex >= 0 && kept.remember);
+            return;
+        }
+        // No read of the stick: the list changed under a rename staged or
+        // taken back. The playlist shown stays, under the name it has now,
+        // whether or not it is the one picked last.
+        if (!scanController.busy && !root.showingRecordings && root.shownPlaylist.length > 0) {
+            const followed = scanController.currentPlaylistName(root.shownPlaylist);
+            const followedIndex = scanController.playlistNames.indexOf(followed);
+            if (followedIndex >= 0) {
+                root.selectPlaylist(followedIndex + 1, followed, false);
+                return;
+            }
         }
         const wanted = scanController.currentPlaylistName(root.appSettingsController.lastPlaylistName);
         const idx = wanted.length > 0 ? scanController.playlistNames.indexOf(wanted) : -1;

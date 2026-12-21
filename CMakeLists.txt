@@ -2385,7 +2385,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                     ENVIRONMENT ${_seabass_qml_fluent_env}
                     TIMEOUT ${_seabass_qml_file_timeout}
                     PROCESSORS 1
-                    ONLY tst_BrowseScrollAfterEdits tst_DialogPlacement tst_EditModeDialogs tst_ExportPlaylist tst_MatchingPage tst_PlayerBar
+                    ONLY tst_BrowseKeepsPlaylistAfterSave tst_BrowseScrollAfterEdits tst_DialogPlacement tst_EditModeDialogs tst_ExportPlaylist tst_MatchingPage tst_PlayerBar
                          tst_PlaylistPickerCombo tst_PlaylistPickerKeys tst_ScanPage tst_ScanPageHeld
                          tst_ScanPagePopup tst_ScanPageTracks tst_ScanPageTracksList tst_WaveformZoomPopup)
             else()
