@@ -19,7 +19,10 @@ import "SaveSummary.js" as SaveSummary
 // detail line that replaces the default cancel explanation, and an
 // optional skipped count (part of total, not of written) with the part
 // of it left alone (leftAlone) and the part not written for a damaged
-// Engine row (damagedRow). An optional headline and guidance lead
+// Engine row (damagedRow). leftAloneNoted is the part of leftAlone whose
+// change said why in a note of the save (a playlist order Save could not
+// put in, #384): those point at the notes, the rest of leftAlone is said
+// as cue points that could not be written safely. An optional headline and guidance lead
 // the dialog when the page has something to say about what the user can
 // do now; the count then follows as detail.
 SeabassDialog {
@@ -100,7 +103,7 @@ SeabassDialog {
         if (dialog.leftAloneNoted > 0) {
             const one = dialog.leftAloneNoted === 1;
             parts.push(dialog.leftAloneNoted + " " + (one ? dialog.singularUnit : dialog.unit)
-                + " left alone; the " + (dialog.notes.split("\n").length > 1 ? "notes below say" : "note below says")
+                + " left alone; the " + (one ? "note below says" : "notes below say")
                 + " why.");
         }
         if (dialog.damagedRow > 0) {

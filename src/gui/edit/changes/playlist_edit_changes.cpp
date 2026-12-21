@@ -4549,9 +4549,16 @@ struct LevelPlan
     // The children in the library's own order, and their titles.
     std::vector<std::int64_t> ids;
     std::vector<std::string> titles;
-    // Why this library keeps its own order: a note for the summary.
+    // Why this library keeps its own order: a note for the summary, with
+    // OthersSaid where it says which libraries have the order, known only
+    // once every library was tried.
     QString leftAlone;
 };
+
+// Stands in a LevelPlan::leftAlone note for the sentence naming the
+// libraries that have the new order ("Nothing was changed in any
+// library." when none has it).
+const QString OthersSaid = QStringLiteral("{others}");
 
 // The first title `titles` holds twice, or none.
 std::optional<std::string> twiceIn(const std::vector<std::string> &titles)
@@ -4678,9 +4685,9 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
         if (!m_folder.empty()) {
             const auto folders = playlistNodesByTitles(tree, m_folder);
             if (folders.empty()) {
-                plan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. The other "
-                                                "libraries have the new order; nothing needs doing.")
-                                     .arg(library, folderSpoken);
+                plan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder, so nothing "
+                                                "needs doing there. %3")
+                                     .arg(library, folderSpoken, OthersSaid);
                 return plan;
             }
             if (folders.size() > 1) {
@@ -4747,19 +4754,17 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
             // in the summary; the other libraries are still written.
             const QString damaged =
                 QStringLiteral("%1 keeps its own order in Engine DJ: Seabass found damaged playlist links in Engine "
-                               "DJ's library and does not change it then. The other libraries have the new order. "
-                               "Export the library to the stick again from Engine DJ to repair it, then drag here "
-                               "again.")
-                    .arg(FolderSpoken);
+                               "DJ's library and does not change it then. %2 Export the library to the stick again "
+                               "from Engine DJ to repair it, then drag here again.")
+                    .arg(FolderSpoken, OthersSaid);
             try {
                 bool found = true;
                 if (!m_folder.empty()) {
                     const auto ids = engine::enginePlaylistIdsByTitles(root, m_folder);
                     if (ids.empty()) {
-                        enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. "
-                                                              "The other libraries have the new order; nothing needs "
-                                                              "doing.")
-                                                   .arg(engineDj, folderSpoken);
+                        enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder, "
+                                                              "so nothing needs doing there. %3")
+                                                   .arg(engineDj, folderSpoken, OthersSaid);
                         found = false;
                     } else if (ids.size() > 1) {
                         enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has %3 folders of "
@@ -4778,10 +4783,8 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
                             // Engine DJ marks no folder: a node holding no
                             // playlists is a playlist there, or an empty one.
                             enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: there it holds no "
-                                                                  "playlists, so there is nothing to put in order. The "
-                                                                  "other libraries have the new order; nothing needs "
-                                                                  "doing.")
-                                                       .arg(engineDj, folderSpoken);
+                                                                  "playlists, so there is nothing to put in order. %3")
+                                                       .arg(engineDj, folderSpoken, OthersSaid);
                         } else {
                             for (const auto &child : *children) {
                                 enginePlan.ids.push_back(child.id);
@@ -4865,10 +4868,29 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
                                                      "the staged changes, then drag again.")
                                           .arg(folderSpoken));
     }
+    // Which libraries have the new order now: each one read, written or
+    // in that order already. Said in the notes only now, so no note says
+    // another library has it when none does.
+    QStringList have;
+    for (const auto &[library, plan] : {std::pair<QString, const LevelPlan *>{QStringLiteral("rekordbox"), &pdbPlan},
+                                        {QStringLiteral("OneLibrary"), &oneLibraryPlan},
+                                        {QStringLiteral("Engine DJ"), &enginePlan}}) {
+        if (plan->read) {
+            have << library;
+        }
+    }
+    QString others = QStringLiteral("Nothing was changed in any library.");
+    if (have.size() == 1) {
+        others = QStringLiteral("%1 has the new order.").arg(have.front());
+    } else if (have.size() > 1) {
+        const QString last = have.takeLast();
+        others = QStringLiteral("%1 and %2 have the new order.").arg(have.join(QStringLiteral(", ")), last);
+    }
     for (const LevelPlan *plan : {&pdbPlan, &oneLibraryPlan, &enginePlan}) {
         if (!plan->leftAlone.isEmpty()) {
-            ctx.log().record("playlist-order: " + plan->leftAlone.toStdString());
-            ctx.addSummaryNote(plan->leftAlone);
+            const QString note = QString(plan->leftAlone).replace(OthersSaid, others);
+            ctx.log().record("playlist-order: " + note.toStdString());
+            ctx.addSummaryNote(note);
         }
     }
     if (done == 0) {

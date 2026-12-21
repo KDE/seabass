@@ -749,9 +749,9 @@ int main(int argc, char **argv)
         check(r.error.isEmpty() && r.appliedIds.size() == 1, "damaged: the save goes through (got \""
                                                                  + r.error.toStdString() + "\")");
         check(noted(r, "The top level of the playlist list keeps its own order in Engine DJ: Seabass found damaged "
-                       "playlist links in Engine DJ's library and does not change it then. The other libraries have "
-                       "the new order. Export the library to the stick again from Engine DJ to repair it, then drag "
-                       "here again."),
+                       "playlist links in Engine DJ's library and does not change it then. rekordbox and OneLibrary "
+                       "have the new order. Export the library to the stick again from Engine DJ to repair it, then "
+                       "drag here again."),
               "damaged: the note says what, why and what next (got \"" + notesOf(r) + "\")");
         calm(r, "damaged");
         check(readWhole(k.library / "Database2" / "m.db") == mdb, "damaged: m.db untouched");
@@ -770,7 +770,8 @@ int main(int argc, char **argv)
         const SaveLoopResult r = save(k, {reorder(k, {"F1"}, {"F1B", "F1A"}, "F1B")});
         check(r.error.isEmpty() && r.appliedIds.size() == 1, "missing: the save goes through (got \""
                                                                  + r.error.toStdString() + "\")");
-        check(noted(r, "Engine DJ keeps its own order of \"F1\": it has no such folder."),
+        check(noted(r, "Engine DJ keeps its own order of \"F1\": it has no such folder, so nothing needs doing "
+                       "there. rekordbox and OneLibrary have the new order."),
               "missing: the note names Engine DJ (got \"" + notesOf(r) + "\")");
         calm(r, "missing");
         const auto now = k.snap("missing (after)");
@@ -966,7 +967,7 @@ int main(int argc, char **argv)
         check(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty(),
               "notfolder: the save goes through (got \"" + r.error.toStdString() + "\")");
         check(noted(r, "Engine DJ keeps its own order of \"F1\": there it holds no playlists, so there is nothing "
-                       "to put in order. The other libraries have the new order; nothing needs doing."),
+                       "to put in order. rekordbox and OneLibrary have the new order."),
               "notfolder: the note says what, why and what next (got \"" + notesOf(r) + "\")");
         calm(r, "notfolder");
         check(readWhole(k.library / "Database2" / "m.db") == mdb, "notfolder: m.db untouched");
@@ -974,6 +975,17 @@ int main(int argc, char **argv)
         same(now.pdb, reordered(was.pdb, "F1", {"F1B", "F1A"}), "notfolder: export.pdb written");
         same(now.ol, reordered(was.ol, "F1", {"F1B", "F1A"}), "notfolder: OneLibrary written");
         same(now.engine, was.engine, "notfolder: Engine as it was");
+        // The same drop again on rekordbox and Engine DJ alone: rekordbox
+        // has that order already (an ordinary no-write), Engine DJ is left
+        // alone, and its note names rekordbox as the one with the order.
+        Stick two = k;
+        two.list = QStringList{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+        const SaveLoopResult again = save(two, {reorder(two, {"F1"}, {"F1B", "F1A"}, "F1B")});
+        check(again.error.isEmpty() && again.leftAloneIds.size() == 1,
+              "notfolder again: left alone (got \"" + again.error.toStdString() + "\")");
+        check(noted(again, "Engine DJ keeps its own order of \"F1\": there it holds no playlists, so there is "
+                           "nothing to put in order. rekordbox has the new order."),
+              "notfolder again: the note names rekordbox alone (got \"" + notesOf(again) + "\")");
 
         const Stick p = stick("playlist");
         const Bytes before = bytesOf(p);
@@ -986,8 +998,12 @@ int main(int argc, char **argv)
                                                   "folder, so it holds no playlists to order; nothing needs doing."),
                   std::string("playlist: ") + library + " says it is a playlist there (got \"" + notesOf(q) + "\")");
         }
-        check(noted(q, "Engine DJ keeps its own order of \"P2\": there it holds no playlists"),
-              "playlist: Engine DJ says so too (got \"" + notesOf(q) + "\")");
+        // Nothing written anywhere: no note says another library has it.
+        check(noted(q, "Engine DJ keeps its own order of \"P2\": there it holds no playlists, so there is nothing "
+                       "to put in order. Nothing was changed in any library."),
+              "playlist: Engine DJ says so too, and that nothing changed (got \"" + notesOf(q) + "\")");
+        check(!noted(q, "the new order"), "playlist: no note claims a library has the new order (got \""
+                                              + notesOf(q) + "\")");
         calm(q, "playlist");
         const Bytes after = bytesOf(p);
         check(after.pdb == before.pdb && after.mdb == before.mdb, "playlist: export.pdb and m.db not written");

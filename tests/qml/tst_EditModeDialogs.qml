@@ -624,6 +624,16 @@ TestCase {
                 + "1 change left alone, because its cue points could not be written safely. "
                 + "2 changes left alone; the notes below say why.\n" + note + "\n" + note);
         dialog.close();
+
+        // One noted beside another change's note: "note", by the count of
+        // the noted ones, not of the lines.
+        const other = "From rekordbox, 4 beat grids copied.";
+        dialog.show({written: 3, total: 4, skipped: 1, leftAlone: 1, leftAloneNoted: 1, unit: "changes",
+                     verb: "made", cancelled: false, error: "", notes: note + "\n" + other});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 change left alone; the note below says why.\n" + note + "\n" + other);
+        dialog.close();
     }
 
     // A change not written because it met a damaged Engine row, or is of
