@@ -2219,6 +2219,90 @@ TestCase {
         player.stop();
     }
 
+    // #397: paused and scrolled away, the switch to another file keeps
+    // the view where it was scrolled to, also once the player says the
+    // seek has landed, which is after the copy has loaded.
+    function test_aPausedSwitchStaysWhereScrolled() {
+        const dir = stickFixture.scratchDirectory() + "/side-switch-paused";
+        const rekordboxFile = dir + "/rekordbox copy.wav";
+        const engineFile = dir + "/engine copy.wav";
+        verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
+        verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+        const sides = sidesFor(true);
+        sides[0].track = Object.assign({}, sides[0].track, {libraryPath: "", filePath: rekordboxFile});
+        sides[1].track = Object.assign({}, sides[1].track, {libraryPath: "", filePath: engineFile});
+        const player = createTemporaryObject(realPlayer, testCase);
+        const t = sides[0].track;
+        player.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, "", [], "", false);
+        const popup = makePopup(player);
+        popup.sides = sides;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.lengthKnown && popup.pxPerMs > 0, 10000, "rekordbox's copy is there");
+        player.seek(20000);
+        tryVerify(() => player.position >= 19900 && player.position < 20100, 5000, "seeked");
+        popup.scrollBy(400);
+        compare(popup.attached, false);
+        const at = popup.manualMs;
+        let seeks = 0;
+        const onSeeked = () => ++seeks;
+        player.seeked.connect(onSeeked);
+        findChild(popup.contentItem, "zoomSideBox").activated(1);
+        tryVerify(() => seeks > 0, 10000, "the seek has landed");
+        player.seeked.disconnect(onSeeked);
+        compare(popup.pendingSideMs, -1);
+        compare(player.playing, false, "still paused");
+        verify(player.position >= 19900 && player.position < 20100, "at the same place: " + player.position);
+        compare(popup.attached, false, "still held where it was scrolled to");
+        compare(popup.manualMs, at, "at the same place in the view");
+        player.stop();
+    }
+
+    // #397: closed while the other side's copy still loads, the player
+    // still goes on from the place, playing: nothing is left paused at 0
+    // in the background. seeked is said once, when the seek has landed.
+    function test_aSwitchClosedWhileLoadingGoesOnPlaying() {
+        const dir = stickFixture.scratchDirectory() + "/side-switch-closed";
+        const rekordboxFile = dir + "/rekordbox copy.wav";
+        const engineFile = dir + "/engine copy.wav";
+        verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
+        verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+        const sides = sidesFor(true);
+        sides[0].track = Object.assign({}, sides[0].track, {libraryPath: "", filePath: rekordboxFile});
+        sides[1].track = Object.assign({}, sides[1].track, {libraryPath: "", filePath: engineFile});
+        const player = createTemporaryObject(realPlayer, testCase);
+        const t = sides[0].track;
+        player.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, "", [], "", true);
+        const popup = makePopup(player);
+        popup.sides = sides;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.lengthKnown && player.playing, 10000, "playing rekordbox's copy");
+        player.seek(20000);
+        tryVerify(() => player.position >= 20000 && player.position < 21000, 5000, "seeked");
+        const seeks = [];
+        const onSeeked = ms => seeks.push({ms: ms, at: player.position});
+        player.seeked.connect(onSeeked);
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        box.activated(1);
+        compare(player.currentFormat, "engine", "Engine DJ's copy is loading");
+        verify(popup.pendingSideMs >= 0 && !popup.lengthKnown, "closed before that copy has loaded");
+        // Closed at once, as in the Basic style: a style's fade out would
+        // let the copy load while it is still shown.
+        popup.exit = null;
+        popup.close();
+        compare(popup.visible, false, "closed");
+        compare(popup.pendingSideMs, -1, "the popup holds no switch once closed");
+        tryVerify(() => player.playing, 10000, "playing on after the close");
+        verify(player.position >= 19900 && player.position < 22000,
+               "from the same place: " + player.position);
+        player.seeked.disconnect(onSeeked);
+        compare(seeks.length, 1, "seeked said once: " + JSON.stringify(seeks));
+        verify(seeks[0].ms >= 19900 && seeks[0].ms < 20100, "for the place: " + seeks[0].ms);
+        verify(seeks[0].at >= 19900 && seeks[0].at < 20100, "said once the player is there: " + seeks[0].at);
+        player.stop();
+    }
+
     // A side with nothing to show is in the box, switched off.
     function test_aSideWithoutDataIsDisabled() {
         const player = makeFakePlayer({position: 60000});

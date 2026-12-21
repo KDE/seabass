@@ -82,6 +82,7 @@ SeabassDialog {
         // no seek or zoom of it reaches this opening. Each opening starts
         // on what the library holds now, not on a side only viewed.
         root.pendingSideMs = -1;
+        root.sideSeekLanding = false;
         root.viewedSide = -1;
         root.attached = true;
         root.spanBars = root.settings && root.settings.waveformZoomBars > 0
@@ -102,7 +103,23 @@ SeabassDialog {
             root.stopGlide();
             root.storeZoom();
             root.releaseDetail();
-            root.pendingSideMs = -1;
+            root.handSideSwitchToPlayer();
+        }
+    }
+    // Closed while the other side's copy loads: the player still goes on
+    // from the place it was at, playing if it played (#397). It keeps
+    // both until that copy has loaded; only the view is not restored.
+    function handSideSwitchToPlayer() {
+        const ms = root.pendingSideMs;
+        const plays = root.pendingSidePlays;
+        root.pendingSideMs = -1;
+        root.pendingSidePlays = false;
+        if (ms < 0 || root.loadedSide !== root.pendingSide) {
+            return;
+        }
+        root.controller.seek(ms);
+        if (plays) {
+            root.controller.play();
         }
     }
     // Whether this popup asked for the detail and has not let it go: the
@@ -436,11 +453,18 @@ SeabassDialog {
         }
         function onSeeked(positionMs) {
             root.resync(positionMs);
+            // The switch's own seek, said once it has landed: the view
+            // already went there, following or held as it was.
+            if (root.sideSeekLanding) {
+                root.sideSeekLanding = false;
+                return;
+            }
             root.attach();
         }
         // Another track: shown at the zoom in bars it had, from where the
         // player is, following it, and its finer waveform asked for.
         function onTrackChanged() {
+            root.sideSeekLanding = false;
             root.resync(root.controller.position || 0);
             root.askForDetail();
             // The other side's copy, picked in the box: it goes back to
@@ -616,6 +640,8 @@ SeabassDialog {
     property int pendingSide: -1
     property bool pendingSideFollow: false
     property bool pendingSidePlays: false
+    // finishSideSwitch()'s seek, until the player says it has landed.
+    property bool sideSeekLanding: false
     property real heldSpanMs: 0
     function showSide(index) {
         const side = root.sides[index];
@@ -645,6 +671,7 @@ SeabassDialog {
         const follow = root.pendingSideFollow;
         root.pendingSideMs = -1;
         root.spanBars = root.heldSpanMs / root.barMs;
+        root.sideSeekLanding = true;
         root.controller.seek(ms);
         if (root.pendingSidePlays) {
             root.pendingSidePlays = false;

@@ -536,11 +536,15 @@ QMediaPlayer *PlaybackController::player()
     // Grids & Waveforms popup's switch to the other library's copy seeks
     // as soon as the length is known, before the file has loaded, and the
     // player started that copy from 0 (#397). After the seek in place
-    // above, so the place asked for is the one kept.
+    // above, so the place asked for is the one kept. seeked() is said
+    // then, once it has landed. A play pressed while the file loaded the
+    // player starts by itself after this, from that place.
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-        if (m_seekWhenLoadedMs >= 0 && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)) {
-            const qint64 at = std::exchange(m_seekWhenLoadedMs, -1);
-            m_startGuard->seek(at);
+        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
+            if (m_seekWhenLoadedMs >= 0) {
+                const qint64 at = m_startGuard->seek(std::exchange(m_seekWhenLoadedMs, -1));
+                emit seeked(at);
+            }
         } else if (status == QMediaPlayer::InvalidMedia || status == QMediaPlayer::NoMedia) {
             m_seekWhenLoadedMs = -1;
         }
@@ -1621,7 +1625,12 @@ void PlaybackController::seek(qint64 positionMs)
     // or Lavc MP3, 0 for anything without one (PlayerStartGuard).
     if (m_player) {
         positionMs = m_startGuard->seek(positionMs);
-        m_seekWhenLoadedMs = m_player->mediaStatus() == QMediaPlayer::LoadingMedia ? positionMs : -1;
+        if (m_player->mediaStatus() == QMediaPlayer::LoadingMedia) {
+            // Made once it has loaded, and said then.
+            m_seekWhenLoadedMs = positionMs;
+            return;
+        }
+        m_seekWhenLoadedMs = -1;
     }
     emit seeked(positionMs);
 }
