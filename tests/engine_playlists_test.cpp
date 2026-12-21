@@ -1272,10 +1272,12 @@ int main(int argc, char **argv)
             const auto stamp = infrastructure::lastWriteTime(file);
             std::ifstream in(file, std::ios::binary);
             const std::string before((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();  // Windows will not delete a file that is still open (the remove below)
             (void)listEnginePlaylists(lib360);
             (void)listEnginePlaylistsInPlayerOrder(lib360);
             std::ifstream in2(file, std::ios::binary);
             const std::string after((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
+            in2.close();
             assert(after == before && infrastructure::lastWriteTime(file) == stamp
                    && "a store that cannot be read is left alone by the read paths");
             assert(engineMarkedFolderIds(lib360).empty());
