@@ -4338,6 +4338,37 @@ public:
         seabass::gui::EditSessionRegistry::instance()->announceStickJobChange();
     }
 
+    // Ends a StickBackupController's backup with an outcome, without
+    // running one, as a run that ended so would (#342): `kind` "failed"
+    // (the archive could not be written), "removed" (the stick went, what
+    // was copied is kept) or "removedUnchanged" (it went, the backup is as
+    // it was). False for anything else.
+    Q_INVOKABLE bool finishBackupWith(QObject *controller, const QString &kind)
+    {
+        auto *backup = qobject_cast<seabass::gui::StickBackupController *>(controller);
+        if (backup == nullptr) {
+            return false;
+        }
+        seabass::application::BackupStickOutcome outcome;
+        if (kind == QLatin1String("failed")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::Failed;
+            outcome.message = "The backup file could not be written: the disk is full.";
+        } else if (kind == QLatin1String("removed")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::KeptPartial;
+            outcome.stickGone = true;
+            outcome.message = "The stick could not be read to the end.";
+        } else if (kind == QLatin1String("removedUnchanged")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::Failed;
+            outcome.stickGone = true;
+            outcome.updatedBackup = true;
+            outcome.message = "The stick could not be read.";
+        } else {
+            return false;
+        }
+        backup->finishBackupForTesting(QStringLiteral("backup"), outcome);
+        return true;
+    }
+
     // Hands a RestoreStickBackupController the summary of a restore that
     // just finished, without running one: `kind` is "missingTracksOnly"
     // ("oneFileMissingTracksOnly" for a single file written,

@@ -97,6 +97,10 @@ public:
     // so setting or clearing it during a run changes only later runs.
     using BackupProgressHook = std::function<void(const application::BackupProgress &, application::CancellationToken &)>;
     static void setBackupProgressHookForTesting(BackupProgressHook hook);
+    // Tests: ends a backup run of `activity` ("backup", "keep" or
+    // "discard") with `outcome`, as onRunFinished does, without running one:
+    // the same messages and the same outcome().
+    void finishBackupForTesting(const QString &activity, const application::BackupStickOutcome &outcome);
     ~StickBackupController() override;
 
     QString stickLabel() const { return m_stickLabel; }
@@ -181,6 +185,14 @@ signals:
     // was written. `detail` is one sentence naming what failed. Not raised
     // for a verify the user cancelled.
     void verifyFailed(const QString &detail);
+    // How a run ended, once it has, for the bar a job shows on every page
+    // (StickJobs, #342): `kind` is "done", "cancelled", "kept", "discarded",
+    // "removed" (the stick went and what was copied is kept),
+    // "removedUnchanged" (it went and the backup is as it was) or "failed";
+    // `message` is what actionFeedback said last, or the status line. Not
+    // raised for a run that stopped to ask keep or discard
+    // (pendingCancelDecision says that).
+    void outcome(const QString &kind, const QString &message);
 
 private:
     // Takes this stick's edit lock for a run; emits lockRefused() and
@@ -288,6 +300,9 @@ private:
     bool m_stickReadOnly = false;
     QString m_errorMessage;
     QString m_statusMessage;
+    // What actionFeedback said last, for outcome().
+    QString m_lastFeedback;
+    static QString outcomeKind(const QString &activity, const application::BackupStickOutcome &outcome);
     application::CancellationToken m_cancel;
     std::unique_ptr<application::PendingBackup> m_pending;
     QFutureWatcher<std::shared_ptr<RunResult>> m_runWatcher;

@@ -1798,6 +1798,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             unchanged.message = gone ? StickNotRead
                                      : "Engine DJ or rekordbox started during the backup, so the backup was not changed.";
             unchanged.status = gone ? BackupOutcomeStatus::Failed : BackupOutcomeStatus::ConflictAborted;
+            unchanged.stickGone = gone;
             if (gone && options.cancel.cancelled()) {
                 unchanged.status = BackupOutcomeStatus::Cancelled;
                 unchanged.message = "Cancelled. The backup was not changed.";
@@ -1817,6 +1818,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     }
     if (gone) {
         outcome.status = BackupOutcomeStatus::KeptPartial;
+        outcome.stickGone = true;
         outcome.message = "The stick could not be read to the end."
             + (opened.manifest ? keptNewMusic : " What was copied is kept, and the next backup continues from here.");
     }

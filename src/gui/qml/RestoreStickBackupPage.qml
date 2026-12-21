@@ -105,6 +105,9 @@ Page {
     // (#342). Or an import writes to the chosen drive. The sentence the
     // code refuses with, shown by the button.
     property var stickJobs: StickJobs
+    // This page shows its job itself: the bar at the foot of the window
+    // leaves it out while the page is in front.
+    readonly property bool showsStickJob: true
     readonly property string otherJobRefusal: !root.stickJobs ? ""
         : (root.stickJobs.startRefusal || (root.stickJobs.importing && root.selectedDisk
             ? root.stickJobs.importRefusal("restore", root.selectedDisk.mountPoint || "") : ""))

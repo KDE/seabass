@@ -18,6 +18,57 @@
 namespace seabass::gui
 {
 
+StickJobItem::StickJobItem(StickJobs *jobs, QObject *controller, bool restore, const QString &rekordboxPath,
+                           const QString &enginePath)
+    : QObject(jobs)
+    , m_jobs(jobs)
+    , m_controller(controller)
+    , m_restore(restore)
+    , m_rekordboxPath(rekordboxPath)
+    , m_enginePath(enginePath)
+{
+    QJSEngine::setObjectOwnership(this, QJSEngine::CppOwnership);
+}
+
+QString StickJobItem::stickName() const
+{
+    if (auto *backup = qobject_cast<StickBackupController *>(m_controller)) {
+        return backup->stickLabel().isEmpty() ? EditSessionRegistry::instance()->jobStickName(backup->stickRoot())
+                                              : backup->stickLabel();
+    }
+    if (auto *restore = qobject_cast<RestoreStickBackupController *>(m_controller)) {
+        return restore->restoreTarget().isEmpty() ? QString()
+                                                  : EditSessionRegistry::instance()->jobStickName(restore->restoreTarget());
+    }
+    return {};
+}
+
+void StickJobItem::resultShown()
+{
+    m_jobs->resultShown(m_controller);
+}
+
+void StickJobItem::dismiss()
+{
+    m_jobs->dismiss(m_controller);
+}
+
+void StickJobItem::setHasPage(bool hasPage)
+{
+    if (m_hasPage != hasPage) {
+        m_hasPage = hasPage;
+        emit changed();
+    }
+}
+
+void StickJobItem::setResult(const QVariantMap &result)
+{
+    if (m_result != result) {
+        m_result = result;
+        emit changed();
+    }
+}
+
 StickJobs *StickJobs::instance()
 {
     // Never destroyed, as ListenPasses: a controller still running at the
@@ -57,6 +108,10 @@ QObject *StickJobs::openBackup(const QString &rekordboxPath, const QString &engi
     for (Job &job : m_jobs) {
         if (!job.restore && job.controller && !root.isEmpty() && job.stickRoot == root) {
             ++job.pages;
+            // The page says it now, inline: off the bar.
+            job.resultOpen = false;
+            job.item->setResult({});
+            job.item->setHasPage(true);
             settleLater();
             return job.controller;
         }
@@ -67,6 +122,8 @@ QObject *StickJobs::openBackup(const QString &rekordboxPath, const QString &engi
     job.controller = controller;
     job.stickRoot = root;
     job.pages = 1;
+    job.item = new StickJobItem(this, controller, false, rekordboxPath, enginePath);
+    job.item->setHasPage(true);
     m_jobs.push_back(job);
     watch(m_jobs.back());
     settleLater();
@@ -79,6 +136,9 @@ QObject *StickJobs::openRestore(const QString &defaultBackupDirectory)
         auto *restore = qobject_cast<RestoreStickBackupController *>(job.controller);
         if (job.restore && restore && (restore->restoring() || !job.unseen.isEmpty())) {
             ++job.pages;
+            job.resultOpen = false;
+            job.item->setResult({});
+            job.item->setHasPage(true);
             settleLater();
             return restore;
         }
@@ -90,6 +150,8 @@ QObject *StickJobs::openRestore(const QString &defaultBackupDirectory)
     job.controller = controller;
     job.restore = true;
     job.pages = 1;
+    job.item = new StickJobItem(this, controller, true, QString(), QString());
+    job.item->setHasPage(true);
     m_jobs.push_back(job);
     watch(m_jobs.back());
     settleLater();
@@ -108,7 +170,18 @@ void StickJobs::watch(Job &job)
             settleLater();
         }
     };
+    // How it ended, for the bar, while no page has it (a page says it
+    // itself, inline).
+    const auto ended = [this, controller](const QString &kind, const QString &message) {
+        Job *found = find(controller);
+        if (found && found->pages == 0) {
+            found->resultOpen = true;
+            found->item->setResult({{QStringLiteral("kind"), kind}, {QStringLiteral("message"), message}});
+            settleLater();
+        }
+    };
     if (auto *backup = qobject_cast<StickBackupController *>(controller)) {
+        connect(backup, &StickBackupController::outcome, this, ended);
         connect(backup, &StickBackupController::busyChanged, this, &StickJobs::settleLater);
         connect(backup, &StickBackupController::pendingCancelDecisionChanged, this, &StickJobs::settleLater);
         connect(backup, &StickBackupController::actionFeedback, this, [keepIfUnseen](const QString &message, bool isError) {
@@ -124,6 +197,7 @@ void StickJobs::watch(Job &job)
                           {QStringLiteral("title"), QString()}});
         });
     } else if (auto *restore = qobject_cast<RestoreStickBackupController *>(controller)) {
+        connect(restore, &RestoreStickBackupController::outcome, this, ended);
         connect(restore, &RestoreStickBackupController::busyChanged, this, &StickJobs::settleLater);
         connect(restore, &RestoreStickBackupController::actionFeedback, this,
                 [keepIfUnseen](const QString &message, bool isError, const QString &title) {
@@ -140,6 +214,7 @@ void StickJobs::close(QObject *controller)
 {
     if (Job *job = find(controller)) {
         job->pages = std::max(0, job->pages - 1);
+        job->item->setHasPage(job->pages > 0);
         settleLater();
     }
 }
@@ -154,6 +229,41 @@ QVariantList StickJobs::takeUnseen(QObject *controller)
     unseen.swap(job->unseen);
     settleLater();
     return unseen;
+}
+
+void StickJobs::resultShown(QObject *controller)
+{
+    Job *job = find(controller);
+    if (!job) {
+        return;
+    }
+    // What the bar said: not said again by the page. A verify that failed
+    // is a question only the page asks, so it stays for it.
+    job->unseen.removeIf([](const QVariant &item) {
+        return item.toMap().value(QStringLiteral("kind")).toString() != QStringLiteral("verifyFailed");
+    });
+    settleLater();
+}
+
+void StickJobs::dismiss(QObject *controller)
+{
+    if (Job *job = find(controller)) {
+        resultShown(controller);
+        job->resultOpen = false;
+        job->item->setResult({});
+        settleLater();
+    }
+}
+
+QVariantList StickJobs::items() const
+{
+    QVariantList list;
+    for (const Job &job : m_jobs) {
+        if (job.controller && job.item) {
+            list.append(QVariant::fromValue(static_cast<QObject *>(job.item)));
+        }
+    }
+    return list;
 }
 
 void StickJobs::setCloseWhenDone(bool on)
@@ -364,10 +474,13 @@ void StickJobs::settle()
     }
     // Let go of what has nothing left to show and no page.
     for (auto it = m_jobs.begin(); it != m_jobs.end();) {
-        const bool idle = !busy(*it) && !pendingDecision(*it) && it->unseen.isEmpty();
+        const bool idle = !busy(*it) && !pendingDecision(*it) && it->unseen.isEmpty() && !it->resultOpen;
         if (!it->controller || (it->pages == 0 && idle)) {
             if (it->controller) {
                 it->controller->deleteLater();
+            }
+            if (it->item) {
+                it->item->deleteLater();
             }
             it = m_jobs.erase(it);
         } else {
@@ -385,9 +498,19 @@ void StickJobs::settle()
     for (const Job &job : m_jobs) {
         state += QLatin1Char('|') + QString::number(reinterpret_cast<quintptr>(job.controller.data()));
     }
+    QList<QObject *> itemsNow;
+    for (const Job &job : m_jobs) {
+        if (job.controller && job.item) {
+            itemsNow.append(job.item);
+        }
+    }
     if (state != m_lastState) {
         m_lastState = state;
         emit changed();
+    }
+    if (itemsNow != m_lastItems) {
+        m_lastItems = itemsNow;
+        emit itemsChanged();
     }
 }
 

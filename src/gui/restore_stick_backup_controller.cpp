@@ -731,11 +731,15 @@ void RestoreStickBackupController::onRestoreFinished()
     }
     emit busyChanged();
     if (!result) {
+        if (!thrown.isEmpty()) {
+            emit outcome(QStringLiteral("failed"), thrown);
+        }
         return;
     }
     if (!result->refusal.isEmpty()) {
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true, QString());
+        emit outcome(QStringLiteral("failed"), result->refusal);
         return;
     }
     applySummary(result->summary);
@@ -861,6 +865,21 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     // describing with its old numbers.
     if (s.status != RestoreSummary::Status::Failed || s.filesWritten > 0) {
         emit stickContentsChanged(m_restoreTarget);
+    }
+
+    switch (s.status) {
+    case RestoreSummary::Status::Cancelled:
+        emit outcome(QStringLiteral("cancelled"), m_statusMessage);
+        break;
+    case RestoreSummary::Status::Failed:
+        emit outcome(s.driveRemoved ? QStringLiteral("removed") : QStringLiteral("failed"), m_errorMessage);
+        break;
+    case RestoreSummary::Status::RestoredWithProblems:
+        emit outcome(QStringLiteral("problems"), m_statusMessage);
+        break;
+    default:
+        emit outcome(QStringLiteral("done"), m_statusMessage);
+        break;
     }
 }
 

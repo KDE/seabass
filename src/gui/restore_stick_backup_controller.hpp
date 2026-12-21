@@ -161,6 +161,11 @@ signals:
     // `title` names a known situation for the popup ("The drive was
     // removed"); empty for the generic one.
     void actionFeedback(const QString &message, bool isError, const QString &title);
+    // How a restore ended, for the bar a job shows on every page
+    // (StickJobs, #342): `kind` is "done", "problems" (restored, with
+    // findings the page lists), "cancelled", "removed" (the drive went
+    // during it) or "failed"; `message` the line the page says.
+    void outcome(const QString &kind, const QString &message);
     // restore() found a different drive at targetRoot than the one
     // analyze() previewed -- swapped between preview and confirm. Nothing
     // was written. restoreAnyway() proceeds.

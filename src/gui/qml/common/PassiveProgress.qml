@@ -85,9 +85,14 @@ Rectangle {
     property bool opensOnStart: false
     property bool cancellable: true
     // Buttons on the strip's own line, open or closed: [{key, text}], e.g.
-    // "Show in Folder" once the work is done. actionTriggered(key) says
-    // which was pressed.
+    // "Show in Folder" once the work is done, with `enabled: false` for one
+    // that shows but cannot be pressed now. actionTriggered(key) says which
+    // was pressed. A button stays the same while the list keeps its length,
+    // so the keyboard stays on it when its text changes.
     property var actions: []
+    // The summary is a link (titleClicked), e.g. to the page of the work.
+    property bool titleOpens: false
+    signal titleClicked()
     // What waits its turn after the work in hand, a row each in the open
     // panel with a button that takes it out: [{key, text}].
     // waitingDropped(key) says which.
@@ -261,13 +266,26 @@ Rectangle {
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
             Label {
+                id: summaryLabel
                 objectName: "passiveProgressSummary"
                 Layout.fillWidth: true
                 text: root.summary
                 elide: Text.ElideRight
                 font.pointSize: root.expanded ? Theme.fontNormal : Theme.fontSmall
                 font.bold: root.expanded
+                font.underline: root.titleOpens && titleArea.containsMouse
                 color: Theme.text
+                MouseArea {
+                    id: titleArea
+                    objectName: "passiveProgressTitleArea"
+                    enabled: root.titleOpens
+                    // Over the text only: beside it a click opens and closes.
+                    width: Math.min(parent.width, summaryLabel.contentWidth)
+                    height: parent.height
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.titleClicked()
+                }
             }
             Label {
                 objectName: "passiveProgressToggle"
@@ -277,15 +295,18 @@ Rectangle {
                 color: Theme.accent
             }
             Repeater {
-                model: root.actions
+                model: root.actions.length
                 delegate: Button {
-                    required property var modelData
-                    objectName: "passiveProgressAction_" + modelData.key
-                    text: modelData.text
+                    id: actionButton
+                    required property int index
+                    readonly property var entry: root.actions[actionButton.index] ?? ({key: "", text: ""})
+                    objectName: "passiveProgressAction_" + actionButton.entry.key
+                    text: actionButton.entry.text
+                    enabled: actionButton.entry.enabled !== false
                     font.pointSize: Theme.fontSmall
-                    onClicked: root.actionTriggered(modelData.key)
-                    Keys.onReturnPressed: event => { root.actionTriggered(modelData.key); event.accepted = true; }
-                    Keys.onEnterPressed: event => { root.actionTriggered(modelData.key); event.accepted = true; }
+                    onClicked: root.actionTriggered(actionButton.entry.key)
+                    Keys.onReturnPressed: event => { root.actionTriggered(actionButton.entry.key); event.accepted = true; }
+                    Keys.onEnterPressed: event => { root.actionTriggered(actionButton.entry.key); event.accepted = true; }
                 }
             }
             IconToolButton {

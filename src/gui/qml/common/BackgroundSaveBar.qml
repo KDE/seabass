@@ -2,64 +2,283 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
 
-// A save that runs in the background for a page that may be gone (Clean Up
-// Duplicates, #387): one line per such save at the foot of the window, on
-// whatever page is open. What it is doing, how far it is, and the Cancel
-// that stops it after the group being written. The refusals that say "press
-// Cancel on the bar at the bottom of the window" point here.
+// Work that goes on at the foot of the window, on whatever page is open,
+// for a page that may be gone. Each row is the analyzer's PassiveProgress
+// (one look, #342): a strip that opens into a panel.
+// - A Clean Up Duplicates save (#387): what it is doing, how far it is, and
+//   the Cancel that stops it after the group being written, on the strip's
+//   own line. The refusals that say "press Cancel on the bar at the bottom
+//   of the window" point here.
+// - A full stick backup or restore (StickJobs, #342): it opens as a panel
+//   with its steps, the file in hand and Cancel; a cancelled backup asks
+//   keep or discard here; and how it ended stays as one line with what to
+//   do next until Close. Not while its own page is in front: that page
+//   shows all of it itself.
 ColumnLayout {
     id: root
     // EditSessionRegistry.backgroundSaves: the sessions saving this way.
     property var saves: []
+    // StickJobs.items: the window's backups and restores.
+    property var jobs: []
+    // The controller of the backup or restore page in front, if one is.
+    property var frontController: null
+    // A job's title or its "Open" button: its page, with the live
+    // controller (a StickJobItem).
+    signal openJobRequested(var job)
+    // "Show in Folder" of a finished backup.
+    signal showFolderRequested(var job)
+
     spacing: 0
-    visible: root.saves.length > 0
+    visible: saveRows.count > 0 || root.jobRowsShown > 0
+    // How many job rows show now (each counts itself in and out).
+    property int jobRowsShown: 0
 
     Repeater {
+        id: saveRows
         model: root.saves
-        Rectangle {
+        PassiveProgress {
             id: row
             required property var modelData
             objectName: "backgroundSaveRow"
             Layout.fillWidth: true
-            implicitHeight: rowLayout.implicitHeight + 2 * Theme.rowSpacing
-            color: Theme.surface
-            border.color: Theme.borderSubtle
             readonly property bool stopping: row.modelData.cancelRequested === true
-
-            RowLayout {
-                id: rowLayout
-                anchors.fill: parent
-                anchors.margins: Theme.rowSpacing
-                spacing: Theme.rowSpacing
-
-                Label {
-                    objectName: "backgroundSaveLabel"
-                    text: "Cleaning up duplicates on " + (row.modelData.stickLabel.length > 0
-                        ? "USB Stick " + row.modelData.stickLabel : "the stick") + ". Do not remove the stick."
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
+            readonly property bool puttingBack: row.modelData.waitingToPutBack === true
+            running: true
+            summary: "Cleaning up duplicates on " + (row.modelData.stickLabel.length > 0
+                ? "USB Stick " + row.modelData.stickLabel : "the stick") + ". Do not remove the stick."
+            done: row.modelData.writeCurrent
+            total: row.modelData.writeTotal
+            hasDetail: false
+            // Its Cancel is on the strip's line, open or closed.
+            cancellable: false
+            openHeight: row.compactHeight
+            actions: [{
+                key: "cancel",
+                text: row.puttingBack ? "Putting back..." : row.stopping ? "Stopping after this group..." : "Cancel",
+                enabled: !row.stopping && !row.puttingBack
+            }]
+            onActionTriggered: key => {
+                if (key === "cancel") {
+                    row.modelData.cancelWrite();
                 }
-                ProgressTrack {
-                    objectName: "backgroundSaveProgress"
-                    barHeight: Theme.scaled(8)
-                    Layout.preferredWidth: Theme.scaled(160)
-                    indeterminate: row.modelData.writeTotal <= 0
-                    from: 0
-                    to: Math.max(1, row.modelData.writeTotal)
-                    value: row.modelData.writeCurrent
+            }
+        }
+    }
+
+    Repeater {
+        id: jobRows
+        model: root.jobs
+        PassiveProgress {
+            id: jobRow
+            required property var modelData
+            objectName: "stickJobRow"
+            Layout.fillWidth: true
+
+            readonly property var job: jobRow.modelData.controller
+            readonly property bool restore: jobRow.modelData.kind === "restore"
+            readonly property var result: jobRow.modelData.result ?? ({})
+            readonly property bool hasResult: (jobRow.result.kind ?? "").length > 0
+            readonly property bool live: jobRow.job !== null
+                && (jobRow.restore ? jobRow.job.restoring === true : jobRow.job.busy === true)
+            readonly property bool deciding: !jobRow.restore && jobRow.job !== null
+                && jobRow.job.pendingCancelDecision === true && jobRow.job.busy !== true
+            readonly property bool inFront: jobRow.job !== null && root.frontController === jobRow.job
+            readonly property string name: (jobRow.modelData.stickName ?? "").length > 0
+                ? "USB Stick " + jobRow.modelData.stickName : "The stick"
+            readonly property string nameInLine: (jobRow.modelData.stickName ?? "").length > 0
+                ? jobRow.name : "the stick"
+            // What the backup controller ran last (verify, compact or a
+            // backup), for the words of its result.
+            property string lastActivity: ""
+            readonly property string activityNow: jobRow.restore || jobRow.job === null ? "" : (jobRow.job.activity ?? "")
+            onActivityNowChanged: {
+                if (jobRow.activityNow.length > 0 && jobRow.activityNow !== "decide") {
+                    jobRow.lastActivity = jobRow.activityNow;
                 }
-                Button {
-                    objectName: "backgroundSaveCancel"
-                    text: row.modelData.waitingToPutBack === true ? "Putting back..."
-                        : row.stopping ? "Stopping after this group..." : "Cancel"
-                    enabled: !row.stopping && row.modelData.waitingToPutBack !== true
-                    onClicked: row.modelData.cancelWrite()
+            }
+            // A run ends (busy goes) a moment before its outcome is told:
+            // the row stays meanwhile, rather than closing and opening again.
+            property bool ending: false
+            onLiveChanged: {
+                if (!jobRow.live) {
+                    jobRow.ending = true;
+                    Qt.callLater(() => { jobRow.ending = false; });
+                }
+            }
+            // Made with the job already running (its page was left): the
+            // row starts here, so it opens as a run that starts does.
+            property bool ready: false
+            Component.onCompleted: {
+                jobRow.ready = true;
+                // Made after the job ended (it ended with no page): its
+                // line, not a panel.
+                if (jobRow.hasResult) {
+                    jobRow.minimise();
+                    jobRow.modelData.resultShown();
+                }
+            }
+
+            running: jobRow.ready && !jobRow.inFront
+                && (jobRow.live || jobRow.deciding || jobRow.hasResult || jobRow.ending)
+            onRunningChanged: root.jobRowsShown += jobRow.running ? 1 : -1
+            Component.onDestruction: {
+                if (jobRow.running) {
+                    root.jobRowsShown -= 1;
+                }
+            }
+            opensOnStart: true
+            titleOpens: !jobRow.inFront
+            onTitleClicked: root.openJobRequested(jobRow.modelData)
+
+            // The question comes to the person, wherever they are.
+            onDecidingChanged: {
+                if (jobRow.deciding && jobRow.running) {
+                    jobRow.open();
+                }
+            }
+            // How it ended: one line, said here, so the page does not say
+            // it again.
+            onHasResultChanged: {
+                if (jobRow.hasResult) {
+                    jobRow.minimise();
+                    jobRow.modelData.resultShown();
+                }
+            }
+
+            function phaseLabel(phase) {
+                switch (phase) {
+                case "scanning": return "Scanning stick";
+                case "reading": return "Reading stick";
+                case "database": return "Capturing database";
+                case "writing": return jobRow.restore ? "Restoring files" : "Writing index";
+                case "verifying": return "Verifying";
+                case "compacting": return "Compacting";
+                case "analyzing": return "Comparing with the drive";
+                case "comparing": return "Reading existing files";
+                case "removing": return "Removing extras";
+                case "flushing": return "Writing out to the drive";
+                case "checking": return "Checking the library";
+                default: return "Working";
+                }
+            }
+            // A restore that removes extras says so once it gets there.
+            property bool sawRemoving: false
+            readonly property string phaseNow: jobRow.job !== null ? (jobRow.job.phase ?? "") : ""
+            onPhaseNowChanged: {
+                if (jobRow.phaseNow === "removing") {
+                    jobRow.sawRemoving = true;
+                }
+            }
+            readonly property var phases: jobRow.restore
+                ? (jobRow.sawRemoving ? ["analyzing", "comparing", "writing", "removing", "flushing", "checking"]
+                                      : ["analyzing", "comparing", "writing", "flushing", "checking"])
+                : jobRow.activityNow === "backup" ? ["scanning", "reading", "database", "writing", "verifying"]
+                : jobRow.phaseNow.length > 0 ? [jobRow.phaseNow] : []
+            readonly property string fileCount: jobRow.job !== null && jobRow.job.filesTotal > 0
+                ? jobRow.job.filesDone + " of " + jobRow.job.filesTotal : ""
+
+            readonly property string resultText: {
+                const r = jobRow.result;
+                const said = r.message ?? "";
+                if (jobRow.restore) {
+                    switch (r.kind) {
+                    case "done": return "Restore onto " + jobRow.nameInLine + " is done.";
+                    case "removed": return jobRow.name + " was removed during the restore. "
+                        + "Its library may be half restored. Plug it in and restore again.";
+                    case "cancelled": return said.length > 0 ? said : "The restore was cancelled.";
+                    default: return said.length > 0 ? said : "The restore did not finish.";
+                    }
+                }
+                switch (r.kind) {
+                case "done":
+                    return jobRow.lastActivity === "verify" ? "The check of the backup of " + jobRow.nameInLine + " is done."
+                        : jobRow.lastActivity === "compact" ? "Compacting the backup of " + jobRow.nameInLine + " is done."
+                        : "Backup of " + jobRow.nameInLine + " is done.";
+                case "kept": return "Cancelled. What was copied is kept.";
+                case "discarded": return "Cancelled. What was copied is discarded.";
+                case "cancelled": return said.length > 0 ? said : "Cancelled.";
+                case "removed": return jobRow.name + " was removed during the backup. "
+                    + "What was copied is kept; back up again when it is back.";
+                case "removedUnchanged": return jobRow.name + " was removed during the backup. "
+                    + "The backup is as it was; back up again when it is back.";
+                default: return said.length > 0 ? said : "The backup did not finish.";
+                }
+            }
+            readonly property string openText: jobRow.restore ? "Open Restore a Stick Backup" : "Open Full Stick Backup"
+            readonly property var resultActions: {
+                const kind = jobRow.result.kind;
+                const close = {key: "close", text: "Close"};
+                const open = {key: "open", text: jobRow.openText};
+                if (kind === "done") {
+                    return jobRow.restore ? [close] : [{key: "showInFolder", text: "Show in Folder"}, close];
+                }
+                if (kind === "kept" || kind === "discarded" || kind === "removedUnchanged"
+                        || (kind === "removed" && !jobRow.restore) || (kind === "cancelled" && !jobRow.restore)) {
+                    return [close];
+                }
+                return [open, close];
+            }
+
+            summary: jobRow.hasResult ? jobRow.resultText
+                : jobRow.deciding ? "The backup of " + jobRow.nameInLine + " stopped. Keep what was copied?"
+                : jobRow.restore ? "Restoring a backup to " + jobRow.nameInLine + ": " + jobRow.phaseLabel(jobRow.phaseNow)
+                    + (jobRow.fileCount.length > 0 ? ", " + jobRow.fileCount + " files" : "")
+                : jobRow.activityNow === "verify" ? "Checking the backup of " + jobRow.nameInLine
+                : jobRow.activityNow === "compact" ? "Compacting the backup of " + jobRow.nameInLine
+                : jobRow.activityNow === "decide" ? "Finishing the backup of " + jobRow.nameInLine
+                : "Backing up " + jobRow.nameInLine + ": " + jobRow.phaseLabel(jobRow.phaseNow)
+                    + (jobRow.fileCount.length > 0 ? ", " + jobRow.fileCount + " files" : "")
+            done: jobRow.hasResult ? (jobRow.result.kind === "done" ? 1 : 0)
+                : jobRow.deciding ? 0
+                : jobRow.job === null ? 0
+                : jobRow.job.bytesTotal > 0 ? jobRow.job.bytesDone : jobRow.job.filesDone
+            total: jobRow.hasResult || jobRow.deciding ? 1
+                : jobRow.job === null ? 0
+                : jobRow.job.bytesTotal > 0 ? jobRow.job.bytesTotal : jobRow.job.filesTotal
+            steps: jobRow.hasResult || jobRow.deciding ? [] : jobRow.phases.map((phase, i) => {
+                const at = jobRow.phases.indexOf(jobRow.phaseNow);
+                return {
+                    label: jobRow.phaseLabel(phase),
+                    state: at < 0 ? (i === 0 ? "now" : "later") : i < at ? "done" : i === at ? "now" : "later",
+                    count: i === at ? jobRow.fileCount : ""
+                };
+            })
+            detail: jobRow.hasResult || jobRow.deciding || jobRow.job === null ? "" : (jobRow.job.currentFile ?? "")
+            note: jobRow.hasResult ? (jobRow.result.message ?? "")
+                : jobRow.deciding ? "Keep it, and the next backup continues from here, or discard it. "
+                    + "Nothing on the stick is affected either way."
+                : jobRow.restore ? "Stops after the file in hand. The files already restored are complete."
+                : jobRow.activityNow === "backup" ? "Stops after the current file." : ""
+            openHeight: jobRow.compact ? jobRow.compactHeight : jobRow.heightForLines(6)
+            cancellable: jobRow.live && jobRow.activityNow !== "decide"
+            onCancelRequested: jobRow.job.cancel()
+            actions: jobRow.hasResult ? jobRow.resultActions
+                : jobRow.deciding ? [{key: "keep", text: "Keep what was copied"}, {key: "discard", text: "Discard"}]
+                : []
+            onActionTriggered: key => {
+                switch (key) {
+                case "keep":
+                    jobRow.job.keepPartial();
+                    break;
+                case "discard":
+                    jobRow.job.discardPartial();
+                    break;
+                case "showInFolder":
+                    root.showFolderRequested(jobRow.modelData);
+                    break;
+                case "open":
+                    root.openJobRequested(jobRow.modelData);
+                    break;
+                case "close":
+                    jobRow.modelData.dismiss();
+                    break;
                 }
             }
         }

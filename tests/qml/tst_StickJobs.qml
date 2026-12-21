@@ -112,9 +112,10 @@ TestCase {
     }
 
     // The backup ends while its page is away (it finished, or its stick
-    // was pulled): nothing runs again, and the page opened again says
-    // how it ended, from the same controller.
-    function test_a2_anOutcomeMissedIsSaidWhenThePageIsBack() {
+    // was pulled): nothing runs again, and how it ended is said once, on
+    // the bar at the foot of the window (step 4); the page opened again,
+    // from the same controller, does not say it a second time.
+    function test_a2_anOutcomeMissedIsSaidOnceOnTheBar() {
         const win = makeWindow();
         const stackView = findChild(win, "stackView");
         const opened = openBackupPage(win, "JOBG");
@@ -131,10 +132,21 @@ TestCase {
         verify(StickJobs.jobs.indexOf(controller) >= 0, "the controller is kept for its outcome");
         const said = controller.statusMessage;
         verify(said.length > 0, "the backup said how it ended");
+        const bar = findChild(win, "backgroundSaveBar");
+        tryVerify(() => {
+            for (const child of bar.children) {
+                if (child.objectName === "stickJobRow" && child.job === controller && child.running
+                    && child.summary === "Backup of USB Stick JOBG is done.") {
+                    return true;
+                }
+            }
+            return false;
+        }, 5000, "said on the bar");
         const again = win.openStickBackup({stickLabel: "JOBG", rekordboxPath: opened.stick + "/PIONEER",
                                            enginePath: ""});
         verify(again.controller === controller, "the page opened again has that controller");
-        tryCompare(toast, "text", said, 5000);
+        wait(300);
+        compare(toast.text, "", "not said again by the page");
         compare(controller.busy, false, "and nothing ran again by itself");
         stackView.pop(null, StackView.Immediate);
         tryVerify(() => StickJobs.jobs.indexOf(controller) < 0, 5000, "seen: let go of with its page");

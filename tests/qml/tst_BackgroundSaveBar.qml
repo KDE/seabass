@@ -43,12 +43,12 @@ TestCase {
         const bar = createTemporaryObject(barComponent, testCase, {saves: [session]});
         waitForRendering(bar);
         verify(bar.visible);
-        const label = findChild(bar, "backgroundSaveLabel");
+        const label = findChild(bar, "passiveProgressSummary");
         verify(label.text.indexOf("Cleaning up duplicates on USB Stick BLUE") === 0, label.text);
-        const progress = findChild(bar, "backgroundSaveProgress");
+        const progress = findChild(bar, "passiveProgressBar");
         compare(progress.indeterminate, false);
         compare(progress.value / progress.to, 0.25);
-        const cancel = findChild(bar, "backgroundSaveCancel");
+        const cancel = findChild(bar, "passiveProgressAction_cancel");
         verify(cancel !== null, "the control the refusals name exists");
         compare(cancel.text, "Cancel");
         mouseClick(cancel);
@@ -66,7 +66,7 @@ TestCase {
         compare(bar.children.length > 0, true);
         const labels = [];
         for (const row of bar.children) {
-            const l = findChild(row, "backgroundSaveLabel");
+            const l = findChild(row, "passiveProgressSummary");
             if (l) { labels.push(l.text.split(".")[0]); }
         }
         compare(JSON.stringify(labels), JSON.stringify(["Cleaning up duplicates on USB Stick BLUE",

@@ -4,11 +4,13 @@
 
 #pragma once
 
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include <vector>
 
@@ -17,6 +19,64 @@ namespace seabass::gui
 
 class StickBackupController;
 class RestoreStickBackupController;
+class StickJobs;
+
+// One backup or restore as the bar at the foot of the window shows it, on
+// every page (BackgroundSaveBar, #342): its controller, for the live
+// progress, the keep or discard question and Cancel; whether a page has it;
+// and how it ended while no page had it, until Close.
+class StickJobItem : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    Q_PROPERTY(QObject *controller READ controller CONSTANT)
+    // "backup" or "restore".
+    Q_PROPERTY(QString kind READ kind CONSTANT)
+    // The paths the backup page was opened with, to open it again.
+    Q_PROPERTY(QString rekordboxPath READ rekordboxPath CONSTANT)
+    Q_PROPERTY(QString enginePath READ enginePath CONSTANT)
+    // The stick's name as the job's sentences have it ("" when unknown).
+    Q_PROPERTY(QString stickName READ stickName NOTIFY changed)
+    Q_PROPERTY(bool hasPage READ hasPage NOTIFY changed)
+    // How the run ended while no page had it, {kind, message} with the
+    // controller's outcome() kind; empty while it runs, once Closed, or
+    // when a page said it.
+    Q_PROPERTY(QVariantMap result READ result NOTIFY changed)
+
+public:
+    StickJobItem(StickJobs *jobs, QObject *controller, bool restore, const QString &rekordboxPath,
+                 const QString &enginePath);
+
+    QObject *controller() const { return m_controller; }
+    QString kind() const { return m_restore ? QStringLiteral("restore") : QStringLiteral("backup"); }
+    QString rekordboxPath() const { return m_rekordboxPath; }
+    QString enginePath() const { return m_enginePath; }
+    QString stickName() const;
+    bool hasPage() const { return m_hasPage; }
+    QVariantMap result() const { return m_result; }
+
+    // The bar shows the result: what the controller said with it counts as
+    // seen, so the page opened later does not say it again (takeUnseen).
+    // A verify that failed stays, for the page's question.
+    Q_INVOKABLE void resultShown();
+    // Close: the result goes, and with it the job once it has nothing else.
+    Q_INVOKABLE void dismiss();
+
+    void setHasPage(bool hasPage);
+    void setResult(const QVariantMap &result);
+
+signals:
+    void changed();
+
+private:
+    StickJobs *m_jobs;
+    QPointer<QObject> m_controller;
+    bool m_restore;
+    QString m_rekordboxPath;
+    QString m_enginePath;
+    bool m_hasPage = false;
+    QVariantMap m_result;
+};
 
 // The window's full stick backups and restores (#342). Owns their
 // controllers, so a backup or a restore goes on when its page is left:
@@ -50,6 +110,10 @@ class StickJobs : public QObject
     // The controllers this keeps: those with a page, a run, a decision
     // or an outcome to show.
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY changed)
+    // The same jobs as StickJobItems, for the bar on every page. Its list
+    // changes only when a job comes or goes, so the bar's rows (open or
+    // minimised) stay as they are while a job runs.
+    Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     // Why a backup or a restore may not start now (one runs already),
     // what, why and what next; empty when one may.
     Q_PROPERTY(QString startRefusal READ startRefusal NOTIFY changed)
@@ -104,6 +168,7 @@ public:
 
     bool running() const;
     QVariantList jobs() const;
+    QVariantList items() const;
     QString startRefusal() const;
     bool importing() const;
     QString runningKind() const;
@@ -120,11 +185,13 @@ public:
 
 signals:
     void changed();
+    void itemsChanged();
     // A restore changed what is on a stick (RestoreStickBackupController::
     // stickContentsChanged), page or none: the stick list reads again.
     void stickContentsChanged(const QString &targetRoot);
 
 private:
+    friend class StickJobItem;
     StickJobs();
 
     struct Job
@@ -138,7 +205,14 @@ private:
         // the copied part is left to the archive's journal recovery, and
         // the job no longer holds the window.
         bool keepRefused = false;
+        // The bar's row; owned here, gone with the job.
+        StickJobItem *item = nullptr;
+        // Shown on the bar until Closed: the job is kept for it.
+        bool resultOpen = false;
     };
+    // The bar showed the controller's result, or it was Closed.
+    void resultShown(QObject *controller);
+    void dismiss(QObject *controller);
 
     Job *find(QObject *controller);
     void watch(Job &job);
@@ -163,6 +237,7 @@ private:
     // What running, startRefusal and the rest said last, so changed() is
     // sent once per change and not in the middle of one.
     QString m_lastState;
+    QList<QObject *> m_lastItems;
 };
 
 }  // namespace seabass::gui

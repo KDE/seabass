@@ -220,6 +220,22 @@ ApplicationWindow {
         props.controller = StickJobs.openRestore(appSettingsCtrl.stickBackupDirectory);
         return stackView.push(restoreStickBackupPageComponent, props);
     }
+    // A job's page from the bar at the foot of the window: the backup's
+    // with its live controller (StickJobs hands the same one to the page
+    // opened on its stick), or the restore page, which gets the running
+    // restore. Opening it never starts anything.
+    function openStickJobPage(job) {
+        if (job.kind === "backup") {
+            return window.openStickBackup({stickLabel: job.controller.stickLabel, rekordboxPath: job.rekordboxPath,
+                                           enginePath: job.enginePath});
+        }
+        // A restore that has ended: the page starts afresh, so its line
+        // leaves the bar.
+        if (job.controller.restoring !== true) {
+            job.dismiss();
+        }
+        return window.openRestoreStickBackup({});
+    }
     // A restore rewrites the stick's whole library. The controller
     // invalidates the catalog cache, but that only stops the stale answer
     // being handed out again: Home reads on detect(), so without this it
@@ -569,11 +585,18 @@ ApplicationWindow {
             initialItem: stickListPageComponent
         }
 
-        // A clean-up saving in the background, on every page.
+        // A clean-up saving in the background, and the full stick backups
+        // and restores (#342), on every page.
         BackgroundSaveBar {
             objectName: "backgroundSaveBar"
             Layout.fillWidth: true
             saves: EditSessionRegistry.backgroundSaves
+            jobs: StickJobs.items
+            // The backup or restore page in front shows its job itself.
+            frontController: stackView.currentItem !== null && stackView.currentItem.showsStickJob === true
+                ? stackView.currentItem.controller : null
+            onOpenJobRequested: job => window.openStickJobPage(job)
+            onShowFolderRequested: job => job.controller.openArchiveFolder()
         }
         PlayerBar {
             id: playerBar

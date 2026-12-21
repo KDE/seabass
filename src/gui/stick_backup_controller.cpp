@@ -149,6 +149,8 @@ StickBackupController::StickBackupController(QObject *parent) : QObject(parent)
 {
     connect(&m_runWatcher, &QFutureWatcher<std::shared_ptr<RunResult>>::finished, this,
             &StickBackupController::onRunFinished);
+    connect(this, &StickBackupController::actionFeedback, this,
+            [this](const QString &message, bool) { m_lastFeedback = message; });
     connect(&StickEvents::instance(), &StickEvents::stickBack, this, [this](const QString &mountPoint) {
         if (mountPoint == m_stickRoot && !m_notReadMessage.isEmpty()) {
             refreshPreview(true);
@@ -1153,6 +1155,13 @@ void StickBackupController::onRunFinished()
     }
     m_writeHold.release(clean);
     setActivity({});
+    m_lastFeedback.clear();
+    // Said once whatever follows has said its line (see outcome()).
+    const auto said = [this](const QString &kind) {
+        if (!kind.isEmpty()) {
+            emit outcome(kind, m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback);
+        }
+    };
     // A name typed while this run wrote its archive: the page now targets
     // the archive that name picks, before any preview below looks.
     if (m_retargetAfterRun) {
@@ -1162,6 +1171,7 @@ void StickBackupController::onRunFinished()
         setErrorMessage(thrown);
         emit actionFeedback(thrown, true);
         refreshPreview(true);
+        said(QStringLiteral("failed"));
         return;
     }
     if (!result) {
@@ -1171,20 +1181,25 @@ void StickBackupController::onRunFinished()
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true);
         refreshPreview(true);
+        said(QStringLiteral("failed"));
         return;
     }
+    QString kind;
     if (result->activity == QStringLiteral("backup") && result->backup) {
         if (result->backup->status == BackupOutcomeStatus::Cancelled && result->backup->pending) {
             m_pending = std::move(result->backup->pending);
             emit pendingCancelDecisionChanged();
         }
         finishOutcome(*result->backup);
+        kind = m_pending ? QString() : outcomeKind(result->activity, *result->backup);
     } else if ((result->activity == QStringLiteral("keep") || result->activity == QStringLiteral("discard")) && result->backup) {
         m_pending.reset();
         emit pendingCancelDecisionChanged();
         finishOutcome(*result->backup);
+        kind = outcomeKind(result->activity, *result->backup);
     } else if (result->activity == QStringLiteral("verify")) {
         const VerifyOutcome &v = result->verify;
+        kind = v.error.empty() && v.ok ? QStringLiteral("done") : QStringLiteral("failed");
         if (!v.error.empty()) {
             setErrorMessage(QStringLiteral("Verification failed: ") + QString::fromStdString(v.error));
             emit actionFeedback(m_errorMessage, true);
@@ -1216,6 +1231,9 @@ void StickBackupController::onRunFinished()
         }
     } else if (result->activity == QStringLiteral("compact")) {
         const CompactionOutcome &c = result->compaction;
+        kind = c.status == CompactionOutcome::Status::Compacted || c.status == CompactionOutcome::Status::NothingToReclaim
+            ? QStringLiteral("done")
+            : c.status == CompactionOutcome::Status::Cancelled ? QStringLiteral("cancelled") : QStringLiteral("failed");
         switch (c.status) {
         case CompactionOutcome::Status::Compacted:
             setStatusMessage(QStringLiteral("Compacted: reclaimed %1 MiB.")
@@ -1238,6 +1256,38 @@ void StickBackupController::onRunFinished()
         }
     }
     refreshPreview(true);
+    said(kind);
+}
+
+QString StickBackupController::outcomeKind(const QString &activity, const BackupStickOutcome &outcome)
+{
+    switch (outcome.status) {
+    case BackupOutcomeStatus::Complete:
+    case BackupOutcomeStatus::NothingToDo:
+        return QStringLiteral("done");
+    case BackupOutcomeStatus::Cancelled:
+        return QStringLiteral("cancelled");
+    case BackupOutcomeStatus::KeptPartial:
+        // From a keep it is the answer to a cancel; from a run, the stick
+        // went (a first backup keeps what it copied).
+        return activity == QStringLiteral("keep") && !outcome.stickGone ? QStringLiteral("kept") : QStringLiteral("removed");
+    case BackupOutcomeStatus::Discarded:
+        return QStringLiteral("discarded");
+    case BackupOutcomeStatus::Failed:
+        return outcome.stickGone ? QStringLiteral("removedUnchanged") : QStringLiteral("failed");
+    case BackupOutcomeStatus::ConflictAborted:
+    case BackupOutcomeStatus::DbTooLarge:
+    case BackupOutcomeStatus::DbUnstable:
+        return QStringLiteral("failed");
+    }
+    return QStringLiteral("failed");
+}
+
+void StickBackupController::finishBackupForTesting(const QString &activity, const BackupStickOutcome &outcome)
+{
+    m_lastFeedback.clear();
+    finishOutcome(outcome);
+    emit this->outcome(outcomeKind(activity, outcome), m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback);
 }
 
 void StickBackupController::setErrorMessage(const QString &message)

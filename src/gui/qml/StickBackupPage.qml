@@ -58,6 +58,9 @@ Page {
     // code refuses with, so the button says before it is pressed what
     // pressing it would.
     property var stickJobs: StickJobs
+    // This page shows its job itself: the bar at the foot of the window
+    // leaves it out while the page is in front.
+    readonly property bool showsStickJob: true
     readonly property string otherJobRefusal: !root.stickJobs ? ""
         : (root.stickJobs.startRefusal || (root.stickJobs.importing
             ? root.stickJobs.importRefusal("backup", root.controller.stickRoot || "") : ""))
@@ -167,6 +170,10 @@ Page {
         function onPendingCancelDecisionChanged() {
             if (root.controller.pendingCancelDecision) {
                 cancelDecisionDialog.open();
+            } else if (cancelDecisionDialog.opened) {
+                // Answered elsewhere (the bar at the foot of the window):
+                // one question, asked once.
+                cancelDecisionDialog.close();
             }
         }
         function onVerifyFailed(detail) {

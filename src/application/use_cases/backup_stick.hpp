@@ -232,6 +232,9 @@ struct BackupStickOutcome
     bool updatedBackup = false;
     // That, or a first backup of a root that listed only in part.
     bool partOfStickNotRead = false;
+    // The stick went while the run read it (pulled, or unmounted): a
+    // KeptPartial kept what was copied, a Failed left the backup as it was.
+    bool stickGone = false;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

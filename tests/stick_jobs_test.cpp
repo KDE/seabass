@@ -209,6 +209,89 @@ void aRunningBackupOutlivesItsPage()
            "seen, idle and with no page: let go of");
 }
 
+// The bar's model (step 4): a job's item gets how the run ended only while
+// no page has it; a result the bar showed is not given to the page again
+// (takeUnseen), and Close lets the job go. A page that has it says it
+// itself, so the bar gets nothing.
+seabass::gui::StickJobItem *itemOf(StickJobs *jobs, QObject *controller)
+{
+    for (const QVariant &value : jobs->items()) {
+        auto *item = qobject_cast<seabass::gui::StickJobItem *>(value.value<QObject *>());
+        if (item && item->controller() == controller) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+void theBarGetsTheResultAPageDidNotSee()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    spinABit();
+    seabass::gui::StickJobItem *item = itemOf(jobs, page);
+    expect(item != nullptr && item->kind() == QStringLiteral("backup") && item->hasPage()
+               && item->stickName() == QStringLiteral("STICKA") && item->rekordboxPath() == f.pioneer(f.stickA),
+           "the job has its item, with its page, its stick and the paths to open it again");
+
+    // With its page: the page says it, the bar gets nothing.
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    letGo = true;
+    expect(spinUntil([&] { return !controller->busy() && !jobs->running(); }), "and ends with its page");
+    spinABit();
+    expect(item && item->result().isEmpty(), "a page had it: no result for the bar");
+    if (!item) {
+        return;
+    }
+
+    // Without: the bar gets it, and the job stays for it. Something new on
+    // the stick, so the update has a file to read (and be held at).
+    holdBackupsAtTheirFirstRead();
+    writeFile(f.stickA / "Contents" / "b.mp3", std::string(300'000, 'b'));
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the next backup runs");
+    jobs->close(page);
+    spinABit();
+    expect(!item->hasPage(), "its page gone");
+    letGo = true;
+    expect(spinUntil([&] { return controller && !controller->busy() && !jobs->running(); }), "it ends with no page");
+    spinABit();
+    expect(item->result().value(QStringLiteral("kind")).toString() == QStringLiteral("done")
+               && !item->result().value(QStringLiteral("message")).toString().isEmpty(),
+           "the bar gets how it ended", item->result().value(QStringLiteral("kind")).toString().toStdString());
+
+    // Shown on the bar: the page opened later does not say it again.
+    item->resultShown();
+    spinABit();
+    expect(!controller.isNull(), "kept while its line shows");
+    auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+    expect(seeing == controller.data() && jobs->takeUnseen(seeing).isEmpty(), "said on the bar: not said by the page");
+    expect(item->result().isEmpty(), "and off the bar once its page has it");
+    jobs->close(seeing);
+    expect(spinUntil([&] { return controller.isNull(); }), "then let go of");
+
+    // Close lets go of a job whose line is all it has left.
+    holdBackupsAtTheirFirstRead();
+    writeFile(f.stickA / "Contents" / "c.mp3", std::string(300'000, 'c'));
+    page = f.open(f.stickA, "STICKA");
+    controller = page;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "a third backup runs");
+    jobs->close(page);
+    letGo = true;
+    expect(spinUntil([&] { return controller && !controller->busy() && !jobs->running(); }), "it ends with no page");
+    spinABit();
+    item = itemOf(jobs, page);
+    expect(item && !item->result().isEmpty(), "its line");
+    if (item) {
+        item->dismiss();
+    }
+    expect(spinUntil([&] { return controller.isNull(); }) && jobs->countForTesting() == 0, "Close: let go of");
+}
+
 void anIdleControllerGoesWithItsPage()
 {
     Fixture f;
@@ -650,6 +733,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
 
     aRunningBackupOutlivesItsPage();
+    theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
     aSecondJobIsRefused();
     stopAllKeepsWhatWasCopied();
