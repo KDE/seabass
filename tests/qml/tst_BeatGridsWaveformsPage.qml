@@ -1942,7 +1942,7 @@ TestCase {
         const result = findChild(o.page, "repairResultDialog");
         verify(result !== null, "the page has its repair result dialog");
         tryVerify(() => result.opened, 300000, "the outcome is shown");
-        const name = track.filePath.split("/").pop();
+        const name = track.filePath.split(/[\\/]/).pop();
         compare(result.headline, "\"" + name + "\" could not be analysed again.");
         verify(result.detailText.indexOf("another size") >= 0,
                "what happened and why, in the outcome: " + result.detailText);
