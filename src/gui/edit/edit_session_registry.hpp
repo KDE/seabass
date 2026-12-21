@@ -392,8 +392,11 @@ public:
     // A save of this process reads `sourcePaths` (PendingChange::
     // sourcePaths, another stick's files it copies) for as long as the
     // returned token is held (#342): a restore onto a stick one of them is
-    // on waits (saveReadingRefusal).
-    std::shared_ptr<void> holdSaveReadingFrom(const QStringList &sourcePaths);
+    // on waits (saveReadingRefusal). `reader`: what reads them, which the
+    // refusal names. The token may be let go on any thread.
+    enum class SourceReader { Save, CopyAhead };
+    std::shared_ptr<void> holdSaveReadingFrom(const QStringList &sourcePaths,
+                                              SourceReader reader = SourceReader::Save);
     // Why a restore onto the stick at `targetRoot` may not start now: a
     // save reads from it (holdSaveReadingFrom). What, why and what next;
     // empty when none does.
@@ -562,7 +565,12 @@ private:
     std::map<QString, CopiesFrom> m_copiesFrom;
     // The saves reading from other sticks (holdSaveReadingFrom), by a
     // number of their own.
-    std::map<int, QStringList> m_saveReads;
+    struct SourceReads
+    {
+        QStringList paths;
+        SourceReader reader = SourceReader::Save;
+    };
+    std::map<int, SourceReads> m_saveReads;
     int m_nextSaveRead = 0;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;

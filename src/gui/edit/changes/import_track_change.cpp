@@ -805,7 +805,14 @@ bool engineRowIsFile(const std::string &rowPath, const std::string &engineLibrar
         return false;
     }
     const fs::path resolved = (pathFromUtf8(engineLibraryDir) / pathFromUtf8(rowPath)).lexically_normal();
-    return application::samePath(pathToUtf8(resolved), pathToUtf8(pathFromUtf8(file).lexically_normal()));
+    if (application::samePath(pathToUtf8(resolved), pathToUtf8(pathFromUtf8(file).lexically_normal()))) {
+        return true;
+    }
+    // Spelled apart, one file all the same: a symlinked or bind-mounted
+    // folder on one side. Asked of the files themselves, never an error.
+    std::error_code ec;
+    return fs::equivalent(infrastructure::longPathSafe(resolved), infrastructure::longPathSafe(pathFromUtf8(file)), ec)
+           && !ec;
 }
 }  // namespace
 
@@ -861,8 +868,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
         const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
         const std::int64_t thenMtime = infrastructure::stick_backup::toUnixSeconds(ahead.sourceModified);
-        return !sizeError && nowSize == ahead.bytes && nowMtime
-               && (*nowMtime > thenMtime ? *nowMtime - thenMtime : thenMtime - *nowMtime) <= 2;
+        if (sizeError || nowSize != ahead.bytes || !nowMtime) {
+            return false;
+        }
+        // Or exactly an hour apart: a FAT volume's times on Windows are
+        // local time and move by an hour across a summer-time switch, as
+        // isTheFileAnalysed below allows too.
+        const std::int64_t apart = *nowMtime > thenMtime ? *nowMtime - thenMtime : thenMtime - *nowMtime;
+        return apart <= 2 || apart == 3600;
     };
     if (m_copiedAhead) {
         const infrastructure::track_import::CopiedAhead &ahead = *m_copiedAhead;
@@ -1436,6 +1449,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     QStringLiteral("Engine has %1 rows for %2 after adding one.").arg(rows.size()).arg(subject()));
             }
             using PutBack = infrastructure::engine::LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack::Outcome;
+            // The other stick's Engine row was this track's and was read:
+            // nothing else is taken. Gone or another file's now: its
+            // rekordbox analysis, where it has one, as for a track with no
+            // Engine row there.
+            bool fromEngineRow = false;
+            std::string engineRowGone;
             if (m_stickSource && m_stickSource->engineTrackId >= 0) {
                 // The other stick's Engine analysis, as it is stored
                 // there: grid, overview and the row's analysis columns.
@@ -1458,14 +1477,21 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 // analysis, which is taken as no row is.
                 const auto otherRow = otherRows.read(m_stickSource->engineTrackId, &readError);
                 std::optional<infrastructure::local::BackedUpAnalysis> kept;
-                if (readError.empty() && otherRow
-                    && !engineRowIsFile(otherRow->trackFile, m_stickSource->engineLibraryDir, m_sourceFile)) {
-                    ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's row "
-                                     + std::to_string(m_stickSource->engineTrackId) + " on the other stick is "
-                                     + otherRow->trackFile + " now, not this track; copied without its analysis");
-                } else if (readError.empty() && otherRow) {
+                if (readError.empty() && !otherRow) {
+                    engineRowGone = "is gone";
+                } else if (readError.empty()
+                           && !engineRowIsFile(otherRow->trackFile, m_stickSource->engineLibraryDir, m_sourceFile)) {
+                    engineRowGone = "is now another track's (" + otherRow->trackFile + ")";
+                } else if (readError.empty()) {
+                    fromEngineRow = true;
                     kept = infrastructure::local::readEngineAnalysisForBackup(
                         otherRows, otherLibrary, m_stickSource->engineTrackId, sourceSize, &readError);
+                }
+                if (!engineRowGone.empty()) {
+                    ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's row "
+                                     + std::to_string(m_stickSource->engineTrackId) + " on the other stick "
+                                     + engineRowGone + "; nothing of it is taken"
+                                     + (stickAnlz ? ", the grid and overview come from its rekordbox analysis" : ""));
                 }
                 if (!readError.empty()) {
                     return ChangeOutcome::failure(
@@ -1482,6 +1508,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     }
                     m_engineAnalysed = true;
                 }
+            }
+            if (fromEngineRow) {
+                // Taken from the row above, or the row had none to take.
             } else if (m_stickSource && stickAnlz) {
                 // No Engine row there: the grid and overview from its
                 // rekordbox analysis, as Create Engine Library takes them.
@@ -1506,6 +1535,17 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
                         .importAnalysis(std::to_string(m_engineId), forEngine, options);
                 m_engineAnalysed = written.completedRow;
+            } else if (!engineRowGone.empty()) {
+                // Nothing on the other stick to take it from: said with
+                // the save, not only in the log.
+                ctx.addSummaryInfo(
+                    QStringLiteral("%1 was copied without its Engine analysis: its row on the other stick %2, and it "
+                                   "has no rekordbox analysis there to take the grid from. It plays without a beat "
+                                   "grid until Engine DJ or the player analyses it.")
+                        .arg(subject(), engineRowGone.starts_with("is gone")
+                                            ? QStringLiteral("is gone")
+                                            : QStringLiteral("is now another track's")),
+                    QStringLiteral("1 track without its Engine analysis"));
             } else if (anlz) {
                 // Grid and overview into the new row, as a copy of
                 // rekordbox's analysis writes them: the writer moves the

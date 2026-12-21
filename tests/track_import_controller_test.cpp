@@ -7073,6 +7073,78 @@ int main(int argc, char **argv)
         }
         std::cout << "case 33t (a backup or a restore does not start while Import now copies or holds the lock) OK\n";
 
+        // 33u. Import now from another stick (#342): not while a restore
+        //      replaces that stick, nothing copied; and while the copy
+        //      ahead lives (copying, then waiting for its save), a restore
+        //      onto that stick does not start, saying why. Once the import
+        //      is cancelled it may.
+        {
+            const fs::path otherStick = computer / "OtherStickA";
+            writeWav(otherStick / "Contents" / "other one.wav", 44100, 65);
+            writeWav(otherStick / "Contents" / "other two.wav", 44100, 66);
+            auto registry = seabass::gui::EditSessionRegistry::instance();
+            const QString otherRoot = pathToQString(otherStick);
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer, engine, {QUrl::fromLocalFile(pathToQString(otherStick / "Contents"))},
+                                          QStringLiteral("Other"), true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            {
+                const auto restoring = infrastructure::holdStickForJob(otherStick, "restore");
+                infrastructure::StickJobGate::instance().setReadsRefused(otherStick, true);
+                assert(!controller.importNow());
+                const QString refusedWith = QStringLiteral(
+                    "Not imported: Seabass is restoring a backup to OtherStickA, which these tracks are copied from, "
+                    "right now. Nothing was copied. Import them when the restore is done.");
+                if (controller.errorMessage() != refusedWith) {
+                    std::cerr << "import from a stick being restored said: " << controller.errorMessage().toStdString()
+                              << "\n";
+                }
+                assert(controller.errorMessage() == refusedWith);
+                assert(!controller.copyingAhead() && waitingFiles().empty() && lockFree() && "nothing copied");
+            }
+            auto midCopy = std::make_shared<std::atomic<bool>>(false);
+            auto letCopyGo = std::make_shared<std::atomic<bool>>(false);
+            controller.setCopyAheadOptionsForTesting(
+                [midCopy, letCopyGo](infrastructure::track_import::CopyAhead::Options &options) {
+                    options.progress = [midCopy, letCopyGo](std::size_t, std::uint64_t) {
+                        midCopy->store(true);
+                        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                        while (!letCopyGo->load() && std::chrono::steady_clock::now() < until) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                    };
+                });
+            assert(controller.importNow());
+            assert(waitUntil([&] {
+                return midCopy->load();
+            }));
+            const QString waits = QStringLiteral("Not started: Seabass is copying tracks from OtherStickA for an import "
+                                                 "right now. Restore a backup onto it when the import is saved or "
+                                                 "cancelled.");
+            if (registry->saveReadingRefusal(otherRoot) != waits) {
+                std::cerr << "a restore onto the stick copied from said: "
+                          << registry->saveReadingRefusal(otherRoot).toStdString() << "\n";
+            }
+            assert(registry->saveReadingRefusal(otherRoot) == waits && "mid-copy");
+            letCopyGo->store(true);
+            assert(waitUntil([&] {
+                return controller.aheadOnStick() == 2;
+            }));
+            assert(registry->saveReadingRefusal(otherRoot) == waits && "copied, waiting for its save");
+            controller.cancel();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty()
+                       && registry->saveReadingRefusal(otherRoot).isEmpty();
+            }) && "cancelled, a restore onto it may start");
+            controller.setCopyAheadOptionsForTesting(nullptr);
+        }
+        std::cout << "case 33u (Import now from another stick: not during its restore, and keeps its restore out) OK\n";
+
         // 33d. Cancelled while copied: the files copied are taken off,
         //      nothing is staged, and the lock is let go.
         writeWav(computer / "Gone" / "gone one.wav", 44100, 53);

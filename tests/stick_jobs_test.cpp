@@ -999,6 +999,8 @@ std::atomic<bool> copyEntered{false};
 std::atomic<bool> letCopyGo{false};
 // What it read of the file (the session lets go of the change once saved).
 std::atomic<std::uintmax_t> copyBytesRead{0};
+// The copy fails once let go, as a save that meets a full stick does.
+std::atomic<bool> copyFails{false};
 class HeldCopyChange : public seabass::gui::PendingChange
 {
 public:
@@ -1015,6 +1017,9 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         copyBytesRead = fs::file_size(m_source);
+        if (copyFails) {
+            return seabass::gui::ChangeOutcome::failure(QStringLiteral("The test copy fails."));
+        }
         return seabass::gui::ChangeOutcome::success();
     }
 
@@ -1055,8 +1060,8 @@ void aRestoreWaitsForASaveCopyingFromIt()
     session->save();
     expect(spinUntil([] { return copyEntered.load(); }), "B's save copies from A");
 
-    const QString expected = QStringLiteral("Seabass is saving changes that copy tracks from STICKA right now. "
-                                            "Restore a backup onto it when the save is done.");
+    const QString expected = QStringLiteral("Not started: Seabass is saving changes that copy tracks from STICKA "
+                                            "right now. Restore a backup onto it when the save is done.");
     expect(page->copyRefusal(pathToQString(f.stickA)) == expected, "the Restore button says why it waits",
            page->copyRefusal(pathToQString(f.stickA)).toStdString());
     expect(page->copyRefusal(pathToQString(f.stickB)).isEmpty(), "a restore onto another stick is not held by it",
@@ -1079,6 +1084,49 @@ void aRestoreWaitsForASaveCopyingFromIt()
            std::to_string(copyBytesRead.load()) + " bytes read, " + std::to_string(sizeBefore) + " before");
     expect(page->copyRefusal(pathToQString(f.stickA)).isEmpty(), "the save over, the restore onto A may start",
            page->copyRefusal(pathToQString(f.stickA)).toStdString());
+    if (page) {
+        jobs->close(page.data());
+    }
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    closeSessions({&f.stickA, &f.stickB});
+}
+
+// A save copying from stick A that fails leaves a restore onto A free to
+// start: the mark goes with every end of the save, not only a good one
+// (#342).
+void aFailedSaveCopyingFromALetsARestoreStart()
+{
+    Fixture f;
+    const fs::path archive = backUpStickAToTheComputer(f);
+    letRestoreGo = true;
+    copyEntered = false;
+    letCopyGo = false;
+    copyFails = true;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<RestoreStickBackupController> page(
+        qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups))));
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(pathToQString(f.stickA));
+    spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    expect(session->stage(std::make_unique<HeldCopyChange>(f.stickA / "Contents" / "a.mp3")),
+           "B's change copying from A is staged");
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->save();
+    expect(spinUntil([] { return copyEntered.load(); }), "B's save copies from A");
+    expect(!page->copyRefusal(pathToQString(f.stickA)).isEmpty(), "while it copies, the restore onto A waits");
+    letCopyGo = true;
+    spinUntil([&] { return finished.count() > 0; });
+    const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+    expect(!summary.value("error").toString().isEmpty(), "B's save fails",
+           summary.value("error").toString().toStdString());
+    expect(page->copyRefusal(pathToQString(f.stickA)).isEmpty(), "the failed save lets the restore onto A start",
+           page->copyRefusal(pathToQString(f.stickA)).toStdString());
+
+    copyFails = false;
     if (page) {
         jobs->close(page.data());
     }
@@ -1483,6 +1531,7 @@ int main(int argc, char **argv)
     aRestoreChecksTheLibraryItWrote();
     aSaveCopyingFromARestoredStickWaits();
     aRestoreWaitsForASaveCopyingFromIt();
+    aFailedSaveCopyingFromALetsARestoreStart();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

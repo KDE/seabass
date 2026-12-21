@@ -8,6 +8,7 @@
 #include "application/path_key.hpp"
 
 #include <QStorageInfo>
+#include <QThread>
 #include <QTimer>
 #include <QUuid>
 
@@ -1120,18 +1121,30 @@ std::shared_ptr<void> EditSessionRegistry::holdCopyFrom(const QString &libraryId
     });
 }
 
-std::shared_ptr<void> EditSessionRegistry::holdSaveReadingFrom(const QStringList &sourcePaths)
+std::shared_ptr<void> EditSessionRegistry::holdSaveReadingFrom(const QStringList &sourcePaths, SourceReader reader)
 {
     const int key = ++m_nextSaveRead;
-    m_saveReads[key] = sourcePaths;
+    m_saveReads[key] = SourceReads{sourcePaths, reader};
     emit stateChanged();
     QPointer<EditSessionRegistry> self(this);
+    // Let go where the registry lives: a copy ahead's last owner may be a
+    // worker thread that takes its files off.
     return std::shared_ptr<void>(nullptr, [self, key](void *) {
+        const auto release = [self, key] {
+            if (!self) {
+                return;
+            }
+            self->m_saveReads.erase(key);
+            emit self->stateChanged();
+        };
         if (!self) {
             return;
         }
-        self->m_saveReads.erase(key);
-        emit self->stateChanged();
+        if (QThread::currentThread() == self->thread()) {
+            release();
+        } else {
+            QMetaObject::invokeMethod(self.data(), release, Qt::QueuedConnection);
+        }
     });
 }
 
@@ -1141,13 +1154,19 @@ QString EditSessionRegistry::saveReadingRefusal(const QString &targetRoot) const
         return {};
     }
     const std::string root = targetRoot.toStdString();
-    for (const auto &[key, paths] : m_saveReads) {
-        for (const QString &path : paths) {
-            if (!path.isEmpty() && infrastructure::stickJobPathMatches(path.toStdString(), root)) {
-                return QStringLiteral("Seabass is saving changes that copy tracks from %1 right now. Restore a "
-                                      "backup onto it when the save is done.")
+    for (const auto &[key, reads] : m_saveReads) {
+        for (const QString &path : reads.paths) {
+            if (path.isEmpty() || !infrastructure::stickJobPathMatches(path.toStdString(), root)) {
+                continue;
+            }
+            if (reads.reader == SourceReader::CopyAhead) {
+                return QStringLiteral("Not started: Seabass is copying tracks from %1 for an import right now. "
+                                      "Restore a backup onto it when the import is saved or cancelled.")
                     .arg(jobStickName(targetRoot));
             }
+            return QStringLiteral("Not started: Seabass is saving changes that copy tracks from %1 right now. "
+                                  "Restore a backup onto it when the save is done.")
+                .arg(jobStickName(targetRoot));
         }
     }
     return {};

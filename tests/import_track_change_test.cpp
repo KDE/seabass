@@ -42,6 +42,9 @@
 #include <set>
 #include <string>
 #include <tuple>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "domain/imported_track.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
@@ -55,6 +58,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
@@ -1186,8 +1190,10 @@ int main(int argc, char **argv)
     // 16. A track from another stick whose Engine row, by the id staged,
     //     is now another file's (a restore of that stick since the
     //     export was staged gives ids to other tracks, #342): nothing of
-    //     that row's analysis is taken. The row of the track itself is
-    //     taken as before.
+    //     that row's analysis is taken. With the track's rekordbox
+    //     analysis there (read and checked as its own), Engine's grid and
+    //     overview come from that; without, the save says the track went
+    //     without them. The row of the track itself is taken as before.
     {
         const fs::path other = computer / "OTHERSTICK2";
         fs::remove_all(other);
@@ -1197,33 +1203,94 @@ int main(int argc, char **argv)
         // Row 1332 of the fixture holds a grid; its file is
         // "Engine Library/Contents/10d74b.mp3".
         const std::int64_t rowId = 1332;
-        const auto importFrom = [&](const fs::path &file, const std::string &name) {
+        // An MP3 here: Engine takes a grid for one without counting its
+        // samples, which these stand-in bytes do not have.
+        const std::string mp3Place = "/Contents/Hand Built/From Disk/04 Imported.mp3";
+        struct Imported
+        {
+            bool engineAnalysed = false;
+            QStringList info;
+        };
+        const auto importFrom = [&](const fs::path &file, const std::string &name, const std::string &place,
+                                    const std::string &analysisFile) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
             testing::levelImportCounter(stick);
             fs::create_directories(file.parent_path());
             fs::copy_file(source, file, fs::copy_options::overwrite_existing);
             auto change = std::make_shared<ImportTrackChange>(pathToUtf8(file), pathToQString(stick.root),
                                                               stick.pioneerPath(), stick.enginePath(),
-                                                              description(stickPath), AllThree, 1);
+                                                              description(place), AllThree, 1);
             StickTrackSource from;
             from.engineLibraryDir = pathToUtf8(otherEngine);
             from.engineTrackId = rowId;
+            if (!analysisFile.empty()) {
+                from.pioneerRoot = pathToUtf8(other / "PIONEER");
+                from.analysisFile = analysisFile;
+                from.bpm = 120.0;
+            }
             change->setStickSource(from);
             const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
             if (!saved.error.isEmpty()) {
                 std::cerr << "the import said: " << saved.error.toStdString() << "\n";
             }
             assert(saved.error.isEmpty() && "the track is imported");
-            return change->engineAnalysed();
+            return Imported{change->engineAnalysed(), saved.info};
         };
-        const bool fromAnotherFile = importFrom(other / "Contents" / "song from disk.flac", "import_track_other_row");
-        if (fromAnotherFile) {
+        const Imported fromAnotherFile =
+            importFrom(other / "Contents" / "song from disk.flac", "import_track_other_row", stickPath, {});
+        if (fromAnotherFile.engineAnalysed) {
             std::cerr << "the new Engine row took the analysis of another file's row\n";
         }
-        assert(!fromAnotherFile && "nothing of another file's row is taken");
-        const bool fromItsOwn = importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row");
-        assert(fromItsOwn && "the track's own row gives its analysis");
-        std::cout << "case 16 (an Engine row that is another file's now gives nothing) OK\n";
+        assert(!fromAnotherFile.engineAnalysed && "nothing of another file's row is taken");
+        const QString told = QString::fromUtf8(
+            "Imported S\xc3\xb6ng, Hand Built was copied without its Engine analysis: its row on the other stick is now "
+            "another track's, and it has no rekordbox analysis there to take the grid from. It plays without a beat "
+            "grid until Engine DJ or the player analyses it.");
+        if (!fromAnotherFile.info.contains(told)) {
+            std::cerr << "the save said: " << fromAnotherFile.info.join(QStringLiteral(" | ")).toStdString() << "\n";
+        }
+        assert(fromAnotherFile.info.contains(told) && "the save says what was left out");
+
+        // The track's own rekordbox analysis on the other stick: a grid
+        // at 120 BPM, naming the track's place.
+        const std::string analysisFile = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        {
+            infrastructure::rekordbox::NewAnlzInput input;
+            input.trackPath = mp3Place;
+            input.durationMs = 200500.0;
+            input.sampleRateHz = 44100;
+            for (int beat = 0; beat < 400; ++beat) {
+                input.beats.push_back(domain::Beat{beat * 500.0, beat % 4 + 1});
+            }
+            const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
+            const fs::path folder = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+            fs::create_directories(folder);
+            std::ofstream(folder / "ANLZ0000.DAT", std::ios::binary) << files.dat;
+            std::ofstream(folder / "ANLZ0000.EXT", std::ios::binary) << files.ext;
+            std::ofstream(folder / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+        }
+        const Imported fromItsAnlz =
+            importFrom(other / "Contents" / "04 Imported.mp3", "import_track_other_row_anlz", mp3Place, analysisFile);
+        if (!fromItsAnlz.engineAnalysed) {
+            std::cerr << "the track's own rekordbox analysis was not taken; the save said: "
+                      << fromItsAnlz.info.join(QStringLiteral(" | ")).toStdString() << "\n";
+        }
+        assert(fromItsAnlz.engineAnalysed && "its checked rekordbox analysis gives Engine's grid");
+        assert(fromItsAnlz.info.filter(QStringLiteral("without its Engine analysis")).isEmpty() && "nothing to tell");
+
+        const Imported fromItsOwn =
+            importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row", stickPath, {});
+        assert(fromItsOwn.engineAnalysed && "the track's own row gives its analysis");
+#ifndef _WIN32
+        // The same file by another spelling: a folder linked to the one the
+        // row names (a symlink or a bind mount on one side) is still its own.
+        const fs::path linked = other / "Linked";
+        fs::remove_all(linked);
+        fs::create_directory_symlink(otherEngine / "Contents", linked);
+        const Imported throughALink = importFrom(linked / "10d74b.mp3", "import_track_linked_row", stickPath, {});
+        assert(throughALink.engineAnalysed && "the row's file reached through a link is its own");
+#endif
+        std::cout << "case 16 (an Engine row that is another file's now gives nothing of its own) OK\n";
     }
 
     // 17. A track of another stick copied ahead, then changed there
@@ -1263,6 +1330,53 @@ int main(int argc, char **argv)
         copy->removeCopied();
         std::cout << "case 17 (a copy ahead of a track of another stick that changed there is not used) OK\n";
     }
+
+#ifndef _WIN32
+    // 18. The same copy ahead whose source's time is an hour off and its
+    //     size the same: a Windows FAT volume across a summer-time switch,
+    //     not another file. The copy ahead is taken, not made again.
+    {
+        using infrastructure::track_import::CopyAhead;
+        using infrastructure::track_import::CopyAheadFile;
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_dst");
+        testing::levelImportCounter(stick);
+        const fs::path other = computer / "OTHERSTICK4";
+        fs::remove_all(other);
+        const fs::path onOther = makeSource(other / "Contents", "song from disk.flac");
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{onOther, destination}}, CopyAhead::Options{});
+        assert(copy->start().empty());
+        copy->wait();
+        assert(copy->copied(0) && copy->flush().empty());
+        // A second name for the copy, so that its inode stays taken: a
+        // file copied again cannot get its number back.
+        const fs::path keep = other / "kept copy";
+        fs::create_hard_link(copy->copied(0)->waiting, keep);
+        struct stat waitingInfo {
+        };
+        assert(::stat(copy->copied(0)->waiting.c_str(), &waitingInfo) == 0);
+        fs::last_write_time(onOther, copy->copied(0)->sourceModified + std::chrono::hours(1));
+        auto change = std::make_shared<ImportTrackChange>(pathToUtf8(onOther), pathToQString(stick.root), stick.pioneerPath(),
+                                                          stick.enginePath(), description(stickPath), AllThree, 1);
+        change->setStickSource(StickTrackSource{});
+        change->setCopiedAhead(*copy->copied(0));
+        const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        if (!saved.error.isEmpty()) {
+            std::cerr << "save: " << saved.error.toStdString() << "\n";
+        }
+        assert(saved.error.isEmpty());
+        struct stat placed {
+        };
+        assert(::stat(destination.c_str(), &placed) == 0);
+        if (placed.st_ino != waitingInfo.st_ino) {
+            std::cerr << "the copy ahead was made again for a source an hour off\n";
+        }
+        assert(placed.st_ino == waitingInfo.st_ino && "the copy ahead is taken");
+        fs::remove(keep);
+        copy->removeCopied();
+        std::cout << "case 18 (a copy ahead whose source is an hour off on FAT is still taken) OK\n";
+    }
+#endif
 
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;

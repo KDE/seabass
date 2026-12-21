@@ -776,8 +776,11 @@ private:
     HeldStickLocks m_aheadLocks;
     // The locks, shared, marked in StickImportMarks until the last owner
     // lets go of them: no backup or restore of that stick starts (#342).
+    // `sourceReads` (EditSessionRegistry::holdSaveReadingFrom) is let go
+    // with them: no restore onto a stick the files are read from starts.
     static HeldStickLocks heldWithImportMark(std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks,
-                                             const std::filesystem::path &stickRoot);
+                                             const std::filesystem::path &stickRoot,
+                                             std::shared_ptr<void> sourceReads = nullptr);
     // The same mark for the import's own save while it copies the tracks.
     void syncSaveImportMark();
     infrastructure::track_import::StickImportMarks::Scope m_saveImportMark;
