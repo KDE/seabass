@@ -65,8 +65,17 @@ SeabassDialog {
     // there (the page's list stays the queue), playing if the player was
     // playing and paused at its start if not. The track already loaded
     // is left as it is, playing or paused, where it is.
+    // The player's trace (#397): what the popup asked of the player and
+    // why, beside the controller's own lines. Off unless asked for.
+    LoggingCategory {
+        id: playbackLog
+        name: "seabass.playback"
+        defaultLogLevel: LoggingCategory.Warning
+    }
+
     function openFor(track) {
         const c = root.controller;
+        console.info(playbackLog, "popup: open on", track.format, track.sourceId, root.holds(track) ? "(loaded)" : "(loads it)");
         if (!root.holds(track)) {
             c.load(track.format, track.libraryPath, track.sourceId, track.filePath, track.title, track.artist,
                    track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", root.showsPause);
@@ -83,6 +92,8 @@ SeabassDialog {
 
     // The track the player has, as it is, at the zoom last used.
     function openLoaded() {
+        console.info(playbackLog, "popup: open on the loaded track at", root.controller.position || 0,
+                     root.pendingSideMs >= 0 ? "(an unfinished switch dropped)" : "");
         // A side switch left unfinished when it last closed is dropped:
         // no seek or zoom of it reaches this opening. Each opening starts
         // on what the library holds now, not on a side only viewed.
@@ -122,6 +133,7 @@ SeabassDialog {
         if (ms < 0 || root.loadedSide !== root.pendingSide) {
             return;
         }
+        console.info(playbackLog, "popup: closed mid-switch, the player goes on at", ms, plays ? "playing" : "paused");
         root.controller.seek(ms);
         if (plays) {
             root.controller.play();
@@ -481,6 +493,8 @@ SeabassDialog {
                     Qt.callLater(root.finishSideSwitch);
                     return;
                 }
+                console.info(playbackLog, "popup: another track than the side switched to, switch dropped; loaded side",
+                             root.loadedSide, "asked", root.pendingSide);
                 root.pendingSideMs = -1;
             }
             root.attach();
@@ -674,6 +688,8 @@ SeabassDialog {
         // Loaded paused and played on from the same place once it is
         // there: never a moment from the start in between (#397).
         root.pendingSidePlays = root.showsPause;
+        console.info(playbackLog, "popup: switch to side", index, "from", root.loadedSide, "at", root.pendingSideMs,
+                     root.pendingSidePlays ? "playing" : "paused");
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],
                t.fallbackArtworkPath || "", false);
     }
@@ -681,6 +697,7 @@ SeabassDialog {
         if (root.pendingSideMs < 0 || !root.lengthKnown) {
             return;
         }
+        console.info(playbackLog, "popup: switch done, seek to", root.pendingSideMs, root.pendingSidePlays ? "and play" : "");
         const ms = root.pendingSideMs;
         const follow = root.pendingSideFollow;
         root.pendingSideMs = -1;
@@ -701,6 +718,7 @@ SeabassDialog {
         const c = root.controller;
         if (root.pendingSideMs >= 0 && c && c.durationSerial !== undefined && c.durationSerial === c.trackSerial
                 && !(c.duration > 0)) {
+            console.info(playbackLog, "popup: the side's file gave no length, switch dropped");
             root.pendingSideMs = -1;
             root.attach();
         }

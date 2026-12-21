@@ -173,6 +173,7 @@ void MprisPlayerAdaptor::Seek(qlonglong offsetMicroseconds)
     }
     const qint64 target = qBound<qint64>(0, m_controller->position() + offsetMicroseconds / 1000,
                                          qMax<qint64>(0, m_controller->duration() - 1));
+    qCInfo(lcPlayback) << "seek asked over MPRIS by" << offsetMicroseconds / 1000 << "ms";
     m_controller->seek(target);   // which announces Seeked, as every seek does
 }
 
@@ -184,6 +185,7 @@ void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong p
     if (!m_controller->hasTrack() || trackId.path() != trackPath() || target < 0 || target > m_controller->duration()) {
         return;
     }
+    qCInfo(lcPlayback) << "position set over MPRIS" << target;
     m_controller->seek(target);
 }
 

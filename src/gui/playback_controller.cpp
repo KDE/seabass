@@ -22,6 +22,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QLoggingCategory>
 #include <QThreadPool>
 #include <QUrl>
 #include <QVariantMap>
@@ -50,6 +51,12 @@
 
 namespace seabass::gui
 {
+
+// What the player was asked and what it did, one line each (#397): a
+// trace for a jump no test reproduces, off unless asked for with
+// QT_LOGGING_RULES="seabass.playback.info=true". Names a file by its name
+// only, never its folders.
+Q_LOGGING_CATEGORY(lcPlayback, "seabass.playback", QtWarningMsg)
 
 namespace
 {
@@ -428,6 +435,8 @@ void PlaybackController::beginPlayback(const QString &playablePath, bool startPl
     // A new load: its first LoadedMedia is the one a length-0 refusal may
     // act on (markDurationKnown() clears this again).
     m_firstLoadedMediaPending = true;
+    qCInfo(lcPlayback) << "source" << QFileInfo(playablePath).fileName() << (sameFile ? "(the same file)" : "")
+                       << (startPlaying ? "playing" : "paused") << "from status" << m_player->mediaStatus();
     player()->setSource(source);
     // The same file again: setSource() changes nothing and no length
     // is reported again; the one it has is this track's. Only then:
@@ -465,6 +474,15 @@ QMediaPlayer *PlaybackController::player()
     m_startGuard = new infrastructure::audio::PlayerStartGuard(m_player, this);
 
     connect(m_player, &QMediaPlayer::durationChanged, this, &PlaybackController::durationChanged);
+    connect(m_player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
+        qCInfo(lcPlayback) << "length" << duration << "at" << m_player->position();
+    });
+    connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        qCInfo(lcPlayback) << "status" << status << "at" << m_player->position();
+    });
+    connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
+        qCInfo(lcPlayback) << "state" << state << "at" << m_player->position();
+    });
     // The loaded track's length has been reported: a length, or a file
     // that will not give one.
     connect(m_player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
@@ -544,6 +562,7 @@ QMediaPlayer *PlaybackController::player()
         if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
             if (m_seekWhenLoadedMs >= 0) {
                 const qint64 at = m_startGuard->seek(std::exchange(m_seekWhenLoadedMs, -1));
+                qCInfo(lcPlayback) << "kept seek made" << at;
                 emit seeked(at);
             }
         } else if (status == QMediaPlayer::InvalidMedia || status == QMediaPlayer::NoMedia) {
@@ -663,6 +682,8 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
             }
         }
     }
+    qCInfo(lcPlayback) << "load" << format << sourceId << QFileInfo(filePath).fileName()
+                       << (startPlaying ? "playing" : "paused") << "was at" << position();
     emit trackAboutToChange();
     if (m_player) {
         m_player->stop();
@@ -1627,6 +1648,7 @@ void PlaybackController::play()
         return;
     }
     if (m_player) {
+        qCInfo(lcPlayback) << "play at" << m_player->position() << "in status" << m_player->mediaStatus();
         m_startGuard->play();
     }
 }
@@ -1636,6 +1658,7 @@ void PlaybackController::pause()
     // While the extract runs nothing is playing: it lands paused.
     setPlayWhenExtracted(false);
     if (m_hasTrack && m_player) {
+        qCInfo(lcPlayback) << "pause at" << m_player->position();
         m_player->pause();
     }
 }
@@ -1674,12 +1697,15 @@ void PlaybackController::seek(qint64 positionMs)
     // past the frame FFmpeg's trim cuts, 2 ms into a usual 44.1 kHz LAME
     // or Lavc MP3, 0 for anything without one (PlayerStartGuard).
     if (m_player) {
+        const auto status = m_player->mediaStatus();
         positionMs = m_startGuard->seek(positionMs);
-        if (m_player->mediaStatus() == QMediaPlayer::LoadingMedia) {
+        if (status == QMediaPlayer::LoadingMedia) {
             // Made once it has loaded, and said then.
+            qCInfo(lcPlayback) << "seek" << positionMs << "kept until loaded";
             m_seekWhenLoadedMs = positionMs;
             return;
         }
+        qCInfo(lcPlayback) << "seek" << positionMs << "in status" << status << "now at" << m_player->position();
         m_seekWhenLoadedMs = -1;
     }
     emit seeked(positionMs);
@@ -1710,6 +1736,7 @@ bool PlaybackController::jumpToHotCue(int number)
 
 void PlaybackController::stop()
 {
+    qCInfo(lcPlayback) << "stop";
     emit trackAboutToChange();
     if (m_player) {
         m_player->stop();

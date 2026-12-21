@@ -6,6 +6,7 @@
 
 #include <QCache>
 #include <QAbstractItemModel>
+#include <QLoggingCategory>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -50,6 +51,9 @@ class QMediaPlayer;
 
 namespace seabass::gui
 {
+
+// The player's trace (#397), see playback_controller.cpp.
+Q_DECLARE_LOGGING_CATEGORY(lcPlayback)
 
 // What the decode check of a browsed backup's extract found in a damaged
 // one (#226): audio decodes, nothing decodes, or the check could not run
