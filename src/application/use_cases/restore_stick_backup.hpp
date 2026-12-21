@@ -233,11 +233,12 @@ struct RestoreSummary
     // mid-restore): a known situation with its own way forward, which
     // the message says, rather than a failure of the restore itself.
     bool driveRemoved = false;
-    // Stopped in the compare phase, before anything touched the target:
-    // no file written, none removed, no folder made. Only then is the
-    // stick known to be as it was (#342); filesWritten == 0 is not that
-    // (a pull during the first file, extras removed before a failed
-    // flush).
+    // Stopped in the compare phase, before the restore touched the
+    // stick's library: no file written, none removed, no folder made
+    // (the archive's own lock and journal, when it is kept on the stick,
+    // may have been written before). Only then is the library known to
+    // be as it was (#342); filesWritten == 0 is not that (a pull during
+    // the first file, extras removed before a failed flush).
     bool stickUntouched = false;
     std::size_t filesWritten = 0;
     std::size_t filesUnchanged = 0;  // on the target with the backup's bytes
