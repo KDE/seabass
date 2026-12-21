@@ -35,6 +35,22 @@
 //   Last Save reaches only the latest save, after a Free Up Space save as
 //   after any other, and after an undo none; the record of the save
 //   before stays on the stick for a restore by hand.
+// - cases 8 to 11 (#232, the stick pulled during the save; the stick's
+//   folder moved aside stands in for the pull, and the context is told
+//   the stick went, as the session's save is by the device monitor):
+//   - 8: pulled after the first of three orphaned files: the other two are
+//     not counted done (a file not there under a stick that went would
+//     read as already deleted), are still on the stick and listed once it
+//     is back, and the note says the stick could not be reached;
+//   - 9: pulled before the save began to delete: nothing deleted, all
+//     counted skipped, the same note;
+//   - 10: kept analyses, pulled before the second of three: the two left
+//     are not counted removed (removing a name that is not there reads as
+//     done) and are on the stick once it is back;
+//   - 11: backups, pulled before the second of three: the two left are
+//     counted skipped with the pull's note, not failed;
+//   - 12: kept analyses, pulled right after the first was removed: that
+//     one counts as removed (it was there), the two left as skipped.
 
 #include <QCoreApplication>
 #include <cctype>
@@ -175,6 +191,30 @@ QVariantMap waitForSave(QSignalSpy &finished)
     }
     return finished.takeFirst().at(0).toMap();
 }
+
+// The stick pulled (#232): its folder moved aside, and back again once the
+// save is over. What the save leaves at the old place meanwhile (its log,
+// say) is a stick that is not there and goes.
+struct Pull
+{
+    fs::path root;
+    bool pulled = false;
+    void now()
+    {
+        if (!pulled) {
+            fs::rename(root, fs::path(seabass::pathToUtf8(root) + "-pulled"));
+            pulled = true;
+        }
+    }
+    void putBack()
+    {
+        if (pulled) {
+            fs::remove_all(root);
+            fs::rename(fs::path(seabass::pathToUtf8(root) + "-pulled"), root);
+            pulled = false;
+        }
+    }
+};
 
 void setStick(const char *id)
 {
@@ -523,6 +563,201 @@ int main(int argc, char **argv)
         check(!session->canUndo(), "7: after an undo the session offers none, as after any undo");
         check(store.isRestorable(earlier), "7: the save before's record is still whole and restorable");
         registry->closeSession(registry->libraryIdForPath(pioneer));
+    }
+
+    // Case 8 (#232): the stick pulled after the first of three files.
+    {
+        const Stick stick = freshStick(scratch, "STICK8");
+        const std::string a = plantFile(stick.root / "Contents" / "one.mp3");
+        const std::string b = plantFile(stick.root / "Contents" / "two.mp3");
+        const std::string c = plantFile(stick.root / "Contents" / "three.mp3");
+        PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
+        manifest.append(entryFor(a));
+        manifest.append(entryFor(b));
+        manifest.append(entryFor(c));
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<DeletePendingFilesChange>(
+            pioneer, std::vector<PendingDeletion>{entryFor(a), entryFor(b), entryFor(c)});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        Pull pull{stick.root};
+        seabass::gui::SaveContext ctx(token, quiet,
+                                      [&pull](const QString &status) {
+                                          if (status.startsWith(QStringLiteral("Deleted 1 of"))) {
+                                              pull.now();
+                                          }
+                                      },
+                                      pioneer, QString());
+        ctx.setStickWentAway([&pull] { return pull.pulled; });
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        pull.putBack();
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), "8: no error: " + result.error.toStdString());
+        check(!fs::exists(seabass::pathFromUtf8(a)) && fs::exists(seabass::pathFromUtf8(b))
+                  && fs::exists(seabass::pathFromUtf8(c)),
+              "8: the first file is deleted, the other two are on the stick once it is back");
+        // With the stick gone the list cannot be rewritten: a may stay listed too.
+        check(listed(stick).count(b) == 1 && listed(stick).count(c) == 1, "8: the two left are still listed");
+        check(change->unitsSkipped() == 2, "8: the two left are counted skipped, not done: "
+                                               + std::to_string(change->unitsSkipped()));
+        check(notes.contains(QStringLiteral("The stick could not be reached during the save: 2 files were not deleted")),
+              "8: the note says the stick could not be reached: " + notes.toStdString());
+        check(!notes.contains(QStringLiteral("Stopped at your request")), "8: not said as a cancel");
+    }
+
+    // Case 9 (#232): the stick gone before the save began to delete.
+    {
+        const Stick stick = freshStick(scratch, "STICK9");
+        const std::string a = plantFile(stick.root / "Contents" / "one.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(a));
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(a)});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        ctx.setStickWentAway([] { return true; });
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), "9: no error: " + result.error.toStdString());
+        check(fs::exists(seabass::pathFromUtf8(a)) && listed(stick) == std::set<std::string>{a},
+              "9: nothing deleted, still listed");
+        check(change->unitsSkipped() == 1, "9: counted skipped");
+        check(notes.contains(QStringLiteral("The stick could not be reached during the save: 1 file was not deleted")),
+              "9: the note says the stick could not be reached: " + notes.toStdString());
+    }
+
+    // Case 10 (#232): kept analyses, the stick pulled before the second.
+    {
+        const Stick stick = freshStick(scratch, "STICK10");
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        std::vector<seabass::gui::KeptAnalysisToRemove> entries;
+        std::vector<fs::path> files;
+        for (const char *name : {"k1", "k2", "k3"}) {
+            const fs::path entry = keptDir / (std::string(name) + ".tsv.gz");
+            const fs::path record = keptDir / (std::string(name) + ".seabass.tsv");
+            writeText(entry, std::string("entry ") + name);
+            writeText(record, std::string("record ") + name);
+            seabass::gui::KeptAnalysisToRemove remove;
+            remove.kind = QStringLiteral("rekordbox");
+            remove.info.file = seabass::pathToUtf8(entry);
+            remove.info.record = seabass::pathToUtf8(record);
+            remove.info.bytes = 100;
+            entries.push_back(remove);
+            files.push_back(entry);
+            files.push_back(record);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(pioneer, QString(), entries);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        Pull pull{stick.root};
+        seabass::gui::SaveContext ctx(token, quiet,
+                                      [&pull](const QString &status) {
+                                          if (status.startsWith(QStringLiteral("Removing kept analysis 2 of"))) {
+                                              pull.now();
+                                          }
+                                      },
+                                      pioneer, QString());
+        ctx.setStickWentAway([&pull] { return pull.pulled; });
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        pull.putBack();
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), "10: no error: " + result.error.toStdString());
+        check(!fs::exists(files[0]) && !fs::exists(files[1]), "10: the first kept analysis is removed");
+        check(fs::exists(files[2]) && fs::exists(files[3]) && fs::exists(files[4]) && fs::exists(files[5]),
+              "10: the other two are on the stick once it is back");
+        check(change->unitsSkipped() == 2, "10: the two left are counted skipped, not removed: "
+                                                + std::to_string(change->unitsSkipped()));
+        check(notes.contains(QStringLiteral("The stick could not be reached during the save: 2 kept original "
+                                            "analyses were not removed")),
+              "10: the note says the stick could not be reached: " + notes.toStdString());
+    }
+
+    // Case 12 (#232): kept analyses, the stick pulled right after the first
+    // was removed: that one counts as removed, the other two as skipped.
+    {
+        const Stick stick = freshStick(scratch, "STICK12");
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        std::vector<seabass::gui::KeptAnalysisToRemove> entries;
+        std::vector<fs::path> files;
+        for (const char *name : {"k1", "k2", "k3"}) {
+            const fs::path entry = keptDir / (std::string(name) + ".tsv.gz");
+            const fs::path record = keptDir / (std::string(name) + ".seabass.tsv");
+            writeText(entry, std::string("entry ") + name);
+            writeText(record, std::string("record ") + name);
+            seabass::gui::KeptAnalysisToRemove remove;
+            remove.kind = QStringLiteral("rekordbox");
+            remove.info.file = seabass::pathToUtf8(entry);
+            remove.info.record = seabass::pathToUtf8(record);
+            remove.info.bytes = 100;
+            entries.push_back(remove);
+            files.push_back(entry);
+            files.push_back(record);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(pioneer, QString(), entries);
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        Pull pull{stick.root};
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        // Asked before the first removal, then after it: pulled then.
+        int asked = 0;
+        ctx.setStickWentAway([&pull, &asked] {
+            if (++asked == 2) {
+                pull.now();
+            }
+            return pull.pulled;
+        });
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        pull.putBack();
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), "12: no error: " + result.error.toStdString());
+        check(!fs::exists(files[0]) && !fs::exists(files[1]), "12: the first kept analysis is removed");
+        check(fs::exists(files[2]) && fs::exists(files[3]) && fs::exists(files[4]) && fs::exists(files[5]),
+              "12: the other two are on the stick once it is back");
+        check(change->unitsSkipped() == 2, "12: the two left are counted skipped, the first not: "
+                                                + std::to_string(change->unitsSkipped()));
+        check(notes.contains(QStringLiteral("1 kept original analysis")), "12: the first is said removed: "
+                                                                             + notes.toStdString());
+        check(notes.contains(QStringLiteral("The stick could not be reached during the save: 2 kept original "
+                                            "analyses were not removed")),
+              "12: the note says the stick could not be reached: " + notes.toStdString());
+    }
+
+    // Case 11 (#232): backups, the stick pulled before the second.
+    {
+        const Stick stick = freshStick(scratch, "STICK11");
+        const fs::path covered = stick.root / "covered.dat";
+        writeText(covered, "covered");
+        seabass::infrastructure::backup::FilesystemBackupStore store(
+            seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)));
+        const std::vector<std::string> ids{store.backup({seabass::pathToUtf8(covered)}, "earlier-a").id,
+                                           store.backup({seabass::pathToUtf8(covered)}, "earlier-b").id,
+                                           store.backup({seabass::pathToUtf8(covered)}, "earlier-c").id};
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<PruneStaleBackupsChange>(pioneer, ids, 0, std::set<std::string>{});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        Pull pull{stick.root};
+        seabass::gui::SaveContext ctx(token, quiet,
+                                      [&pull](const QString &status) {
+                                          if (status.startsWith(QStringLiteral("Deleting backup 2 of"))) {
+                                              pull.now();
+                                          }
+                                      },
+                                      pioneer, QString());
+        ctx.setStickWentAway([&pull] { return pull.pulled; });
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        pull.putBack();
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), "11: no error: " + result.error.toStdString());
+        check(!store.isRestorable(ids[0]) && store.isRestorable(ids[1]) && store.isRestorable(ids[2]),
+              "11: the first backup is deleted, the other two are whole once the stick is back");
+        check(change->unitsSkipped() == 2, "11: the two left are counted skipped: "
+                                                + std::to_string(change->unitsSkipped()));
+        check(notes.contains(QStringLiteral("The stick could not be reached during the save: 2 backups were not deleted")),
+              "11: the note says the stick could not be reached: " + notes.toStdString());
+        check(!notes.contains(QStringLiteral("could not be deleted")), "11: not counted as failed: " + notes.toStdString());
     }
 
     fs::remove_all(scratch);

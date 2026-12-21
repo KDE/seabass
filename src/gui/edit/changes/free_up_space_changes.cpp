@@ -22,6 +22,7 @@
 #include "infrastructure/cleanup/pending_deletion_resolver.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -44,6 +45,17 @@ QString count(qsizetype n, const char *one, const char *many)
 fs::path stickRootOf(const QString &libraryPath)
 {
     return pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(libraryPath.toStdString()));
+}
+
+// The note of a change the stick was pulled from (#232): `left`, already
+// counted ("3 files were"), not done and still on the stick, and what to
+// do about it. The save carries on with what it can do; this change is
+// counted skipped for those, never failed and never done.
+QString pulledNote(const QString &left, const QString &rest)
+{
+    return QStringLiteral("The stick could not be reached during the save: %1 not %2. Once the stick is back, "
+                          "open Free Up Space again.")
+        .arg(left, rest);
 }
 
 }  // namespace
@@ -174,6 +186,16 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(note);
         return ChangeOutcome::skip();
     };
+    // The stick pulled before a file was deleted (#232): what could not
+    // be read or found is the pull, not the stick's catalogs or list.
+    const auto leaveForPull = [&] {
+        ctx.log().record("free up space: the stick was removed during the save, no orphaned file deleted");
+        return leaveAll(pulledNote(count(total, "file was", "files were"),
+                                   QStringLiteral("deleted, still on the stick and still listed")));
+    };
+    if (ctx.stickWentAway()) {
+        return leaveForPull();
+    }
 
     // Every catalog on the stick, not just the one this page is working
     // in: the same audio file routinely lives in rekordbox, Engine and
@@ -185,14 +207,23 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         ctx.status(QStringLiteral("Checking that no library still needs the files"));
         catalogs = readAllStickCatalogs(libraryPath, quiet, ctx.cancel());
     } catch (const application::OperationCancelled &) {
+        if (ctx.stickWentAway()) {
+            return leaveForPull();
+        }
         return leaveAll(QStringLiteral("Stopped at your request before any file was deleted. The %1 still on the "
                                        "stick and still listed.")
                             .arg(total == 1 ? QStringLiteral("file is") : QStringLiteral("%1 files are").arg(total)));
     } catch (const std::exception &e) {
+        if (ctx.stickWentAway()) {
+            return leaveForPull();
+        }
         return leaveAll(QStringLiteral("No file was deleted: the libraries on the stick could not be read (%1), so "
                                        "there is no way to tell whether they still need the files. Check the stick, "
                                        "then save again.")
                             .arg(QString::fromStdString(e.what())));
+    }
+    if (ctx.stickWentAway()) {
+        return leaveForPull();
     }
     if (!catalogs.failed.empty()) {
         return leaveAll(QStringLiteral("No file was deleted: this stick has a %1 library that could not be read, so "
@@ -212,6 +243,9 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
     std::vector<infrastructure::cleanup::PendingDeletion> listed;
     if (!listOnStick.readAll(listed)) {
+        if (ctx.stickWentAway()) {
+            return leaveForPull();
+        }
         return leaveAll(QStringLiteral("No file was deleted: the stick's list of files waiting to be deleted could "
                                        "not be read, so there is no way to tell which files it still names. Check "
                                        "the stick, then open Free Up Space again."));
@@ -254,23 +288,44 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
     std::string manifestNotUpdated;
     const size_t toDelete = resolution.safeToDelete.size();
+    if (ctx.stickWentAway()) {
+        return leaveForPull();
+    }
     ctx.status(QStringLiteral("Deleting files"));
     // The one place in the app that permanently destroys real audio file
     // content (infrastructure/cleanup/pending_deletion_applier.cpp), asked
-    // to stop between two files by the save's cancel.
+    // to stop between two files by the save's cancel, and by the stick
+    // going away (#232): a file under a stick that went answers "not
+    // there", which the applier takes for one already deleted and clears
+    // from the list.
+    application::CancellationToken pulled;
     const auto outcomes = infrastructure::cleanup::applyPendingDeletions(
-        resolution.safeToDelete, deletionRoot, manifest, ctx.cancel(),
-        [&ctx, toDelete](size_t done) {
+        resolution.safeToDelete, deletionRoot, manifest, application::CancellationToken::either(pulled, ctx.cancel()),
+        [&ctx, &pulled, toDelete](size_t done) {
+            if (ctx.stickWentAway()) {
+                pulled.cancel();
+            }
             ctx.status(QStringLiteral("Deleted %1 of %2 files").arg(done).arg(toDelete));
         },
         &manifestNotUpdated);
+    // Asked after each file, so only the last one tried may have met the
+    // stick gone: unless it was deleted (unlinked: it was there), it is
+    // counted with the ones not reached.
+    const bool wentAway = ctx.stickWentAway();
 
     int removed = 0;
     int failed = 0;
     std::uint64_t freed = 0;
     QString firstFailure;
     using Status = infrastructure::cleanup::PendingDeletionOutcome::Status;
-    for (const auto &outcome : outcomes) {
+    int pulledLeft = 0;
+    for (size_t i = 0; i < outcomes.size(); ++i) {
+        const auto &outcome = outcomes[i];
+        if (wentAway && i + 1 == outcomes.size() && outcome.status != Status::Deleted) {
+            ++pulledLeft;
+            ctx.log().record("cleanup: the stick went away, not deleted -> " + outcome.entry.filePath);
+            continue;
+        }
         switch (outcome.status) {
             case Status::AlreadyAbsent:
                 ++removed;
@@ -296,10 +351,14 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                 break;
         }
     }
-    const int notReached = static_cast<int>(toDelete - outcomes.size());
+    int notReached = static_cast<int>(toDelete - outcomes.size());
+    if (wentAway) {
+        pulledLeft += notReached;
+        notReached = 0;
+    }
     const int stillUsed = static_cast<int>(resolution.stillReferenced.size());
     const int elsewhere = static_cast<int>(resolution.notOnThisStick.size());
-    m_skipped = notListed + stillUsed + elsewhere + failed + notReached;
+    m_skipped = notListed + stillUsed + elsewhere + failed + notReached + pulledLeft;
 
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(removed, freed, 0, 0, 0, 0)) {
@@ -337,10 +396,17 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(QStringLiteral("Stopped at your request: %1 not deleted, still on the stick and still listed.")
                                .arg(count(notReached, "file was", "files were")));
     }
+    if (pulledLeft > 0) {
+        ctx.addSummaryNote(pulledNote(count(pulledLeft, "file was", "files were"),
+                                      QStringLiteral("deleted, still on the stick and still listed")));
+    }
     if (!manifestNotUpdated.empty()) {
         // The files are gone and the list still names them: the next pass
         // finds them gone and clears them. Said, so it does not surprise.
         ctx.log().record("cleanup: files were deleted but " + manifestNotUpdated);
+    }
+    // Said only when something was deleted that could be listed again.
+    if (!manifestNotUpdated.empty() && removed > 0) {
         ctx.addSummaryNote(QStringLiteral("The list of files waiting to be deleted could not be updated, so the "
                                           "deleted files may be listed again. Deleting them again clears them; "
                                           "nothing else was lost."));
@@ -374,7 +440,19 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(
         infrastructure::paths::stickRootForCatalogPath(m_libraryPath.toStdString()));
     std::error_code ec;
+    const auto leaveForPull = [&] {
+        m_skipped = total;
+        ctx.log().record("free up space: the stick was removed during the save, no backup deleted");
+        ctx.addSummaryNote(pulledNote(count(total, "backup was", "backups were"), QStringLiteral("deleted")));
+        return ChangeOutcome::skip();
+    };
+    if (ctx.stickWentAway()) {
+        return leaveForPull();
+    }
     if (!fs::is_directory(pathFromUtf8(backupDir), ec)) {
+        if (ctx.stickWentAway()) {
+            return leaveForPull();
+        }
         m_skipped = total;
         ctx.addSummaryNote(QStringLiteral("No backup was deleted: the stick's backups folder is not there any more."));
         return ChangeOutcome::skip();
@@ -397,6 +475,9 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
             staleNow[record.id] = record.sizeBytes;
         }
     } catch (const std::exception &e) {
+        if (ctx.stickWentAway()) {
+            return leaveForPull();
+        }
         m_skipped = total;
         ctx.addSummaryNote(QStringLiteral("No backup was deleted: the stick's backups could not be read (%1). Check "
                                           "the stick, then save again.")
@@ -408,9 +489,14 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
     int stillNeeded = 0;
     int failed = 0;
     int notReached = 0;
+    int pulledLeft = 0;
     std::uint64_t freed = 0;
     for (size_t i = 0; i < m_ids.size(); ++i) {  // oldest first
         const std::string &id = m_ids[i];
+        if (ctx.stickWentAway()) {
+            pulledLeft = total - static_cast<int>(i);
+            break;
+        }
         if (ctx.cancel().cancelled()) {
             notReached = total - static_cast<int>(i);
             break;
@@ -426,12 +512,17 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
             ++removed;
             freed += stale->second;
             ctx.log().record("cleanup: deleted backup from an earlier save, no longer needed for undo -> " + id);
+        } else if (ctx.stickWentAway()) {
+            // Not there because the stick is not (#232): this one and the
+            // rest are left for when it is back.
+            pulledLeft = total - static_cast<int>(i);
+            break;
         } else {
             ++failed;
             ctx.log().record("cleanup: failed to delete backup from an earlier save -> " + id);
         }
     }
-    m_skipped = stillNeeded + failed + notReached;
+    m_skipped = stillNeeded + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, removed, freed, 0, 0)) {
             ctx.addSummaryNote(sentence);
@@ -452,6 +543,11 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
     if (notReached > 0) {
         ctx.addSummaryNote(QStringLiteral("Stopped at your request: %1 not deleted.")
                                .arg(count(notReached, "backup was", "backups were")));
+    }
+    if (pulledLeft > 0) {
+        ctx.log().record("free up space: the stick was removed during the save, backups not deleted: "
+                         + std::to_string(pulledLeft));
+        ctx.addSummaryNote(pulledNote(count(pulledLeft, "backup was", "backups were"), QStringLiteral("deleted")));
     }
     return removed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();
 }
@@ -499,11 +595,19 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     int back = 0;
     int failed = 0;
     int notReached = 0;
+    int pulledLeft = 0;
     std::uint64_t freed = 0;
     QString firstFailure;
     std::set<std::string> touched;
     for (size_t i = 0; i < m_entries.size(); ++i) {
         const KeptAnalysisToRemove &entry = m_entries[i];
+        // Before the cancel: a stick that went is said as such (#232). And
+        // before the track check, which finds every track of a stick
+        // that went gone.
+        if (ctx.stickWentAway()) {
+            pulledLeft = total - static_cast<int>(i);
+            break;
+        }
         if (ctx.cancel().cancelled()) {
             notReached = total - static_cast<int>(i);
             break;
@@ -521,10 +625,40 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         // record that no longer describes it.
         std::string failure;
         touched.insert(entry.info.file);
-        bool ok = infrastructure::removeEntry(pathFromUtf8(entry.info.file), failure);
+        // Asked first: removeEntry() answers done for a name that is not
+        // there, which under a stick that went is every name (#232). The
+        // name itself (a link too), spelled as removeEntry() spells it.
+        std::error_code thereError;
+        const fs::file_status there =
+            fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(entry.info.file)), thereError);
+        const bool wasThere = fs::status_known(there) && fs::exists(there);
+        const bool entryRemoved = infrastructure::removeEntry(pathFromUtf8(entry.info.file), failure);
+        bool ok = entryRemoved;
         if (ok && !entry.info.record.empty()) {
             touched.insert(entry.info.record);
             ok = infrastructure::removeEntry(pathFromUtf8(entry.info.record), failure);
+        }
+        // The rule of all three changes (#232): one that was there and
+        // was removed counts as done, also when the stick goes right
+        // after; one only answered done because the stick went counts as
+        // not done, with the rest.
+        // The analysis is the entry: once that is gone it counts removed,
+        // whatever became of its record, which is said in the log.
+        if (ctx.stickWentAway()) {
+            if (entryRemoved && wasThere) {
+                infrastructure::fsyncDirectoryContaining(entry.info.file);
+                ++removed;
+                freed += entry.info.bytes;
+                ctx.log().record("free up space: removed kept original analysis, the stick went away right after "
+                                 "(its record may be left) -> "
+                                 + entry.info.file);
+                pulledLeft = total - static_cast<int>(i) - 1;
+            } else {
+                pulledLeft = total - static_cast<int>(i);
+                ctx.log().record("free up space: the stick went away, kept analysis not removed -> "
+                                 + entry.info.file);
+            }
+            break;
         }
         if (ok) {
             infrastructure::fsyncDirectoryContaining(entry.info.file);
@@ -542,7 +676,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     }
     // The playlist and row menus go by the kept folders' names and records.
     noteKeptAnalysisFilesChanged(root, touched);
-    m_skipped = back + failed + notReached;
+    m_skipped = back + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, 0, 0, removed, freed)) {
             ctx.addSummaryNote(sentence);
@@ -562,6 +696,10 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     if (notReached > 0) {
         ctx.addSummaryNote(QStringLiteral("Stopped at your request: %1 not removed.")
                                .arg(count(notReached, "kept original analysis was", "kept original analyses were")));
+    }
+    if (pulledLeft > 0) {
+        ctx.addSummaryNote(pulledNote(count(pulledLeft, "kept original analysis was", "kept original analyses were"),
+                                      QStringLiteral("removed")));
     }
     return removed == 0 ? ChangeOutcome::skip() : ChangeOutcome::success();
 }

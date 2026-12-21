@@ -18,6 +18,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/clean_up_recordings.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/keep_recording_controller.hpp"
 
 namespace seabass::gui
@@ -264,6 +265,7 @@ public:
     // RecordingDeleteHooks), copied into each run when it starts, so a
     // change meanwhile cannot reach a worker already running.
     static void setDeleteHooksForTesting(application::RecordingDeleteHooks hooks);
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
 
 signals:
     void busyChanged();
@@ -283,6 +285,12 @@ private:
     void onListed();
     void onRunFinished();
     void setError(const QString &message);
+    // `again`: the run that follows a pull (#232), planned from a fresh
+    // read; PulledTaskRerun has begun it already.
+    void startDelete(bool again);
+    // The stick a pull is waited for on (#232).
+    PulledTaskRerun::Stick rerunStick() const;
+    QString rerunWhat() const;
 
     RecordingListModel m_model;
     QFutureWatcher<RecordingsListResult> m_listWatcher;
@@ -293,6 +301,12 @@ private:
     QString m_rekordboxPath;
     QString m_enginePath;
     QString m_strongIdAtRead;  // strongStickIdentityAt(the stick) when these paths were read
+    // A delete cut short by a pull before it deleted anything runs again
+    // once that stick is back (#232): planned from a fresh listing, and
+    // only for the recordings the user ticked that are still there.
+    PulledTaskRerun m_rerun;
+    std::vector<std::string> m_rerunPaths;  // what the user ticked for the run that waits
+    bool m_replanning = false;              // the fresh listing for a run again is under way
     bool m_listing = false;
     bool m_working = false;
     bool m_listed = false;

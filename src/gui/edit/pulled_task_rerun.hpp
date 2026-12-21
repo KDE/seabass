@@ -59,6 +59,13 @@ public:
     // Nothing is to run again (the page went, the user started something
     // else).
     void cancel();
+    // Said inside rerunNow() by a task that lists the stick again before
+    // it knows whether anything is left to do: the toast waits for
+    // started(), and is never said when the run ends first.
+    void announceWhenStarted();
+    // The re-run really works on the stick now: says the toast held back
+    // by announceWhenStarted().
+    void started();
 
     bool running() const { return m_running; }
     bool waiting() const { return m_watch.armed(); }
@@ -90,6 +97,8 @@ private:
     bool m_running = false;
     bool m_inRerun = false;    // rerunNow() is being said
     bool m_thisIsRerun = false;  // the run began from a rerunNow()
+    bool m_holdToast = false;    // announceWhenStarted() was said
+    QString m_heldToast;
     StickReturnWatch m_watch;
     QTimer m_settle;
     QTimer m_waitLimit;

@@ -177,6 +177,16 @@ public:
     // backups inside this save must leave alone. Set before the save runs.
     void setBackupsUndoMayNeed(std::vector<std::string> ids) { m_undoMayNeed = std::move(ids); }
     const std::vector<std::string> &backupsUndoMayNeed() const { return m_undoMayNeed; }
+    // Whether the stick went away since the save began to write (#232):
+    // what is still to be done on it is not done, and a change that may
+    // skip says so instead of counting the files it could not reach as
+    // failed or, worse, as already gone. `check` is asked from the save's
+    // thread; the session sets it once the save holds the stick. It
+    // answers as the device monitor knows it: a file tried in the moment
+    // between the stick going and the monitor saying so is counted by
+    // what the filesystem answered.
+    void setStickWentAway(std::function<bool()> check) { m_stickWentAway = std::move(check); }
+    bool stickWentAway() const { return m_stickWentAway && m_stickWentAway(); }
     // Test seam: the version that measures reads `space` instead. A test
     // whose saves must keep their records (save_backup_discard_under_lock_test's
     // setup) would otherwise see them released whenever the disk its
@@ -811,6 +821,7 @@ private:
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
+    std::function<bool()> m_stickWentAway;        // setStickWentAway()
     // Engine databases this save may write in place. Noted when the save
     // is gone (declared before m_wholeSaveShared and m_shared, so after
     // every writer closed and any roll back), whether it succeeded or not.

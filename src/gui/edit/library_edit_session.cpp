@@ -1343,6 +1343,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         notice(QString(), false);
                     }
                 });
+            // A pull from here on: the changes that may skip stop and say
+            // so (#232).
+            ctx->setStickWentAway([&reads] { return reads.interrupted(); });
             SaveStickWatch stickWatch(speedRoot, writeKey);
             try {
                 save_activity::stage(QStringLiteral("worker: running the changes"));

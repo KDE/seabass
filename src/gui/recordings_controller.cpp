@@ -296,6 +296,23 @@ RecordingsController::RecordingsController(QObject *parent) : QObject(parent)
     connect(&m_listWatcher, &QFutureWatcher<RecordingsListResult>::finished, this, &RecordingsController::onListed);
     connect(&m_runWatcher, &QFutureWatcher<RecordingsRunResult>::finished, this,
             &RecordingsController::onRunFinished);
+    // The selection the user made is from a listing the pull made stale:
+    // the run again starts from a fresh one (onListed), and begin() here,
+    // inside rerunNow, makes that listing and its delete one run, the one
+    // that may not run again itself.
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
+        if (busy() || m_rerunPaths.empty()) {
+            return;
+        }
+        m_rerun.begin(rerunWhat(), {rerunStick()});
+        m_rerun.announceWhenStarted();
+        m_replanning = true;
+        load(m_stickLabel, m_rekordboxPath, m_enginePath);
+        if (!m_listing) {
+            m_replanning = false;
+            m_rerun.end(true, false);
+        }
+    });
 }
 
 RecordingsController::~RecordingsController()
@@ -407,6 +424,11 @@ void RecordingsController::load(const QString &stickLabel, const QString &rekord
         EditSessionRegistry::instance()->mountPointForPath(!enginePath.isEmpty() ? enginePath : rekordboxPath));
     const QString root = stickRoot();
     if (root != rootBefore) {
+        // Another stick on the page: nothing of the last one runs again.
+        if (!m_replanning) {
+            m_rerun.cancel();
+            m_rerunPaths.clear();
+        }
         emit stickRootChanged();
     }
     if (m_keep) {
@@ -478,6 +500,27 @@ void RecordingsController::onListed()
     emit busyChanged();
     emit listingChanged();
     emit selectionChanged();
+    if (m_replanning) {
+        m_replanning = false;
+        // Only what the user ticked and is still listed; a listing that
+        // failed (the stick gone again) deletes nothing.
+        int ticked = 0;
+        if (m_listed) {
+            for (const std::string &path : m_rerunPaths) {
+                const int row = rowOf(qtPathFromUtf8(path));
+                if (row >= 0) {
+                    m_model.setData(m_model.index(row), true, RecordingListModel::IncludedRole);
+                    ++ticked;
+                }
+            }
+            emit selectionChanged();
+        }
+        if (ticked == 0) {
+            m_rerun.end(true, false);
+            return;
+        }
+        startDelete(true);
+    }
 }
 
 void RecordingsController::setIncluded(int row, bool included)
@@ -512,13 +555,38 @@ int RecordingsController::rowOf(const QString &path) const
     return -1;
 }
 
+PulledTaskRerun::Stick RecordingsController::rerunStick() const
+{
+    return {EditSessionRegistry::instance()->mountPointForPath(!m_enginePath.isEmpty() ? m_enginePath : m_rekordboxPath),
+            m_rekordboxPath, m_enginePath};
+}
+
+QString RecordingsController::rerunWhat() const
+{
+    return m_stickLabel.isEmpty() ? QStringLiteral("Deleting recordings")
+                                  : QStringLiteral("Deleting recordings from USB Stick %1").arg(m_stickLabel);
+}
+
 void RecordingsController::deleteSelected()
 {
+    startDelete(false);
+}
+
+void RecordingsController::startDelete(bool again)
+{
+    // A run again that is refused here ends at once, so nothing waits.
+    const auto refused = [this, again] {
+        if (again) {
+            m_rerun.end(true, false);
+        }
+    };
     if (busy() || !m_listed) {
+        refused();
         return;
     }
     std::vector<std::string> paths = m_model.includedPaths();
     if (paths.empty()) {
+        refused();
         return;
     }
     // A recording being kept, or waiting to be, is read for minutes: it is
@@ -528,6 +596,7 @@ void RecordingsController::deleteSelected()
     if (m_keep && m_keep->hasWorkFor(stickRoot())) {
         setError(tr("Nothing is deleted from this stick while one of its recordings is being saved as FLAC or "
                     "waits to be. Delete once that has ended."));
+        refused();
         return;
     }
     // A write on the stick, so the same lock the library's other writers
@@ -542,9 +611,16 @@ void RecordingsController::deleteSelected()
             m_errorMessage = refusal->message;
             emit messagesChanged();
         }
+        refused();
         return;
     }
 
+    if (!again) {
+        m_rerunPaths = paths;
+        m_rerun.begin(rerunWhat(), {rerunStick()});
+    } else {
+        m_rerun.started();
+    }
     setError({});
     m_cancel = application::CancellationToken();
     m_filesDone = 0;
@@ -601,6 +677,18 @@ void RecordingsController::onRunFinished()
         }
     }
     m_writeHold.release(cleanRun);
+    // Runs again only when nothing was deleted and the run did not end in
+    // an error of its own (that may have come after a delete) or by the
+    // user's stop. A pull heard only just after the end counts when a
+    // recording vanished or failed to go, as a pull leaves it.
+    {
+        using S = RecordingOutcome::Status;
+        bool pullShaped = false;
+        for (const auto &o : result.report.outcomes) {
+            pullShaped = pullShaped || o.status == S::Vanished || o.status == S::DeleteFailed;
+        }
+        m_rerun.end(result.error.isEmpty() && result.report.deleted == 0 && !result.report.cancelled, pullShaped);
+    }
     m_working = false;
     if (m_keep) {
         m_keep->setDeleteRunning(m_deleteRoot, false);

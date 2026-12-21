@@ -43,6 +43,9 @@ void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &stick
     // One run again per run the user started: a stick that keeps dropping
     // out does not keep starting it.
     m_thisIsRerun = m_inRerun;
+    if (!m_inRerun) {
+        m_heldToast.clear();
+    }
     m_what = what;
     m_sticks.clear();
     m_pulled.clear();
@@ -69,6 +72,7 @@ void PulledTaskRerun::end(bool nothingWritten, bool lateCounts)
         return;
     }
     m_running = false;
+    m_heldToast.clear();
     // Something written is S4's "Carry on", never a re-run.
     if (!nothingWritten) {
         m_pulled.clear();
@@ -114,6 +118,22 @@ void PulledTaskRerun::cancel()
     m_waitLimit.stop();
     m_running = false;
     m_pulled.clear();
+    m_heldToast.clear();
+}
+
+void PulledTaskRerun::announceWhenStarted()
+{
+    if (m_inRerun) {
+        m_holdToast = true;
+    }
+}
+
+void PulledTaskRerun::started()
+{
+    if (m_running && !m_heldToast.isEmpty()) {
+        EditSessionRegistry::instance()->announceTaskRunsAgain(m_heldToast);
+    }
+    m_heldToast.clear();
 }
 
 void PulledTaskRerun::onStickGone(const QString &mountPoint)
@@ -157,15 +177,24 @@ void PulledTaskRerun::onCameBackClean()
     }
     m_pulled.clear();
     const QString what = m_what;
+    m_heldToast.clear();
+    m_holdToast = false;
     m_inRerun = true;
     emit rerunNow();
     m_inRerun = false;
     // Said only once it really runs again: begin() is called again by a
-    // start that got as far as holding its sticks.
+    // start that got as far as holding its sticks, or, for a task that
+    // lists again first, at started().
     if (m_running) {
-        EditSessionRegistry::instance()->announceTaskRunsAgain(
-            what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, so it runs again."));
+        const QString toast =
+            what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, so it runs again.");
+        if (m_holdToast) {
+            m_heldToast = toast;
+        } else {
+            EditSessionRegistry::instance()->announceTaskRunsAgain(toast);
+        }
     }
+    m_holdToast = false;
 }
 
 }  // namespace seabass::gui

@@ -9,6 +9,7 @@
 // checked against the filesystem here.
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QThreadPool>
@@ -19,6 +20,7 @@
 #include <thread>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -28,6 +30,8 @@
 #include "gui/keep_recording_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/recordings_controller.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/local/local_keep_recording_files.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -146,6 +150,146 @@ public:
         return {true, {}, file};
     }
 };
+
+
+bool waitUntil(const std::function<bool()> &done, int ms = 5000)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!done() && clock.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return done();
+}
+
+void processFor(int ms)
+{
+    waitUntil([] { return false; }, ms);
+}
+
+void tick(RecordingsController &controller, const QStringList &names)
+{
+    auto *model = controller.recordings();
+    for (int i = 0; i < model->rowCount(); ++i) {
+        const QString name = model->data(model->index(i), seabass::gui::RecordingListModel::FileNameRole).toString();
+        controller.setIncluded(i, names.contains(name));
+    }
+}
+
+// A delete cut short by a pulled stick before it deleted anything runs
+// again once that very stick is back (#232): from a fresh listing, on
+// what the user ticked and is still there. While `pulled`, the stick
+// answers no volume, so every recording is Vanished, as on a pulled stick.
+void pulledDeleteRunsAgain(const fs::path &scratch)
+{
+    using seabass::gui::EditSessionRegistry;
+    const fs::path stick = scratch / "PULLED";
+    const fs::path engine = stick / "Engine Library";
+    fs::create_directories(engine / "Database2");
+    const QString root = pathToQString(stick);
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
+    QStringList toasts;
+    QObject listening;
+    QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &listening,
+                     [&toasts](const QString &message) { toasts << message; });
+    std::atomic<bool> pulled{false};
+    std::atomic<int> attempts{0};
+    // After `deleteFirst` files of the first run the stick goes.
+    std::atomic<int> deleteFirst{0};
+    // The stick goes once a round: the re-run must not pull it again.
+    std::atomic<bool> pullArmed{false};
+    seabass::application::RecordingDeleteHooks hooks;
+    hooks.beforeDelete = [&](const fs::path &) {
+        if (++attempts > deleteFirst && pullArmed.exchange(false)) {
+            pulled = true;
+            QMetaObject::invokeMethod(
+                qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); }, Qt::QueuedConnection);
+        }
+    };
+    hooks.volumeIdOf = [&pulled](const fs::path &) -> std::optional<std::uint64_t> {
+        if (pulled) {
+            return std::nullopt;
+        }
+        return 7;
+    };
+    RecordingsController::setDeleteHooksForTesting(hooks);
+
+    struct Way {
+        QString back;
+        int deleteFirst;
+        const char *what;
+        bool bothGone = false;
+    };
+    for (const Way way : {Way{QStringLiteral("one"), 0, "pulled delete, the same stick back: "},
+                          Way{QStringLiteral("two"), 0, "pulled delete, another stick back: "},
+                          Way{QStringLiteral("one"), 1, "pulled delete after one went: "},
+                          Way{QStringLiteral("one"), 0, "pulled delete, both gone while away: ", true}}) {
+        const std::string what = way.what;
+        for (const char *name : {"R1.wav", "R2.wav", "R3.wav"}) {
+            write(stick / "Sessions" / name, wav(1000, name[1]));
+        }
+        toasts.clear();
+        pulled = false;
+        pullArmed = true;
+        attempts = 0;
+        deleteFirst = way.deleteFirst;
+        RecordingsController controller;
+        controller.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.load(QStringLiteral("PULLED"), QString(), pathToQString(engine));
+        assert(waitUntil([&] { return controller.listed() && !controller.busy(); }));
+        assert(controller.recordingCount() == 3);
+        tick(controller, {QStringLiteral("R1.wav"), QStringLiteral("R2.wav")});
+        assert(controller.selectedCount() == 2);
+        controller.deleteSelected();
+        assert(waitUntil([&] { return !controller.busy() && pulled; }));
+        processFor(50);
+        if (way.deleteFirst > 0) {
+            assert(!fs::exists(stick / "Sessions" / "R1.wav"));
+            assert(!controller.rerunForTesting().waiting());
+            std::cout << "ok: " << what << "nothing waits, the run had deleted something\n";
+            continue;
+        }
+        assert(fs::exists(stick / "Sessions" / "R1.wav") && fs::exists(stick / "Sessions" / "R2.wav"));
+        assert(controller.rerunForTesting().waiting());
+        std::cout << "ok: " << what << "it waits for the stick\n";
+        // While it was away, one of the two went another way.
+        fs::remove(stick / "Sessions" / "R2.wav");
+        if (way.bothGone) {
+            fs::remove(stick / "Sessions" / "R1.wav");
+        }
+        pulled = false;
+        const int attemptsBefore = attempts;
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), way.back);
+        waitUntil([&] { return attempts > attemptsBefore && !controller.busy(); }, 3000);
+        processFor(100);
+        if (way.bothGone) {
+            // The listing runs again, but nothing ticked is left: no delete
+            // starts, so the toast that says it runs again is never said.
+            assert(attempts == attemptsBefore);
+            assert(toasts.isEmpty());
+            assert(!controller.rerunForTesting().waiting());
+            std::cout << "ok: " << what << "nothing left to delete, no toast\n";
+        } else if (way.back == QStringLiteral("one")) {
+            assert(attempts == attemptsBefore + 1);
+            assert(!fs::exists(stick / "Sessions" / "R1.wav"));
+            assert(fs::exists(stick / "Sessions" / "R3.wav"));
+            assert(controller.errorMessage().isEmpty());
+            assert(toasts.size() == 1 && toasts.front().contains(QStringLiteral("Deleting recordings")));
+            assert(!controller.rerunForTesting().waiting());
+            std::cout << "ok: " << what << "it lists again and deletes only what was ticked and is still there\n";
+        } else {
+            assert(attempts == attemptsBefore);
+            assert(fs::exists(stick / "Sessions" / "R1.wav"));
+            assert(toasts.isEmpty() && controller.rerunForTesting().waiting());
+            std::cout << "ok: " << what << "nothing runs, it still waits for its own\n";
+        }
+    }
+    RecordingsController::setDeleteHooksForTesting({});
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
 
 }  // namespace
 
@@ -695,6 +839,8 @@ int main(int argc, char **argv)
         std::cout << "ok: a recording whose header was not completed is marked, with the audio the file holds\n";
     }
 #endif
+
+    pulledDeleteRunsAgain(scratch);
 
     std::cout << "recordings_controller_test: all passed\n";
     return 0;
