@@ -43,6 +43,7 @@
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/write_places.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
@@ -2505,6 +2506,24 @@ int main(int argc, char **argv)
             assert(registry->anyWriting() && "the window still knows a write runs (quit, close)");
         }
         assert(registry->writePlaces().isEmpty() && !registry->writingAt(pioneerA));
+        {
+            // A stick whose name starts with A's ("stick-places-a" and
+            // "stick-places-ab") is another stick: the places are compared
+            // by path component, not by string. And a target spelled with
+            // a trailing separator is the same stick as without.
+            const QString rootAB = rootA + QStringLiteral("b");
+            Hold restore;
+            assert(!restore.acquire({QStringLiteral("lib-places-a")}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                    QStringLiteral("restore"), rootA + QStringLiteral("/"))
+                        .has_value());
+            assert(registry->writingAt(pioneerA) && registry->writingAt(rootA) && "A, spelled with a trailing slash");
+            assert(!registry->writingAt(rootAB) && !registry->writingAt(rootAB + QStringLiteral("/PIONEER"))
+                   && "a stick named with A's name as its prefix is not A");
+            assert(!seabass::gui::writePlacesCover({rootA}, rootAB + QStringLiteral("/PIONEER")));
+            assert(!seabass::gui::writePlacesCover({rootAB}, pioneerA));
+            assert(seabass::gui::writePlacesCover({rootA + QStringLiteral("/")}, pioneerA));
+        }
+        assert(registry->writePlaces().isEmpty());
         {
             // The backup read from stick C: only read there, so C is free.
             Hold restore;

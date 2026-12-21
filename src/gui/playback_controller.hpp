@@ -511,8 +511,10 @@ private:
     // library while libraryBusy, else one under writePlaces.
     bool libraryBusyAt(const QString &libraryPath) const;
     // A write has ended: what it may have changed is read again (see
-    // setLibraryBusy() and setWritePlaces()).
-    void readAgainAfterWrite();
+    // setLibraryBusy() and setWritePlaces()). `loadedTrackWritten`: the
+    // write was on the loaded track's library, so its delivered detail
+    // goes too; rows and a pending analysis are read either way.
+    void readAgainAfterWrite(bool loadedTrackWritten = true);
     int m_analysisRevision = 0;
     // load() ran while its library was being written: the loaded track's
     // analysis is read when that write ends (readAgainAfterWrite()).

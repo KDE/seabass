@@ -525,6 +525,25 @@ TestCase {
         tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
     }
 
+    // A restore onto the page's own stick still holds its rows back
+    // (#342): nothing is read while the stick is being written, and the
+    // rows are read once the restore is over.
+    function test_rowsWaitForARestoreOntoTheirOwnStick() {
+        const stick = t73();
+        verify(controllerFixture.holdStickJob(stick, "restore"), "the restore onto the page's stick has its hold");
+        testCase.heldRestoreRoot = stick;
+        const o = openOn(stick);
+        showPlaylist(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        const view = rowWaveformOf(delegateInView(o.page, b01));
+        wait(1500);
+        compare(o.c.rowAnalysis(b01).ready, false, "B01's analysis waits for the restore");
+        controllerFixture.releaseStickJob(stick);
+        testCase.heldRestoreRoot = "";
+        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "and is read once it is over");
+        tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
+    }
+
     function test_rowStateBlendsInAfterChecking() {
         const o = openOn(t73());
         showPlaylist(o.page, "T73 Renamed");

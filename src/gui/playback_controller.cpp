@@ -1440,14 +1440,21 @@ void PlaybackController::setWritePlaces(const QStringList &places)
     // A write ended somewhere: what it wrote is read again. Rows and the
     // player of a library still being written keep waiting
     // (libraryBusyAt), and are read when that one ends.
-    const bool ended = std::any_of(before.begin(), before.end(),
-                                   [&places](const QString &place) { return !places.contains(place); });
-    if (ended && !m_libraryBusy) {
-        readAgainAfterWrite();
+    QStringList ended;
+    for (const QString &place : before) {
+        if (!places.contains(place)) {
+            ended.append(place);
+        }
+    }
+    if (!ended.isEmpty() && !m_libraryBusy) {
+        // The loaded track's detail is dropped only for a write that was
+        // on its own library: one on another stick changed nothing it
+        // shows, and reading it again would only make the popup flicker.
+        readAgainAfterWrite(m_hasTrack && writePlacesCover(ended, m_currentLibraryPath));
     }
 }
 
-void PlaybackController::readAgainAfterWrite()
+void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
 {
     // A write has just finished, and its library may now say something
     // else about any track: a sample rate recorded, a grid replaced. The
@@ -1455,7 +1462,7 @@ void PlaybackController::readAgainAfterWrite()
     // than tell apart which one the write was on.
     forgetAnalyses();
     const bool loadedFree = !libraryBusyAt(m_currentLibraryPath);
-    if (loadedFree) {
+    if (loadedFree && loadedTrackWritten) {
         // What was delivered may be what the write replaced: dropped, and
         // read again if the popup still wants it.
         if (m_detailSerial >= 0) {
@@ -1467,6 +1474,8 @@ void PlaybackController::readAgainAfterWrite()
         // again rather than hand that back.
         m_loadedDetailKept = false;
         m_loadedDetail = {};
+    }
+    if (loadedFree) {
         // A track loaded during the write: its analysis now, for the
         // player bar and the popup's overview below. Before the popup's
         // read, which hands that overview over where the audio fails.

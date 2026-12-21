@@ -237,6 +237,8 @@ TestCase {
         verify(holdJob(stick, "backup"), "the backup's hold is taken");
         verify(EditSessionRegistry.stickJobRunning, "a stick job runs");
         compare(EditSessionRegistry.anyWriting, false, "but no write");
+        // "/lib" is on no stick, so no write place could hold it anyway;
+        // what this shows is that a backup is no write at all.
         loadQueue(player, "/lib");
         player.next();
         compare(player.currentSourceId, "b", "so the player goes on to the next track");
@@ -283,6 +285,55 @@ TestCase {
         tryVerify(() => drawnCount(player, pioneerA, idsA) >= 6, 5000, "A's rows are read once the restore is over");
         player.next();
         compare(player.currentSourceId, "b", "and its queue goes on");
+        player.stop();
+    }
+
+    // A player bound as Main.qml binds the window's, for the popup detail:
+    // the window's own one also serves its player bar and popup.
+    Component {
+        id: boundPlayerComponent
+        PlaybackController { writePlaces: EditSessionRegistry.writePlaces }
+    }
+    Component {
+        id: detailSpyComponent
+        SignalSpy { signalName: "detailWaveformChanged" }
+    }
+    function detailColumns(player) {
+        const detail = player.detailWaveform;
+        return detail && detail.columns ? detail.columns.byteLength : 0;
+    }
+
+    // The loaded track's popup detail is dropped and read again only when
+    // a write on its own stick ends (#342): a restore onto another stick
+    // ending leaves it as delivered, with no read and no flicker.
+    function test_c3_aWriteEndingElsewhereKeepsTheLoadedDetail() {
+        const player = createTemporaryObject(boundPlayerComponent, testCase);
+        // The TESTSHARK stick: its analysis files carry the detail the
+        // anonymized library's leave out.
+        const t73 = decodeURIComponent(Qt.resolvedUrl("../fixtures/testshark_t73").toString()
+            .replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stickB = stickFixture.t73StickCopy(t73, "m-after-R1b.db");
+        verify(stickB.length > 0, "the TESTSHARK stick must assemble");
+        const pioneerB = stickB + "/PIONEER";
+        const id = "12";   // B04, analysed
+        player.load("rekordbox", pioneerB, id, aFile, "Track", "Artist", "", []);
+        const spy = createTemporaryObject(detailSpyComponent, testCase, {target: player});
+        player.requestDetailWaveform();
+        tryVerify(() => detailColumns(player) > 0, 30000, "the loaded track's detail is delivered");
+        spy.clear();
+
+        const stickA = controllerFixture.jobStick("JOBD");
+        verify(holdJob(stickA, "restore"), "a restore onto A has its hold");
+        controllerFixture.releaseStickJob(stickA);
+        wait(300);
+        compare(spy.count, 0, "a write on another stick ending leaves the detail alone");
+        verify(detailColumns(player) > 0, "still delivered");
+
+        // A write on B itself ending: dropped and read again.
+        verify(holdJob(stickB, "restore"), "a restore onto B has its hold");
+        controllerFixture.releaseStickJob(stickB);
+        verify(spy.count > 0, "the detail of B's track is dropped once B's write ends");
+        tryVerify(() => detailColumns(player) > 0, 30000, "and read again");
         player.stop();
     }
 
