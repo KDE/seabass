@@ -77,6 +77,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/save_activity.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/save_context.hpp"
@@ -622,6 +623,31 @@ private:
 // Plus the two questions the stray-cue tests ask of the rekordbox side:
 // which track ids it holds, and how many times export.pdb has been parsed
 // end to end so far in this process (see WorkCounters).
+
+namespace
+{
+// A change that waits until the test lets it go: a background save that stays running.
+class HeldChange : public seabass::gui::PendingChange
+{
+public:
+    explicit HeldChange(std::atomic<bool> *release) : m_release(release) {}
+    QString id() const override { return QStringLiteral("test:held-background-save"); }
+    QString description() const override { return QStringLiteral("held"); }
+    QString unit() const override { return QStringLiteral("groups"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        while (!m_release->load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    std::atomic<bool> *m_release;
+};
+}  // namespace
+
 class StickFixture : public QObject
 {
     Q_OBJECT
@@ -752,6 +778,38 @@ public:
         const auto answer = static_cast<std::uint64_t>(bytes);
         seabass::gui::setStickBytesAvailableForTesting(
             [answer](const std::string &) { return std::optional<std::uint64_t>(answer); });
+    }
+
+
+    // A background save tagged as Clean Up Duplicates' (#387) that stays
+    // running on this stick until releaseBackgroundSave(): what the stick's
+    // other pages see while a clean-up writes. False when it did not start.
+    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        const QString catalog = stickRoot + QStringLiteral("/PIONEER");
+        m_heldId = registry->libraryIdForPath(catalog);
+        m_heldRelease = false;
+        m_held = registry->openSession(m_heldId, QStringLiteral("TESTSTICK"), catalog);
+        if (!m_held || !m_held->stage(std::make_unique<HeldChange>(&m_heldRelease))) {
+            return false;
+        }
+        m_held->setBackgroundTag(QStringLiteral("dedup"));
+        m_held->saveInBackground();
+        return m_held->writing() && m_held->writingPassively();
+    }
+    Q_INVOKABLE void releaseBackgroundSave()
+    {
+        m_heldRelease = true;
+        if (m_held) {
+            for (int i = 0; i < 2000 && m_held->writing(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            m_held->setBackgroundTag({});
+            seabass::gui::EditSessionRegistry::instance()->closeSession(m_heldId);
+            m_held = nullptr;
+        }
     }
 
     // The stick's root, or empty on failure (which the test then fails
@@ -2944,6 +3002,9 @@ private:
     }
 
     QStringList m_roots;
+    QString m_heldId;
+    seabass::gui::LibraryEditSession *m_held = nullptr;
+    std::atomic<bool> m_heldRelease{false};
 };
 
 // Browse's two phases without a stick. While held, every ScanController

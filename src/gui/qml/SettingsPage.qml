@@ -123,6 +123,7 @@ Page {
                 middleLabel: root.stickLabel
                 title: "Device Profile"
                 backEnabled: !settingsController.busy && !editHost.writing
+                backWhileBackgroundSave: !settingsController.busy
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

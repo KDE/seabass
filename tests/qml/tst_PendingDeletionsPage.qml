@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
@@ -241,5 +242,36 @@ TestCase {
 
         page.destroy();
         wait(0);
+    }
+
+    // #387: while a clean-up saves in the background the page's Back and Home
+    // stay usable (they were greyed until the save ended), and a real click
+    // on Back goes back.
+    Component {
+        id: stackComponent
+        StackView { width: 1000; height: 800 }
+    }
+    function test_z_backStaysUsableDuringABackgroundCleanUp() {
+        const s = plantedStick();
+        const view = createTemporaryObject(stackComponent, testCase);
+        view.push(pageComponent, {rekordboxPath: s.stick + "/PIONEER", enginePath: s.stick + "/Engine Library"},
+                  StackView.Immediate);
+        const page = view.push(pageComponent, {rekordboxPath: s.stick + "/PIONEER", enginePath: s.stick + "/Engine Library"},
+                               StackView.Immediate);
+        waitForRendering(page);
+        const back = findChild(page, "backButton");
+        verify(back !== null);
+        tryCompare(back, "enabled", true, 5000, "nothing running: usable");
+        verify(stickFixture.holdBackgroundSave(s.stick), "the clean-up is saving in the background");
+        // Let go whatever happens: a held save left running would hold the rest of the file.
+        try {
+            wait(100);
+            verify(back.enabled, "Back is usable while it saves");
+            compare(view.depth, 2);
+            mouseClick(back);
+            tryCompare(view, "depth", 1, 5000, "a real click on Back went back");
+        } finally {
+            stickFixture.releaseBackgroundSave();
+        }
     }
 }

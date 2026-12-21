@@ -40,6 +40,14 @@ RowLayout {
     property string middleLabel: ""
     required property string title
     property bool backEnabled: true
+    // The page greys Back and Home while the stick is written, which a
+    // clean-up saving in the background (#387) does too: where this is set,
+    // they stay usable during that save, and the click leaves the page or
+    // says why it cannot (EditSessionHost.requestLeave).
+    property bool backWhileBackgroundSave: false
+    readonly property bool backgroundSaveRunning: typeof EditSessionRegistry !== "undefined"
+        && EditSessionRegistry.backgroundSaves.length > 0
+    readonly property bool leaveEnabled: root.backEnabled || (root.backWhileBackgroundSave && root.backgroundSaveRunning)
     property string backDisabledTooltip: "Wait for the write to finish before leaving this page"
     // The page's own StackView, handed in as `stack: root.StackView.view`
     // (the attached property exists on the pushed page, not on anything
@@ -153,7 +161,7 @@ RowLayout {
     // does.
     component Crumb: AbstractButton {
         id: crumb
-        enabled: root.backEnabled
+        enabled: root.leaveEnabled
         hoverEnabled: true
         focusPolicy: Qt.NoFocus
         Layout.minimumWidth: 0
@@ -290,7 +298,7 @@ RowLayout {
             anchors.fill: parent
             implicitWidth: Theme.headerBackButtonSize
             implicitHeight: Theme.headerBackButtonSize
-            enabled: root.backEnabled
+            enabled: root.leaveEnabled
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
             opacity: enabled ? 1.0 : 0.5

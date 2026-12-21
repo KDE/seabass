@@ -70,6 +70,7 @@ Page {
                 stickLabel: root.stickLabel
                                 title: "Free Up Space"
                 backEnabled: !cleanupController.writing
+                backWhileBackgroundSave: true
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }

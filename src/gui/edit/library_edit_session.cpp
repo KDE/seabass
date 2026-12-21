@@ -1427,6 +1427,12 @@ void LibraryEditSession::onSaveFinished()
             stillPendingUnits += change->unitsWritten();
         }
     }
+    // Clean Up Duplicates stopped by its Cancel (#387): the groups it did not reach
+    // are dropped, with a word in the summary. Its page may be gone, and nothing
+    // else shows what is staged on the stick, so they would wait unseen.
+    const int dedupLeftOut = (m_savingTag == QLatin1String("dedup") && result.cancelled && result.error.isEmpty())
+                                 ? stillPendingUnits
+                                 : 0;
     m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
                                    [&](const auto &c) { return applied.count(c->id()) > 0; }),
                     m_changes.end());
@@ -1523,7 +1529,13 @@ void LibraryEditSession::onSaveFinished()
         // What a part of the save did that the count above cannot say
         // (SaveContext::addSummaryNote): beside it, never instead of it.
         // One to a line.
-        {"notes", result.notes.join(QLatin1Char('\n'))},
+        {"notes", dedupLeftOut > 0
+                      ? (result.notes + QStringList{(dedupLeftOut == 1 ? QStringLiteral("1 group was")
+                                                                       : QStringLiteral("%1 groups were").arg(dedupLeftOut))
+                                                    + QStringLiteral(" not cleaned up. Run Clean Up Duplicates again to "
+                                                                     "do the rest.")})
+                            .join(QLatin1Char('\n'))
+                      : result.notes.join(QLatin1Char('\n'))},
         // Informational (SaveContext::addSummaryInfo): never a reason to
         // open the summary. The dialog says the sentences when it opens
         // anyway; a page's toast adds the clauses to its count.
@@ -1651,8 +1663,9 @@ void LibraryEditSession::onSaveFinished()
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished";
     emit saveFinished(m_lastSummary);
-    if (std::exchange(m_discardAfterWrite, false)) {
-        // Discard Changes while the save waited for its stick (#229).
+    if (std::exchange(m_discardAfterWrite, false) || dedupLeftOut > 0) {
+        // Discard Changes while the save waited for its stick (#229); the
+        // groups a cancelled clean-up did not reach (above).
         discard();
     }
     releaseLockIfUnneeded();

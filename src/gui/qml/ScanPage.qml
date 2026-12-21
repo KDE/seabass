@@ -4942,6 +4942,7 @@ Page {
                     middleLabel: root.stickLabel
                     title: "Library"
                     backEnabled: !editHost.writing
+                    backWhileBackgroundSave: true
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
                 }

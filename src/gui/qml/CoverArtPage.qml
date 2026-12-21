@@ -109,6 +109,7 @@ Page {
                 middleLabel: "Library Health"
                 title: "Cover Art"
                 backEnabled: !consistencyController?.busy && !consistencyController?.writing
+                backWhileBackgroundSave: !consistencyController?.busy
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

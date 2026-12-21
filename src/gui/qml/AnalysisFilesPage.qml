@@ -147,6 +147,7 @@ Page {
                 middleLabel: "Library Health"
                 title: "Broken analysis files"
                 backEnabled: !editHost.writing
+                backWhileBackgroundSave: true
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }

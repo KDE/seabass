@@ -354,6 +354,7 @@ Item {
                 leaveFn();
                 return;
             }
+            writingRefusedDialog.title = "Still Cleaning Up";
             writingRefusedDialog.headline = "Seabass is cleaning up duplicates on this stick. This page can be left "
                 + "when it is done; the bar at the bottom of the window shows how far it is, with a Cancel.";
             writingRefusedDialog.open();
@@ -636,6 +637,7 @@ Item {
             if (internal.anotherPageSaysIt()) {
                 return;
             }
+            writingRefusedDialog.title = "Not changed";
             writingRefusedDialog.headline = message;
             writingRefusedDialog.open();
         }

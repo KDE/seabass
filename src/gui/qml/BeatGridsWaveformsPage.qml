@@ -316,6 +316,7 @@ Page {
                     stickLabel: root.stickLabel
                     title: "Beat Grids & Waveforms"
                     backEnabled: !root.controller.writing
+                    backWhileBackgroundSave: true
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
                 }

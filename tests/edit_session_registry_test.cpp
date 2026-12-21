@@ -1822,8 +1822,9 @@ int main(int argc, char **argv)
             const QVariantMap stopped = finished.takeFirst().at(0).toMap();
             assert(stopped.value("cancelled").toBool() && "the save says it was stopped");
             assert(stopped.value("written").toInt() == 1 && "after the group being written");
-            assert(session->pendingCount() == 2 && "the others are still pending");
-            session->discard();
+            assert(session->pendingCount() == 0 && "the groups it did not reach are not left staged unseen");
+            assert(stopped.value("notes").toString().contains("2 groups were not cleaned up. Run Clean Up Duplicates again")
+                   && "and the summary says so");
             session->setBackgroundTag({});
         }
         registry.setMediaController(nullptr);
