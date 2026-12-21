@@ -333,15 +333,99 @@ void aRefusedKeepStillLetsTheWindowClose()
     expect(spinUntil([&] { return !jobs->running(); }), "the refused keep holds the window no longer");
     expect(controller && controller->pendingCancelDecision(), "nothing decided: left to journal recovery");
     expect(jobs->closeNotice() == QStringLiteral(
-               "The backup of STICKA stopped, but what it copied this time could not be kept now: another task is "
-               "using the stick. The backup goes back to how it was the next time Seabass opens it; back up again "
-               "then."),
-           "and the window has one line saying so", jobs->closeNotice().toStdString());
+               "The backup of STICKA stopped, but what it copied this time could not be kept now: another Seabass "
+               "task is writing to the stick. Seabass drops that part the next time it opens this backup; back up "
+               "again then."),
+           "and the window has one line saying the refusal's reason", jobs->closeNotice().toStdString());
+
+    // The close is refused after all (that other write still runs): the
+    // window stays. Once the write is done, Stop and close again asks the
+    // keep again, rather than closing at once and dropping the copied part.
     other.release();
-    // The window would be gone now; here the page decides and lets go.
+    jobs->stopAll();
+    expect(spinUntil([&] { return controller && !controller->busy() && !controller->pendingCancelDecision(); })
+               && controller->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "Stop and close again keeps what was copied",
+           controller ? controller->statusMessage().toStdString() : std::string());
+    expect(spinUntil([&] { return !jobs->running(); }) && jobs->closeNotice().isEmpty(), "and nothing to say");
     if (controller) {
-        controller->discardPartial();
-        spinUntil([&] { return !controller->busy(); });
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+    }
+    expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
+// A refused keep answered on the page (here: discard) is forgotten, so a
+// new backup cancelled by a later Stop and close is kept, not dropped.
+void aRefusedKeepIsForgottenOnceAnswered()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    holdAfterFiles = 1;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    page->cancel();
+    expect(spinUntil([&] { return controller && !controller->busy() && controller->pendingCancelDecision(); }),
+           "cancelled: keep or discard is asked");
+    seabass::gui::DirectWriteHold other;
+    expect(!other.acquire({registry->libraryIdForPath(pathToQString(f.stickA))}, QStringLiteral("STICKA"), {})
+                .has_value(),
+           "another task holds it for a write");
+    jobs->stopAll();
+    expect(spinUntil([&] { return !jobs->running(); }) && jobs->forTestingKeepRefused(page), "the keep is refused");
+    other.release();
+    page->discardPartial();
+    expect(spinUntil([&] { return !page->busy() && !page->pendingCancelDecision(); }), "the page answers discard");
+    spinABit();
+    expect(!jobs->forTestingKeepRefused(page), "nothing left to decide: the refusal is forgotten");
+
+    // A new backup, cancelled, then Stop and close: kept.
+    held = false;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "a new backup runs");
+    page->cancel();
+    expect(spinUntil([&] { return !page->busy() && page->pendingCancelDecision(); }), "cancelled on its page");
+    jobs->stopAll();
+    expect(spinUntil([&] { return !jobs->running(); }) && !page->pendingCancelDecision()
+               && page->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "Stop and close keeps it", page->statusMessage().toStdString());
+    jobs->close(page);
+    if (controller) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+    }
+    expect(spinUntil([&] { return controller.isNull(); }), "and then let go of");
+}
+
+// A cancelled backup whose keep or discard waits on its page holds the
+// window as a run does: closing asks first. Close when done then keeps it.
+void anOpenQuestionHoldsTheWindow()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    QPointer<StickBackupController> controller(page);
+    holdAfterFiles = 1;
+    page->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup runs");
+    page->cancel();
+    expect(spinUntil([&] { return !page->busy() && page->pendingCancelDecision(); }), "cancelled: the question is open");
+    spinABit();
+    expect(jobs->running() && jobs->runningKind() == QStringLiteral("pending")
+               && jobs->runningName() == QStringLiteral("STICKA"),
+           "it holds the window, as a backup waiting for an answer", jobs->runningKind().toStdString());
+    jobs->setCloseWhenDone(true);
+    expect(spinUntil([&] { return !jobs->running(); }) && !page->pendingCancelDecision()
+               && page->statusMessage() == QStringLiteral("Kept. The next backup continues from here."),
+           "Close when done keeps what was copied, then lets the window go", page->statusMessage().toStdString());
+    jobs->setCloseWhenDone(false);
+    jobs->close(page);
+    if (controller) {
         auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
         jobs->takeUnseen(seeing);
         jobs->close(seeing);
@@ -479,6 +563,8 @@ int main(int argc, char **argv)
     aSecondJobIsRefused();
     stopAllKeepsWhatWasCopied();
     aRefusedKeepStillLetsTheWindowClose();
+    aRefusedKeepIsForgottenOnceAnswered();
+    anOpenQuestionHoldsTheWindow();
     closeWhenDoneKeepsACancelledBackup();
     aRunningRestoreOutlivesItsPage();
     theDjSoftwareGuardWatchesDuringABackup();

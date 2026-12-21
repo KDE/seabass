@@ -44,7 +44,8 @@ class StickJobs : public QObject
     QML_ELEMENT
     QML_SINGLETON
     // A backup or a restore of this window runs (verify and compact of a
-    // backup too, and the keep that Stop and close asks for).
+    // backup too, and its keep or discard), or a cancelled backup waits for
+    // keep or discard to be answered on its page.
     Q_PROPERTY(bool running READ running NOTIFY changed)
     // The controllers this keeps: those with a page, a run, a decision
     // or an outcome to show.
@@ -53,7 +54,8 @@ class StickJobs : public QObject
     // what, why and what next; empty when one may.
     Q_PROPERTY(QString startRefusal READ startRefusal NOTIFY changed)
     // What runs, for the window's question when it is closed: "backup",
-    // "verify", "compact", "decide", "restore", or "".
+    // "verify", "compact", "decide" (a keep or discard runs), "pending"
+    // (one waits to be answered), "restore", or "".
     Q_PROPERTY(QString runningKind READ runningKind NOTIFY changed)
     // The name of the stick the running job has, or "".
     Q_PROPERTY(QString runningName READ runningName NOTIFY changed)
@@ -104,6 +106,8 @@ public:
 
     // Tests: how many controllers this keeps.
     int countForTesting() const { return static_cast<int>(m_jobs.size()); }
+    // Whether the job of `controller` gave up its refused automatic keep.
+    bool forTestingKeepRefused(QObject *controller) const;
 
 signals:
     void changed();
@@ -145,6 +149,8 @@ private:
     QString m_closeNotice;
     // A cancelled backup keeps what it copied by itself (see settle()).
     bool keepsByItself() const { return m_stopping || m_closeWhenDone; }
+    void forgetRefusedKeeps();
+    static bool holdsWindow(const Job &job);
     // What running, startRefusal and the rest said last, so changed() is
     // sent once per change and not in the middle of one.
     QString m_lastState;

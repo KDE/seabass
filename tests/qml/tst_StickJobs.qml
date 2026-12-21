@@ -345,4 +345,48 @@ TestCase {
         tryCompare(closes, "count", 1, 5000);
         tryCompare(stopping, "opened", false, 5000);
     }
+
+    // The line is shown and a job runs again (a Remove Lock retry of the
+    // keep): the window stays, no close comes a moment later.
+    function test_j_aJobAgainStopsTheClose() {
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {runningKind: "backup", runningName: "JOBJ"});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs, noticeMs: 300});
+        const closes = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        verify(guard.ask());
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(dialog, "stopAndCloseButton").clicked();
+        const stopping = findChild(guard, "stickJobStoppingDialog");
+        tryCompare(stopping, "opened", true, 5000);
+        jobs.closeNotice = "The backup of JOBJ stopped.";
+        jobs.running = false;
+        compare(stopping.opened, true, "the line is shown");
+        jobs.running = true;
+        tryCompare(stopping, "opened", false, 5000);
+        wait(600);
+        compare(closes.count, 0, "the window stays");
+    }
+
+    // Cancelled on its page, the keep or discard question open: closing
+    // asks, in its own words, and Close when done keeps what was copied
+    // and closes.
+    function test_k_anOpenQuestionIsAskedAboutAndKept() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "JOBK");
+        startHeldBackup(opened.page, 1);
+        const controller = opened.controller;
+        controller.cancel();
+        tryCompare(controller, "pendingCancelDecision", true, 30000);
+        tryCompare(controller, "busy", false, 30000);
+        tryCompare(findChild(opened.page, "cancelDecisionDialog"), "opened", true, 5000);
+        tryCompare(StickJobs, "running", true, 5000);
+        const dialog = askToClose(win);
+        compare(dialog.title, "A backup waits for an answer");
+        compare(dialog.headline, "The backup of JOBK was cancelled and asks whether to keep what it copied. Close "
+                + "the window and keep it, or keep working?");
+        findChild(dialog, "closeWhenDoneButton").clicked();
+        tryCompare(win, "visible", false, 30000);
+        compare(controller.pendingCancelDecision, false);
+        compare(controller.statusMessage, "Kept. The next backup continues from here.", "kept, not discarded");
+    }
 }

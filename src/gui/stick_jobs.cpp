@@ -163,14 +163,44 @@ void StickJobs::setCloseWhenDone(bool on)
     m_closeWhenDone = on;
     if (on) {
         m_closeNotice.clear();
+        forgetRefusedKeeps();
     }
     settleLater();
+}
+
+void StickJobs::forgetRefusedKeeps()
+{
+    // A new way into closing (the last close was refused or taken back):
+    // a keep refused then is asked again, rather than closing at once and
+    // dropping the copied part without a word.
+    for (Job &job : m_jobs) {
+        job.keepRefused = false;
+    }
+}
+
+bool StickJobs::holdsWindow(const Job &job)
+{
+    // A cancelled backup whose keep or discard is still to be answered
+    // holds the window as a run does: closing asks first, and both closing
+    // answers keep what was copied. Not once that keep was refused.
+    return busy(job) || (pendingDecision(job) && !job.keepRefused);
+}
+
+bool StickJobs::forTestingKeepRefused(QObject *controller) const
+{
+    for (const Job &job : m_jobs) {
+        if (job.controller == controller) {
+            return job.keepRefused;
+        }
+    }
+    return false;
 }
 
 void StickJobs::stopAll()
 {
     m_stopping = true;
     m_closeNotice.clear();
+    forgetRefusedKeeps();
     for (const Job &job : m_jobs) {
         if (auto *backup = qobject_cast<StickBackupController *>(job.controller)) {
             backup->cancel();
@@ -202,11 +232,7 @@ bool StickJobs::pendingDecision(const Job &job)
 
 bool StickJobs::running() const
 {
-    return std::any_of(m_jobs.begin(), m_jobs.end(), [this](const Job &job) {
-        // With Stop and close or Close when done, a cancelled backup's
-        // keep is still to come, unless it was refused.
-        return busy(job) || (keepsByItself() && pendingDecision(job) && !job.keepRefused);
-    });
+    return std::any_of(m_jobs.begin(), m_jobs.end(), [](const Job &job) { return holdsWindow(job); });
 }
 
 QVariantList StickJobs::jobs() const
@@ -228,11 +254,13 @@ QString StickJobs::startRefusal() const
 QString StickJobs::runningKind() const
 {
     for (const Job &job : m_jobs) {
-        if (!busy(job)) {
+        if (!holdsWindow(job)) {
             continue;
         }
         if (auto *backup = qobject_cast<StickBackupController *>(job.controller)) {
-            return backup->activity();
+            // "decide" while a keep or discard runs; "pending" while it
+            // waits to be answered.
+            return backup->busy() ? backup->activity() : QStringLiteral("pending");
         }
         return QStringLiteral("restore");
     }
@@ -242,7 +270,7 @@ QString StickJobs::runningKind() const
 QString StickJobs::runningName() const
 {
     for (const Job &job : m_jobs) {
-        if (!busy(job)) {
+        if (!holdsWindow(job)) {
             continue;
         }
         if (auto *backup = qobject_cast<StickBackupController *>(job.controller)) {
@@ -274,23 +302,52 @@ void StickJobs::settle()
     // library) is not asked again and holds the window no longer: the
     // copied part is left to the archive's journal recovery, which the
     // next open of the backup does, and the window says so in one line.
+    // A refused keep is forgotten once nothing is left to decide (the page
+    // answered, or a new run started): the next close asks again.
+    for (Job &job : m_jobs) {
+        if (job.keepRefused && !pendingDecision(job)) {
+            job.keepRefused = false;
+        }
+    }
     if (keepsByItself()) {
         for (Job &job : m_jobs) {
             auto *backup = qobject_cast<StickBackupController *>(job.controller);
             if (!backup || job.keepRefused || !backup->pendingCancelDecision() || backup->busy()) {
                 continue;
             }
+            // The refusal's own reason, said by whoever refused it.
+            QString reason;
+            const auto held = connect(EditSessionRegistry::instance(), &EditSessionRegistry::directWriteRefused, this,
+                                      [&reason](const QString &, const QString &, const QString &kind) {
+                                          if (kind == QLatin1String("held")) {
+                                              reason = QStringLiteral("another Seabass task is writing to the stick");
+                                          } else if (kind == QLatin1String("readOnly")) {
+                                              reason = QStringLiteral("the stick is open read only");
+                                          } else if (kind == QLatin1String("oneAtATime")) {
+                                              reason = QStringLiteral("another backup or restore runs");
+                                          }
+                                      });
+            const auto locked = connect(backup, &StickBackupController::lockRefused, this, [&reason] {
+                if (reason.isEmpty()) {
+                    reason = QStringLiteral("another program or Seabass window holds the stick's lock");
+                }
+            });
             backup->keepPartial();
+            disconnect(held);
+            disconnect(locked);
             if (!backup->busy() && backup->pendingCancelDecision()) {
                 job.keepRefused = true;
                 const QString name = backup->stickLabel().isEmpty() ? QStringLiteral("the stick") : backup->stickLabel();
+                if (reason.isEmpty()) {
+                    reason = QStringLiteral("the stick could not be held for writing");
+                }
                 m_closeNotice = QStringLiteral(
                                     "The backup of %1 stopped, but what it copied this time could not be kept now: "
-                                    "another task is using the stick. The backup goes back to how it was the next "
-                                    "time Seabass opens it; back up again then.")
-                                    .arg(name);
-                qWarning().noquote() << "StickJobs: the keep of a cancelled backup of" << name
-                                     << "was refused; left to the archive's journal recovery";
+                                    "%2. Seabass drops that part the next time it opens this backup; back up again "
+                                    "then.")
+                                    .arg(name, reason);
+                qWarning().noquote() << "StickJobs: the keep of a cancelled backup of" << name << "was refused ("
+                                     << reason << "); left to the archive's journal recovery";
             }
         }
     }

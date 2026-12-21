@@ -16,6 +16,8 @@ import SeabassGui
 //   has, then the window closes.
 // - Keep working: nothing changes, and an earlier Close when done is
 //   forgotten.
+// A cancelled backup whose keep or discard question is still open on its
+// page is asked about too; both closing answers keep what it copied.
 // A cancelled backup's copied part that cannot be kept on the way out is
 // left to the archive's journal recovery; the window says so in one line
 // for a moment, and closes all the same.
@@ -57,6 +59,12 @@ Item {
         case "verify":
             return "Seabass is checking the backup of " + guard.name + ". Close the window when that is done, "
                 + "or stop it now?";
+        case "pending":
+            return "The backup of " + guard.name + " was cancelled and asks whether to keep what it copied. "
+                + "Close the window and keep it, or keep working?";
+        case "decide":
+            return "Seabass is finishing the cancelled backup of " + guard.name + ". Close the window when that is "
+                + "done, or stop it now?";
         case "compact":
             return "Seabass is compacting the backup of " + guard.name + ". Close the window when that is done, "
                 + "or stop it now?";
@@ -70,11 +78,15 @@ Item {
         id: askDialog
         objectName: "stickJobCloseDialog"
         severity: SeabassDialog.Question
-        title: guard.restoring ? "A restore is running" : "A backup is running"
+        title: guard.restoring ? "A restore is running"
+            : guard.kind === "pending" ? "A backup waits for an answer" : "A backup is running"
         headline: guard.headlineText()
         detailText: guard.restoring
             ? "Stop and close stops after the file in hand. The files already restored are complete; restore "
               + "again later to finish."
+            : guard.kind === "pending"
+            ? "Close when done and Stop and close both keep what was copied so far, and the next backup goes on "
+              + "from there."
             : "Stop and close keeps what was copied so far, and the next backup goes on from there."
         acceptText: "Close when done"
         acceptObjectName: "closeWhenDoneButton"
@@ -115,6 +127,8 @@ Item {
             : guard.restoring
             ? "The window closes by itself once the file in hand is done."
             : "What was copied is kept. The window closes by itself once the backup has stopped."
+        // The window is not closing after all: no close a moment later.
+        onClosed: noticeTimer.stop()
     }
 
     // What could not be done on the way out (StickJobs.closeNotice), said
@@ -148,5 +162,14 @@ Item {
             guard.closeRequested();
         }
     }
-    onJobsRunningChanged: guard.closeIfEnded()
+    onJobsRunningChanged: {
+        // A job runs again (a Remove Lock retry of the keep) while the
+        // line is shown: the window stays, and the person is back in
+        // charge of closing it.
+        if (guard.jobsRunning && noticeTimer.running) {
+            noticeTimer.stop();
+            stoppingDialog.close();
+        }
+        guard.closeIfEnded();
+    }
 }
