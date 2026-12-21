@@ -532,6 +532,19 @@ QMediaPlayer *PlaybackController::player()
         }
     });
 #endif
+    // A seek made while the file loaded, made now that it has: the Beat
+    // Grids & Waveforms popup's switch to the other library's copy seeks
+    // as soon as the length is known, before the file has loaded, and the
+    // player started that copy from 0 (#397). After the seek in place
+    // above, so the place asked for is the one kept.
+    connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (m_seekWhenLoadedMs >= 0 && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)) {
+            const qint64 at = std::exchange(m_seekWhenLoadedMs, -1);
+            m_startGuard->seek(at);
+        } else if (status == QMediaPlayer::InvalidMedia || status == QMediaPlayer::NoMedia) {
+            m_seekWhenLoadedMs = -1;
+        }
+    });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     m_bufferOutput = new QAudioBufferOutput(this);
     m_player->setAudioBufferOutput(m_bufferOutput);
@@ -656,6 +669,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
         dropQueue();
     }
     m_advanceWhenLibraryFree = false;
+    m_seekWhenLoadedMs = -1;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
     m_waveform.clear();
@@ -843,6 +857,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     setDamagedInBackup(false);
     dropQueue();
     m_advanceWhenLibraryFree = false;
+    m_seekWhenLoadedMs = -1;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
     m_waveform.clear();
@@ -1606,6 +1621,7 @@ void PlaybackController::seek(qint64 positionMs)
     // or Lavc MP3, 0 for anything without one (PlayerStartGuard).
     if (m_player) {
         positionMs = m_startGuard->seek(positionMs);
+        m_seekWhenLoadedMs = m_player->mediaStatus() == QMediaPlayer::LoadingMedia ? positionMs : -1;
     }
     emit seeked(positionMs);
 }

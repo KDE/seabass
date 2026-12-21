@@ -525,6 +525,9 @@ private:
     // not run acts only on the first LoadedMedia after the load, not on
     // one after stop() or the end of a track (#226).
     bool m_firstLoadedMediaPending = false;
+    // A seek made while the file still loads: the player drops it, so it
+    // is made again once the file has loaded (#397). -1 for none.
+    qint64 m_seekWhenLoadedMs = -1;
     void markDurationKnown();
     // Reads the loaded track's analysis (waveform, beats, the detail kept
     // for the popup) into the m_ members, on the playback timeline.

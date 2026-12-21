@@ -2178,6 +2178,47 @@ TestCase {
         compare(popup.shownSpanMs, span);
     }
 
+    // #397: on the real player, playing and seeked, the box switched one
+    // way and back keeps the place and the playing. Both copies are often
+    // the same file, whose length is known again at once with no new
+    // report; or two files, whose length comes later.
+    function test_aSwitchKeepsThePlaceAndPlaying_data() {
+        return [{tag: "the same file", sameFile: true}, {tag: "two files", sameFile: false}];
+    }
+    function test_aSwitchKeepsThePlaceAndPlaying(data) {
+        const dir = stickFixture.scratchDirectory() + "/side-switch-" + (data.sameFile ? "same" : "two");
+        const rekordboxFile = dir + "/rekordbox copy.wav";
+        const engineFile = data.sameFile ? rekordboxFile : dir + "/engine copy.wav";
+        verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
+        if (!data.sameFile) {
+            verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+        }
+        const sides = sidesFor(true);
+        sides[0].track = Object.assign({}, sides[0].track, {libraryPath: "", filePath: rekordboxFile});
+        sides[1].track = Object.assign({}, sides[1].track, {libraryPath: "", filePath: engineFile});
+        const player = createTemporaryObject(realPlayer, testCase);
+        const t = sides[0].track;
+        player.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, "", [], "", true);
+        const popup = makePopup(player);
+        popup.sides = sides;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.lengthKnown && player.playing, 10000, "playing rekordbox's copy");
+        player.seek(20000);
+        tryVerify(() => player.position >= 20000 && player.position < 21000, 5000, "seeked");
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        for (const side of [1, 0]) {
+            const before = player.position;
+            box.activated(side);
+            compare(player.currentFormat, side === 1 ? "engine" : "rekordbox", "that side's copy is loaded");
+            tryVerify(() => popup.pendingSideMs < 0 && popup.lengthKnown, 10000, "the switch has finished");
+            tryVerify(() => player.playing, 5000, "still playing after the switch to " + side);
+            verify(player.position >= before - 100 && player.position < before + 2000,
+                   "at the same place after the switch to " + side + ": " + player.position + ", was " + before);
+        }
+        player.stop();
+    }
+
     // A side with nothing to show is in the box, switched off.
     function test_aSideWithoutDataIsDisabled() {
         const player = makeFakePlayer({position: 60000});

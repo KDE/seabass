@@ -610,11 +610,12 @@ SeabassDialog {
         root.viewedSide = -1;
         root.showSide(index);
     }
-    // Loads that side's copy of the track, keeping the zoom, the place
-    // and whether the view follows the playhead.
+    // Loads that side's copy of the track, keeping the zoom, the place,
+    // whether it plays and whether the view follows the playhead.
     property real pendingSideMs: -1
     property int pendingSide: -1
     property bool pendingSideFollow: false
+    property bool pendingSidePlays: false
     property real heldSpanMs: 0
     function showSide(index) {
         const side = root.sides[index];
@@ -630,8 +631,11 @@ SeabassDialog {
         root.heldSpanMs = root.shownSpanMs;
         root.manualMs = root.centerMs;
         root.attached = false;
+        // Loaded paused and played on from the same place once it is
+        // there: never a moment from the start in between (#397).
+        root.pendingSidePlays = root.showsPause;
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],
-               t.fallbackArtworkPath || "", root.showsPause);
+               t.fallbackArtworkPath || "", false);
     }
     function finishSideSwitch() {
         if (root.pendingSideMs < 0 || !root.lengthKnown) {
@@ -642,6 +646,10 @@ SeabassDialog {
         root.pendingSideMs = -1;
         root.spanBars = root.heldSpanMs / root.barMs;
         root.controller.seek(ms);
+        if (root.pendingSidePlays) {
+            root.pendingSidePlays = false;
+            root.controller.play();
+        }
         root.resync(ms);
         root.attached = follow;
     }
