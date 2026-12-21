@@ -978,6 +978,36 @@ TestCase {
         dialog.close();
     }
 
+    // The footer's buttons stay inside the dialog's padding with every
+    // optional one shown: "Discard import" stuck out past the right edge
+    // once "Analyse again" and the duplicates button sat before it.
+    function test_theResultButtonsStayInsideTheDialog() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        fake.lastResult = {staged: 3, megabytes: 41.2, playlist: "Peak", playlistIsNew: false, note: "",
+                           notImported: [],
+                           unanalysedTracks: [{name: "a.flac", why: "no beat could be found", againMayHelp: true}],
+                           possibleDuplicates: 1};
+        fake.stagedCount = 3;
+        fake.resultReady();
+        const dialog = findChild(page, "importResultDialog");
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        for (const name of ["importAnalyseAgainButton", "importDuplicatesButton", "importTakeBackButton",
+                            "importResultOkButton"]) {
+            compare(findChild(page, name).visible, true, name);
+        }
+        for (const name of ["importAnalyseAgainButton", "importDuplicatesButton", "importTakeBackButton",
+                            "importResultOkButton"]) {
+            const button = findChild(page, name);
+            const frame = dialog.background;
+            const right = () => button.mapToItem(null, button.width, 0).x;
+            const limit = () => frame.mapToItem(null, frame.width, 0).x - dialog.rightPadding;
+            tryVerify(() => right() <= limit() + 0.5 && button.mapToItem(null, 0, 0).x >= frame.mapToItem(null, 0, 0).x,
+                      2000, name + ": right edge " + right() + ", limit " + limit());
+        }
+    }
+
     // What the import came to: how many wait for Save, every file left
     // out with its reason, the possible duplicates on request, and the
     // whole batch taken back.

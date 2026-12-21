@@ -81,7 +81,14 @@ Dialog {
     }
 
     modal: true
-    width: 520
+    // 520, or wider when the footer's buttons need more: a row longer than
+    // the box stuck out past its right border ("Discard import" behind
+    // "Analyse again" and "Import possible duplicates too"). Never wider
+    // than the window.
+    width: {
+        const wanted = Math.max(520, root.footer ? root.footer.implicitWidth : 0);
+        return root.parent && root.parent.width > 0 ? Math.min(wanted, root.parent.width) : wanted;
+    }
     // All four sides follow `padding`: FluentWinUI3, the Windows style,
     // sets a Dialog's top and bottom padding itself (12 and 23), and a
     // side a style sets is not reached by `padding` (#230). Bound to it
@@ -242,7 +249,8 @@ Dialog {
             root.footer.background.visible = false;
         }
         if (root.footer.rightPadding !== undefined) {
-            root.footer.rightPadding = Theme.scaled(16);
+            // The same right margin as the text above them.
+            root.footer.rightPadding = root.rightPadding;
             root.footer.bottomPadding = Theme.scaled(16);
             // A little above them too, so the buttons read as separate
             // from the message rather than as the end of it.

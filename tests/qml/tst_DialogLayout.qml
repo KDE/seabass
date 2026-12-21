@@ -51,6 +51,20 @@ TestCase {
     }
 
     Component {
+        id: longButtons
+        SeabassDialog {
+            title: "Long buttons"
+            footer: DialogButtonBox {
+                Button { text: "Analyse again"; DialogButtonBox.buttonRole: DialogButtonBox.ActionRole }
+                Button { text: "Import possible duplicates too"; DialogButtonBox.buttonRole: DialogButtonBox.ActionRole }
+                Button { text: "Discard import"; DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole }
+                Button { text: "OK"; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            }
+            Label { text: "A few buttons whose labels add up to more than the dialog is wide."; width: 300; wrapMode: Text.WordWrap }
+        }
+    }
+
+    Component {
         id: plain
         SeabassDialog {
             title: "Plain"
@@ -91,6 +105,24 @@ TestCase {
                   when + ": text down to " + bottomOf(dialog.contentItem)
                   + ", buttons from " + dialog.footer.mapToItem(null, 0, 0).y
                   + ", frame to " + frame.mapToItem(null, 0, frame.height).y);
+    }
+
+    // However long the labels, no button reaches past the padding on the right.
+    function test_buttonsStayInsideThePadding() {
+        const dialog = createTemporaryObject(longButtons, testCase);
+        dialog.parent = Overlay.overlay;
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
+        const buttons = dialog.footer.contentChildren;
+        verify(buttons.length === 4);
+        for (let i = 0; i < buttons.length; ++i) {
+            const button = buttons[i];
+            const right = () => button.mapToItem(null, button.width, 0).x;
+            const limit = () => dialog.background.mapToItem(null, dialog.background.width, 0).x - dialog.rightPadding;
+            tryVerify(() => right() <= limit() + 0.5 && button.mapToItem(null, 0, 0).x >= dialog.background.mapToItem(null, 0, 0).x,
+                      2000, button.text + ": right edge " + right() + ", limit " + limit());
+        }
     }
 
     function test_theTextFits_data() {
