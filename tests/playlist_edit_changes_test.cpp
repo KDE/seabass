@@ -796,6 +796,33 @@ int main(int argc, char **argv)
         assert(domain::orderFollowing(Keys{}, Keys{"x", "y"}) == (Places{0, 1}) && domain::orderFollowing(Keys{"a"}, Keys{}).empty());
     }
     std::cout << "case 9 (a track moved within a playlist, and added at a place, in all three libraries) OK\n";
+    {
+        // #384: the same rule on a folder's children, by their own titles:
+        // a title holding a "/" is one title, a child the order shown lacks
+        // stays right after the one it followed.
+        using Keys = std::vector<std::string>;
+        using Places = std::vector<std::size_t>;
+        assert(domain::orderFollowing(Keys{"AC/DC", "Peak", "Warmup"}, Keys{"Warmup", "Own", "AC/DC", "Peak"})
+                   == (Places{2, 3, 0, 1})
+               && "titles with a slash are whole; Own stays after Warmup");
+        // ReorderPlaylistsChange: one per folder, named by titles; what it
+        // relies on is the folder and each child; it reshapes the tree and
+        // goes behind what was staged since when staged again.
+        const ReorderPlaylistsChange top(QString(), QString(), {}, {"B", "A/1"}, "B", QStringLiteral("rekordbox"),
+                                         {QStringLiteral("rekordbox")});
+        const ReorderPlaylistsChange inner(QString(), QString(), {"F", "G/H"}, {"B", "A"}, "A",
+                                           QStringLiteral("engine"), {QStringLiteral("engine")});
+        assert(top.id() == QStringLiteral("addcue:order-playlists:"));
+        assert(inner.id() == QStringLiteral("addcue:order-playlists:F") + PlaylistFileSeparator + QStringLiteral("G/H"));
+        assert(inner.id() == ReorderPlaylistsChange::idFor({"F", "G/H"}) && inner.id() != top.id());
+        assert((top.playlistNamesReliedOn() == QStringList{QStringLiteral("B"), QStringLiteral("A/1")}));
+        assert((inner.playlistNamesReliedOn()
+                == QStringList{QStringLiteral("F/G/H"), QStringLiteral("F/G/H/B"), QStringLiteral("F/G/H/A")}));
+        assert(top.reshapesPlaylistTree() && top.restagedGoesLast() && top.sharesHeldWrites() && !top.writesRows());
+        assert(top.unit() == QStringLiteral("folders") && top.verb() == QStringLiteral("reordered"));
+        assert(inner.playlistEdited() == QStringLiteral("F/G/H") && top.playlistEdited() == QStringLiteral("the top level"));
+    }
+    std::cout << "case 9b (a folder's order: the rule on titles, the change's own terms) OK\n";
 
     // 10. Renaming: Q1 to "Q One" in all three, read back by path with its
     //     tracks in their order; a name taken, an ambiguous path and an

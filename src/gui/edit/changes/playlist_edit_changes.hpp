@@ -1065,6 +1065,72 @@ private:
     bool m_isFolder = false;
 };
 
+// Puts the children of one folder (or of the top level) into the order
+// Browse shows them in, in every library on the stick (#384). Named by
+// titles from the top level down, never by a spelled path: `folder` the
+// folder (empty: the top level), `order` its children's own titles in
+// the order shown, `dragged` the row the person dragged (for the
+// summary). Each library finds the folder by its titles and reads its
+// children in its own order (rekordbox sort_order, OneLibrary
+// sequenceNo, Engine's nextListId chain); the new order is
+// domain::orderFollowing(order, those titles), so a child the order
+// lacks (one library's own playlist, a hidden row) stays right after the
+// child it followed. Written through each library's writer: export.pdb's
+// level rewritten sort_order 0 on, OneLibrary's sequenceNo from 0 in one
+// transaction, Engine's chain relinked in one transaction.
+//
+// Every library is read before the first write. Two children of one
+// title in the folder, in any library or in the order shown: no library
+// is written (no partial order), and the summary says why. A library
+// that cannot take the order keeps its own, with a summary note, and the
+// save does not fail for it: no such folder there, the node is a
+// playlist there, or (Engine) the folder's links are damaged. A write
+// that throws fails the change, and the save takes back what it wrote.
+// Written nowhere (every library in that order already) is a skip.
+// One per folder: staged again, it replaces the earlier order and goes
+// behind everything staged since.
+class ReorderPlaylistsChange : public PendingChange
+{
+public:
+    ReorderPlaylistsChange(QString pioneerRoot, QString enginePath, std::vector<std::string> folder,
+                           std::vector<std::string> order, std::string dragged, QString shown, QStringList libraries);
+
+    // "addcue:order-playlists:" and the folder's titles joined by
+    // PlaylistFileSeparator: one change per folder.
+    static QString idFor(const std::vector<std::string> &folder);
+
+    QString id() const override;
+    QString owner() const override;
+    QString description() const override;
+    QString subject() const override;
+    QString unit() const override;
+    QString verb() const override;
+    // The folder whose children move: one folder edit.
+    QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+    bool sharesHeldWrites() const override { return true; }
+    bool reshapesPlaylistTree() const override { return true; }
+    bool restagedGoesLast() const override { return true; }
+    // The folder, and each child's path in it.
+    QStringList playlistNamesReliedOn() const override;
+
+    const std::vector<std::string> &folder() const { return m_folder; }
+    const std::vector<std::string> &order() const { return m_order; }
+
+private:
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    std::vector<std::string> m_folder;
+    std::vector<std::string> m_order;
+    std::string m_dragged;
+    QString m_shown;
+    QStringList m_libraries;
+};
+
 // Creates an empty folder named `name` inside the folder `parent` (titles
 // from the top level down, as a move names its target; empty: the top
 // level), last there, in each library on the stick named: export.pdb and

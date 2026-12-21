@@ -6360,6 +6360,17 @@ if(TARGET seabass_edit)
     add_test(NAME playlist_move_test COMMAND playlist_move_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree)
 
+    # Putting a folder's playlists in the order Browse shows (#384), read
+    # back from all three libraries after every save.
+    add_executable(playlist_reorder_test tests/playlist_reorder_test.cpp)
+    target_include_directories(playlist_reorder_test PRIVATE src tests)
+    target_link_libraries(playlist_reorder_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(playlist_reorder_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME playlist_reorder_test COMMAND playlist_reorder_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree)
+
     # Delete Tracks finds each library's rows at Save the way the plan read
     # them: rows stored out of normal form, in two letter cases, and a
     # stand-in library gaining the file, on a copy of a real stick.

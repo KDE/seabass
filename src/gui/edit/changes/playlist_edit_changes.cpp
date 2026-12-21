@@ -4534,6 +4534,324 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+namespace
+{
+
+constexpr const char *OrderLabel = "playlist-order";
+
+// One library's children of the folder a reorder names, read before any
+// library is written.
+struct LevelPlan
+{
+    // The folder is there, and its children were read.
+    bool read = false;
+    std::int64_t parentId = 0;
+    // The children in the library's own order, and their titles.
+    std::vector<std::int64_t> ids;
+    std::vector<std::string> titles;
+    // Why this library keeps its own order: a note for the summary.
+    QString leftAlone;
+};
+
+// The first title `titles` holds twice, or none.
+std::optional<std::string> twiceIn(const std::vector<std::string> &titles)
+{
+    std::set<std::string> seen;
+    for (const auto &t : titles) {
+        if (!seen.insert(t).second) {
+            return t;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+ReorderPlaylistsChange::ReorderPlaylistsChange(QString pioneerRoot, QString enginePath, std::vector<std::string> folder,
+                                               std::vector<std::string> order, std::string dragged, QString shown,
+                                               QStringList libraries)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_folder(std::move(folder)),
+      m_order(std::move(order)), m_dragged(std::move(dragged)), m_shown(std::move(shown)),
+      m_libraries(std::move(libraries))
+{
+}
+
+QString ReorderPlaylistsChange::idFor(const std::vector<std::string> &folder)
+{
+    QStringList titles;
+    for (const auto &t : folder) {
+        titles << QString::fromStdString(t);
+    }
+    return QStringLiteral("addcue:order-playlists:") + titles.join(PlaylistFileSeparator);
+}
+
+QString ReorderPlaylistsChange::id() const
+{
+    return idFor(m_folder);
+}
+
+QString ReorderPlaylistsChange::owner() const
+{
+    return QStringLiteral("addcue");
+}
+
+QString ReorderPlaylistsChange::description() const
+{
+    if (m_folder.empty()) {
+        return QStringLiteral("Put the top level's playlists in the order shown");
+    }
+    return QStringLiteral("Put the playlists in \"%1\" in the order shown")
+        .arg(QString::fromStdString(spokenTitles(m_folder)));
+}
+
+QString ReorderPlaylistsChange::subject() const
+{
+    return QString::fromStdString(spokenTitles(m_folder));
+}
+
+QString ReorderPlaylistsChange::playlistEdited() const
+{
+    return QString::fromStdString(spokenTitles(m_folder));
+}
+
+QString ReorderPlaylistsChange::unit() const
+{
+    return QStringLiteral("folders");
+}
+
+QString ReorderPlaylistsChange::verb() const
+{
+    return QStringLiteral("reordered");
+}
+
+QStringList ReorderPlaylistsChange::formatsTouched() const
+{
+    return touched(m_libraries);
+}
+
+QStringList ReorderPlaylistsChange::playlistNamesReliedOn() const
+{
+    QStringList parts;
+    for (const auto &t : m_folder) {
+        parts << QString::fromStdString(t);
+    }
+    const QString folder = parts.join(QLatin1Char('/'));
+    const QString prefix = folder.isEmpty() ? QString() : folder + QLatin1Char('/');
+    QStringList names;
+    if (!folder.isEmpty()) {
+        names << folder;
+    }
+    for (const auto &child : m_order) {
+        names << prefix + QString::fromStdString(child);
+    }
+    return names;
+}
+
+std::vector<BackupTarget> ReorderPlaylistsChange::filesToBackup(SaveContext &) const
+{
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, OrderLabel, /*writesMarks=*/false);
+}
+
+ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
+{
+    const std::string name = spokenTitles(m_folder);
+    const QString folderSpoken = m_folder.empty() ? QStringLiteral("the top level")
+                                                  : QStringLiteral("\"%1\"").arg(QString::fromStdString(name));
+    const QString FolderSpoken = m_folder.empty() ? QStringLiteral("The top level") : folderSpoken;
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    // Two of one title in the order shown: which is which cannot be told
+    // in the other libraries, so none is written.
+    if (const auto twice = twiceIn(m_order)) {
+        ctx.log().record("playlist-order: " + name + " left as it is everywhere: the order shown holds \"" + *twice
+                         + "\" twice");
+        ctx.addSummaryNote(QStringLiteral("The new order of %1 is not saved in any library: two playlists there are "
+                                          "called \"%2\", and Seabass cannot tell them apart. Rename one of them, "
+                                          "then drag again.")
+                               .arg(folderSpoken, QString::fromStdString(*twice)));
+        return ChangeOutcome::skip();
+    }
+    // A rekordbox or OneLibrary tree: the folder by its titles, its
+    // children in the library's own order.
+    const auto planTree = [&](const QString &library, const auto &tree) {
+        LevelPlan plan;
+        if (!m_folder.empty()) {
+            const auto folders = playlistNodesByTitles(tree, m_folder);
+            if (folders.empty()) {
+                plan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. The other "
+                                                "libraries have the new order; nothing needs doing.")
+                                     .arg(library, folderSpoken);
+                return plan;
+            }
+            if (folders.size() > 1) {
+                plan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has %3 folders of that name. "
+                                                "Rename all but one of them in %1, then drag again.")
+                                     .arg(library, folderSpoken)
+                                     .arg(folders.size());
+                return plan;
+            }
+            if (!folders.front().isFolder) {
+                plan.leftAlone = QStringLiteral("%1 keeps its own order of %2: there it is a playlist, not a "
+                                                "folder, so it holds no playlists to order; nothing needs doing.")
+                                     .arg(library, folderSpoken);
+                return plan;
+            }
+            plan.parentId = static_cast<std::int64_t>(folders.front().id);
+        }
+        using Node = typename std::decay_t<decltype(tree)>::value_type;
+        std::vector<Node> children;
+        for (const auto &n : tree) {
+            if (static_cast<std::int64_t>(n.parentId) == plan.parentId) {
+                children.push_back(n);
+            }
+        }
+        // Each writer's own order: by sort_order or sequenceNo, ties in
+        // the order the tree lists them.
+        std::stable_sort(children.begin(), children.end(), [](const Node &a, const Node &b) {
+            if constexpr (requires { a.sortOrder; }) {
+                return a.sortOrder < b.sortOrder;
+            } else {
+                return a.sequenceNo < b.sequenceNo;
+            }
+        });
+        for (const auto &n : children) {
+            plan.ids.push_back(static_cast<std::int64_t>(n.id));
+            plan.titles.push_back(n.name);
+        }
+        plan.read = true;
+        return plan;
+    };
+    LevelPlan pdbPlan;
+    LevelPlan oneLibraryPlan;
+    LevelPlan enginePlan;
+    const bool pdbAsked = m_libraries.contains(QStringLiteral("rekordbox"));
+    const bool oneLibraryAsked = m_libraries.contains(QStringLiteral("onelibrary"));
+    const bool engineAsked = m_libraries.contains(QStringLiteral("engine"));
+    int done = 0;
+    try {
+        if (pdbAsked) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, OrderLabel);
+            pdbPlan = planTree(QStringLiteral("rekordbox"), sharedPdbRows(ctx, session).playlistTree());
+        }
+        if (oneLibraryAsked) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), OrderLabel);
+            oneLibraryPlan = planTree(QStringLiteral("OneLibrary"), sharedOneLibraryWriter(ctx, pioneer).playlistTree());
+        }
+        if (engineAsked) {
+            namespace engine = infrastructure::engine;
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, OrderLabel);
+            const std::string root = session.writeRoot();
+            const QString engineDj = QStringLiteral("Engine DJ");
+            bool found = true;
+            if (!m_folder.empty()) {
+                const auto ids = engine::enginePlaylistIdsByTitles(root, m_folder);
+                if (ids.empty()) {
+                    enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has no such folder. The "
+                                                          "other libraries have the new order; nothing needs doing.")
+                                               .arg(engineDj, folderSpoken);
+                    found = false;
+                } else if (ids.size() > 1) {
+                    enginePlan.leftAlone = QStringLiteral("%1 keeps its own order of %2: it has %3 folders of that "
+                                                          "name. Rename all but one of them in %1, then drag again.")
+                                               .arg(engineDj, folderSpoken)
+                                               .arg(ids.size());
+                    found = false;
+                } else {
+                    enginePlan.parentId = ids.front();
+                }
+            }
+            if (found) {
+                if (const auto children = engine::engineChildrenInOrder(root, enginePlan.parentId)) {
+                    for (const auto &child : *children) {
+                        enginePlan.ids.push_back(child.id);
+                        enginePlan.titles.push_back(child.title);
+                    }
+                    enginePlan.read = true;
+                } else {
+                    enginePlan.leftAlone = QStringLiteral("%1 keeps its order in Engine DJ: its playlist links there "
+                                                          "are damaged. Move one playlist in that folder in Engine DJ, "
+                                                          "then drag here again.")
+                                               .arg(FolderSpoken);
+                }
+            }
+        }
+        // Two children of one title in any library: no library is
+        // written, so no two are left in different orders by a guess.
+        for (const auto &[library, plan] : {std::pair<const char *, const LevelPlan *>{"rekordbox", &pdbPlan},
+                                            {"OneLibrary", &oneLibraryPlan},
+                                            {"Engine DJ", &enginePlan}}) {
+            if (const auto twice = plan->read ? twiceIn(plan->titles) : std::nullopt) {
+                ctx.log().record("playlist-order: " + name + " left as it is everywhere: " + library + " has two \""
+                                 + *twice + "\" there");
+                ctx.addSummaryNote(QStringLiteral("The new order of %1 is not saved in any library: %2 has two "
+                                                  "playlists called \"%3\" there, and Seabass cannot tell them "
+                                                  "apart. Rename one of them, then drag again.")
+                                       .arg(folderSpoken, QString::fromLatin1(library), QString::fromStdString(*twice)));
+                return ChangeOutcome::skip();
+            }
+        }
+        // The new order of one library's children, by its ids.
+        const auto newOrder = [&](const LevelPlan &plan) {
+            std::vector<std::int64_t> ids;
+            for (const std::size_t i : domain::orderFollowing(m_order, plan.titles)) {
+                ids.push_back(plan.ids[i]);
+            }
+            return ids;
+        };
+        if (pdbPlan.read) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, OrderLabel);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            std::vector<uint32_t> ids;
+            for (const std::int64_t id : newOrder(pdbPlan)) {
+                ids.push_back(static_cast<uint32_t>(id));
+            }
+            if (rows.reorderPlaylistLevel(static_cast<uint32_t>(pdbPlan.parentId), ids)) {
+                rows.endEdit();
+                session.noteItemApplied();
+                ++done;
+            } else {
+                ctx.log().record("playlist-order: " + name + " in rekordbox is in that order already");
+            }
+        }
+        if (oneLibraryPlan.read) {
+            if (sharedOneLibraryWriter(ctx, pioneer).reorderPlaylistLevel(oneLibraryPlan.parentId, newOrder(oneLibraryPlan))) {
+                ++done;
+            } else {
+                ctx.log().record("playlist-order: " + name + " in OneLibrary is in that order already");
+            }
+        }
+        if (enginePlan.read) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, OrderLabel);
+            if (infrastructure::engine::reorderEnginePlaylistSiblings(session.writeRoot(), enginePlan.parentId,
+                                                                      newOrder(enginePlan))) {
+                session.noteItemApplied();
+                ++done;
+            } else {
+                ctx.log().record("playlist-order: " + name + " in Engine DJ is in that order already");
+            }
+        }
+    } catch (const std::exception &e) {
+        ctx.log().record("playlist-order: " + name + " failed: " + e.what());
+        return ChangeOutcome::failure(QStringLiteral("The new order of %1 is not saved, nothing was changed: %2. Save "
+                                                     "again; if it fails once more, discard the staged changes, then "
+                                                     "drag again.")
+                                          .arg(folderSpoken, QString::fromStdString(e.what())));
+    }
+    for (const LevelPlan *plan : {&pdbPlan, &oneLibraryPlan, &enginePlan}) {
+        if (!plan->leftAlone.isEmpty()) {
+            ctx.log().record("playlist-order: " + plan->leftAlone.toStdString());
+            ctx.addSummaryNote(plan->leftAlone);
+        }
+    }
+    if (done == 0) {
+        ctx.log().record("playlist-order: " + name + " written nowhere, skipped");
+        return ChangeOutcome::skip();
+    }
+    ctx.log().record("playlist-order: put " + name + " in the order shown in " + std::to_string(done) + " libraries");
+    return ChangeOutcome::success();
+}
+
 CreateFolderChange::CreateFolderChange(QString pioneerRoot, QString enginePath, std::string name, QStringList libraries,
                                        std::vector<std::string> parent)
     : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_name(std::move(name)),
