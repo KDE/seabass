@@ -341,6 +341,9 @@ public:
     Q_INVOKABLE void resumeQueue();
 
     bool canImportNow() const;
+    // Why the copy ahead may not run now: a full stick backup or a restore
+    // has the stick (#342). Empty otherwise.
+    QString stickJobRefusal() const;
     int importNowCount() const
     {
         return static_cast<int>(m_aheadPlan.size());

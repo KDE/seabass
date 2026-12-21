@@ -90,6 +90,7 @@
 #include "gui/seabass_settings.hpp"
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/rekordbox/anlz_salvage.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
@@ -6913,6 +6914,52 @@ int main(int argc, char **argv)
         assert(waitingFiles().empty());
         std::cout << "case 33c (Import now: the files copied ahead are saved "
                      "with the analysed batch) OK\n";
+
+        // 33g. A full stick backup or a restore has the stick (#342): it takes
+        //      no .write.lock, so Import now asks its gate and refuses in the
+        //      job's words, nothing copied; once it is done, Import now runs.
+        for (const std::string purpose : {"backup", "restore"}) {
+            const std::string tag = "Held" + purpose;
+            writeWav(computer / tag / "held one.wav", 44100, 61);
+            writeWav(computer / tag / "held two.wav", 44100, 62);
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer, engine, {QUrl::fromLocalFile(pathToQString(computer / tag))},
+                                          QString::fromStdString(tag), true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            // The job starts while Import now is offered (from the stick list).
+            std::optional<infrastructure::StickJobGate::Scope> job(infrastructure::holdStickForJob(stick.root, purpose));
+            assert(!controller.canImportNow() && "the button closes while the job has the stick");
+            assert(!controller.importNow());
+            const QString expected = QStringLiteral("Not imported: ")
+                + seabass::gui::EditSessionRegistry::jobSentence(QString::fromStdString(purpose), session->stickName())
+                + (purpose == "backup"
+                       ? QStringLiteral(" Nothing was copied. Import them when the backup is done, or cancel the backup.")
+                       : QStringLiteral(" Nothing was copied. Import them when the restore is done."));
+            if (controller.errorMessage() != expected) {
+                std::cerr << "import during a " << purpose << " said: " << controller.errorMessage().toStdString() << "\n";
+            }
+            assert(controller.errorMessage() == expected);
+            assert(!controller.copyingAhead() && waitingFiles().empty() && lockFree() && "nothing copied");
+            job.reset();
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            assert(controller.importNow() && "once the job is done, it imports");
+            assert(waitUntil([&] {
+                return controller.aheadOnStick() == 2;
+            }));
+            finished.clear();
+            controller.cancel();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+        }
+        std::cout << "case 33g (Import now refuses while a backup or a restore has the stick, nothing copied) OK\n";
 
         // 33d. Cancelled while copied: the files copied are taken off,
         //      nothing is staged, and the lock is let go.

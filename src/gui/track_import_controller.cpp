@@ -44,6 +44,7 @@
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 
 namespace seabass::gui
 {
@@ -2014,17 +2015,45 @@ QString TrackImportController::copyRefusal() const
     return copying() ? m_session->writeRefusalText() : QString();
 }
 
+QString TrackImportController::stickJobRefusal() const
+{
+    // A full stick backup or a restore has the stick (#342): it takes no
+    // .write.lock, so the copy ahead asks its gate. Refused before a file is
+    // copied, in the job's own words.
+    if (!m_session) {
+        return {};
+    }
+    const QString any = !m_preparing.rekordboxPath.isEmpty() ? m_preparing.rekordboxPath : m_preparing.enginePath;
+    if (any.isEmpty()) {
+        return {};
+    }
+    const auto job = infrastructure::StickJobGate::instance().jobAt(
+        pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())));
+    if (!job) {
+        return {};
+    }
+    const QString purpose = QString::fromStdString(job->purpose);
+    QString next = purpose == QLatin1String("backup") ? tr(" Import them when the backup is done, or cancel the backup.")
+                                                      : tr(" Import them when the restore is done.");
+    return tr("Not imported: ") + EditSessionRegistry::jobSentence(purpose, m_session->stickName())
+        + tr(" Nothing was copied.") + next;
+}
+
 bool TrackImportController::canImportNow() const
 {
     return m_busy && !m_cancel.cancelled() && !m_keep && !m_ahead && m_aheadEnding == 0 && !m_aheadPlan.empty()
         && !m_joining && !m_analysingAgain && !m_reanalysisRunning && m_session && !m_session->writing()
-        && m_session->pendingCount() == 0 && m_session->stickPresent();
+        && m_session->pendingCount() == 0 && m_session->stickPresent() && stickJobRefusal().isEmpty();
 }
 
 bool TrackImportController::importNow()
 {
     using infrastructure::track_import::CopyAhead;
     setErrorSource(QStringLiteral("import"));
+    if (const QString job = stickJobRefusal(); !job.isEmpty()) {
+        setErrorMessage(job);
+        return false;
+    }
     if (!canImportNow()) {
         setErrorMessage(
             tr("The tracks cannot be copied now: the stick is busy, or "
