@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
+#include "folder_link.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -108,22 +109,21 @@ struct Fixture
 };
 
 // A backup that finished with warnings: an unreadable catalog (its
-// fingerprint could not be taken after the copy) and, where links can be
-// made, a file the walk skipped. Neither is counted as unread or kept-old,
-// so the run is Complete; its result must still say the warnings.
+// fingerprint could not be taken after the copy) and a file the walk
+// skipped. Neither is counted as unread or kept-old, so the run is
+// Complete; its result must still say the warnings.
 void finishedWithWarningsSaysSo()
 {
     Fixture f;
     writeFile(f.stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
-#if !defined(_WIN32)
     // A file warning, not just a note about the catalog: the walk skips the
-    // link and says so. Windows CI cannot make a file link without a right,
-    // so there the catalog note alone carries the case.
-    fs::create_symlink(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+    // link and says so. linkFile() makes a real file link on every platform
+    // (CreateSymbolicLinkW on Windows, where std::filesystem::create_symlink
+    // makes none); a check that cannot make its link has checked nothing.
+    const std::string notLinked =
+        seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+    expect(notLinked.empty(), "warnings case: the link is made on this platform", notLinked);
     const int expectedWarnings = 2;
-#else
-    const int expectedWarnings = 1;
-#endif
     f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
     f.backUpAndSettle();
     const QString message = f.page->statusMessage();
@@ -160,6 +160,31 @@ void cleanRunStillSaysDone()
            "clean case: the done toast goes out as before");
 }
 
+// A run that had nothing to write but whose walk still skipped the link:
+// the result keeps the "nothing changed" and still says the run finished
+// with warnings, how many, and where the details are (#403).
+void nothingToDoStillSaysWarnings()
+{
+    Fixture f;
+    writeFile(f.stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
+    const std::string notLinked =
+        seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+    expect(notLinked.empty(), "nothing-to-do case: the link is made on this platform", notLinked);
+    f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
+    f.backUpAndSettle();
+    f.backUpAndSettle();
+    const QString message = f.page->statusMessage();
+    expect(f.page->errorMessage().isEmpty(), "nothing-to-do case: the run is no error", f.page->errorMessage().toStdString());
+    expect(message.startsWith(QStringLiteral("Nothing changed since the last backup")),
+           "nothing-to-do case: the result still says nothing changed", message.toStdString());
+    expect(message.contains(QStringLiteral("1 warning")),
+           "nothing-to-do case: the result says how many warnings", message.toStdString());
+    expect(has(message, "Full Stick Backup"),
+           "nothing-to-do case: the result points to Full Stick Backup for the details", message.toStdString());
+    expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
+           "nothing-to-do case: the popup is shown the same words, as something to read rather than a done toast");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -175,6 +200,7 @@ int main(int argc, char **argv)
 
     finishedWithWarningsSaysSo();
     cleanRunStillSaysDone();
+    nothingToDoStillSaysWarnings();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

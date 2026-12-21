@@ -1080,6 +1080,16 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
         emit actionFeedback(m_statusMessage, false);
         break;
     case BackupOutcomeStatus::NothingToDo:
+        // The walk still raised its warnings (a skipped link, an entry it
+        // could not look at), and "nothing changed" alone would hide them
+        // (#403).
+        if (!outcome.warnings.empty()) {
+            setStatusMessage(QStringLiteral("Nothing changed since the last backup, but the run finished with %1 warning(s). "
+                                            "See Full Stick Backup for details.")
+                                 .arg(outcome.warnings.size()));
+            emit actionFeedback(m_statusMessage, true);
+            break;
+        }
         setStatusMessage(QStringLiteral("Nothing changed since the last backup."));
         emit actionFeedback(m_statusMessage, false);
         break;
