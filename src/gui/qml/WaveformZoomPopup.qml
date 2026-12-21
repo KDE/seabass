@@ -67,13 +67,18 @@ SeabassDialog {
     // is left as it is, playing or paused, where it is.
     function openFor(track) {
         const c = root.controller;
-        const loaded = c.hasTrack === true && c.currentSourceId === track.sourceId
-            && c.currentFormat === track.format && c.currentLibraryPath === track.libraryPath;
-        if (!loaded) {
+        if (!root.holds(track)) {
             c.load(track.format, track.libraryPath, track.sourceId, track.filePath, track.title, track.artist,
                    track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", root.showsPause);
         }
         root.openLoaded();
+    }
+
+    // Whether the player has this copy of a track loaded.
+    function holds(track) {
+        const c = root.controller;
+        return !!c && !!track && c.hasTrack === true && c.currentSourceId === track.sourceId
+            && c.currentFormat === track.format && c.currentLibraryPath === track.libraryPath;
     }
 
     // The track the player has, as it is, at the zoom last used.
@@ -645,7 +650,16 @@ SeabassDialog {
     property real heldSpanMs: 0
     function showSide(index) {
         const side = root.sides[index];
-        if (!side || side.available !== true || !side.track || index === root.loadedSide) {
+        if (side && side.available === true) {
+            root.loadSide(index);
+        }
+    }
+    // The switch itself, also for a popup opened on the other copy of the
+    // track the player has (StickZoomSides.open()): that copy's analysis
+    // may not be in yet, its file is enough to play on from the place.
+    function loadSide(index) {
+        const side = root.sides[index];
+        if (!side || !side.track || !(side.track.filePath || "").length || index === root.loadedSide) {
             return;
         }
         const c = root.controller;

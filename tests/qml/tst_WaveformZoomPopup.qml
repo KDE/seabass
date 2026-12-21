@@ -2183,16 +2183,32 @@ TestCase {
     // the same file, whose length is known again at once with no new
     // report; or two files, whose length comes later.
     function test_aSwitchKeepsThePlaceAndPlaying_data() {
-        return [{tag: "the same file", sameFile: true}, {tag: "two files", sameFile: false}];
+        // MP3s as on a real stick: their start on the player's timeline is
+        // a little after 0 (PlayerStartGuard), which a WAV's is not.
+        return [{tag: "the same file", sameFile: true, mp3: false},
+                {tag: "two files", sameFile: false, mp3: false},
+                {tag: "the same MP3", sameFile: true, mp3: true},
+                {tag: "two MP3s", sameFile: false, mp3: true}];
+    }
+    function mp3Fixture(name) {
+        // tests/qml/ -> tests/fixtures/beat-click: 10 s of beats.
+        const url = Qt.resolvedUrl("../fixtures/beat-click/" + name).toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
     }
     function test_aSwitchKeepsThePlaceAndPlaying(data) {
         const dir = stickFixture.scratchDirectory() + "/side-switch-" + (data.sameFile ? "same" : "two");
-        const rekordboxFile = dir + "/rekordbox copy.wav";
-        const engineFile = data.sameFile ? rekordboxFile : dir + "/engine copy.wav";
-        verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
-        if (!data.sameFile) {
-            verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+        let rekordboxFile = dir + "/rekordbox copy.wav";
+        let engineFile = data.sameFile ? rekordboxFile : dir + "/engine copy.wav";
+        if (data.mp3) {
+            rekordboxFile = mp3Fixture("beats-D-lame-44100.mp3");
+            engineFile = data.sameFile ? rekordboxFile : mp3Fixture("beats-B-lavc-44100.mp3");
+        } else {
+            verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
+            if (!data.sameFile) {
+                verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+            }
         }
+        const placeMs = data.mp3 ? 5000 : 20000;
         const sides = sidesFor(true);
         sides[0].track = Object.assign({}, sides[0].track, {libraryPath: "", filePath: rekordboxFile});
         sides[1].track = Object.assign({}, sides[1].track, {libraryPath: "", filePath: engineFile});
@@ -2204,8 +2220,8 @@ TestCase {
         popup.openLoaded();
         tryCompare(popup, "opened", true);
         tryVerify(() => popup.lengthKnown && player.playing, 10000, "playing rekordbox's copy");
-        player.seek(20000);
-        tryVerify(() => player.position >= 20000 && player.position < 21000, 5000, "seeked");
+        player.seek(placeMs);
+        tryVerify(() => player.position >= placeMs && player.position < placeMs + 1000, 5000, "seeked");
         const box = findChild(popup.contentItem, "zoomSideBox");
         for (const side of [1, 0]) {
             const before = player.position;

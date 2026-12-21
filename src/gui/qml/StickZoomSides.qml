@@ -131,13 +131,28 @@ Item {
         ++host.revision;
     }
     // Opens the popup on a track: "rekordbox" or "engine" for that side's
-    // copy, "both" for the two stacked (rekordbox's copy in the player).
+    // copy, "both" for the two stacked (rekordbox's copy in the player,
+    // unless the player has Engine's already).
     // Both sides are asked for, so the box can offer each.
     function open(id, view) {
         const c = host.controller;
         host.take(id);
+        const rekordbox = c.zoomTrack(id);
+        const engine = c.engineZoomTrack(id);
+        const wanted = view === "engine" ? engine : rekordbox;
+        const other = view === "engine" ? rekordbox : engine;
         // Loaded first, so Both asks only for the side the player has not.
-        host.popup.openFor(view === "engine" ? c.engineZoomTrack(id) : c.zoomTrack(id));
+        // The player has the track's other copy: it goes on from the same
+        // place, playing if it played, as the box's switch does, and never
+        // from the start (#397).
+        if (!host.popup.holds(wanted) && host.popup.holds(other)) {
+            host.popup.openLoaded();
+            if (view !== "both") {
+                host.popup.loadSide(view === "engine" ? 1 : 0);
+            }
+        } else {
+            host.popup.openFor(wanted);
+        }
         host.popup.wantBoth = view === "both";
         host.askDetail();
     }

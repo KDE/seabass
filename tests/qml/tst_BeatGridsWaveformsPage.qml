@@ -304,6 +304,54 @@ TestCase {
     // Nothing is copied that the user did not choose: nothing ticked, the
     // action off, the parts both on, the player's waveforms replaced and
     // its hand-edited grids not.
+    // #397: the popup opened on one copy of the track while the player
+    // has its other copy (a click on Engine DJ's lane while rekordbox's
+    // plays): the player goes on from the same place, playing if it
+    // played, never from the start. Both keeps the copy the player has.
+    function test_openingOnTheOtherCopyKeepsThePlace_data() {
+        return [{tag: "Engine DJ's lane, playing", loaded: "rekordbox", view: "engine", plays: true},
+                {tag: "Engine DJ's lane, paused", loaded: "rekordbox", view: "engine", plays: false},
+                {tag: "rekordbox's lane, playing", loaded: "engine", view: "rekordbox", plays: true},
+                {tag: "both, Engine DJ's copy playing", loaded: "engine", view: "both", plays: true}];
+    }
+    function test_openingOnTheOtherCopyKeepsThePlace(data) {
+        const o = openOn(t73(), {playbackController: realPlayback});
+        waitSettled(o.c);
+        let id = "";
+        for (let i = 0; i < o.c.tracks.count && id === ""; ++i) {
+            const r = o.c.tracks.get(i);
+            const e = o.c.engineZoomTrack(r.rekordboxId);
+            if (e && e.filePath) {
+                id = r.rekordboxId;
+            }
+        }
+        verify(id !== "", "a track both libraries have");
+        const rekordbox = o.c.zoomTrack(id);
+        const engine = o.c.engineZoomTrack(id);
+        // The fixture's audio is only the files' first bytes: a minute
+        // that plays, in place of each copy's file.
+        verify(artworkFixture.writeBeatWav(rekordbox.filePath, 60, 120));
+        if (engine.filePath !== rekordbox.filePath) {
+            verify(artworkFixture.writeBeatWav(engine.filePath, 60, 120));
+        }
+        const t = data.loaded === "engine" ? engine : rekordbox;
+        realPlayback.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, "", [], "", data.plays);
+        tryVerify(() => realPlayback.duration > 0 && realPlayback.playing === data.plays, 10000, "the copy is loaded");
+        realPlayback.seek(40000);
+        tryVerify(() => realPlayback.position >= 39900 && realPlayback.position < 41000, 5000, "seeked");
+        o.page.openZoom(id, data.view);
+        const popup = findChild(o.page, "waveformZoomPopup");
+        verify(popup !== null);
+        tryCompare(popup, "opened", true);
+        compare(realPlayback.currentFormat, data.view === "both" ? data.loaded : data.view, "the copy in the player");
+        tryVerify(() => popup.pendingSideMs < 0 && popup.lengthKnown, 10000, "the switch has finished");
+        tryVerify(() => realPlayback.playing === data.plays, 5000, data.plays ? "playing on" : "still paused");
+        verify(realPlayback.position >= 39900 && realPlayback.position < 43000,
+               "at the same place: " + realPlayback.position);
+        popup.close();
+        realPlayback.stop();
+    }
+
     function test_nothingTickedAtFirstAndTheActionIsOff() {
         const o = openOn(t73());
         waitSettled(o.c);
