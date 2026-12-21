@@ -1002,7 +1002,11 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot
         bool holding = false;
         bool shared = false;
         // The titles at the node's level, in the library's own order: two
-        // of one there leave an order of that level to a guess.
+        // of one there leave an order of that level to a guess. A library
+        // that could not be read (returned above, in `unreadable`) is not
+        // asked: an order staged over it relies on Save's own check
+        // (ReorderPlaylistsChange leaves the level alone everywhere, with a
+        // note, when two children share a title).
         std::map<std::string, int> atLevel;
         for (const PlaylistPathsRead::Node &node : read.nodes) {
             if (!titles.empty() && node.titles.size() == titles.size()
