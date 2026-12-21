@@ -206,6 +206,32 @@ TestCase {
         waitForPolish(submenu.contentItem);
     }
 
+    // A click as a hand makes one, with no rest on the entry first: the
+    // pointer comes, presses, and lets go 80 ms later. Not mouseClick: its
+    // press and release in the same instant leave the xcb window a hover
+    // of its own a moment later, at a point the test never moved to, that
+    // makes another entry current and closes a submenu just opened; Add
+    // To's closes the same way (offscreen, neither does).
+    function handClick(menu, item) {
+        reveal(menu, item);
+        mouseMove(item, item.width / 2, item.height / 2);
+        mousePress(item, item.width / 2, item.height / 2);
+        wait(80);
+        mouseRelease(item, item.width / 2, item.height / 2);
+    }
+
+    // Opens a submenu by a click on its entry, straight away, and it
+    // stays open.
+    function clickSubmenu(parentMenu, submenu) {
+        const item = itemOf(parentMenu, submenu);
+        verify(item !== null && shown(item) && item.enabled, submenu.title + " is offered");
+        handClick(parentMenu, item);
+        tryCompare(submenu, "opened", true, 2000, submenu.title + " opens on the click");
+        wait(500);
+        verify(submenu.opened, submenu.title + " stays open");
+        verify(parentMenu.opened, "and so does the menu it is in");
+    }
+
     function entryNamed(menu, text) {
         for (let i = 0; i < menu.count; ++i) {
             const item = menu.itemAt(i);
@@ -338,6 +364,32 @@ TestCase {
         compare(findChild(diff, "onlyBCount").text, "+1");
         compare(findChild(diff, "sharedCount").text, "0");
         verify(findChild(diff, "diffList").count > 0, "the rows are shown");
+    }
+
+    // Clicked through without resting on an entry first: "Compare to..."
+    // and each folder open on the click and stay open, and the playlist
+    // clicked is compared.
+    function test_aClickOpensTheSubmenusWithoutAHover() {
+        const stack = makeStickStack();
+        const page = stack.currentItem;
+        const menu = rightClickRow(page, "Playlist 000");
+        const compareMenu = findChild(page, "compareToMenu");
+        clickSubmenu(menu, compareMenu);
+        const crates = submenuTitled(compareMenu, "Crates");
+        verify(crates !== null, "Crates is a submenu");
+        clickSubmenu(compareMenu, crates);
+        const deep = submenuTitled(crates, "Deep");
+        verify(deep !== null, "Deep is a submenu of Crates");
+        clickSubmenu(crates, deep);
+        verify(compareMenu.opened && menu.opened, "the menus above stay open");
+        const late = entryNamed(deep, "Late");
+        verify(late !== null, "Late is in Deep");
+        handClick(deep, late);
+        tryCompare(menu, "visible", false);
+        const diff = diffPageOf(stack);
+        compare(diff.controller.playlistA, "Playlist 000");
+        compare(diff.controller.playlistB, "Crates/Deep/Late");
+        compare(findChild(diff, "onlyBCount").text, "+1");
     }
 
     // From a playlist inside a folder, a title holding a "/" picked at
