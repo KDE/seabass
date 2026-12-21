@@ -39,9 +39,14 @@ class StickJobItem : public QObject
     Q_PROPERTY(QString stickName READ stickName NOTIFY changed)
     Q_PROPERTY(bool hasPage READ hasPage NOTIFY changed)
     // How the run ended while no page had it, {kind, message} with the
-    // controller's outcome() kind; empty while it runs, once Closed, or
-    // when a page said it.
+    // controller's outcome() kind and, for "unread", the count of files
+    // not read ({kind, message, unread}); empty while it runs, once
+    // Closed, or when a page said it.
     Q_PROPERTY(QVariantMap result READ result NOTIFY changed)
+    // Why the bar's "Keep what was copied" did nothing (another program
+    // or Seabass window holds the stick's lock), what, why and what next;
+    // "" otherwise. Gone once the question is answered.
+    Q_PROPERTY(QString notice READ notice NOTIFY changed)
 
 public:
     StickJobItem(StickJobs *jobs, QObject *controller, bool restore, const QString &rekordboxPath,
@@ -54,6 +59,8 @@ public:
     QString stickName() const;
     bool hasPage() const { return m_hasPage; }
     QVariantMap result() const { return m_result; }
+    QString notice() const { return m_notice; }
+    void setNotice(const QString &notice);
 
     // The bar shows the result: what the controller said with it counts as
     // seen, so the page opened later does not say it again (takeUnseen).
@@ -76,6 +83,7 @@ private:
     QString m_enginePath;
     bool m_hasPage = false;
     QVariantMap m_result;
+    QString m_notice;
 };
 
 // The window's full stick backups and restores (#342). Owns their
@@ -112,7 +120,9 @@ class StickJobs : public QObject
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY changed)
     // The same jobs as StickJobItems, for the bar on every page. Its list
     // changes only when a job comes or goes, so the bar's rows (open or
-    // minimised) stay as they are while a job runs.
+    // minimised) stay as they are while a job runs. A verify that failed
+    // with no page keeps its job after Close, for the question only the
+    // backup page asks; it goes once that page has seen it.
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     // Why a backup or a restore may not start now (one runs already),
     // what, why and what next; empty when one may.
@@ -233,6 +243,10 @@ private:
     // A cancelled backup keeps what it copied by itself (see settle()).
     bool keepsByItself() const { return m_stopping || m_closeWhenDone; }
     void forgetRefusedKeeps();
+    // Why a keep was refused when another program or Seabass window holds
+    // the stick's lock: one wording for the window's line on the way out
+    // and the bar's note.
+    static QString lockRefusalReason();
     static bool holdsWindow(const Job &job);
     // What running, startRefusal and the rest said last, so changed() is
     // sent once per change and not in the middle of one.

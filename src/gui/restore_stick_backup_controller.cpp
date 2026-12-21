@@ -732,14 +732,14 @@ void RestoreStickBackupController::onRestoreFinished()
     emit busyChanged();
     if (!result) {
         if (!thrown.isEmpty()) {
-            emit outcome(QStringLiteral("failed"), thrown);
+            emit outcome(QStringLiteral("failed"), thrown, 0);
         }
         return;
     }
     if (!result->refusal.isEmpty()) {
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true, QString());
-        emit outcome(QStringLiteral("failed"), result->refusal);
+        emit outcome(QStringLiteral("failed"), result->refusal, 0);
         return;
     }
     applySummary(result->summary);
@@ -869,16 +869,21 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
 
     switch (s.status) {
     case RestoreSummary::Status::Cancelled:
-        emit outcome(QStringLiteral("cancelled"), m_statusMessage);
+        emit outcome(QStringLiteral("cancelled"), m_statusMessage, 0);
         break;
     case RestoreSummary::Status::Failed:
-        emit outcome(s.driveRemoved ? QStringLiteral("removed") : QStringLiteral("failed"), m_errorMessage);
+        // A drive pulled before the first file was written is as it was;
+        // after, its library may be half restored.
+        emit outcome(!s.driveRemoved           ? QStringLiteral("failed")
+                     : s.filesWritten == 0 ? QStringLiteral("removedUnchanged")
+                                           : QStringLiteral("removed"),
+                     m_errorMessage, 0);
         break;
     case RestoreSummary::Status::RestoredWithProblems:
-        emit outcome(QStringLiteral("problems"), m_statusMessage);
+        emit outcome(QStringLiteral("problems"), m_statusMessage, 0);
         break;
     default:
-        emit outcome(QStringLiteral("done"), m_statusMessage);
+        emit outcome(QStringLiteral("done"), m_statusMessage, 0);
         break;
     }
 }

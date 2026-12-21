@@ -164,8 +164,10 @@ signals:
     // How a restore ended, for the bar a job shows on every page
     // (StickJobs, #342): `kind` is "done", "problems" (restored, with
     // findings the page lists), "cancelled", "removed" (the drive went
-    // during it) or "failed"; `message` the line the page says.
-    void outcome(const QString &kind, const QString &message);
+    // after files were written), "removedUnchanged" (it went before any
+    // was) or "failed"; `message` the line the page says. `unread` is
+    // always 0 (the shape of the backup controller's signal).
+    void outcome(const QString &kind, const QString &message, int unread);
     // restore() found a different drive at targetRoot than the one
     // analyze() previewed -- swapped between preview and confirm. Nothing
     // was written. restoreAnyway() proceeds.

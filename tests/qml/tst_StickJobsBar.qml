@@ -40,7 +40,14 @@ TestCase {
 
     function cleanup() {
         controllerFixture.holdBackupRuns(false);
+        controllerFixture.releaseOtherInstanceHold();
         stickFixture.releaseAllBackgroundSaves();
+        // A test that failed half way leaves no question open for the next.
+        for (const controller of StickJobs.jobs) {
+            if (controller.pendingCancelDecision === true && controller.busy !== true) {
+                controller.discardPartial();
+            }
+        }
         tryVerify(() => !StickJobs.running, 30000, "every backup has ended");
         for (const item of StickJobs.items) {
             item.dismiss();
@@ -169,6 +176,7 @@ TestCase {
         mouseClick(findChild(row, "passiveProgressMinimise"));
         tryCompare(row, "expanded", false, 5000, "minimised to a strip");
         verify(row.visible && row.height > 0, "the strip stays");
+        verify(findChild(row, "passiveProgressToggle").visible, "a running strip offers More");
         laidOut(row);
         mouseClick(findChild(row, "passiveProgressArea"), 600, 5);
         tryCompare(row, "expanded", true, 5000, "and opens again");
@@ -247,6 +255,8 @@ TestCase {
         controllerFixture.holdBackupRuns(false);
         tryCompare(row, "summary", "Backup of USB Stick BARE is done.", 30000);
         compare(row.expanded, false, "one line");
+        laidOut(row);
+        compare(findChild(row, "passiveProgressToggle").visible, false, "a result line offers no More");
         compare(actionKeys(row), "showInFolder,close");
         compare(button(row, "showInFolder").text, "Show in Folder");
         compare(button(row, "close").text, "Close");
@@ -345,6 +355,83 @@ TestCase {
         tryVerify(() => stackView.currentItem.showsStickJob === true && !stackView.busy, 5000, "the restore page opens");
         compare(stackView.currentItem.controller.restoring, false, "and nothing restores by itself");
         tryVerify(() => rowGone(win, controller), 5000, "its line leaves the bar");
+    }
+
+    // Pulled before the restore wrote anything: the stick is as it was,
+    // and nothing is said to be half restored.
+    function test_h2_aRestoresStickRemovedBeforeWritingIsAsItWas() {
+        const win = makeWindow();
+        const controller = StickJobs.openRestore("");
+        StickJobs.close(controller);
+        verify(controllerFixture.finishRestoreWith(controller, "driveRemovedBeforeWriting"));
+        const row = jobRow(win, controller);
+        compare(row.summary, "The stick was removed before the restore wrote anything. The stick is as it was; "
+                + "restore again when it is back.");
+        compare(actionKeys(row), "close");
+    }
+
+    // Finished, but files could not be read: not "done", the count, what
+    // to do next, and the page.
+    function test_f2_aBackupWithFilesUnreadSaysSo() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "BARN");
+        startHeldBackup(opened.page);
+        leave(win, opened.page);
+        const row = jobRow(win, opened.controller);
+        verify(controllerFixture.finishBackupWith(opened.controller, "unread"));
+        tryCompare(row, "summary", "Backup of USB Stick BARN finished with 3 files unread. Open Full Stick Backup "
+                   + "for details, and back up again.", 5000);
+        compare(actionKeys(row), "open,close");
+        compare(button(row, "open").text, "Open Full Stick Backup");
+        verify(controllerFixture.finishBackupWith(opened.controller, "partNotRead"));
+        tryCompare(row, "summary", "Backup of USB Stick BARN finished, but part of the stick could not be read. "
+                   + "Open Full Stick Backup for details, and back up again.", 5000);
+        compare(actionKeys(row), "open,close");
+    }
+
+    // Keep on the bar while another Seabass window holds the stick's lock:
+    // the row says why nothing happened, and Keep works once it is free.
+    function test_c4_aKeepRefusedByAnotherWindowsLockIsSaid() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "BARL");
+        startHeldBackup(opened.page, 1);
+        leave(win, opened.page);
+        const row = jobRow(win, opened.controller);
+        opened.controller.cancel();
+        tryCompare(row, "deciding", true, 30000);
+        controllerFixture.holdLibraryAsAnotherInstance(EditSessionRegistry.libraryIdForPath(opened.stick));
+        mouseClick(button(row, "keep"));
+        tryCompare(row, "summary", "Not kept yet: another program or Seabass window holds the stick's lock. "
+                   + "Close the backup there, then press Keep what was copied again.", 5000);
+        compare(opened.controller.pendingCancelDecision, true, "still to decide");
+        compare(actionKeys(row), "keep,discard");
+        controllerFixture.releaseOtherInstanceHold();
+        mouseClick(button(row, "keep"));
+        tryCompare(row, "summary", "Cancelled. What was copied is kept.", 30000);
+    }
+
+    // The title is a link by keyboard too: a Tab stop after the strip, with
+    // its focus ring, and Return opens the page with the live controller.
+    function test_e2_theTitleOpensThePageByKeyboard() {
+        const win = makeWindow();
+        const opened = openBackupPage(win, "BARY");
+        startHeldBackup(opened.page);
+        leave(win, opened.page);
+        const row = jobRow(win, opened.controller);
+        laidOut(row);
+        // The keys go to the active window: the app's, not the test's.
+        win.requestActivate();
+        tryCompare(win, "active", true, 5000);
+        row.forceActiveFocus(Qt.TabFocusReason);
+        verify(row.activeFocus, "the strip has the keyboard");
+        keyClick(Qt.Key_Tab);
+        const link = findChild(row, "passiveProgressTitleLink");
+        tryCompare(link, "activeFocus", true, 5000, "Tab from the strip reaches the title");
+        verify(findChild(row, "passiveProgressTitleFocusRing").visible, "with its focus ring");
+        const stackView = findChild(win, "stackView");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => stackView.currentItem.showsStickJob === true && !stackView.busy, 5000, "the page opens");
+        compare(stackView.currentItem.controller, opened.controller, "the live controller");
     }
 
     function test_i_aDedupSaveAndABackupShowTogether() {

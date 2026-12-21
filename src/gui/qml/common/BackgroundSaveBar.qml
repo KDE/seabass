@@ -133,6 +133,8 @@ ColumnLayout {
                 }
             }
             opensOnStart: true
+            // A result is one line: nothing more to open.
+            offersMore: !jobRow.hasResult
             titleOpens: !jobRow.inFront
             onTitleClicked: root.openJobRequested(jobRow.modelData)
 
@@ -191,7 +193,10 @@ ColumnLayout {
                     case "done": return "Restore onto " + jobRow.nameInLine + " is done.";
                     case "removed": return jobRow.name + " was removed during the restore. "
                         + "Its library may be half restored. Plug it in and restore again.";
-                    case "cancelled": return said.length > 0 ? said : "The restore was cancelled.";
+                    case "removedUnchanged": return jobRow.name + " was removed before the restore wrote anything. "
+                        + "The stick is as it was; restore again when it is back.";
+                    case "cancelled": return "The restore onto " + jobRow.nameInLine + " was cancelled. "
+                        + "The files already restored are complete; restore again to finish.";
                     default: return said.length > 0 ? said : "The restore did not finish.";
                     }
                 }
@@ -200,6 +205,13 @@ ColumnLayout {
                     return jobRow.lastActivity === "verify" ? "The check of the backup of " + jobRow.nameInLine + " is done."
                         : jobRow.lastActivity === "compact" ? "Compacting the backup of " + jobRow.nameInLine + " is done."
                         : "Backup of " + jobRow.nameInLine + " is done.";
+                case "unread": {
+                    const unread = r.unread ?? 0;
+                    return "Backup of " + jobRow.nameInLine + (unread > 0
+                        ? " finished with " + unread + (unread === 1 ? " file" : " files") + " unread. "
+                        : " finished, but part of the stick could not be read. ")
+                        + "Open Full Stick Backup for details, and back up again.";
+                }
                 case "kept": return "Cancelled. What was copied is kept.";
                 case "discarded": return "Cancelled. What was copied is discarded.";
                 case "cancelled": return said.length > 0 ? said : "Cancelled.";
@@ -226,6 +238,7 @@ ColumnLayout {
             }
 
             summary: jobRow.hasResult ? jobRow.resultText
+                : jobRow.deciding && (jobRow.modelData.notice ?? "").length > 0 ? jobRow.modelData.notice
                 : jobRow.deciding ? "The backup of " + jobRow.nameInLine + " stopped. Keep what was copied?"
                 : jobRow.restore ? "Restoring a backup to " + jobRow.nameInLine + ": " + jobRow.phaseLabel(jobRow.phaseNow)
                     + (jobRow.fileCount.length > 0 ? ", " + jobRow.fileCount + " files" : "")
@@ -250,7 +263,8 @@ ColumnLayout {
                 };
             })
             detail: jobRow.hasResult || jobRow.deciding || jobRow.job === null ? "" : (jobRow.job.currentFile ?? "")
-            note: jobRow.hasResult ? (jobRow.result.message ?? "")
+            // The controller's own line, when the summary is not already it.
+            note: jobRow.hasResult ? ((jobRow.result.message ?? "") === jobRow.resultText ? "" : (jobRow.result.message ?? ""))
                 : jobRow.deciding ? "Keep it, and the next backup continues from here, or discard it. "
                     + "Nothing on the stick is affected either way."
                 : jobRow.restore ? "Stops after the file in hand. The files already restored are complete."

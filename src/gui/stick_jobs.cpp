@@ -61,6 +61,14 @@ void StickJobItem::setHasPage(bool hasPage)
     }
 }
 
+void StickJobItem::setNotice(const QString &notice)
+{
+    if (m_notice != notice) {
+        m_notice = notice;
+        emit changed();
+    }
+}
+
 void StickJobItem::setResult(const QVariantMap &result)
 {
     if (m_result != result) {
@@ -172,17 +180,32 @@ void StickJobs::watch(Job &job)
     };
     // How it ended, for the bar, while no page has it (a page says it
     // itself, inline).
-    const auto ended = [this, controller](const QString &kind, const QString &message) {
+    // A page that is open but not in front (none is pushed over the backup
+    // page today) says it itself as well: the bar's row then ends with no
+    // line.
+    const auto ended = [this, controller](const QString &kind, const QString &message, int unread) {
         Job *found = find(controller);
         if (found && found->pages == 0) {
             found->resultOpen = true;
-            found->item->setResult({{QStringLiteral("kind"), kind}, {QStringLiteral("message"), message}});
+            found->item->setResult({{QStringLiteral("kind"), kind},
+                                    {QStringLiteral("message"), message},
+                                    {QStringLiteral("unread"), unread}});
             settleLater();
         }
     };
     if (auto *backup = qobject_cast<StickBackupController *>(controller)) {
         connect(backup, &StickBackupController::outcome, this, ended);
         connect(backup, &StickBackupController::busyChanged, this, &StickJobs::settleLater);
+        // The bar's Keep, refused because another program or Seabass window
+        // holds the lock: said on the row (a page has its own dialog).
+        connect(backup, &StickBackupController::lockRefused, this, [this, controller] {
+            Job *found = find(controller);
+            if (found && found->pages == 0 && pendingDecision(*found)) {
+                found->item->setNotice(QStringLiteral("Not kept yet: ") + lockRefusalReason()
+                                       + QStringLiteral(". Close the backup there, then press Keep what was copied "
+                                                        "again."));
+            }
+        });
         connect(backup, &StickBackupController::pendingCancelDecisionChanged, this, &StickJobs::settleLater);
         connect(backup, &StickBackupController::actionFeedback, this, [keepIfUnseen](const QString &message, bool isError) {
             keepIfUnseen({{QStringLiteral("kind"), QStringLiteral("feedback")},
@@ -277,6 +300,11 @@ void StickJobs::setCloseWhenDone(bool on)
         forgetRefusedKeeps();
     }
     settleLater();
+}
+
+QString StickJobs::lockRefusalReason()
+{
+    return QStringLiteral("another program or Seabass window holds the stick's lock");
 }
 
 void StickJobs::forgetRefusedKeeps()
@@ -426,6 +454,9 @@ void StickJobs::settle()
     // A refused keep is forgotten once nothing is left to decide (the page
     // answered, or a new run started): the next close asks again.
     for (Job &job : m_jobs) {
+        if (job.item && (!pendingDecision(job) || busy(job))) {
+            job.item->setNotice({});
+        }
         if (job.keepRefused && !pendingDecision(job)) {
             job.keepRefused = false;
         }
@@ -450,7 +481,7 @@ void StickJobs::settle()
                                       });
             const auto locked = connect(backup, &StickBackupController::lockRefused, this, [&reason] {
                 if (reason.isEmpty()) {
-                    reason = QStringLiteral("another program or Seabass window holds the stick's lock");
+                    reason = lockRefusalReason();
                 }
             });
             backup->keepPartial();

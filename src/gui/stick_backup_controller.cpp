@@ -1159,7 +1159,8 @@ void StickBackupController::onRunFinished()
     // Said once whatever follows has said its line (see outcome()).
     const auto said = [this](const QString &kind) {
         if (!kind.isEmpty()) {
-            emit outcome(kind, m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback);
+            emit outcome(kind, m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback,
+                         kind == QStringLiteral("unread") ? m_lastUnread : 0);
         }
     };
     // A name typed while this run wrote its archive: the page now targets
@@ -1192,6 +1193,7 @@ void StickBackupController::onRunFinished()
         }
         finishOutcome(*result->backup);
         kind = m_pending ? QString() : outcomeKind(result->activity, *result->backup);
+        m_lastUnread = static_cast<int>(result->backup->keptOld);
     } else if ((result->activity == QStringLiteral("keep") || result->activity == QStringLiteral("discard")) && result->backup) {
         m_pending.reset();
         emit pendingCancelDecisionChanged();
@@ -1263,6 +1265,8 @@ QString StickBackupController::outcomeKind(const QString &activity, const Backup
 {
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
+        // Finished, with holes: not "done" (finishOutcome says it as an error).
+        return outcome.keptOld > 0 || outcome.partOfStickNotRead ? QStringLiteral("unread") : QStringLiteral("done");
     case BackupOutcomeStatus::NothingToDo:
         return QStringLiteral("done");
     case BackupOutcomeStatus::Cancelled:
@@ -1287,7 +1291,10 @@ void StickBackupController::finishBackupForTesting(const QString &activity, cons
 {
     m_lastFeedback.clear();
     finishOutcome(outcome);
-    emit this->outcome(outcomeKind(activity, outcome), m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback);
+    const QString kind = outcomeKind(activity, outcome);
+    m_lastUnread = static_cast<int>(outcome.keptOld);
+    emit this->outcome(kind, m_lastFeedback.isEmpty() ? m_statusMessage : m_lastFeedback,
+                       kind == QStringLiteral("unread") ? m_lastUnread : 0);
 }
 
 void StickBackupController::setErrorMessage(const QString &message)

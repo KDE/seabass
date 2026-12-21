@@ -4341,8 +4341,10 @@ public:
     // Ends a StickBackupController's backup with an outcome, without
     // running one, as a run that ended so would (#342): `kind` "failed"
     // (the archive could not be written), "removed" (the stick went, what
-    // was copied is kept) or "removedUnchanged" (it went, the backup is as
-    // it was). False for anything else.
+    // was copied is kept), "removedUnchanged" (it went, the backup is as
+    // it was), "unread" (finished, 3 files not read this time) or
+    // "partNotRead" (finished, part of the stick not read). False for
+    // anything else.
     Q_INVOKABLE bool finishBackupWith(QObject *controller, const QString &kind)
     {
         auto *backup = qobject_cast<seabass::gui::StickBackupController *>(controller);
@@ -4357,6 +4359,12 @@ public:
             outcome.status = seabass::application::BackupOutcomeStatus::KeptPartial;
             outcome.stickGone = true;
             outcome.message = "The stick could not be read to the end.";
+        } else if (kind == QLatin1String("unread")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::Complete;
+            outcome.keptOld = 3;
+        } else if (kind == QLatin1String("partNotRead")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::Complete;
+            outcome.partOfStickNotRead = true;
         } else if (kind == QLatin1String("removedUnchanged")) {
             outcome.status = seabass::application::BackupOutcomeStatus::Failed;
             outcome.stickGone = true;
@@ -4378,8 +4386,9 @@ public:
     // with a file the backup holds only part of),
     // (everything written, the database check found rows whose file is
     // not on the drive), "writeErrorAndMissingTracks" (the same, plus a
-    // file that could not be written) or "driveRemoved" (the stick pulled
-    // after 12 files). False for anything else.
+    // file that could not be written), "driveRemoved" (the stick pulled
+    // after 12 files) or "driveRemovedBeforeWriting" (pulled before the
+    // first). False for anything else.
     Q_INVOKABLE bool finishRestoreWith(QObject *controller, const QString &kind)
     {
         auto *restore = qobject_cast<seabass::gui::RestoreStickBackupController *>(controller);
@@ -4400,6 +4409,12 @@ public:
             s.writeErrors.push_back("Contents/a.mp3: write failed");
             s.message = "12 files were restored before the drive went; those are complete. Reconnect it and "
                         "restore again to continue where this left off.";
+        } else if (kind == QLatin1String("driveRemovedBeforeWriting")) {
+            s.status = seabass::application::RestoreSummary::Status::Failed;
+            s.driveRemoved = true;
+            s.filesWritten = 0;
+            s.missingTrackPaths.reset();
+            s.message = "The drive went before anything was written. Reconnect it and restore again.";
         } else if (kind == QLatin1String("oneFileMissingTracksOnly")) {
             s.filesWritten = 1;
         } else if (kind == QLatin1String("someUpToDateMissingTracksOnly")) {

@@ -186,13 +186,14 @@ signals:
     // for a verify the user cancelled.
     void verifyFailed(const QString &detail);
     // How a run ended, once it has, for the bar a job shows on every page
-    // (StickJobs, #342): `kind` is "done", "cancelled", "kept", "discarded",
-    // "removed" (the stick went and what was copied is kept),
-    // "removedUnchanged" (it went and the backup is as it was) or "failed";
-    // `message` is what actionFeedback said last, or the status line. Not
-    // raised for a run that stopped to ask keep or discard
-    // (pendingCancelDecision says that).
-    void outcome(const QString &kind, const QString &message);
+    // (StickJobs, #342): `kind` is "done", "unread" (it finished, but
+    // `unread` files, or with 0 a part of the stick, could not be read),
+    // "cancelled", "kept", "discarded", "removed" (the stick went and what
+    // was copied is kept), "removedUnchanged" (it went and the backup is as
+    // it was) or "failed"; `message` is what actionFeedback said last, or
+    // the status line. Not raised for a run that stopped to ask keep or
+    // discard (pendingCancelDecision says that).
+    void outcome(const QString &kind, const QString &message, int unread);
 
 private:
     // Takes this stick's edit lock for a run; emits lockRefused() and
@@ -302,6 +303,8 @@ private:
     QString m_statusMessage;
     // What actionFeedback said last, for outcome().
     QString m_lastFeedback;
+    // Of the last run's outcome: the files it could not read (outcome()).
+    int m_lastUnread = 0;
     static QString outcomeKind(const QString &activity, const application::BackupStickOutcome &outcome);
     application::CancellationToken m_cancel;
     std::unique_ptr<application::PendingBackup> m_pending;

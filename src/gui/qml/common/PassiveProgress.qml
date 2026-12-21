@@ -90,6 +90,9 @@ Rectangle {
     // was pressed. A button stays the same while the list keeps its length,
     // so the keyboard stays on it when its text changes.
     property var actions: []
+    // The closed strip says "More": off for a line that is all there is
+    // to say, as the result of work that has ended.
+    property bool offersMore: true
     // The summary is a link (titleClicked), e.g. to the page of the work.
     property bool titleOpens: false
     signal titleClicked()
@@ -273,23 +276,50 @@ Rectangle {
                 elide: Text.ElideRight
                 font.pointSize: root.expanded ? Theme.fontNormal : Theme.fontSmall
                 font.bold: root.expanded
-                font.underline: root.titleOpens && titleArea.containsMouse
+                font.underline: root.titleOpens && (titleArea.containsMouse || titleLink.activeFocus)
                 color: Theme.text
-                MouseArea {
-                    id: titleArea
-                    objectName: "passiveProgressTitleArea"
-                    enabled: root.titleOpens
+                // The link, by mouse and by keyboard: a Tab stop of its own
+                // after the strip, Return, Enter or Space follow it.
+                Item {
+                    id: titleLink
+                    objectName: "passiveProgressTitleLink"
                     // Over the text only: beside it a click opens and closes.
                     width: Math.min(parent.width, summaryLabel.contentWidth)
                     height: parent.height
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.titleClicked()
+                    activeFocusOnTab: root.titleOpens && root.running
+                    Accessible.role: Accessible.Link
+                    Accessible.name: root.summary
+                    Accessible.onPressAction: root.titleClicked()
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                            root.titleClicked();
+                            event.accepted = true;
+                        }
+                    }
+                    Rectangle {
+                        objectName: "passiveProgressTitleFocusRing"
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        visible: titleLink.activeFocus
+                        color: "transparent"
+                        border.color: Theme.accent
+                        border.width: 1
+                        radius: 2
+                    }
+                    MouseArea {
+                        id: titleArea
+                        objectName: "passiveProgressTitleArea"
+                        anchors.fill: parent
+                        enabled: root.titleOpens
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.titleClicked()
+                    }
                 }
             }
             Label {
                 objectName: "passiveProgressToggle"
-                visible: !root.expanded
+                visible: !root.expanded && root.offersMore
                 text: qsTr("More")
                 font.pointSize: Theme.fontSmall
                 color: Theme.accent
