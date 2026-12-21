@@ -451,6 +451,7 @@ int main()
         summary = RestoreStickBackup::execute(options);
         assert(summary.status == RestoreSummary::Status::Cancelled);
         assert(summary.message == "cancelled; nothing was changed");
+        assert(summary.stickUntouched && "stopped while comparing: the stick is as it was");
         assert(snapshot(f.target) == damaged);
 
         // Pulled while comparing: the drive is named, not its files.
@@ -466,6 +467,7 @@ int main()
             assert(summary.status == RestoreSummary::Status::Failed && summary.driveRemoved);
             assert(summary.filesWritten == 0 && summary.writeErrors.empty());
             assert(summary.message.find("before anything was written") != std::string::npos);
+            assert(summary.stickUntouched && "pulled while comparing: the stick is as it was");
         }
         std::cout << "case damaged-same-stat (damage under an unchanged size and mtime is written over) OK\n";
     }
@@ -691,6 +693,8 @@ int main()
         RestoreSummary summary = RestoreStickBackup::execute(f.restore);
         assert(summary.status == RestoreSummary::Status::Cancelled);
         assert(summary.filesWritten == 2);
+        assert(!summary.stickUntouched);
+        assert(summary.writeErrors.empty() && "flushed: what was restored is complete");
         assert(tempFilesUnder(f.target) == 0);
         std::cout << "case 8 (cancelled restore: completed files intact, no temp files) OK\n";
     }
@@ -718,8 +722,30 @@ int main()
         // Files whose flush did not come back (the drive is gone) are not told as complete, whatever the platform's flush says.
         assert(summary.message.find(" restored before the drive went; ") != std::string::npos);
         assert(summary.message.find("2 files were restored") == 0 || summary.message.find("not confirmed on the drive") != std::string::npos);
+        assert(!summary.stickUntouched && "pulled while writing: the stick was touched");
         fs::remove(f.target);
         std::cout << "case drive-removed (a target gone mid-restore stops and is marked driveRemoved) OK\n";
+    }
+
+    // ---- Pulled while the first file is written: none counted as written, the stick touched all the same ----
+    {
+        Fixture f("drive-removed-first-file");
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        bool pulled = false;
+        f.restore.onProgress = [&](const RestoreProgress &p) {
+            if (!pulled && p.phase == RestoreProgress::Phase::Writing && p.filesDone == 0) {
+                pulled = true;
+                fs::remove_all(f.target);
+                std::ofstream(f.target) << "not a drive";
+            }
+        };
+        RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        assert(pulled);
+        assert(summary.status == RestoreSummary::Status::Failed && summary.driveRemoved);
+        assert(summary.filesWritten == 0);
+        assert(!summary.stickUntouched && "the first file was on its way: not as it was");
+        fs::remove(f.target);
+        std::cout << "case drive-removed-first-file (not untouched) OK\n";
     }
 
     // ---- A compacted archive restores identically ----

@@ -202,7 +202,7 @@ void StickJobs::watch(Job &job)
             Job *found = find(controller);
             if (found && found->pages == 0 && pendingDecision(*found)) {
                 found->item->setNotice(QStringLiteral("Not kept yet: ") + lockRefusalReason()
-                                       + QStringLiteral(". Close the backup there, then press Keep what was copied "
+                                       + QStringLiteral(". Close it there, then press Keep what was copied "
                                                         "again."));
             }
         });

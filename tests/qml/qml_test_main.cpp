@@ -4387,8 +4387,11 @@ public:
     // (everything written, the database check found rows whose file is
     // not on the drive), "writeErrorAndMissingTracks" (the same, plus a
     // file that could not be written), "driveRemoved" (the stick pulled
-    // after 12 files) or "driveRemovedBeforeWriting" (pulled before the
-    // first). False for anything else.
+    // after 12 files), "driveRemovedBeforeWriting" (pulled while
+    // comparing), "driveRemovedDuringFirstFile" (pulled while the first
+    // file was written), "cancelled" (cancelled, flushed), "cancelledUnflushed"
+    // (cancelled, its flush failed) or "cancelledComparing". False for
+    // anything else.
     Q_INVOKABLE bool finishRestoreWith(QObject *controller, const QString &kind)
     {
         auto *restore = qobject_cast<seabass::gui::RestoreStickBackupController *>(controller);
@@ -4413,8 +4416,33 @@ public:
             s.status = seabass::application::RestoreSummary::Status::Failed;
             s.driveRemoved = true;
             s.filesWritten = 0;
+            s.stickUntouched = true;
             s.missingTrackPaths.reset();
             s.message = "The drive went before anything was written. Reconnect it and restore again.";
+        } else if (kind == QLatin1String("driveRemovedDuringFirstFile")) {
+            s.status = seabass::application::RestoreSummary::Status::Failed;
+            s.driveRemoved = true;
+            s.filesWritten = 0;
+            s.missingTrackPaths.reset();
+            s.writeErrors.push_back("Contents/a.mp3: write failed");
+            s.message = "0 files were restored before the drive went; those are complete. Reconnect it and restore "
+                        "again to continue where this left off.";
+        } else if (kind == QLatin1String("cancelled")) {
+            s.status = seabass::application::RestoreSummary::Status::Cancelled;
+            s.filesWritten = 2;
+            s.missingTrackPaths.reset();
+            s.message = "cancelled; files already restored are complete, nothing half-written was left behind";
+        } else if (kind == QLatin1String("cancelledUnflushed")) {
+            s.status = seabass::application::RestoreSummary::Status::Cancelled;
+            s.filesWritten = 2;
+            s.missingTrackPaths.reset();
+            s.writeErrors.push_back("Contents/a.mp3: could not be written out to the drive");
+            s.message = "cancelled; the files already restored could not all be written out to the drive";
+        } else if (kind == QLatin1String("cancelledComparing")) {
+            s.status = seabass::application::RestoreSummary::Status::Cancelled;
+            s.stickUntouched = true;
+            s.missingTrackPaths.reset();
+            s.message = "cancelled; nothing was changed";
         } else if (kind == QLatin1String("oneFileMissingTracksOnly")) {
             s.filesWritten = 1;
         } else if (kind == QLatin1String("someUpToDateMissingTracksOnly")) {

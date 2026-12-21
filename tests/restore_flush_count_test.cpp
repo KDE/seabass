@@ -358,6 +358,72 @@ int main()
                && "the final flush's drive-gone report counts the files it could not confirm");
         std::cout << "case final-flush-drive-gone OK\n";
     }
+
+    // ---- An exact restore with every file up to date: extras removed, then the drive goes at the last flush.
+    // Nothing was counted as written, but the stick was changed: it is never "as it was" (#342). On Linux the
+    // last flush has no file to flush and does not notice; where it flushes the volume (macOS) it is the drive
+    // gone. Either way the flag stays off ----
+    {
+        Fixture f("exact-extras-flush-gone", 6, 4);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const RestoreSummary first = RestoreStickBackup::execute(f.restore);
+        assert(first.status == RestoreSummary::Status::Restored || first.status == RestoreSummary::Status::RestoredWithProblems);
+        writeFile(f.target / "extra.bin", pseudoRandom(1'000, 4242), 1'700'000'900);
+        RestoreOptions options = f.restore;
+        options.exact = true;
+        bool pulled = false;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (!pulled && p.phase == RestoreProgress::Phase::Flushing) {
+                pulled = true;
+                std::error_code ec;
+                fs::remove_all(f.target, ec);  // the stick leaves
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        assert(pulled && "the drive left at the last flush");
+        assert(summary.extrasRemoved >= 1 && "the extra was removed first");
+        assert(summary.filesWritten == 0 && "nothing needed writing");
+        assert(!summary.stickUntouched && "files were removed: not as it was");
+        std::cout << "case exact-extras-flush-gone (not untouched" << (summary.driveRemoved ? ", drive gone" : "")
+                  << ") OK\n";
+    }
+
+    // ---- Cancelled, and the flush of what was written fails: not "complete" ----
+    {
+        Fixture f("cancel-flush-fails", 20, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreOptions options = f.restore;
+        CancellationToken cancel;
+        options.cancel = cancel;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (p.phase == RestoreProgress::Phase::Writing && p.filesDone == 2) {
+                cancel.cancel();
+            }
+        };
+        const std::string prefix = seabass::pathToUtf8(f.target);
+        const auto flushed = [&](const std::string &path) { return path.rfind(prefix, 0) == 0 ? EIO : 0; };
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
+            return step == seabass::infrastructure::DurableStep::Flush ? flushed(path) : 0;
+        });
+#if defined(__APPLE__)
+        seabass::infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
+            if (const int why = flushed(path); why != 0) {
+                error = std::error_code(why, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            }
+            return seabass::infrastructure::FilesystemFlush::Done;
+        });
+#endif
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+#if defined(__APPLE__)
+        seabass::infrastructure::setFilesystemFlushForTests({});
+#endif
+        assert(summary.status == RestoreSummary::Status::Cancelled);
+        assert(!summary.writeErrors.empty() && "the failed flush is said, so the files are not called complete");
+        assert(!summary.stickUntouched);
+        std::cout << "case cancel-flush-fails (not complete) OK\n";
+    }
 #endif
 
     // ---- Both renames fail: the restored copy that is kept survives this run's own leftover sweep ----

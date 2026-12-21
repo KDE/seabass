@@ -370,6 +370,44 @@ TestCase {
         compare(actionKeys(row), "close");
     }
 
+    // Pulled while the first file was written: nothing counted as written,
+    // but the stick was touched, so it may be half restored.
+    function test_h3_aRestoresStickRemovedDuringTheFirstFileMayBeHalfRestored() {
+        const win = makeWindow();
+        const controller = StickJobs.openRestore("");
+        StickJobs.close(controller);
+        verify(controllerFixture.finishRestoreWith(controller, "driveRemovedDuringFirstFile"));
+        const row = jobRow(win, controller);
+        compare(row.summary, "The stick was removed during the restore. Its library may be half restored. Plug it "
+                + "in and restore again.");
+        compare(actionKeys(row), "open,close");
+    }
+
+    // A cancelled restore says the files restored are complete only when
+    // its last flush came back; stopped while comparing, nothing was
+    // written.
+    function test_h4_aCancelledRestoreSaysOnlyWhatIsKnown_data() {
+        return [
+            {tag: "flushed", kind: "cancelled",
+             summary: "The restore onto the stick was cancelled. The files already restored are complete; restore "
+                      + "again to finish."},
+            {tag: "flush failed", kind: "cancelledUnflushed",
+             summary: "The restore onto the stick was cancelled. The files restored so far may not all be on the "
+                      + "drive; restore again."},
+            {tag: "while comparing", kind: "cancelledComparing",
+             summary: "The restore onto the stick was cancelled before anything was written. The stick is as it "
+                      + "was."},
+        ];
+    }
+    function test_h4_aCancelledRestoreSaysOnlyWhatIsKnown(data) {
+        const win = makeWindow();
+        const controller = StickJobs.openRestore("");
+        StickJobs.close(controller);
+        verify(controllerFixture.finishRestoreWith(controller, data.kind));
+        const row = jobRow(win, controller);
+        compare(row.summary, data.summary);
+    }
+
     // Finished, but files could not be read: not "done", the count, what
     // to do next, and the page.
     function test_f2_aBackupWithFilesUnreadSaysSo() {
@@ -402,7 +440,7 @@ TestCase {
         controllerFixture.holdLibraryAsAnotherInstance(EditSessionRegistry.libraryIdForPath(opened.stick));
         mouseClick(button(row, "keep"));
         tryCompare(row, "summary", "Not kept yet: another program or Seabass window holds the stick's lock. "
-                   + "Close the backup there, then press Keep what was copied again.", 5000);
+                   + "Close it there, then press Keep what was copied again.", 5000);
         compare(opened.controller.pendingCancelDecision, true, "still to decide");
         compare(actionKeys(row), "keep,discard");
         controllerFixture.releaseOtherInstanceHold();

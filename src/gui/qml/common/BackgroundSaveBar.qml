@@ -197,6 +197,10 @@ ColumnLayout {
                         + "The stick is as it was; restore again when it is back.";
                     case "cancelled": return "The restore onto " + jobRow.nameInLine + " was cancelled. "
                         + "The files already restored are complete; restore again to finish.";
+                    case "cancelledUnflushed": return "The restore onto " + jobRow.nameInLine + " was cancelled. "
+                        + "The files restored so far may not all be on the drive; restore again.";
+                    case "cancelledUntouched": return "The restore onto " + jobRow.nameInLine
+                        + " was cancelled before anything was written. The stick is as it was.";
                     default: return said.length > 0 ? said : "The restore did not finish.";
                     }
                 }

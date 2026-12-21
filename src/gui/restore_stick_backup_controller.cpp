@@ -868,15 +868,19 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     }
 
     switch (s.status) {
+    // "As it was" and "complete" only when known (#342): the stick is
+    // untouched only when the run stopped comparing, and the files
+    // restored are complete only after a final flush that came back.
     case RestoreSummary::Status::Cancelled:
-        emit outcome(QStringLiteral("cancelled"), m_statusMessage, 0);
+        emit outcome(s.stickUntouched           ? QStringLiteral("cancelledUntouched")
+                     : !s.writeErrors.empty() ? QStringLiteral("cancelledUnflushed")
+                                              : QStringLiteral("cancelled"),
+                     m_statusMessage, 0);
         break;
     case RestoreSummary::Status::Failed:
-        // A drive pulled before the first file was written is as it was;
-        // after, its library may be half restored.
-        emit outcome(!s.driveRemoved           ? QStringLiteral("failed")
-                     : s.filesWritten == 0 ? QStringLiteral("removedUnchanged")
-                                           : QStringLiteral("removed"),
+        emit outcome(!s.driveRemoved          ? QStringLiteral("failed")
+                     : s.stickUntouched ? QStringLiteral("removedUnchanged")
+                                        : QStringLiteral("removed"),
                      m_errorMessage, 0);
         break;
     case RestoreSummary::Status::RestoredWithProblems:

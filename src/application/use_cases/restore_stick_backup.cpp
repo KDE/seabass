@@ -1511,6 +1511,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         });
     bar.toWrite = plan.bytesToWrite;
     if (!comparedAll) {
+        summary.stickUntouched = true;
         if (options.cancel.cancelled()) {
             summary.status = RestoreSummary::Status::Cancelled;
             summary.message = "cancelled; nothing was changed";
