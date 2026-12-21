@@ -93,6 +93,14 @@ void FileOperationLog::record(const std::string &message)
     }
     m_out << timestampNow() << "  " << message << "\n";
     m_out.flush();
+#ifdef _WIN32
+    // An open file blocks renaming or deleting its folder on Windows: a
+    // stick's log held open would keep the stick from being pulled (or
+    // its folder moved) while a save is still writing. Each line opens
+    // the file again; the folder is only made again while the stick's
+    // root is still there (above).
+    m_out.close();
+#endif
 }
 
 }  // namespace seabass::infrastructure::logging

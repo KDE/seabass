@@ -61,6 +61,7 @@ private:
     paths::FolderIdentity m_rootAsGiven;
     std::string m_logFilePath;
     std::ofstream m_out;
+    bool m_headed = false;  // the writer's line is first in the file, once
 };
 
 }  // namespace seabass::infrastructure::logging
