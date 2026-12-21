@@ -125,6 +125,11 @@ public:
     // whole (ChangeOutcome::skip) has all its units counted skipped and
     // need not say so here.
     virtual int unitsSkipped() const { return 0; }
+    // A change whose leaveAlone() always comes with a summary note saying
+    // why (ReorderPlaylistsChange): the summary points at that note for
+    // it (its "leftAloneNoted" count) instead of the cue points reason it
+    // gives the other left-alone skips.
+    virtual bool notesWhyLeftAlone() const { return false; }
     // Past-tense verb for the summary, in the user's terms rather than
     // the code's: what THEY asked for, not what the save did to make it
     // happen.

@@ -4668,7 +4668,8 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
                                           "called \"%2\", and Seabass cannot tell them apart. Rename one of them, "
                                           "then drag again.")
                                .arg(folderSpoken, QString::fromStdString(*twice)));
-        return ChangeOutcome::skip();
+        // Still to do once renamed: left alone, said by the note.
+        return ChangeOutcome::leaveAlone();
     }
     // A rekordbox or OneLibrary tree: the folder by its titles, its
     // children in the library's own order.
@@ -4811,7 +4812,7 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
                                                   "playlists called \"%3\" there, and Seabass cannot tell them "
                                                   "apart. Rename one of them, then drag again.")
                                        .arg(folderSpoken, QString::fromLatin1(library), QString::fromStdString(*twice)));
-                return ChangeOutcome::skip();
+                return ChangeOutcome::leaveAlone();
             }
         }
         // The new order of one library's children, by its ids.
@@ -4871,8 +4872,14 @@ ChangeOutcome ReorderPlaylistsChange::apply(SaveContext &ctx)
         }
     }
     if (done == 0) {
-        ctx.log().record("playlist-order: " + name + " written nowhere, skipped");
-        return ChangeOutcome::skip();
+        // A library that said why it kept its own order (its note above)
+        // makes this one left alone, and the summary points at the note;
+        // nothing left alone means every library had the order already,
+        // an ordinary skip.
+        const bool noted = !pdbPlan.leftAlone.isEmpty() || !oneLibraryPlan.leftAlone.isEmpty()
+                           || !enginePlan.leftAlone.isEmpty();
+        ctx.log().record("playlist-order: " + name + " written nowhere, " + (noted ? "left alone" : "skipped"));
+        return noted ? ChangeOutcome::leaveAlone() : ChangeOutcome::skip();
     }
     ctx.log().record("playlist-order: put " + name + " in the order shown in " + std::to_string(done) + " libraries");
     return ChangeOutcome::success();

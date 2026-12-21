@@ -719,6 +719,8 @@ int main(int argc, char **argv)
         check(r.error.isEmpty() && r.skippedIds.size() == 1,
               "skip: skipped, no error (got \"" + r.error.toStdString() + "\", applied "
                   + std::to_string(r.appliedIds.size()) + ", skipped " + std::to_string(r.skippedIds.size()) + ")");
+        // Nothing was left to do: an ordinary skip, not one left alone.
+        check(r.leftAloneIds.isEmpty(), "skip: not left alone");
         check(bytesOf(k).pdb == before.pdb && bytesOf(k).mdb == before.mdb, "skip: export.pdb and m.db not written");
         sameEverywhere(k, k.snap("skip (after)"), was, "skip");
         std::cout << "case 3 (nothing to write is a skip) done\n";
@@ -823,6 +825,9 @@ int main(int argc, char **argv)
         SaveLoopResult r = save(k, {reorder(k, {"F2"}, {"Other", "Dup"}, "Other")});
         check(r.error.isEmpty() && r.skippedIds.size() == 1,
               "twice: a skip, no error (got \"" + r.error.toStdString() + "\")");
+        // Left alone, so the summary says the note's reason, not "changed
+        // on the stick after the scan".
+        check(r.leftAloneIds == r.skippedIds, "twice: the skip is left alone");
         check(noted(r, "The new order of \"F2\" is not saved in any library: rekordbox has two playlists called "
                        "\"Dup\" there, and Seabass cannot tell them apart. Rename one of them, then drag again."),
               "twice: the note (got \"" + notesOf(r) + "\")");
@@ -832,6 +837,7 @@ int main(int argc, char **argv)
 
         r = save(k, {reorder(k, {"F2"}, {"Dup", "Other", "Dup"}, "Other")});
         check(r.error.isEmpty() && r.skippedIds.size() == 1, "twice in the order: a skip");
+        check(r.leftAloneIds == r.skippedIds, "twice in the order: the skip is left alone");
         check(noted(r, "two playlists there are called \"Dup\""), "twice in the order: the note (got \"" + notesOf(r) + "\")");
         check(bytesOf(k).pdb == before.pdb && bytesOf(k).mdb == before.mdb, "twice in the order: nothing written");
         std::cout << "case 6 (two of one title leave every library alone) done\n";
@@ -974,6 +980,7 @@ int main(int argc, char **argv)
         const SaveLoopResult q = save(p, {reorder(p, {"P2"}, {"X"}, "X")});
         check(q.error.isEmpty() && q.skippedIds.size() == 1,
               "playlist: a skip, no error (got \"" + q.error.toStdString() + "\")");
+        check(q.leftAloneIds == q.skippedIds, "playlist: the skip is left alone");
         for (const char *library : {"rekordbox", "OneLibrary"}) {
             check(noted(q, std::string(library) + " keeps its own order of \"P2\": there it is a playlist, not a "
                                                   "folder, so it holds no playlists to order; nothing needs doing."),

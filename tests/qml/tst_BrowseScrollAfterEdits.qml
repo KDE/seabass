@@ -351,6 +351,12 @@ TestCase {
                .test(summary.notes), summary.notes);
         const summaryDialog = findChild(t.page, "summaryDialog");
         tryCompare(summaryDialog, "opened", true, 15000, "the skipped order is said");
+        // Left alone, and why is the note's: the stick did not change
+        // after the scan.
+        compare(summary.leftAlone, 1, JSON.stringify(summary));
+        const detail = findChild(summaryDialog, "detailLabel").text;
+        verify(detail.indexOf("changed on the stick") < 0, detail);
+        verify(detail.startsWith("1 playlist entry left alone; the note below says why.\n"), detail);
         const ok = findChild(summaryDialog, "okButton");
         waitForRendering(ok);
         mouseClick(ok);

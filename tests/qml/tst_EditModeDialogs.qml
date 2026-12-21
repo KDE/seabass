@@ -596,6 +596,36 @@ TestCase {
         dialog.close();
     }
 
+    // A playlist order Save could not put in (#384: two playlists of one
+    // name in a library, no such folder there) is left alone with a note
+    // saying why: the summary points at that note, never at the stick
+    // having changed after the scan nor at cue points.
+    function test_summaryDialogPointsALeftAloneWithANoteAtTheNote() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const note = "The new order of the top level of the playlist list is not saved in any library: rekordbox "
+            + "has two playlists called \"Playlist\" there, and Seabass cannot tell them apart. Rename one of "
+            + "them, then drag again.";
+        dialog.show({written: 3, total: 4, skipped: 1, leftAlone: 1, leftAloneNoted: 1, unit: "playlist entries",
+                     verb: "moved", cancelled: false, error: "", notes: note});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "3 of 4 playlist entries moved.");
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 playlist entry left alone; the note below says why.\n" + note);
+        compare(dialog.title, "Done, with some skipped");
+        dialog.close();
+
+        // Beside a track Sync left alone and one changed on the stick:
+        // each said once, with its own reason.
+        dialog.show({written: 1, total: 5, skipped: 4, leftAlone: 3, leftAloneNoted: 2, unit: "changes",
+                     verb: "made", cancelled: false, error: "", notes: note + "\n" + note});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "detailLabel").text,
+                "1 change skipped, because it changed on the stick after the scan. The stick's log names it. "
+                + "1 change left alone, because its cue points could not be written safely. "
+                + "2 changes left alone; the notes below say why.\n" + note + "\n" + note);
+        dialog.close();
+    }
+
     // A change not written because it met a damaged Engine row, or is of
     // the same unit as one that did, is a skip too: it neither changed on
     // the stick after the scan nor was left alone by Sync, and the save's

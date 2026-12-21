@@ -1427,6 +1427,9 @@ void LibraryEditSession::onSaveFinished()
     // those did not change on the stick after the scan, which is what the
     // summary says of the other skips, so it has to tell them apart.
     int leftAloneUnits = 0;
+    // The part of leftAloneUnits whose change said why in a note
+    // (PendingChange::notesWhyLeftAlone): the summary points at the note.
+    int leftAloneNotedUnits = 0;
     // The part of skippedUnits not written for a damaged Engine row
     // (SaveLoopResult::damagedRowIds), which has a reason of its own too.
     int damagedRowUnits = 0;
@@ -1450,6 +1453,9 @@ void LibraryEditSession::onSaveFinished()
                     damagedRowUnits += change->unitsWritten();
                 } else if (leftAlone.count(change->id())) {
                     leftAloneUnits += change->unitsWritten();
+                    if (change->notesWhyLeftAlone()) {
+                        leftAloneNotedUnits += change->unitsWritten();
+                    }
                 }
             } else {
                 writtenUnits += change->unitsWritten() - change->unitsSkipped();
@@ -1542,6 +1548,7 @@ void LibraryEditSession::onSaveFinished()
         {"total", writtenUnits + skippedUnits + stillPendingUnits},
         {"skipped", skippedUnits},
         {"leftAlone", leftAloneUnits},
+        {"leftAloneNoted", leftAloneNotedUnits},
         {"damagedRow", damagedRowUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
@@ -1635,7 +1642,8 @@ void LibraryEditSession::onSaveFinished()
                     units += change->unitsWritten();
                 }
                 summary = {{"written", 0},     {"total", units},       {"skipped", 0},
-                           {"leftAlone", 0},   {"damagedRow", 0},      {"cancelled", false},
+                           {"leftAlone", 0},   {"leftAloneNoted", 0},  {"damagedRow", 0},
+                           {"cancelled", false},
                            {"error", refusal}, {"rolledBack", false}};
                 skippedIds.clear();
             }
@@ -1719,7 +1727,7 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
         return parts.join(by);
     };
     QVariantMap both = first;
-    for (const char *key : {"written", "total", "skipped", "leftAlone", "damagedRow"}) {
+    for (const char *key : {"written", "total", "skipped", "leftAlone", "leftAloneNoted", "damagedRow"}) {
         both[QLatin1String(key)] = sum(key);
     }
     both[QStringLiteral("warning")] = joined("warning", QStringLiteral("; "));

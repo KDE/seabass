@@ -71,6 +71,10 @@ SeabassDialog {
     // on the stick for those, so the changed-after-the-scan reason is said
     // only of the rest, and these get a reason of their own.
     readonly property int leftAlone: dialog.summary.leftAlone !== undefined ? dialog.summary.leftAlone : 0
+    // The part of leftAlone whose change said why in a note of the save
+    // (a playlist order Save could not put in, #384): the reason is the
+    // note's, not the cue points one.
+    readonly property int leftAloneNoted: dialog.summary.leftAloneNoted !== undefined ? dialog.summary.leftAloneNoted : 0
     // The part of skipped not written because an Engine row it met, or a
     // change of the same unit met, is damaged (the save's note names the
     // row). Neither changed on the stick after the scan nor left alone by
@@ -86,11 +90,18 @@ SeabassDialog {
                 + " changed on the stick after the scan. The stick's log names "
                 + (one ? "it." : "each one."));
         }
-        if (dialog.leftAlone > 0) {
-            const one = dialog.leftAlone === 1;
-            parts.push(dialog.leftAlone + " " + (one ? dialog.singularUnit : dialog.unit)
+        const cuesLeftAlone = dialog.leftAlone - dialog.leftAloneNoted;
+        if (cuesLeftAlone > 0) {
+            const one = cuesLeftAlone === 1;
+            parts.push(cuesLeftAlone + " " + (one ? dialog.singularUnit : dialog.unit)
                 + " left alone, because " + (one ? "its" : "their")
                 + " cue points could not be written safely.");
+        }
+        if (dialog.leftAloneNoted > 0) {
+            const one = dialog.leftAloneNoted === 1;
+            parts.push(dialog.leftAloneNoted + " " + (one ? dialog.singularUnit : dialog.unit)
+                + " left alone; the " + (dialog.notes.split("\n").length > 1 ? "notes below say" : "note below says")
+                + " why.");
         }
         if (dialog.damagedRow > 0) {
             const one = dialog.damagedRow === 1;

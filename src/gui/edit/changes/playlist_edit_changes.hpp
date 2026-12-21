@@ -1105,6 +1105,9 @@ public:
     QString subject() const override;
     QString unit() const override;
     QString verb() const override;
+    // Left alone only with a note saying why (two of one title, no such
+    // folder, a damaged Engine chain, a playlist where the folder was).
+    bool notesWhyLeftAlone() const override { return true; }
     // The folder whose children move: one folder edit.
     QString playlistEdited() const override;
     bool writesRows() const override { return false; }  // playlist tables only
