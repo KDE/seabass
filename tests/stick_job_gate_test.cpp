@@ -55,12 +55,19 @@ int main()
     // stick. A neighbour whose name starts the same is another.
     {
         const fs::path composed = seabass::pathFromUtf8(seabass::pathToUtf8(scratch) + "/M\xC3\xBCller");
-        const fs::path decomposedUpper =
+        // Below the root, the stick's own file system folds case.
+        const fs::path decomposedBelow =
+            seabass::pathFromUtf8(seabass::pathToUtf8(scratch) + "/Mu\xCC\x88ller/SEABASS/Caches/DURATIONS.jsonl");
+        // The root itself is a mount point on the computer's file system,
+        // which tells case apart on Linux (#342): "MÜLLER" is another stick there.
+        const fs::path otherCaseRoot =
             seabass::pathFromUtf8(seabass::pathToUtf8(scratch) + "/MU\xCC\x88LLER/Seabass/caches/durations.jsonl");
         const fs::path neighbour = seabass::pathFromUtf8(seabass::pathToUtf8(scratch) + "/M\xC3\xBCller2/Seabass");
         const auto job = holdStickForJob(composed, "backup");
         check(StickJobGate::instance().holds(composed), "the root itself is held");
-        check(StickJobGate::instance().holds(decomposedUpper), "another spelling of a path on the stick is held");
+        check(StickJobGate::instance().holds(decomposedBelow), "another spelling of a path on the stick is held");
+        check(StickJobGate::instance().holds(otherCaseRoot) == !seabass::infrastructure::mountPointsKeepCase(),
+              "a root in another case is the same stick only where the computer folds case");
         check(!StickJobGate::instance().holds(neighbour), "a stick whose name starts the same is not");
         std::cout << "case 1 (case and Unicode composition do not let a path past the gate) OK\n";
     }
