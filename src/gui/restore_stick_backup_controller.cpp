@@ -571,21 +571,28 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             return;
         }
     }
-    // Two libraries are involved: the target stick's (overwritten) and,
-    // when the archive is of a library another instance may be editing
-    // right now, that one's.
+    // The target stick's library is overwritten, so it is locked. The
+    // archive's own library is locked too only when the archive is on its
+    // stick: restoring takes the archive's write lock there and may
+    // truncate it or rewrite its journal, on that stick. An archive
+    // anywhere else (the computer, another stick) is only read, under its
+    // own file lock (RestoreStickBackup::execute), and its library's stick
+    // is not touched: holding that library would keep its saves out for
+    // the whole restore, though nothing of it is written (#342). A stick
+    // the archive is read from is held as the restore's source all the
+    // same (sourceRoot below), by design.
     const QString targetId = EditSessionRegistry::instance()->libraryIdForPath(targetRoot);
     const QString archiveId = m_archiveInfo.value("identifier").toString();
-    // The archive's own library is only read, unless the archive is on its
-    // stick: restoring takes the archive's write lock there and may
-    // truncate it or rewrite its journal.
     const bool archiveOnItsStick =
         !archiveId.isEmpty()
         && EditSessionRegistry::instance()->libraryIdOfDriveHolding(QFileInfo(m_archivePath).absolutePath()) == archiveId;
-    if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
+    QStringList libraryIds{targetId};
+    if (archiveOnItsStick && archiveId != targetId) {
+        libraryIds.push_back(archiveId);
+    }
+    if (auto refusal = m_writeHold.acquire(libraryIds, QString(),
                                           [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
-                                          DirectWriteHold::Kind::Exclusive,
-                                          archiveId == targetId || archiveOnItsStick ? QStringList() : QStringList{archiveId},
+                                          DirectWriteHold::Kind::Exclusive, {},
                                           // The target is the restore's until it ends, and the
                                           // stick the backup is read from, if it is on one (#402).
                                           QStringLiteral("restore"), targetRoot,

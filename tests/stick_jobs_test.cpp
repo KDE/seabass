@@ -21,11 +21,14 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 
 #include "application/use_cases/backup_stick.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/dj_software_guard_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -750,6 +753,192 @@ void aJobWaitsForAnImport()
     }
 }
 
+// A save of a stick no backup or restore has goes through while one runs
+// (#342): only the stick being backed up or restored to is off limits
+// (and a stick a restore reads its backup from, by design). Real sessions
+// on the fixture's sticks, each with one change staged that writes
+// nothing, saved while the job is held at its first step.
+class NothingChange : public seabass::gui::PendingChange
+{
+public:
+    explicit NothingChange(QString id) : m_id(std::move(id)) {}
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("nothing"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+};
+
+// The library id of a fixture stick, as a save and a job's hold key it.
+QString libraryIdOf(const fs::path &stick)
+{
+    return EditSessionRegistry::instance()->libraryIdForPath(pathToQString(stick));
+}
+
+// A change staged on the stick's session and saved: what the save said
+// ("" when it went through) and how many changes it wrote.
+std::pair<QString, int> stageAndSave(const fs::path &stick, const char *label, const QString &changeId)
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString id = libraryIdOf(stick);
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(id, QString::fromLatin1(label), pathToQString(stick / "PIONEER"));
+    if (!session->stage(std::make_unique<NothingChange>(changeId))) {
+        return {QStringLiteral("not staged"), 0};
+    }
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->save();
+    spinUntil([&] { return finished.count() > 0; });
+    if (finished.isEmpty()) {
+        return {QStringLiteral("the save never ended"), 0};
+    }
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    return {summary.value("error").toString(), summary.value("written").toInt()};
+}
+
+void closeSessions(std::initializer_list<const fs::path *> sticks)
+{
+    // What a refused save left staged goes first: a dirty session stays
+    // open, and the window would count it as an edit after this test.
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    for (const fs::path *stick : sticks) {
+        if (registry->hasSession(libraryIdOf(*stick))) {
+            registry->sessionFor(libraryIdOf(*stick), QString())->discard();
+        }
+        registry->closeSession(libraryIdOf(*stick));
+    }
+}
+
+// A backup of stick A on the computer, whose archive carries stick A's
+// library id as the registry knows it (the stick list's id, in the app).
+fs::path backUpStickAToTheComputer(Fixture &f)
+{
+    StickBackupController::setStickReaderForTesting([](const QString &stickRoot) {
+        seabass::infrastructure::system::StickHardwareInfo info;
+        info.stickIdentifier = EditSessionRegistry::libraryIdReadFromMount(stickRoot).toStdString();
+        return info;
+    });
+    StickJobs *jobs = StickJobs::instance();
+    letGo = true;
+    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    backup->backUp();
+    spinUntil([&] { return !backup->busy() && !jobs->running(); });
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    if (jobs->countForTesting() != 0) {
+        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
+        jobs->takeUnseen(seeing);
+        jobs->close(seeing);
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    }
+    letGo = false;
+    return f.backups / "STICKA.zip";
+}
+
+// The restore of `archive` onto `target`, held at its first step.
+QPointer<RestoreStickBackupController> holdARestore(Fixture &f, const fs::path &archive, const fs::path &target)
+{
+    auto *page = qobject_cast<RestoreStickBackupController *>(StickJobs::instance()->openRestore(pathToQString(f.backups)));
+    QPointer<RestoreStickBackupController> controller(page);
+    page->setArchivePath(pathToQString(archive));
+    page->analyze(pathToQString(target));
+    spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+    page->restore(pathToQString(target), false);
+    spinUntil([] { return restoreHeld.load(); });
+    return controller;
+}
+
+void endTheRestore(QPointer<RestoreStickBackupController> controller)
+{
+    StickJobs *jobs = StickJobs::instance();
+    letRestoreGo = true;
+    spinUntil([&] { return !controller || (!controller->busy() && !jobs->running()); });
+    if (controller) {
+        jobs->takeUnseen(controller.data());
+        jobs->close(controller.data());
+    }
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+}
+
+// What a stick's Save padlock says (EditSessionHost.saveLockedText).
+QString padlockOf(const fs::path &stick)
+{
+    return EditSessionRegistry::instance()->jobRefusal(libraryIdOf(stick), QStringLiteral("save"));
+}
+
+void aRestoreKeepsOnlyItsStickFromSaving()
+{
+    // Stick A's backup, a file on the computer, restored onto stick B:
+    // the archive is stick A's library, which the restore only reads. A
+    // save on stick A goes through; one on stick B, the stick restored
+    // to, is refused with the restore's sentence.
+    {
+        Fixture f;
+        const fs::path archive = backUpStickAToTheComputer(f);
+        expect(fs::exists(archive), "a backup of stick A on the computer");
+        QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickB);
+        expect(restoreHeld.load() && controller && controller->restoring(), "the restore onto stick B runs");
+        expect(padlockOf(f.stickA).isEmpty(), "no padlock on stick A's Save", padlockOf(f.stickA).toStdString());
+        const auto [errorA, writtenA] = stageAndSave(f.stickA, "STICKA", QStringLiteral("test:save-a"));
+        expect(errorA.isEmpty() && writtenA == 1, "stick A, whose backup is restored, saves",
+               errorA.toStdString());
+        const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+        expect(errorB.startsWith(QStringLiteral("Seabass is restoring a backup to ")) && writtenB == 0,
+               "stick B, restored to, does not", errorB.toStdString());
+        // Asked once its session is open, which names the stick as the save does.
+        const QString padlockB = padlockOf(f.stickB);
+        expect(!padlockB.isEmpty() && padlockB == errorB, "its padlock says why", padlockB.toStdString());
+        endTheRestore(controller);
+        closeSessions({&f.stickA, &f.stickB});
+    }
+    // Stick A's backup restored onto stick A: stick B has nothing to do
+    // with it and saves; stick A does not.
+    {
+        Fixture f;
+        const fs::path archive = backUpStickAToTheComputer(f);
+        restoreHeld = false;
+        QPointer<RestoreStickBackupController> controller = holdARestore(f, archive, f.stickA);
+        expect(restoreHeld.load() && controller && controller->restoring(), "the restore onto stick A runs");
+        expect(padlockOf(f.stickB).isEmpty(), "no padlock on stick B's Save", padlockOf(f.stickB).toStdString());
+        const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+        expect(errorB.isEmpty() && writtenB == 1, "stick B saves beside the restore of stick A", errorB.toStdString());
+        const auto [errorA, writtenA] = stageAndSave(f.stickA, "STICKA", QStringLiteral("test:save-a"));
+        expect(errorA.startsWith(QStringLiteral("Seabass is restoring a backup to ")) && writtenA == 0,
+               "stick A, restored to, does not", errorA.toStdString());
+        expect(padlockOf(f.stickA) == errorA, "its padlock says why", padlockOf(f.stickA).toStdString());
+        endTheRestore(controller);
+        closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
+void aBackupKeepsOnlyItsStickFromSaving()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    StickBackupController *backup = f.open(f.stickA, "STICKA");
+    backup->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup of stick A runs");
+    expect(padlockOf(f.stickB).isEmpty(), "no padlock on stick B's Save", padlockOf(f.stickB).toStdString());
+    const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+    expect(errorB.isEmpty() && writtenB == 1, "stick B saves beside the backup of stick A", errorB.toStdString());
+    const auto [errorA, writtenA] = stageAndSave(f.stickA, "STICKA", QStringLiteral("test:save-a"));
+    expect(errorA.startsWith(QStringLiteral("Seabass is backing up STICKA right now.")) && writtenA == 0,
+           "stick A, backed up, does not", errorA.toStdString());
+    expect(padlockOf(f.stickA) == errorA, "its padlock says why", padlockOf(f.stickA).toStdString());
+    letGo = true;
+    spinUntil([&] { return !backup->busy() && !jobs->running(); });
+    jobs->takeUnseen(backup);
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    closeSessions({&f.stickA, &f.stickB});
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -805,6 +994,8 @@ int main(int argc, char **argv)
     closeWhenDoneKeepsACancelledBackup();
     aRunningRestoreOutlivesItsPage();
     aJobWaitsForAnImport();
+    aRestoreKeepsOnlyItsStickFromSaving();
+    aBackupKeepsOnlyItsStickFromSaving();
     theDjSoftwareGuardWatchesDuringABackup();
 
     fs::remove_all(sandbox, ec);
