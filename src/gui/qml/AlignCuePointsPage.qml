@@ -63,11 +63,13 @@ Page {
         saveLabel: "Align"
         quietCleanSaves: true
         // Up from the start, saying what it waits for (#393): a tick, or,
-        // with no row shown that can be ticked, nothing at all.
-        saveBlockedText: !root.controller.checked || root.controller.busy || alignList.count === 0
-            || root.controller.stagedCount > 0 ? ""
+        // with no row shown that can be ticked, nothing at all; with no
+        // row shown, the empty list's own words.
+        saveBlockedText: !root.controller.checked || root.controller.busy || root.controller.stagedCount > 0 ? ""
+            : alignList.count === 0 ? "Nothing is listed to align"
             : root.shownTickableCount > 0 ? "Tick a track first" : "Nothing here can be aligned"
-        saveBlockedToolTip: root.shownTickableCount > 0 ? "Show the first track that can be ticked"
+        saveBlockedToolTip: alignList.count === 0 ? root.emptyText
+            : root.shownTickableCount > 0 ? "Show the first track that can be ticked"
             : "No track shown can be ticked: each row says why."
         onSaveBlockedClicked: {
             const first = root.firstTickableRow();
@@ -94,6 +96,12 @@ Page {
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
     }
+
+    // What the empty list says, and Align's tooltip with it.
+    readonly property string emptyText: root.controller.tracksMeasured === 0
+        ? "No track here has both cue points and a beat grid."
+        : root.playlistName.length > 0 ? "Every cue point in this playlist is on its beat, or far from one."
+        : "Every cue point is on its beat, or far from one."
 
     // The rows shown that can be ticked: not held back (sameOffset is the
     // model's word for held, whatever the reason).
@@ -356,7 +364,7 @@ Page {
                 }
                 return opening + "some are off by the MP3's offset between " + FormatLabels.rekordbox + " and "
                     + FormatLabels.engineDj + ", which Sync Cue Points puts right, and the others have every cue point "
-                    + "off by the same amount, which points at a shifted beat grid. Each row's badge says which.";
+                    + "off by the same amount, which points at a shifted beat grid. Each row says which, on a line of its own.";
             }
         }
 
@@ -690,9 +698,7 @@ Page {
                 visible: root.controller.checked && !root.controller.busy && alignList.count === 0
                 iconName: "checkmark"
                 tone: "good"
-                text: root.controller.tracksMeasured === 0 ? "No track here has both cue points and a beat grid."
-                    : root.playlistName.length > 0 ? "Every cue point in this playlist is on its beat, or far from one."
-                    : "Every cue point is on its beat, or far from one."
+                text: root.emptyText
                 detail: root.controller.tracksMeasured === 0 ? ""
                     : root.playlistName.length > 0 ? "Only \"" + root.playlistName + "\" is shown. "
                       + "Choose All tracks to see the rest."

@@ -1347,7 +1347,7 @@ TestCase {
                 {tag: "both", library: [true, false],
                  says: none + "some are off by the MP3's offset between rekordbox and Engine DJ, which Sync Cue Points "
                        + "puts right, and the others have every cue point off by the same amount, which points at a "
-                       + "shifted beat grid. Each row's badge says which."},
+                       + "shifted beat grid. Each row says which, on a line of its own."},
                 {tag: "one", library: [true],
                  says: "This track cannot be ticked: its cue points are off by exactly what the MP3 sits apart in "
                        + "rekordbox and in Engine DJ. Sync Cue Points puts that right; moving them to the nearest beat "
@@ -1599,9 +1599,15 @@ TestCase {
         compare(overlay.canSave, false, "and greyed");
         compare(reason.visible, true, "saying why");
         compare(reason.text, "Tick a track first");
+        compare(save.ToolTip.text, "Show the first track that can be ticked");
         mouseClick(save);
         compare(o.c.stagedCount, 0, "a click on it ticks nothing");
         compare(EditSessionRegistry.sessionFor(o.libraryId).pendingCount, 0, "and stages nothing");
+        const first = rows(o.c).findIndex(r => !r.sameOffset);
+        verify(first >= 0, "a row shown can be ticked");
+        tryVerify(() => o.list.itemAtIndex(first) !== null && o.list.itemAtIndex(first).activeFocus, 2000,
+                  "the click shows the first row that can be ticked");
+        compare(rows(o.c)[first].ticked, false, "and ticks nothing");
 
         showRow(o, "rekordbox:102");
         const row = rowItem(o, "rekordbox:102");
@@ -1734,6 +1740,7 @@ TestCase {
         compare(overlay.visible, true);
         compare(overlay.canSave, false);
         compare(findChild(overlay, "saveBlockedLabel").text, "Nothing here can be aligned");
+        compare(findChild(overlay, "saveButton").ToolTip.text, "No track shown can be ticked: each row says why.");
         mouseClick(findChild(overlay, "saveButton"));
         compare(fake.calls, []);
         const gridRow = findChild(o.page, "alignRow_engine:0");
@@ -1747,6 +1754,33 @@ TestCase {
         compare(findChild(findChild(o.page, "alignRow_engine:1"), "rowHeldReason").text,
                 "Can't be ticked: off by exactly what this MP3 sits apart in rekordbox and in Engine DJ. "
                 + "Sync Cue Points puts that right.");
+        closeShell(o);
+    }
+
+    // #393: with no row shown, Align is still there, greyed, and says
+    // why in the empty list's own words: for the playlist picked, or for
+    // every track.
+    function test_anEmptyListStillSaysWhyAlignIsGreyed_data() {
+        return [{tag: "playlist", playlist: "Warm-up",
+                 tip: "Every cue point in this playlist is on its beat, or far from one."},
+                {tag: "all tracks", playlist: "", tip: "Every cue point is on its beat, or far from one."}];
+    }
+    function test_anEmptyListStillSaysWhyAlignIsGreyed(data) {
+        const fake = createTemporaryObject(recordingFakeComponent, testCase,
+                                           {playlistName: data.playlist, tickableCount: 0, cuePointCount: 0});
+        const o = openInShell("/nonexistent/TESTSTICK", fake);
+        compare(o.list.count, 0);
+        verify(waitForPolish(testCase.Window.window));
+        compare(findChild(o.page, "alignEmptyState").visible, true);
+        const overlay = findChild(o.page, "saveOverlay");
+        const save = findChild(overlay, "saveButton");
+        compare(overlay.visible, true, "Align is there");
+        compare(overlay.canSave, false, "greyed");
+        compare(findChild(overlay, "saveBlockedLabel").visible, true);
+        compare(findChild(overlay, "saveBlockedLabel").text, "Nothing is listed to align");
+        compare(save.ToolTip.text, data.tip);
+        mouseClick(save);
+        compare(fake.calls, [], "a click on it does nothing");
         closeShell(o);
     }
 }
