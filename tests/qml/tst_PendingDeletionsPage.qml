@@ -204,6 +204,11 @@ TestCase {
         mouseClick(findChild(page, "selectAllButton"));
         tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 2, 5000);
 
+        // The question's detail: what Undo cannot do, and nothing it can.
+        const detail = findChild(page, "editHost").saveConfirmDetail;
+        verify(detail.startsWith("Undo Last Save cannot bring these back.\n\n"), detail);
+        verify(detail.indexOf("save made before it") < 0, "no word of the save before: " + detail);
+
         // Declined: nothing written, still staged.
         const button = findChild(page, "saveButton");
         tryVerify(() => button.visible && button.enabled, 5000);
@@ -224,11 +229,11 @@ TestCase {
         verify(!stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "the first file is deleted");
         verify(!stickFixture.fileExists(stick + "/Music/orphan-b.mp3"), "the second file is deleted");
         tryCompare(list, "count", 0, 10000, "and no longer listed");
-        // Nothing of it is backed up: whatever Undo Last Save is offered (on
-        // a stick with both libraries the player's import record may be),
-        // it does not put back a list naming the deleted files.
+        // Undo Last Save puts the list back without the files already
+        // removed, and says so.
         const session = sessionOf(page);
-        if (session.canUndo) {
+        verify(session.canUndo, "Undo Last Save is offered");
+        {
             let undone = null;
             const done = (result) => { undone = result; };
             session.saveFinished.connect(done);
@@ -236,6 +241,7 @@ TestCase {
             tryVerify(() => undone !== null, 120000, "the undo finishes");
             session.saveFinished.disconnect(done);
             compare(undone.error, "", JSON.stringify(undone));
+            verify(undone.notes.indexOf("2 entries for files already removed were left out.") >= 0, undone.notes);
             page.cleanupController.refreshPendingDeletions();
         }
         tryCompare(list, "count", 0, 10000, "after Undo too, no deleted file is listed again");

@@ -62,9 +62,21 @@ QString freeUpSpaceSize(std::uint64_t bytes)
     return QString::fromUtf8(buf);
 }
 
-std::vector<BackupTarget> freeUpSpaceBackupSet()
+std::vector<BackupTarget> freeUpSpaceBackupSet(const std::string &stickRoot, const std::vector<std::string> &keptRecords)
 {
-    return {};  // see the header: nothing of it could come back
+    std::vector<BackupTarget> set;
+    if (stickRoot.empty()) {
+        return set;
+    }
+    const std::string label = "free-up-space";
+    set.push_back({pathToUtf8(infrastructure::paths::stickPendingDeletions(pathFromUtf8(stickRoot))), label,
+                   /*removeOnRestoreIfAbsent=*/true});
+    for (const std::string &record : keptRecords) {
+        if (!record.empty()) {
+            set.push_back({record, label});
+        }
+    }
+    return set;
 }
 
 std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<std::string> keep)
@@ -145,7 +157,7 @@ QString DeletePendingFilesChange::description() const
 
 std::vector<BackupTarget> DeletePendingFilesChange::filesToBackup(SaveContext &) const
 {
-    return freeUpSpaceBackupSet();
+    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), {});
 }
 
 ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
@@ -356,7 +368,7 @@ QString PruneStaleBackupsChange::description() const
 
 std::vector<BackupTarget> PruneStaleBackupsChange::filesToBackup(SaveContext &) const
 {
-    return freeUpSpaceBackupSet();
+    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), {});
 }
 
 ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
@@ -474,7 +486,11 @@ QString RemoveKeptAnalysisChange::description() const
 
 std::vector<BackupTarget> RemoveKeptAnalysisChange::filesToBackup(SaveContext &) const
 {
-    return freeUpSpaceBackupSet();
+    std::vector<std::string> records;
+    for (const auto &entry : m_entries) {
+        records.push_back(entry.info.record);
+    }
+    return freeUpSpaceBackupSet(pathToUtf8(stickRootOf(m_libraryPath)), records);
 }
 
 ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)

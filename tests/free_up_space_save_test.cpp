@@ -11,9 +11,10 @@
 //   waiting to be deleted loses them; a third entry names a file a track
 //   of the stick's rekordbox library uses again, which is left alone, on
 //   the disk and in the list, counted skipped and named in a note, never
-//   counted as done. The summary says what went for good.
-// - case 2 (undo): nothing of it can come back, so nothing of it is backed
-//   up: whatever Undo is offered, the list names only files on the disk.
+//   counted as done. The summary says what went for good. Only the list
+//   was backed up, never an audio file.
+// - case 2 (undo): Undo Last Save puts the list back without the entries
+//   whose files are gone, and says how many it left out.
 // - case 3 (cancel): a cancel asked for after the first file stops before
 //   the second: one deleted, the other still on the stick and listed, and
 //   the summary's note says so.
@@ -22,6 +23,16 @@
 // - case 5: another stick at the same place with no strong identity (the
 //   swap check lets it through), a file at the staged path, and a list of
 //   its own not naming it: nothing is deleted, the note says why.
+// - case 6 (undo filter): the undo of a save whose backup holds the list,
+//   kept analyses' records and another file: the other file comes back
+//   byte for byte; the list without the entry whose file is gone; the
+//   record whose kept analysis is gone left out, the other record back.
+// - case 7 (the save before): a Free Up Space save with the save before's
+//   record ticked for pruning leaves it whole and restorable; Undo Last
+//   Save then undoes the Free Up Space save. What the session allows: Undo
+//   Last Save reaches only the latest save, after a Free Up Space save as
+//   after any other, and after an undo none; the record of the save
+//   before stays on the stick for a restore by hand.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -32,6 +43,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <string>
@@ -47,6 +59,9 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -54,6 +69,7 @@
 #include "scratch_path.hpp"
 
 using seabass::gui::DeletePendingFilesChange;
+using seabass::gui::PruneStaleBackupsChange;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
 using seabass::gui::pathToQString;
@@ -235,16 +251,32 @@ int main(int argc, char **argv)
               "1: the file left alone is named in a note: " + notes.toStdString());
         check(!notes.contains(QStringLiteral("--")) && !notes.contains(QChar(0x2014)), "1: no dashes in the notes");
 
-        // Case 2: nothing of it can come back, so nothing of it is backed
-        // up: an Undo that put the list back would name files gone for good
-        // (shown at 0 B, "removed for good" again). Whatever Undo is
-        // offered, after it every listed file is on the disk.
-        if (session->canUndo()) {
-            session->undoLastSave();
-            const QVariantMap undone = waitForSave(finished);
-            check(undone.value("error").toString().isEmpty(),
-                  "2: the undo ran: " + undone.value("error").toString().toStdString());
+        // What the backup holds: the list, never an audio file.
+        check(session->canUndo(), "1: Undo Last Save is offered");
+        bool onlyTheList = !session->lastSaveBackups().empty();
+        for (const auto &backup : session->lastSaveBackups()) {
+            seabass::infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
+            for (const auto &record : store.list()) {
+                if (record.id != backup.id.toStdString()) {
+                    continue;
+                }
+                for (const std::string &file : record.filePaths) {
+                    onlyTheList = onlyTheList && fs::path(seabass::pathFromUtf8(file)).filename() == stick.manifest.filename();
+                }
+            }
         }
+        check(onlyTheList, "1: the backup holds the list of files waiting to be deleted and nothing else");
+
+        // Case 2: Undo Last Save puts the list back, leaving out the two
+        // entries whose files the save removed for good: no list naming a
+        // file at 0 B, "removed for good" a second time. Said in the summary.
+        session->undoLastSave();
+        const QVariantMap undone = waitForSave(finished);
+        check(undone.value("error").toString().isEmpty(),
+              "2: the undo ran: " + undone.value("error").toString().toStdString());
+        check(listed(stick) == std::set<std::string>{used}, "2: the list is back without the files already removed");
+        check(undone.value("notes").toString().contains(QStringLiteral("2 entries for files already removed were left out.")),
+              "2: the undo says how many it left out: " + undone.value("notes").toString().toStdString());
         bool listMatchesDisk = true;
         for (const std::string &file : listed(stick)) {
             listMatchesDisk = listMatchesDisk && fs::exists(seabass::pathFromUtf8(file));
@@ -344,6 +376,116 @@ int main(int argc, char **argv)
               "5: the note says why: " + result.value("notes").toString().toStdString());
         check(listed(stick) == std::set<std::string>{theirs}, "5: the stick's list is as it was");
         registry->closeSession(libraryId);
+    }
+
+    // A session whose last save is `ids`: opened over an interrupted save's
+    // note naming them, which it adopts, and the note cleared, as a save
+    // that finishes clears it.
+    const auto sessionWithLastSave = [&](const Stick &stick, const QString &label, const std::vector<std::string> &ids) {
+        const std::string backupDir = seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root));
+        if (!seabass::infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
+            fail("the save note could not be written");
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        LibraryEditSession *session = registry->openSession(registry->libraryIdForPath(pioneer), label, pioneer, QString());
+        seabass::infrastructure::backup::clearSaveInProgress(backupDir);
+        return session;
+    };
+    const auto readText = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto writeText = [](const fs::path &file, const std::string &text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+    };
+
+    // Case 6: the undo's filter, on a backup holding the list, two kept
+    // analyses' records and a file of another kind.
+    {
+        const Stick stick = freshStick(scratch, "STICK6");
+        const fs::path other = stick.root / "other.dat";
+        writeText(other, "the other file, as backed up");
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        const fs::path goneRecord = keptDir / "aa.seabass.tsv";
+        const fs::path goneEntry = keptDir / "aa.tsv.gz";
+        const fs::path stayRecord = keptDir / "bb.seabass.tsv";
+        const fs::path stayEntry = keptDir / "bb.tsv.gz";
+        writeText(goneRecord, "record aa");
+        writeText(goneEntry, "entry aa");
+        writeText(stayRecord, "record bb, as backed up");
+        writeText(stayEntry, "entry bb");
+        const std::string goneFile = plantFile(stick.root / "Contents" / "gone.mp3");
+        const std::string hereFile = plantFile(stick.root / "Contents" / "here.mp3");
+        PendingDeletionManifest manifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root));
+        manifest.append(entryFor(goneFile));
+        manifest.append(entryFor(hereFile));
+        seabass::infrastructure::backup::FilesystemBackupStore store(
+            seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)));
+        const std::string earlier = store.backup({seabass::pathToUtf8(other), seabass::pathToUtf8(stick.manifest),
+                                                  seabass::pathToUtf8(goneRecord), seabass::pathToUtf8(stayRecord)},
+                                                 "earlier-save").id;
+        // Since: the other file and one record changed, a listed file and
+        // a kept analysis (entry and record) removed.
+        writeText(other, "the other file, changed since");
+        writeText(stayRecord, "record bb, changed since");
+        fs::remove(seabass::pathFromUtf8(goneFile));
+        fs::remove(goneEntry);
+        fs::remove(goneRecord);
+        LibraryEditSession *session = sessionWithLastSave(stick, QStringLiteral("STICK6"), {earlier});
+        check(session->canUndo(), "6: the earlier save can be undone");
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->undoLastSave();
+        const QVariantMap undone = waitForSave(finished);
+        check(undone.value("error").toString().isEmpty(), "6: the undo ran: " + undone.value("error").toString().toStdString());
+        check(readText(other) == "the other file, as backed up", "6: the other file comes back byte for byte");
+        check(readText(stayRecord) == "record bb, as backed up" && fs::exists(stayEntry),
+              "6: the record whose kept analysis is there comes back as backed up");
+        check(!fs::exists(goneRecord) && !fs::exists(goneEntry),
+              "6: the record whose kept analysis is gone is left out");
+        check(listed(stick) == std::set<std::string>{hereFile}, "6: the list comes back without the file already removed");
+        check(undone.value("notes").toString().contains(QStringLiteral("2 entries for files already removed were left out.")),
+              "6: the undo says how many: " + undone.value("notes").toString().toStdString());
+        registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));
+    }
+
+    // Case 7: the save before a Free Up Space save.
+    {
+        const Stick stick = freshStick(scratch, "STICK7");
+        const fs::path other = stick.root / "other.dat";
+        writeText(other, "before the earlier save");
+        seabass::infrastructure::backup::FilesystemBackupStore store(
+            seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)));
+        const std::string earlier = store.backup({seabass::pathToUtf8(other)}, "earlier-save").id;
+        writeText(other, "after the earlier save");
+        const std::string orphan = plantFile(stick.root / "Contents" / "orphan.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(orphan));
+        LibraryEditSession *session = sessionWithLastSave(stick, QStringLiteral("STICK7"), {earlier});
+        const QString pioneer = pathToQString(stick.pioneer);
+        check(session->lastSaveBackupIds() == QStringList{QString::fromStdString(earlier)},
+              "7: Undo Last Save is the earlier save's");
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        // Its record ticked for pruning as well (staged when it was not
+        // yet known to Undo): what Undo needs is read at Save.
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(orphan)}))
+                  && session->stage(std::make_unique<PruneStaleBackupsChange>(pioneer, std::vector<std::string>{earlier}, 0,
+                                                                              std::set<std::string>{})),
+              "7: staged");
+        session->save();
+        const QVariantMap saved = waitForSave(finished);
+        check(saved.value("error").toString().isEmpty(), "7: saved: " + saved.value("error").toString().toStdString());
+        check(!fs::exists(seabass::pathFromUtf8(orphan)), "7: the orphan is deleted");
+        check(store.isRestorable(earlier), "7: the save before's record is whole and restorable after the save");
+        check(session->canUndo() && !session->lastSaveBackupIds().contains(QString::fromStdString(earlier)),
+              "7: Undo Last Save is now the Free Up Space save's");
+        session->undoLastSave();
+        const QVariantMap undone = waitForSave(finished);
+        check(undone.value("error").toString().isEmpty(), "7: undone: " + undone.value("error").toString().toStdString());
+        check(listed(stick).empty(), "7: the list comes back without the orphan already removed");
+        check(readText(other) == "after the earlier save", "7: the undo did not reach into the save before");
+        check(!session->canUndo(), "7: after an undo the session offers none, as after any undo");
+        check(store.isRestorable(earlier), "7: the save before's record is still whole and restorable");
+        registry->closeSession(registry->libraryIdForPath(pioneer));
     }
 
     fs::remove_all(scratch);

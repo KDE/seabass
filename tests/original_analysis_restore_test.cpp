@@ -1119,16 +1119,19 @@ int main(int argc, char **argv)
         require(fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))
                     && fs::exists(local::keptRekordboxRecordFile(stick.root, gone.pathKey)),
                 "9: the kept analysis whose track is back is left alone");
-        // Nothing of it can come back, so nothing of it is backed up; an
-        // Undo that put the records back would leave records of kept
-        // analyses that are gone, never listed and never removed. Whatever
-        // Undo is offered, after it no record is left without its kept
-        // analysis.
-        if (session->canUndo()) {
-            undoNow();
-        }
+        // Undo Last Save puts the records back, leaving out those whose
+        // kept analysis is gone: never listed, they would never be removed.
+        require(session->canUndo(), "9: Undo Last Save is offered");
+        undoNow();
+        require(session->lastSummary().value("error").toString().isEmpty(), "9: the undo ran");
         require(!fs::exists(keptRecordFile("k one.wav")) && !fs::exists(keptRecordFile("k three.wav")),
-                "9: after Undo too, no record is left of a kept analysis that is gone");
+                "9: after Undo, no record is left of a kept analysis that is gone");
+        require(session->lastSummary().value("notes").toString().contains(
+                    QStringLiteral("2 entries for files already removed were left out.")),
+                "9: the undo says how many: " + session->lastSummary().value("notes").toString().toStdString());
+        require(fs::exists(local::keptRekordboxAnalysisFile(stick.root, gone.pathKey))
+                    && fs::exists(local::keptRekordboxRecordFile(stick.root, gone.pathKey)),
+                "9: the kept analysis whose track is back, and its record, are still there after Undo");
         // The track goes again: listed as gone once more, and removed.
         fs::remove(backTrack);
         space.refresh(pioneer, engine);

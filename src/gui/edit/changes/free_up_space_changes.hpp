@@ -29,7 +29,8 @@ namespace seabass::gui
 //
 // What these remove cannot come back through Undo Last Save, which the
 // page's confirmation says before Save writes, and the summary says again
-// after. They back up nothing of their own (freeUpSpaceBackupSet()).
+// after. The backup before the save holds the lists Seabass keeps
+// (freeUpSpaceBackupSet()), not the files themselves.
 //
 // Every one of them is counted honestly: a file left alone (in use again,
 // not on this stick, could not be deleted, not reached after a cancel) is
@@ -40,23 +41,21 @@ namespace seabass::gui
 
 inline const QString FreeUpSpaceOwner = QStringLiteral("free-up-space");
 
-// What a Free Up Space save backs up before it writes, in one place:
-// nothing, on purpose (#388 review).
-//
-// The files, old backups and kept analyses cannot be backed up: copying
+// What a Free Up Space save backs up before it writes, in one place: the
+// list of files waiting to be deleted (always, noted absent where there is
+// none, so Undo takes away one a later step made) and the records of the
+// kept analyses it removes (`keptRecords`, the "index" of what is kept:
+// each record names its track and the grids Seabass wrote). Never the
+// audio files, the old backups or the kept analyses themselves: copying
 // them into the stick's backups folder would take the space the save is
-// meant to free. Backing up only the lists that name them (the list of
-// files waiting to be deleted, the kept analyses' records) let Undo Last
-// Save put back lists naming what is gone for good: files listed at 0 B,
-// "removed for good" a second time, and records whose kept analysis is
-// gone, which the page never lists and so never removes. Pruning those
-// when a list is read would be a write outside any save. Leaving out what
-// cannot come back is simpler and keeps every list in step with the disk.
-// Undo Last Save after such a save puts back only what the save loop
-// itself backed up (the player's import record, on a stick with both
-// libraries), never a list; and it no longer reaches a save before this
-// one, whose backup could put back a list naming files this save deleted.
-std::vector<BackupTarget> freeUpSpaceBackupSet();
+// meant to free.
+//
+// So Undo Last Save puts back lists that would name what is gone for good.
+// The undo, which is the write, leaves those out on the way back in
+// (RestoreBackupsChange): an entry of the list whose file is gone, and a
+// record whose kept analysis is gone, and says how many.
+std::vector<BackupTarget> freeUpSpaceBackupSet(const std::string &stickRoot,
+                                               const std::vector<std::string> &keptRecords);
 
 // The backup records Undo Last Save could still use, of a stick's backups
 // folder: `keep` (the session's, from the GUI thread) and the ones an

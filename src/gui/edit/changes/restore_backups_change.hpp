@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <set>
+#include <string>
 #include <vector>
 
 #include "gui/edit/pending_change.hpp"
@@ -47,6 +49,16 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
+    // The lists Free Up Space backs up (freeUpSpaceBackupSet()) name what
+    // its save removed for good. Put back as they were, they would name
+    // files and kept analyses that are gone: an entry of the list of
+    // files waiting to be deleted whose file is gone, and a kept
+    // analysis's record whose analysis is gone, are left out on the way
+    // back in, and the summary says how many. Every other file restores
+    // exactly as backed up.
+    static void leaveOutWhatIsGone(SaveContext &ctx, const std::set<std::string> &restoredFiles,
+                                   const std::string &pendingPath, const std::string &stickRoot);
+
     std::vector<UndoableBackup> m_backups;
 };
 

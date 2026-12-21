@@ -200,6 +200,9 @@ std::filesystem::path keptRekordboxRecordFile(const std::filesystem::path &stick
 // The record's file beside an entry's file (the same name, the record's
 // suffix).
 std::filesystem::path keptRekordboxRecordFileBeside(const std::filesystem::path &entryFile);
+// The other way: the entry's file beside a record's file, or empty when
+// `file` is not named as a record.
+std::filesystem::path keptRekordboxEntryFileBeside(const std::filesystem::path &recordFile);
 
 // The entry's text before compression, and back. parse() gives Damaged
 // with `error` for any text that is not this format to the letter.

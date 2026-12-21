@@ -199,6 +199,16 @@ fs::path keptRekordboxRecordFileBeside(const fs::path &entryFile)
     return entryFile.parent_path() / pathFromUtf8(stem + std::string(RecordSuffix));
 }
 
+fs::path keptRekordboxEntryFileBeside(const fs::path &recordFile)
+{
+    const std::string name = pathToUtf8(recordFile.filename());
+    if (name.size() <= RecordSuffix.size() || !name.ends_with(RecordSuffix)) {
+        return {};
+    }
+    return recordFile.parent_path()
+        / pathFromUtf8(name.substr(0, name.size() - RecordSuffix.size()) + std::string(EntrySuffix));
+}
+
 fs::path keptRekordboxRecordFile(const fs::path &stickRoot, const std::string &pathKey)
 {
     return keptRekordboxRecordFileBeside(keptRekordboxAnalysisFile(stickRoot, pathKey));

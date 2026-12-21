@@ -7,7 +7,10 @@
 #include <filesystem>
 #include <set>
 
+#include "application/path_key.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -26,6 +29,84 @@ namespace seabass::gui
 {
 
 RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups) : m_backups(std::move(backups)) {}
+
+void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<std::string> &restoredFiles,
+                                              const std::string &pendingPath, const std::string &stickRoot)
+{
+    namespace fs = std::filesystem;
+    int leftOut = 0;
+    std::set<std::string> restoredKeys;
+    for (const std::string &file : restoredFiles) {
+        restoredKeys.insert(application::normalizedPathKey(file));
+    }
+    // The list of files waiting to be deleted, as a record put it back:
+    // an entry whose file is gone (deleted by the save being undone, which
+    // nothing can bring back) is left out. Only entries on this stick: one
+    // naming another place is not this stick's to judge.
+    if (!pendingPath.empty() && !stickRoot.empty() && restoredKeys.contains(application::normalizedPathKey(pendingPath))) {
+        infrastructure::cleanup::PendingDeletionManifest manifest(pendingPath, stickRoot);
+        std::vector<infrastructure::cleanup::PendingDeletion> entries;
+        if (manifest.readAll(entries)) {
+            const std::string rootKey = application::normalizedPathKey(stickRoot);
+            std::set<std::string> gone;
+            for (const auto &entry : entries) {
+                const std::string key = application::normalizedPathKey(entry.filePath);
+                std::error_code ec;
+                if (key.starts_with(rootKey) && !fs::exists(pathFromUtf8(entry.filePath), ec) && !ec) {
+                    gone.insert(entry.filePath);
+                }
+            }
+            if (!gone.empty()) {
+                if (manifest.removeProcessed(gone)) {
+                    leftOut += static_cast<int>(gone.size());
+                    for (const std::string &file : gone) {
+                        ctx.log().record("undo: left out of the list of files waiting to be deleted, the file is "
+                                         "already removed -> " + file);
+                    }
+                } else {
+                    ctx.log().record("undo: the list of files waiting to be deleted names files already removed, and "
+                                     "could not be rewritten without them");
+                }
+            }
+        }
+    }
+    // The records of kept analyses, as the records put them back: one
+    // whose kept analysis is gone (removed by the save being undone) is
+    // left out, as an entry is never left with no analysis to describe.
+    // Each was protected above, so a rollback of this undo puts it back.
+    if (!stickRoot.empty()) {
+        const std::string keptDirKey = application::normalizedPathKey(
+            pathToUtf8(infrastructure::paths::stickKeptRekordboxAnalysisDir(pathFromUtf8(stickRoot))));
+        std::set<std::string> touched;
+        for (const std::string &file : restoredFiles) {
+            const fs::path record = pathFromUtf8(file);
+            const fs::path entry = infrastructure::local::keptRekordboxEntryFileBeside(record);
+            if (entry.empty() || application::normalizedPathKey(pathToUtf8(record.parent_path())) != keptDirKey) {
+                continue;
+            }
+            std::error_code ec;
+            if (fs::exists(entry, ec) || ec || !fs::exists(record, ec)) {
+                continue;
+            }
+            std::string failure;
+            if (infrastructure::removeEntry(record, failure)) {
+                ++leftOut;
+                touched.insert(file);
+                ctx.log().record("undo: left out the record of a kept analysis that is already removed -> " + file);
+            } else {
+                ctx.log().record("undo: could not leave out the record of a kept analysis that is already removed -> "
+                                 + file + " (" + failure + ")");
+            }
+        }
+        if (!touched.empty()) {
+            noteKeptAnalysisFilesChanged(pathFromUtf8(stickRoot), touched);
+        }
+    }
+    if (leftOut > 0) {
+        ctx.addSummaryNote(leftOut == 1 ? QStringLiteral("1 entry for a file already removed was left out.")
+                                        : QStringLiteral("%1 entries for files already removed were left out.").arg(leftOut));
+    }
+}
 
 QString RestoreBackupsChange::description() const
 {
@@ -70,6 +151,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // Everything the restores are about to overwrite, so a failure part-way
     // is rolled back rather than left half undone.
     std::set<std::string> analysisFilesCovered;
+    // Every file the records put back, for leaveOutWhatIsGone() below.
+    std::set<std::string> restoredFiles;
     // Damaged on the stick, so there is no copy of them: the undo replaces
     // them all the same, and names them (#295).
     std::set<std::string> uncopied;
@@ -85,6 +168,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             for (const std::string &file : record.filePaths) {
                 protect(file);
+                restoredFiles.insert(file);
                 if (infrastructure::isAnalysisFilePath(file)) {
                     analysisFilesCovered.insert(file);
                 }
@@ -264,6 +348,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             : !m_backups.front().stickRoot.isEmpty()
                 ? m_backups.front().stickRoot.toStdString()
                 : infrastructure::backup::stickRootForBackupDir(m_backups.front().backupDir.toStdString());
+        leaveOutWhatIsGone(ctx, restoredFiles, pendingPath, manifestRoot);
         if (!infrastructure::cleanup::PendingDeletionManifest(pendingPath, manifestRoot).removeForBackups(ids)) {
             ctx.log().record("undo: the list of files waiting to be deleted could not be updated; it still names "
                              "files this undo put back, which a later pass will leave alone");
