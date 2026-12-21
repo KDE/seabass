@@ -915,6 +915,68 @@ void testInSync()
         std::cout << "insync: a record behind the stick, Remember this export brings it to export 128 OK\n";
     }
 
+    // The same, with two answers in the old record. One still holds: B07's
+    // rating, 3 stars in Engine and in the record (who wrote it unknown),
+    // none in rekordbox, answered "keep Engine's" at rekordbox's "none",
+    // which rekordbox still has. The planner leaves it out and the page is
+    // empty. The other is outdated: B08's rating was answered at 4 stars in
+    // rekordbox, which both libraries have since dropped. Remember carries
+    // the first, with the record's 3 stars, and drops the second.
+    {
+        const auto stick = makeStick("t73_insync_behind_declines", "m-after-R3d.db",
+                                     "rekordbox-baseline-export128.tsv.gz");
+        const std::string b07 = "contents/seabass test/t73 base/t73-b07-click-44k-114bpm.flac";
+        const std::string b08 = "contents/seabass test/t73 base/t73-b08-click-44k-116bpm.flac";
+        const std::string heldKey = seabass::domain::ratingItemKey(b07);
+        const std::string heldState = seabass::domain::engineUpdateStateHash("rating:none");
+        const std::string outdatedKey = seabass::domain::ratingItemKey(b08);
+        assert(testing::sqlExec(stick.db, "UPDATE Track SET rating = 60 WHERE id = 1"));
+        {
+            std::string error;
+            auto old = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+            assert(old && error.empty() && old->pdbSequence == 128);
+            old->pdbSequence = 120;
+            for (auto &track : old->tracks) {
+                if (track.pathKey == b07) {
+                    track.rating = 3;
+                }
+            }
+            assert(old->findTrack(b07) && old->findTrack(b07)->rating == 3 && old->findTrack(b08));
+            old->declined[heldKey] = heldState;
+            old->declined[outdatedKey] = seabass::domain::engineUpdateStateHash("rating:4");
+            const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+                stick.root, *old, [](const std::string &) {}, &error);
+            assert(written && error.empty());
+            (void)written;
+        }
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.hasBaseline() && controller.proposalEmpty() && controller.canRememberExport()
+               && "B07's answer still holds, B08 is level: nothing on the page");
+        LibraryEditSession *session = sessionOf(stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        controller.rememberExport();
+        for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+            finished.wait(100);
+        }
+        assert(!finished.isEmpty() && "the save finished");
+        waitUntilIdle(controller);
+        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        std::string error;
+        const auto now = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+        assert(error.empty() && now && now->pdbSequence == 128);
+        const auto held = now->declined.find(heldKey);
+        assert(held != now->declined.end() && held->second == heldState && "the answer that holds carries over");
+        assert(now->findTrack(b07)->rating == 3 && "with the value it kept");
+        assert(now->declined.count(outdatedKey) == 0 && "the outdated answer drops");
+        assert(!now->findTrack(b08)->rating && "B08 advances to the value both libraries have");
+        assert(session->canUndo());
+        // Analysed again on the new record: still nothing to ask.
+        analyze(controller, stick);
+        assert(controller.proposalEmpty() && !controller.canRememberExport());
+        std::cout << "insync: Remember on a record behind keeps the answer that holds, drops the outdated one OK\n";
+    }
+
     // No record yet: the first visit after Create Engine Library.
     const auto stick = makeStick("t73_insync_first", "m-after-R3d.db", "");
     assert(!fs::exists(recordOf(stick)));
