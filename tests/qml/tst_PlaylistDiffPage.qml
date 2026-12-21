@@ -31,6 +31,14 @@ TestCase {
         return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
     }
 
+    // Pastes the clipboard, to read what a copy put there: a TextEdit,
+    // so the lines stay lines.
+    TextEdit {
+        id: clipboardSink
+        visible: false
+        textFormat: TextEdit.PlainText
+    }
+
     Component {
         id: pageComponent
         PlaylistDiffPage {
@@ -429,6 +437,40 @@ TestCase {
         }
         tryVerify(() => !comboA.visible, 2000, "scrolling never folded the header");
         verify(list.activeFocus, "the list has the focus the folded picker had");
+    }
+
+    // The copy actions stay with the page folded: they sit in the column
+    // header, which never folds, and copy the same text the controller
+    // gives for each side.
+    function test_copyActionsStayWhenFolded() {
+        const page = openOnAFreshCopy();
+        page.controller.foldIdentical = false;
+        const list = rowsOf(page);
+        tryCompare(list, "count", 110);
+        const comboA = findChild(page, "playlistACombo");
+        for (let i = 0; i < 10 && comboA.visible; ++i) {
+            WheelStep.wheelStep(testCase, list, -120);
+        }
+        tryVerify(() => !comboA.visible, 2000, "scrolling never folded the header");
+        waitForPolish(page);
+        const copyA = findChild(page, "copyOnlyA");
+        const copyB = findChild(page, "copyOnlyB");
+        verify(copyA.visible && copyB.visible, "both copy actions show folded");
+        const columnHeader = findChild(page, "columnHeader");
+        for (const button of [copyA, copyB]) {
+            const top = button.mapToItem(columnHeader, 0, 0);
+            verify(top.y >= -0.5 && top.y + button.height <= columnHeader.height + 0.5
+                   && top.x >= 0 && top.x + button.width <= columnHeader.width + 0.5,
+                   button.objectName + " sits in the column header");
+        }
+        verify(!copyA.enabled, "nothing is only in A");
+        verify(copyB.enabled, "ten tracks are only in B");
+        const expected = page.controller.onlyInBText();
+        verify(expected.length > 0);
+        clipboardSink.text = "";
+        mouseClick(copyB);
+        clipboardSink.paste();
+        compare(clipboardSink.text, expected, "the tracks only in B are on the clipboard");
     }
 
     function test_screenshot() {

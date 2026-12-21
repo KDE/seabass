@@ -112,11 +112,13 @@ Page {
     ScrollCollapse {
         id: headerCollapse
         flickable: diffList
-        // At most what the page gives back: the header but its crumb row,
-        // and the chips and the summary with the gap under them. An
-        // over-estimate only makes it fold a little later on a list that
-        // barely overflows.
-        collapsibleHeight: (root.header ? root.header.height - crumbRow.height : 0)
+        // Exactly what the page gives back folded: the picker row with the
+        // header's spacing above it, and the chips and the summary with the
+        // gap under them. Read from their full sizes, never from what is
+        // shown, so it holds at every point of the fold; an over-estimate
+        // would only make it fold a little later on a list that barely
+        // overflows.
+        collapsibleHeight: headerDetails.implicitHeight + headerLayout.spacing
             + bodyDetails.implicitHeight + Theme.sectionSpacing
         // A control that folds away takes keyboard focus with it: the list
         // keeps it on the page instead.
@@ -383,20 +385,6 @@ Page {
                         Layout.leftMargin: Theme.rowSpacing
                         elide: Text.ElideRight
                     }
-                    Button {
-                        objectName: "copyOnlyA"
-                        flat: true
-                        text: "Copy only-in-A"
-                        enabled: controller.onlyACount > 0
-                        onClicked: controller.copyToClipboard(controller.onlyInAText())
-                    }
-                    Button {
-                        objectName: "copyOnlyB"
-                        flat: true
-                        text: "Copy only-in-B"
-                        enabled: controller.onlyBCount > 0
-                        onClicked: controller.copyToClipboard(controller.onlyInBText())
-                    }
                 }
             }
         }
@@ -423,6 +411,10 @@ Page {
                 catalog: root.acrossCatalogs && title.length > 0 ? controller.catalogLabelA : ""
                 count: controller.entriesA
                 accent: Theme.danger
+                copyName: "copyOnlyA"
+                copyLabel: "Copy the tracks only in A"
+                copyEnabled: controller.onlyACount > 0
+                onCopyRequested: controller.copyToClipboard(controller.onlyInAText())
             }
             DiffCellHeader {
                 x: parent.cellWidth + root.gutterWidth
@@ -433,6 +425,10 @@ Page {
                 catalog: root.acrossCatalogs && title.length > 0 ? controller.catalogLabelB : ""
                 count: controller.entriesB
                 accent: Theme.good
+                copyName: "copyOnlyB"
+                copyLabel: "Copy the tracks only in B"
+                copyEnabled: controller.onlyBCount > 0
+                onCopyRequested: controller.copyToClipboard(controller.onlyInBText())
             }
         }
 
@@ -747,6 +743,12 @@ Page {
         property string catalog: ""
         property int count: 0
         property color accent: Theme.text
+        // The side's copy action, at the end of its cell: in the column
+        // header, which never folds, so it is there scrolled or not.
+        property string copyName: ""
+        property string copyLabel: ""
+        property bool copyEnabled: false
+        signal copyRequested()
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: Theme.tightSpacing
@@ -776,6 +778,23 @@ Page {
                 font.family: Theme.dataFamily
                 font.pointSize: Theme.tableHeaderSize
                 color: Theme.textMuted
+            }
+            IconToolButton {
+                objectName: head.copyName
+                text: head.copyLabel
+                Accessible.name: head.copyLabel
+                iconName: "edit-copy"
+                iconSize: Theme.scaled(16)
+                iconColor: Theme.textMuted
+                // A square the header's height, so the row keeps its size
+                // under every style's frame.
+                Layout.preferredWidth: head.height
+                Layout.preferredHeight: head.height
+                enabled: head.copyEnabled
+                ToolTip.visible: copyHover.hovered
+                ToolTip.text: head.copyLabel
+                onClicked: head.copyRequested()
+                HoverHandler { id: copyHover }
             }
         }
     }
