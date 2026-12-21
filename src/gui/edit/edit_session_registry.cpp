@@ -332,20 +332,10 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     // away from under it, the backup is cut short or the stick left half
     // restored. Its hold put the stick in StickJobGate, a blank drive with
     // no library too; the hold of its library, when it has one, names it.
+    // The one wording (#342): what the Eject button says on hover.
     if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint))) {
-        const QString name = jobStickName(mountPoint);
-        if (job->purpose == "restore") {
-            return QStringLiteral("Not ejected: Seabass is restoring a backup to %1. Eject it when the restore is done.")
-                .arg(name);
-        }
-        if (job->purpose == "restore-source") {
-            return QStringLiteral("Not ejected: Seabass is restoring a backup from %1. Eject it when the restore is "
-                                  "done.")
-                .arg(name);
-        }
-        return QStringLiteral("Not ejected: Seabass is backing up %1. Eject it when the backup is done, or cancel the "
-                              "backup.")
-            .arg(name);
+        return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint),
+                                  QStringLiteral("eject"));
     }
     for (const auto &[id, session] : m_sessions) {
         if (!session->writing()) {
@@ -869,13 +859,21 @@ QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &
     return QStringLiteral("Seabass is backing up %1 right now.").arg(name);
 }
 
+namespace
+{
+// When a job's stick is free again, and what to do meanwhile: the end of
+// every sentence jobRefusalSentence() says.
+QString jobDoneWhen(const QString &purpose)
+{
+    return purpose == QLatin1String("backup") ? QStringLiteral("when the backup is done, or cancel the backup.")
+                                              : QStringLiteral("when the restore is done.");
+}
+}  // namespace
+
 QString EditSessionRegistry::jobNextStep(const QString &purpose)
 {
-    if (purpose == QLatin1String("backup")) {
-        return QStringLiteral(" Nothing was written. Try again when the backup is done, or cancel the backup.");
-    }
-    if (purpose.startsWith(QLatin1String("restore"))) {
-        return QStringLiteral(" Nothing was written. Try again when the restore is done.");
+    if (purpose == QLatin1String("backup") || purpose.startsWith(QLatin1String("restore"))) {
+        return QStringLiteral(" Nothing was written. Try again ") + jobDoneWhen(purpose);
     }
     return QStringLiteral(" Nothing was written.");
 }
@@ -928,10 +926,14 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
     if ((backup && action == QLatin1String("backup")) || (purpose == QLatin1String("restore") && action == QLatin1String("restore"))) {
         return {};
     }
-    const QString when = backup ? QStringLiteral("when the backup is done, or cancel the backup.")
-                                : QStringLiteral("when the restore is done.");
+    const QString when = jobDoneWhen(purpose);
     QString next;
-    if (action == QLatin1String("save")) {
+    if (action == QLatin1String("write")) {
+        // A write refused outright, of no named action (DirectWriteHold).
+        next = QStringLiteral("Nothing was written. Try again ");
+    } else if (action == QLatin1String("import")) {
+        next = QStringLiteral("Nothing was copied. Import them ");
+    } else if (action == QLatin1String("save")) {
         next = QStringLiteral("Your changes stay staged; press Save ");
     } else if (action == QLatin1String("eject")) {
         next = QStringLiteral("Eject it ");
@@ -964,16 +966,8 @@ QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
     if (!job) {
         return {};
     }
-    if (job->purpose == "restore") {
-        return QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when the restore "
-                              "is done.");
-    }
-    if (job->purpose == "restore-source") {
-        return QStringLiteral("Not formatted: Seabass is restoring a backup from this drive. Format it when the "
-                              "restore is done.");
-    }
-    return QStringLiteral("Not formatted: Seabass is backing up this drive. Format it when the backup is done, or "
-                          "cancel the backup.");
+    // The one wording (#342): what the Format card says while it is closed.
+    return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint), QStringLiteral("format"));
 }
 
 QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const

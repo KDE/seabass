@@ -28,7 +28,9 @@
 #include "application/ports/removable_media_locator.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "nothing_else_running.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/format_usb_controller.hpp"
+#include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
@@ -196,12 +198,16 @@ void checkFormatRefusedDuringJob()
             const auto job = seabass::infrastructure::holdStickForJob(mount, "restore");
             controller.format(QStringLiteral("/dev/jobdisk"), QStringLiteral("fat32"), QStringLiteral("JOB"));
             const QString said = controller.errorMessage();
-            if (said != QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when the "
-                                       "restore is done.")) {
-                std::cerr << "format during a restore said: " << said.toStdString() << "\n";
+            // One wording (#342): what the closed Format card says.
+            const QString card = seabass::gui::EditSessionRegistry::instance()->jobRefusal(
+                QString(), QStringLiteral("format"), seabass::gui::pathToQString(mount));
+            if (said != card || !said.startsWith(QStringLiteral("Seabass is restoring a backup to "))
+                || !said.endsWith(QStringLiteral(" right now. Format it when the restore is done."))) {
+                std::cerr << "format during a restore said: " << said.toStdString() << ", the card: "
+                          << card.toStdString() << "\n";
             }
-            assert(said == QStringLiteral("Not formatted: Seabass is restoring a backup to this drive. Format it when "
-                                          "the restore is done."));
+            assert(said == card && said.startsWith(QStringLiteral("Seabass is restoring a backup to "))
+                   && said.endsWith(QStringLiteral(" right now. Format it when the restore is done.")));
             waitUntil([] { return formatted.load(); }, 500);
             assert(!controller.busy() && !formatted && "nothing started");
         }

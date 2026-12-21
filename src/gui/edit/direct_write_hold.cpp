@@ -56,8 +56,21 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             return Refusal{Refusal::Kind::NotTheStick, {}, why};
         }
     }
-    for (int index = 0; index < libraryIds.size(); ++index) {
-        const QString &id = libraryIds[index];
+    // A job on a blank drive (a restore onto a stick with no library yet)
+    // locks the drive under the id another Seabass reads off it, the
+    // command line's included (#342): only this process's gate would know
+    // otherwise.
+    QStringList ids = libraryIds;
+    if (!purpose.isEmpty() && kind != Kind::Shared && !jobRoot.isEmpty() && (ids.isEmpty() || ids.front().isEmpty())) {
+        const QString drive = EditSessionRegistry::libraryIdReadFromMount(jobRoot);
+        if (ids.isEmpty()) {
+            ids.push_back(drive);
+        } else {
+            ids.front() = drive;
+        }
+    }
+    for (int index = 0; index < ids.size(); ++index) {
+        const QString &id = ids[index];
         if (id.isEmpty() || m_held.contains(id)) {
             continue;
         }
@@ -108,8 +121,7 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                 name = QStringLiteral("this stick");
             }
             const QString purposeOf = QString::fromStdString(job->purpose);
-            const QString sentence = EditSessionRegistry::jobSentence(purposeOf, name)
-                + EditSessionRegistry::jobNextStep(purposeOf);
+            const QString sentence = EditSessionRegistry::jobRefusalSentence(purposeOf, name, QStringLiteral("write"));
             const QString id = libraryIds.isEmpty() ? QString() : libraryIds.front();
             emit registry->directWriteRefused(id, sentence, QStringLiteral("held"));
             releaseNothingWritten();

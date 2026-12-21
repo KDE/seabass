@@ -373,7 +373,7 @@ Rectangle {
                             StatusBadge {
                                 objectName: "stickJobBadge"
                                 visible: root.stickJob.length > 0
-                                label: root.stickJob === "backup" ? "Backing up" : "Restoring"
+                                label: root.stickJob === "backup" ? "Backing up" : root.stickJob === "restore-source" ? "Restoring from it" : "Restoring"
                                 badgeColor: Theme.accent
                                 iconName: root.stickJob === "backup" ? "backup" : "document-revert"
                             }

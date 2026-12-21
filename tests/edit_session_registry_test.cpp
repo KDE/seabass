@@ -49,6 +49,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -2231,13 +2232,16 @@ int main(int argc, char **argv)
                     .has_value());
         assert(backup.holdsStickJob() && StickJobGate::instance().holds(stick / "Seabass" / "caches"));
         const QString ejectText = registry->ejectRefusal(root);
-        if (ejectText != QStringLiteral("Not ejected: Seabass is backing up BJ. Eject it when the backup is done, "
+        if (ejectText != QStringLiteral("Seabass is backing up BJ right now. Eject it when the backup is done, "
                                         "or cancel the backup.")) {
             std::cerr << "eject said: " << ejectText.toStdString() << "\n";
         }
         assert(ejectText
                == QStringLiteral(
-                   "Not ejected: Seabass is backing up BJ. Eject it when the backup is done, or cancel the backup."));
+                   "Seabass is backing up BJ right now. Eject it when the backup is done, or cancel the backup."));
+        // One wording (#342): the click's refusal is the button's hover text.
+        assert(ejectText == registry->jobRefusal(id, QStringLiteral("eject"), root));
+        assert(registry->formatRefusal(root) == registry->jobRefusal(id, QStringLiteral("format"), root));
 
         // The repair's acquire, as library_consistency_controller makes it.
         Hold repair;
@@ -2250,6 +2254,10 @@ int main(int argc, char **argv)
             std::cerr << "repair refused with: " << refused->message.toStdString() << "\n";
         }
         assert(refused->message == repairText && "the repair is refused naming the backup");
+        assert(refused->message
+                   == EditSessionRegistry::jobRefusalSentence(QStringLiteral("backup"), QStringLiteral("BJ"),
+                                                              QStringLiteral("write"))
+               && "in the one wording (#342)");
         assert(refusedSpy.count() == 1 && refusedSpy.takeFirst().at(1).toString() == repairText
                && "and the window's dialog says the same");
         assert(registry->directWriteHoldRefusal(id) == repairText && "as does a save");
@@ -2271,8 +2279,9 @@ int main(int argc, char **argv)
                         .has_value());
             assert(StickJobGate::instance().holds(stick));
             assert(registry->ejectRefusal(root)
-                   == QStringLiteral("Not ejected: Seabass is restoring a backup to stick-backup-job. Eject it when "
+                   == QStringLiteral("Seabass is restoring a backup to stick-backup-job right now. Eject it when "
                                      "the restore is done."));
+            assert(registry->ejectRefusal(root) == registry->jobRefusal(QString(), QStringLiteral("eject"), root));
         }
         assert(!StickJobGate::instance().holds(stick) && "the hold destroyed, the stick is free");
         assert(registry->ejectRefusal(root).isEmpty());
@@ -2284,8 +2293,9 @@ int main(int argc, char **argv)
                                   QStringLiteral("restore"), root)
                         .has_value());
             assert(registry->ejectRefusal(root)
-                   == QStringLiteral("Not ejected: Seabass is restoring a backup to stick-backup-job. Eject it when "
+                   == QStringLiteral("Seabass is restoring a backup to stick-backup-job right now. Eject it when "
                                      "the restore is done."));
+            assert(registry->ejectRefusal(root) == registry->jobRefusal(QString(), QStringLiteral("eject"), root));
         }
         assert(registry->ejectRefusal(root).isEmpty());
 
@@ -2320,14 +2330,14 @@ int main(int argc, char **argv)
                    && fromSource.endsWith(QStringLiteral("Try again when the restore is done."))
                    && "the archive's library names the restore as what reads from it");
             const QString ejectSource = registry->ejectRefusal(sourceRoot);
-            if (ejectSource != QStringLiteral("Not ejected: Seabass is restoring a backup from stick-restore-archive. "
+            if (ejectSource != QStringLiteral("Seabass is restoring a backup from stick-restore-archive right now. "
                                               "Eject it when the restore is done.")) {
                 std::cerr << "eject of the archive's stick said: " << ejectSource.toStdString() << "\n";
             }
             assert(ejectSource
-                   == QStringLiteral("Not ejected: Seabass is restoring a backup from stick-restore-archive. Eject it "
+                   == QStringLiteral("Seabass is restoring a backup from stick-restore-archive right now. Eject it "
                                      "when the restore is done."));
-            assert(registry->ejectRefusal(targetRoot).startsWith(QStringLiteral("Not ejected: Seabass is restoring a "
+            assert(registry->ejectRefusal(targetRoot).startsWith(QStringLiteral("Seabass is restoring a "
                                                                               "backup to ")));
             restore.release();
             assert(registry->ejectRefusal(sourceRoot).isEmpty() && registry->ejectRefusal(targetRoot).isEmpty());
@@ -2357,6 +2367,10 @@ int main(int argc, char **argv)
             assert(blocked->message
                    == QStringLiteral("Seabass is restoring a backup to stick-blank right now. Nothing was written. Try "
                                      "again when the restore is done."));
+            assert(blocked->message
+                       == EditSessionRegistry::jobRefusalSentence(QStringLiteral("restore"), QStringLiteral("stick-blank"),
+                                                                  QStringLiteral("write"))
+                   && "in the one wording (#342)");
             assert(refusedSpy.count() == 1 && "and the window says so");
             restore.release();
             assert(!writer.acquire({QString()}, QString(), {}, {blankRoot}, {QString()}, Hold::Kind::Exclusive)
@@ -2458,8 +2472,28 @@ int main(int argc, char **argv)
             assert(!blank.acquire({QString()}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
                                   QStringLiteral("restore"), root)
                         .has_value());
-            assert(registry->stickJobRunning() && changes.count() >= 1 && "announced though no lock was taken");
+            assert(registry->stickJobRunning() && changes.count() >= 1 && "announced");
+            // The drive is locked under the id the command line reads off
+            // it (refuseIfLockedByGui), so another process sees it (#342).
+            const auto info = seabass::infrastructure::system::readStickHardwareInfo(
+                seabass::pathToUtf8(stick), seabass::pathToUtf8(stick.filename()));
+            assert(!info.stickIdentifier.empty());
+            FileLibraryEditLockStore cliStore(FileLibraryEditLockStore::defaultDirectory());
+            const auto seen = cliStore.probe(info.stickIdentifier, "seabass-cli");
+            if (seen.status != seabass::application::EditLockStatus::HeldByOther) {
+                std::cerr << "the command line does not see the restore onto the blank drive " << info.stickIdentifier
+                          << "\n";
+            }
+            assert(seen.status == seabass::application::EditLockStatus::HeldByOther);
             changes.clear();
+        }
+        {
+            FileLibraryEditLockStore cliStore(FileLibraryEditLockStore::defaultDirectory());
+            const auto info = seabass::infrastructure::system::readStickHardwareInfo(
+                seabass::pathToUtf8(stick), seabass::pathToUtf8(stick.filename()));
+            assert(cliStore.probe(info.stickIdentifier, "seabass-cli").status
+                       != seabass::application::EditLockStatus::HeldByOther
+                   && "let go of with the restore");
         }
         assert(!registry->stickJobRunning() && changes.count() >= 1 && "and its end too");
         fs::remove_all(stick);

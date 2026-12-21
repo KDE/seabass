@@ -2035,11 +2035,9 @@ QString TrackImportController::stickJobRefusal() const
     if (!job) {
         return {};
     }
-    const QString purpose = QString::fromStdString(job->purpose);
-    QString next = purpose == QLatin1String("backup") ? tr(" Import them when the backup is done, or cancel the backup.")
-                                                      : tr(" Import them when the restore is done.");
-    return tr("Not imported: ") + EditSessionRegistry::jobSentence(purpose, m_session->stickName())
-        + tr(" Nothing was copied.") + next;
+    return tr("Not imported: ")
+        + EditSessionRegistry::jobRefusalSentence(QString::fromStdString(job->purpose), m_session->stickName(),
+                                                  QStringLiteral("import"));
 }
 
 namespace
