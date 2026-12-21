@@ -52,16 +52,19 @@ struct BaselineAtSaveStart
 };
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 
-// The origin ledger of a save that wrote the rekordbox side and does not
-// record the baseline itself: merges the save's rekordbox writes into the
-// baseline as Seabass's own (domain::recordSeabassWrites), and advances
-// its pdb sequence to export.pdb's after the save only when the baseline
-// was current at save start (its sequence equal to export.pdb's then). Not
-// current means rekordbox exported in between, and advancing would hide
-// that export's changes; then only the ledger is merged.
+// The origin ledger of a save that does not record the baseline itself:
+// merges the save's rekordbox writes into the baseline as Seabass's own
+// (domain::recordSeabassWrites), and advances its pdb sequence to
+// export.pdb's after the save only when the baseline was current at save
+// start (its sequence equal to export.pdb's then). It advances on any save
+// that moved the sequence, with or without such writes: a playlist, folder,
+// import or grid copy save moves it too (#404). Not current means rekordbox
+// exported in between, and advancing would hide that export's changes;
+// then only the ledger is merged.
 //
-// Nothing when the stick had no baseline or the save wrote nothing on the
-// rekordbox side. Written atomically, `label`'s record backing the file up
+// Nothing when the stick had no baseline, or the save wrote nothing on the
+// rekordbox side and left export.pdb's sequence where it was (a failed
+// save among them). Written atomically, `label`'s record backing the file up
 // first if the upfront pass did not. Returns a warning, empty when it
 // recorded or had nothing to record.
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,

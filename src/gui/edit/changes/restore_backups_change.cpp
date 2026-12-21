@@ -159,6 +159,11 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
     return files;
 }
 
+void RestoreBackupsChange::beforeSave(SaveContext &ctx)
+{
+    ctx.noteRekordboxBaselineRecordedBySave();
+}
+
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
     QStringList missing;

@@ -46,6 +46,10 @@ public:
     }
 
     std::vector<std::string> otherFilesReplaced() const override;
+    // An Undo puts the stick's rekordbox baseline back with export.pdb,
+    // from the same backup: the save loop's ledger step must not move the
+    // record on after it (#404).
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:

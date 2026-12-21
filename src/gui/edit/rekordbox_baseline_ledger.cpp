@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <system_error>
 
 #include "application/path_key.hpp"
@@ -76,17 +77,44 @@ std::string baselineWriter()
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label)
 {
-    if (!start.exists || after.rekordboxWrites.empty()) {
+    if (!start.exists) {
         return {};
     }
-    const QString failed = QStringLiteral(
-        "This save's cue, rating and comment writes onto rekordbox could not be recorded in the stick's rekordbox baseline "
-        "(%1). Sync after %2 Export will not know Seabass wrote them, and asks rather than restores.");
+    const bool hasWrites = !after.rekordboxWrites.empty();
+    if (!hasWrites && ctx.saveFailed()) {
+        return {};  // went back: export.pdb is where it was, and so is the record
+    }
+    const QString rekordbox = productName(domain::product_names::kRekordbox);
+    const QString failed = hasWrites
+        ? QStringLiteral("This save's cue, rating and comment writes onto rekordbox could not be recorded in the stick's "
+                         "rekordbox baseline (%1). Sync after %2 Export will not know Seabass wrote them, and asks rather "
+                         "than restores.")
+        : QStringLiteral("The stick's rekordbox baseline could not be moved on with this save (%1). The stick may show "
+                         "its record as out of date until the next Sync after %2 Export.");
+
+    // Current at save start: the record follows export.pdb's sequence to
+    // where this save left it, whether or not the save wrote a cue, a rating
+    // or a comment (a playlist, a folder, an import or a grid copy moves it
+    // too, #404). Not current means rekordbox exported in between, and
+    // following would hide that export's changes.
+    const bool current = start.baselineSequence && start.pdbSequence && *start.baselineSequence == *start.pdbSequence;
+    std::optional<std::uint64_t> nowSequence;
+    if (current) {
+        const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
+        if (!now.hasRekordboxLibrary) {
+            return failed.arg(QStringLiteral("export.pdb could not be read after the save"), rekordbox);
+        }
+        nowSequence = now.librarySequence;
+    }
+    if (!hasWrites && (!nowSequence || *nowSequence == *start.pdbSequence)) {
+        return {};  // nothing written and nothing to follow
+    }
+
     const std::string stickRoot = ctx.stickRoot();
     std::string error;
     auto baseline = infrastructure::local::readRekordboxBaseline(pathFromUtf8(stickRoot), &error);
     if (!error.empty()) {
-        return failed.arg(QString::fromStdString(error), productName(domain::product_names::kRekordbox));
+        return failed.arg(QString::fromStdString(error), rekordbox);
     }
     if (!baseline) {
         return {};  // gone since the save started; nothing to merge into
@@ -94,15 +122,10 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites);
     const auto unlisted = domain::recordSeabassWrites(*baseline, writes);
 
-    const bool current = start.baselineSequence && start.pdbSequence && *start.baselineSequence == *start.pdbSequence;
     std::string sequenceNote = "sequence left at " + std::to_string(baseline->pdbSequence) + " (not current at save start)";
-    if (current) {
-        const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
-        if (!now.hasRekordboxLibrary) {
-            return failed.arg(QStringLiteral("export.pdb could not be read after the save"), productName(domain::product_names::kRekordbox));
-        }
-        baseline->pdbSequence = now.librarySequence;
-        sequenceNote = "sequence now " + std::to_string(now.librarySequence);
+    if (nowSequence) {
+        baseline->pdbSequence = *nowSequence;
+        sequenceNote = "sequence now " + std::to_string(*nowSequence);
     }
     baseline->recordedAtUnix =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -110,7 +133,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     if (!infrastructure::local::writeRekordboxBaseline(
             pathFromUtf8(stickRoot), *baseline, [&](const std::string &path) { ctx.backupOnce(path, label); },
             &error)) {
-        return failed.arg(QString::fromStdString(error), productName(domain::product_names::kRekordbox));
+        return failed.arg(QString::fromStdString(error), rekordbox);
     }
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "
