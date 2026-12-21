@@ -339,6 +339,22 @@ TestCase {
         bothScroll(t, "after a playlist moved");
         const summary = saveAndWait(t);
         compare(summary.error, "", JSON.stringify(summary));
+        // The playlist drag stays within the top level, so it stages that
+        // level's new order (#384). The fixture's rekordbox has two
+        // playlists called "Playlist" there, and the sidebar shows them as
+        // one row, so Save leaves the order out in every library and says
+        // so. The summary is modal and waits for OK, and while it is open a
+        // wheel turn belongs to it, not to the list. It is let go with a
+        // click on OK, as a person would do. The other three edits are saved.
+        compare(summary.skipped, 1, JSON.stringify(summary));
+        verify(/The new order of the top level .* is not saved in any library: rekordbox has two playlists called "Playlist"/
+               .test(summary.notes), summary.notes);
+        const summaryDialog = findChild(t.page, "summaryDialog");
+        tryCompare(summaryDialog, "opened", true, 15000, "the skipped order is said");
+        const ok = findChild(summaryDialog, "okButton");
+        waitForRendering(ok);
+        mouseClick(ok);
+        tryCompare(summaryDialog, "visible", false, 5000);
         // The stick is read again after the save: scrolled while the rows
         // are put back, the list starts at the top again.
         tryVerify(() => !t.scan.busy, 120000, "the stick is read again");
