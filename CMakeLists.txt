@@ -5909,6 +5909,12 @@ if(TARGET seabass_edit)
     target_link_libraries(format_write_session_test PRIVATE seabass_edit Qt6::Core)
     add_test(NAME format_write_session_test COMMAND format_write_session_test)
 
+    # Where a save keeps the copies it takes of what it changes (#401).
+    add_executable(save_checkpoint_folder_test tests/save_checkpoint_folder_test.cpp)
+    target_include_directories(save_checkpoint_folder_test PRIVATE src tests)
+    target_link_libraries(save_checkpoint_folder_test PRIVATE seabass_edit Qt6::Core)
+    add_test(NAME save_checkpoint_folder_test COMMAND save_checkpoint_folder_test)
+
     # A library file another program has open while it is replaced (#271).
     add_executable(open_file_replace_test tests/open_file_replace_test.cpp)
     target_include_directories(open_file_replace_test PRIVATE src tests)

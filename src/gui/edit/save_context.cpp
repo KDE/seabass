@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/save_context.hpp"
+#include <QStandardPaths>
 #include "infrastructure/backup/interrupted_save.hpp"
 
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -196,6 +197,69 @@ infrastructure::backup::FilesystemBackupStore &SaveContext::archiveStore()
         m_backupStore->setArchiveRepairLog([this](const std::string &note) { log().record("save: " + note); });
     }
     return *m_backupStore;
+}
+
+namespace {
+std::filesystem::path &checkpointFolderForTesting()
+{
+    static std::filesystem::path folder;
+    return folder;
+}
+constexpr const char *SaveCheckpointPrefix = "seabass-save-checkpoint-";
+constexpr const char *ChangeCheckpointPrefix = "seabass-change-checkpoint-";
+}  // namespace
+
+std::filesystem::path SaveContext::checkpointFolder()
+{
+    std::error_code ec;
+    fs::path folder = checkpointFolderForTesting();
+    if (folder.empty()) {
+        const QString cache = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+        if (!cache.isEmpty()) {
+            folder = pathFromQString(cache) / "seabass" / "checkpoints";
+        }
+    }
+    if (!folder.empty()) {
+        fs::create_directories(folder, ec);
+        if (!ec && fs::is_directory(folder, ec)) {
+            return folder;
+        }
+    }
+    // No cache folder to be had: the temporary one, as before. The room
+    // check in protectFile() measures whichever is used.
+    return fs::temp_directory_path();
+}
+
+void SaveContext::removeStaleCheckpointFolders() noexcept
+{
+    try {
+        std::vector<fs::path> places{checkpointFolder()};
+        std::error_code ec;
+        const fs::path temp = fs::temp_directory_path(ec);
+        if (!ec && temp != places.front()) {
+            places.push_back(temp);
+        }
+        for (const fs::path &place : places) {
+            std::error_code listEc;
+            for (const auto &entry : fs::directory_iterator(place, listEc)) {
+                const std::string name = pathToUtf8(entry.path().filename());
+                std::error_code typeEc;
+                if (!entry.is_directory(typeEc)
+                    || !(infrastructure::ownerIsGone(name, SaveCheckpointPrefix)
+                         || infrastructure::ownerIsGone(name, ChangeCheckpointPrefix))) {
+                    continue;
+                }
+                std::error_code removeEc;
+                fs::remove_all(entry.path(), removeEc);
+            }
+        }
+    } catch (const std::exception &) {
+    }
+}
+
+void SaveContext::setCheckpointFolderForTesting(const std::filesystem::path &folder)
+{
+    checkpointFolderForTesting() = folder;
 }
 
 namespace {
@@ -1706,7 +1770,7 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
             std::optional<infrastructure::ScratchDirGuard> &dir = firstInSave ? m_saveCheckpointDir : m_checkpointDir;
             if (!dir) {
                 dir.emplace(infrastructure::makeOwnFolder(
-                    fs::temp_directory_path(), firstInSave ? "seabass-save-checkpoint-" : "seabass-change-checkpoint-"));
+                    checkpointFolder(), firstInSave ? SaveCheckpointPrefix : ChangeCheckpointPrefix));
             }
             // Refused up front with the numbers, rather than as a bare "no
             // space left" halfway through a copy. Either way the change

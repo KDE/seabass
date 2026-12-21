@@ -73,8 +73,9 @@ const std::vector<Allowed> &knownLargeFiles()
          "is in; the other two uses sweep stale copies and name temp in an error"},
         {"src/gui/edit/format_write_session.cpp", 1,
          "DATABASE COPY: whole-file scratch copy of the catalog database for a large save, copied back at the end"},
-        {"src/gui/edit/save_context.cpp", 1,
-         "DATABASE COPY: per-save and per-change checkpoints of every file a change writes, databases included"},
+        {"src/gui/edit/save_context.cpp", 2,
+         "the checkpoints of every file a change writes go to the cache folder (#401); temp is only the fallback "
+         "when that folder cannot be made, and the place the sweep of earlier versions' leftovers looks"},
         {"src/infrastructure/engine/libdjinterop_engine_library_creator.cpp", 1,
          "DATABASE BUILD: Create Engine Library builds the whole new m.db in temp, then copies it to the stick"},
     };

@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "application/prefetch_registry.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/async_request.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -264,6 +265,10 @@ int main(int argc, char **argv)
         useSystemTheme,
         QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/seabass"));
 #endif
+
+    // What a save that crashed left of its copies (#401); a second Seabass's
+    // own folders stay.
+    seabass::gui::SaveContext::removeStaleCheckpointFolders();
 
     // On the heap so it can go before the end of main(): see below.
     auto engine = std::make_unique<QQmlApplicationEngine>();

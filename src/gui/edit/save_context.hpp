@@ -20,6 +20,7 @@
 
 #include <functional>
 #include <future>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -197,6 +198,21 @@ public:
     // LibraryEditSession, which makes its own SaveContext out of the
     // test's reach. nullopt (the default) measures, as production does.
     static void setDefaultMeasuredSpaceForTesting(const std::optional<infrastructure::backup::StickSpace> &space);
+
+    // Where the copies of the files a change is about to write go (#401):
+    // the cache folder on the computer's disk, "seabass/checkpoints", not the
+    // temporary folder, which is memory on many Linux systems. The temporary
+    // folder only when the cache one cannot be made. Each save's own folders
+    // in it are removed when the save is over.
+    static std::filesystem::path checkpointFolder();
+    // The folders of saves whose program is gone (it crashed), in the cache
+    // folder and in the temporary one, where earlier versions put them. A
+    // folder of a program still running (a second Seabass) is left alone.
+    // Never throws; called when Seabass starts.
+    static void removeStaleCheckpointFolders() noexcept;
+    // Test seam, process-wide: the folder checkpointFolder() answers with.
+    // Empty (the default) is production's.
+    static void setCheckpointFolderForTesting(const std::filesystem::path &folder);
 
     // What earlier saves measured of this stick's writing in this port,
     // and the Performance page's read speed, for FormatWriteSession's

@@ -153,7 +153,10 @@ int main()
             std::to_string(system::currentPid()) + "-" + std::to_string(system::currentProcessStartId()) + "-";
         const auto foldersOf = [&own](const std::string &prefix) {
             int count = 0;
-            for (const auto &entry : fs::directory_iterator(fs::temp_directory_path())) {
+            // The save's copies are in the cache folder (#401), its scratch copy in the temporary one.
+            const fs::path where = prefix.find("checkpoint") != std::string::npos ? SaveContext::checkpointFolder()
+                                                                                  : fs::temp_directory_path();
+            for (const auto &entry : fs::directory_iterator(where)) {
                 count += seabass::pathToUtf8(entry.path().filename()).starts_with(prefix + own) ? 1 : 0;
             }
             return count;
