@@ -773,7 +773,11 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
     // The save's own error, kept beside the pull: the pull may not be what
     // stopped it (#371).
     // Not when that error is the pull itself: the line says it once.
-    const bool errorIsThePull = error.contains(QStringLiteral(" was removed"));
+    // The session words its pull errors with the stick's name as the
+    // sentence's subject (LibraryEditSession: "USB Stick X" or "The stick"):
+    // another error that only mentions something removed keeps its words.
+    const bool errorIsThePull = (error.startsWith(QStringLiteral("USB Stick ")) || error.startsWith(QStringLiteral("The stick")))
+        && error.contains(QStringLiteral(" was removed"));
     const QString stoppedWith = error.isEmpty() || errorIsThePull ? QString()
                                                                   : QStringLiteral(" It stopped with: ") + withStop(error);
 

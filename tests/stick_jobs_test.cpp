@@ -1835,6 +1835,13 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
            true, true, QStringLiteral("pulled"),
            QStringLiteral("USB Stick BLUE was removed during the sync. Nothing was written, and the changes are still "
                           "staged. Plug it back in and press Save on Sync Cue Points."));
+    // An error of its own that only mentions something removed: kept.
+    result(with({{"written", 0}, {"total", 120},
+                 {"error", QStringLiteral("No playlist with id=7 any more (it was removed since it was looked up)")}}),
+           true, true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync. It stopped with: No playlist with id=7 any more "
+                          "(it was removed since it was looked up). Nothing was written, and the changes are still "
+                          "staged. Plug it back in and press Save on Sync Cue Points."));
     // Every item there already: said as SaveSummary.js says it.
     result(with({{"written", 0}, {"total", 0}, {"alreadyDone", 3}}), false, false, QStringLiteral("whole"),
            QStringLiteral("3 cue points already there on USB Stick BLUE, nothing synced."));
