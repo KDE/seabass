@@ -724,6 +724,71 @@ int main(int argc, char **argv)
         std::cout << "case 14 (a file that could not be seen is named) done\n";
     }
 
+    // ---- 15. a background save cut off by a pull (#371 with #232) --------------------------------------
+    // The bar says the stick went (one line, "pulled", not a plain
+    // failure), and once the very stick is back the page offers Carry On.
+    // Nothing runs by itself: a background save nobody confirmed is
+    // refused, and only the yes to Carry On puts the cut-off save back
+    // and writes the rest.
+    {
+        Stick stick(scratch / "fifteen");
+        const QString id = QStringLiteral("lib-s5-fifteen");
+        LibraryEditSession *session = open(id, stick);
+        for (const QVariant &line : registry.backgroundResults()) {
+            registry.dismissBackgroundResult(line.toMap().value("id").toInt());
+        }
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        check(session->stage(std::make_unique<LineChange>(stick.files(), true)), "case 15: a change staged");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        session->saveInBackground();
+        const QVariantMap summary = finishOne(finished);
+        check(summary.value("passive").toBool() && !summary.value("error").toString().isEmpty(),
+              "case 15: the background save is cut off: " + summary.value("error").toString().toStdString());
+        // The stick list hears of the pull after the save has failed.
+        registry.onStickRemoved(id, QStringLiteral("S5"));
+        QVariantList mine;
+        for (const QVariant &line : registry.backgroundResults()) {
+            if (line.toMap().value("libraryId").toString() == id) {
+                mine.append(line);
+            }
+        }
+        check(mine.size() == 1, "case 15: one line on the bar, got " + std::to_string(mine.size()));
+        const QVariantMap line = mine.value(0).toMap();
+        check(line.value("kind").toString() == QStringLiteral("pulled"),
+              "case 15: said as pulled, not as a failure: " + line.value("kind").toString().toStdString() + ": "
+                  + line.value("text").toString().toStdString());
+        check(line.value("interrupted").toBool(), "case 15: and as cut off partway");
+        check(registry.stickRemovedSession() == nullptr, "case 15: no modal notice as well");
+        pulled = false;
+        registry.onStickReturned(id, QStringLiteral("hardware"), pathToQString(stick.root));
+        check(session->interruptedSave() && session->saveFinishesInterruptedFirst(),
+              "case 15: back, the page offers Carry On");
+        check(stick.lines() == std::vector<int>{1, 0, 0} && session->pendingCount() == 1 && !session->writing(),
+              "case 15: nothing ran by itself (lines " + said(stick.lines()) + ")");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        session->saveInBackground();
+        check(!session->writing() && stick.lines() == std::vector<int>{1, 0, 0},
+              "case 15: a background save nobody confirmed is refused (lines " + said(stick.lines()) + ")");
+        // Its refusal was told as a save that ended: not the one waited for next.
+        finished.clear();
+        // The page's Save, the question answered with Carry On.
+        session->confirmCarryOn();
+        session->setBackgroundTag(QStringLiteral("sync"));
+        session->saveInBackground();
+        const QVariantMap carried = finishOne(finished);
+        check(carried.value("error").toString().isEmpty(),
+              "case 15: Carry On ends well: " + carried.value("error").toString().toStdString());
+        check(stick.lines() == std::vector<int>{1, 1, 1} && session->pendingCount() == 0 && !session->interruptedSave(),
+              "case 15: each stand-in carries the line once (lines " + said(stick.lines()) + ")");
+        for (const QVariant &l : registry.backgroundResults()) {
+            const QVariantMap m = l.toMap();
+            check(m.value("libraryId").toString() != id || m.value("kind").toString() != QStringLiteral("failed"),
+                  "case 15: no failed line for it: " + m.value("text").toString().toStdString());
+        }
+        std::cout << "case 15 (a background save cut off by a pull) done\n";
+    }
+
     infrastructure::setDurableStepFailureForTests(nullptr);
     if (failures > 0) {
         std::cerr << "carry_on_interrupted_save_test: " << failures << " FAILED\n";
