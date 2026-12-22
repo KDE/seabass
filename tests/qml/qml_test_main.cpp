@@ -997,14 +997,15 @@ public:
 
     // Every file under a stick's root with its SHA-256, sorted: what a test
     // compares to say that nothing was written. Without the databases'
-    // "-shm" and "-wal": reading a database makes and removes those.
-    Q_INVOKABLE QStringList filesOf(const QString &stickRoot) const
+    // "-shm" and "-wal": reading a database makes and removes those. With
+    // `withWal` the logs count too, for a comparison with no read between.
+    Q_INVOKABLE QStringList filesOf(const QString &stickRoot, bool withWal = false) const
     {
         QStringList files;
         QDirIterator it(stickRoot, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             QFile file(it.next());
-            if (file.fileName().endsWith(QLatin1String("-shm")) || file.fileName().endsWith(QLatin1String("-wal"))) {
+            if (file.fileName().endsWith(QLatin1String("-shm")) || (!withWal && file.fileName().endsWith(QLatin1String("-wal")))) {
                 continue;
             }
             QCryptographicHash hash(QCryptographicHash::Sha256);

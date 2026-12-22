@@ -160,6 +160,20 @@ TestCase {
         verify(!saveFitted, "the save fitted, so the stick was not full: the fill left too much room (see above)");
     }
 
+    // What a save writes: the catalogs, their write-ahead logs and the
+    // analysis files. Not the whole stick: the filler alone is gigabytes.
+    function libraryFiles() {
+        var all = [];
+        var folders = ["/PIONEER/rekordbox", "/PIONEER/USBANLZ", "/Engine Library/Database2"];
+        for (var i = 0; i < folders.length; ++i) {
+            var files = stickFixture.filesOf(stickRoot + folders[i], true);
+            for (var j = 0; j < files.length; ++j) {
+                all.push(folders[i] + files[j]);
+            }
+        }
+        return all;
+    }
+
     // Issue #27: a save that fitted, and an undo that may not. The rig's
     // second fill leaves room for the save (about 1.2 MB) and not
     // necessarily for its undo, which keeps a copy of what it overwrites
@@ -179,12 +193,16 @@ TestCase {
         compare(summary.written, run.staged);
         verify(s.canUndo === true, "the save left something to undo");
 
+        var saved = libraryFiles();
+        verify(saved.length > 0, "there are library files to compare");
         var undone = createTemporaryObject(spyComponent, testCase, {target: s, signalName: "saveFinished"});
         s.undoLastSave();
         tryVerify(function() { return undone.count > 0; }, 600000);
         var undo = undone.signalArguments[0][0];
         console.log("  undo on a nearly full stick: " + Live.summaryLine(undo));
         compare(EditSessionRegistry.anyWriting, false);
+        // Before anything reads the catalogs again.
+        var afterUndo = libraryFiles();
 
         var readBack = createTemporaryObject(scanController, testCase);
         readBack.scan("rekordbox", rekordboxPath);
@@ -198,6 +216,7 @@ TestCase {
                    "an undo that fails on a full stick says the stick is the problem: " + undo.error);
             verify(undo.error.indexOf("could not read") < 0 && undo.error.indexOf("damaged") < 0,
                    "and does not blame the backup: " + undo.error);
+            compare(afterUndo, saved, "a refused undo leaves every library file as the save left it");
             console.log("  refused cleanly; the save stays and the stick's reference restore follows");
         } else {
             // A whole undo, or nothing: the runner then checks the catalogs

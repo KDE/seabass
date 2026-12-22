@@ -1166,8 +1166,10 @@ runner exit 0 without running anything):
   exFAT disk image holding the anonymized fixture
   (`tools/rig-small-stick.sh`). A release's round
   (`RIG_HUMAN_CHECKS=all`) runs them on stick A, as does Windows, or a
-  machine without the tools to make the image. Either way it fills the
-  stick with a filler file first and deletes it afterwards.
+  machine without the tools to make the image, which the round says at its
+  start. Either way it fills the stick with a filler file first and deletes
+  it afterwards. An undo refused for space is judged by the test itself:
+  the catalogs and analysis files are as the save left them.
 - `tst_LiveEditMode.qml`'s `test_13`, with `SEABASS_RIG_DELETE_ORPHANS`:
   Free Up Space, cancelled part-way and then finished. It plants
   its own list by saving a Clean Up and not undoing it, and deletes audio

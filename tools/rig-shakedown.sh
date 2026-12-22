@@ -703,6 +703,10 @@ quit_with_changes() {
 # release's round (RIG_HUMAN_CHECKS=all) fills stick A itself, and so does
 # Windows, which cannot attach an image.
 f4_real_stick() { [ "${RIG_HUMAN_CHECKS:-due}" = all ] || ! small_stick_supported; }
+if [ "${RIG_HUMAN_CHECKS:-due}" != all ] && ! small_stick_supported; then
+    echo "no small virtual stick here (missing: $small_stick_missing):"
+    echo "  F4 and C6 fill the round's stick A, $A, which takes about half an hour"
+fi
 
 # Puts the stick to fill in F4_STICK.
 f4_stick() {
@@ -980,7 +984,15 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
         sync
         echo "filler removed; $(/bin/df -hP "$F4_STICK" | awk 'NR==2 {print $4}') free again"
     fi
-    unchanged_catalogs "$F4_STICK" || rc=1
+    # A refused undo leaves the save in place, so the pre-save baseline is
+    # not what the stick should hold. The test has then compared the files
+    # before and after the refusal itself, and prints this line after it.
+    if grep -q "refused cleanly; the save stays" "$out/live-${test//:/_}.txt" 2>/dev/null; then
+        echo "the undo was refused and left the stick as the save did (compared by the test):"
+        echo "  not compared with the baseline from before the save"
+    else
+        unchanged_catalogs "$F4_STICK" || rc=1
+    fi
     return $rc
 }
 
@@ -1056,12 +1068,7 @@ full_stick_undo() {
     # already on the stick. C6 removes it.
     local keep=0
     f4_real_stick && rig_wants C6-target-too-small && keep=1
-    # On the image a save takes about 0.8 MB and its undo needs 1.6 MB
-    # free: the real stick's margin leaves too little, and a refused undo
-    # fails the catalog comparison.
-    local leave_kb=1600
-    f4_real_stick || leave_kb=4096
-    fill_and_run "$leave_kb" LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
+    fill_and_run 1600 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
 }
 
 cli_sync_dry_run() {

@@ -14,14 +14,31 @@
 small_stick_label=RIGSMALL
 small_stick_device=""
 
+# When it says no, small_stick_missing names what this computer lacks.
 small_stick_supported() {
-    rig_is_windows && return 1
-    command -v sqlite3 >/dev/null || return 1
-    if [ "$rig_os" = "Darwin" ]; then
-        command -v hdiutil >/dev/null && command -v newfs_exfat >/dev/null
-    else
-        command -v udisksctl >/dev/null && command -v mkfs.exfat >/dev/null
+    small_stick_missing=""
+    if rig_is_windows; then
+        small_stick_missing="a way to attach a disk image on Windows"
+        return 1
     fi
+    local tool tools="sqlite3 udisksctl mkfs.exfat"
+    [ "$rig_os" = "Darwin" ] && tools="sqlite3 hdiutil newfs_exfat"
+    for tool in $tools; do
+        command -v "$tool" >/dev/null || small_stick_missing="$small_stick_missing $tool"
+    done
+    small_stick_missing="${small_stick_missing# }"
+    [ -z "$small_stick_missing" ]
+}
+
+# udisks2 lets a desktop session attach and mount its own image unasked;
+# from elsewhere it wants a password, which is refused rather than asked for.
+small_stick_refused() {  # what udisksctl said
+    echo "$1"
+    case "$1" in
+        *NotAuthorized*)
+            echo "udisks2 wants a password for this, which a round does not give:"
+            echo "run the round from this computer's desktop session, not over ssh" ;;
+    esac
 }
 
 # Makes and mounts the stick; its mount point is left in small_stick_mount.
@@ -41,13 +58,16 @@ small_stick_make() {  # <folder for the image> <fixture> [MB, default 400]
         rm -f "$folder/rigsmall.img"
         truncate -s "${mb}M" "$folder/rigsmall.img" || return 1
         mkfs.exfat -c 32K -L "$small_stick_label" "$folder/rigsmall.img" >/dev/null || return 1
-        small_stick_device=$(udisksctl loop-setup -f "$folder/rigsmall.img" | grep -o '/dev/loop[0-9]*')
-        [ -n "$small_stick_device" ] || return 1
+        local said
+        said=$(udisksctl loop-setup --no-user-interaction -f "$folder/rigsmall.img" 2>&1) \
+            || { small_stick_refused "$said"; return 1; }
+        small_stick_device=$(printf '%s' "$said" | grep -o '/dev/loop[0-9]*')
+        [ -n "$small_stick_device" ] || { echo "$said"; return 1; }
         # A desktop may mount it by itself first; what counts is below.
-        udisksctl mount -b "$small_stick_device" >/dev/null 2>&1 || true
+        said=$(udisksctl mount --no-user-interaction -b "$small_stick_device" 2>&1) || true
     fi
     small_stick_mount=$(device_mount_point "$small_stick_device")
-    [ -n "$small_stick_mount" ] || return 1
+    [ -n "$small_stick_mount" ] || { small_stick_refused "${said:-the image did not mount}"; return 1; }
     mkdir -p "$small_stick_mount/PIONEER" "$small_stick_mount/Engine Library" || return 1
     cp -R "$fixture/rekordbox/." "$small_stick_mount/PIONEER/" || return 1
     cp -R "$fixture/engine/." "$small_stick_mount/Engine Library/" || return 1
@@ -73,8 +93,8 @@ small_stick_remove() {  # <folder for the image>
         rm -f "$1/rigsmall.sparseimage"
     else
         [ -n "$(device_mount_point "$small_stick_device")" ] \
-            && { udisksctl unmount -b "$small_stick_device" >/dev/null || return 1; }
-        udisksctl loop-delete -b "$small_stick_device" >/dev/null || return 1
+            && { udisksctl unmount --no-user-interaction -b "$small_stick_device" >/dev/null || return 1; }
+        udisksctl loop-delete --no-user-interaction -b "$small_stick_device" >/dev/null || return 1
         rm -f "$1/rigsmall.img"
     fi
     small_stick_device=""
