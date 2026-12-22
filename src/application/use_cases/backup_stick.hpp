@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -49,6 +51,10 @@ extern std::function<void()> archiveOpenedForTesting;
 
 // For tests: called before each file and database is written to the archive.
 extern std::function<void()> archiveWriteForTesting;
+// For tests: called before every operation on the archive ("archive") or its
+// journal ("journal"): open, size, append, readAt, truncate, barrier, and
+// "write" for archiveWriteForTesting. Throwing ArchiveIoError fails it.
+extern std::function<void(std::string_view file, std::string_view op)> archiveFileOpForTesting;
 
 struct BackupStickOptions
 {
@@ -301,6 +307,10 @@ public:
 
     static BackupStickOutcome execute(const BackupStickOptions &options,
                                       ProgressReporter &reporter = NullProgressReporter::instance());
+
+private:
+    static BackupStickOutcome executeRun(const BackupStickOptions &options, ProgressReporter &reporter,
+                                         const std::shared_ptr<std::atomic<bool>> &archiveIoFailed);
 };
 
 }  // namespace seabass::application

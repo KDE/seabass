@@ -331,35 +331,98 @@ void anIdleControllerGoesWithItsPage()
 // #232 S6 review: a backup that waits to run again after a pull keeps that
 // only while its page is open. Closed, nothing runs by itself later, and the
 // user is told so instead of the job going quietly.
+const QString closedPageTold = QStringLiteral("With its page closed, the backup of USB Stick STICKA does not run again by "
+                                              "itself: open Full Stick Backup to start it again.");
+
+// The rerun of a run that just ended, its stick pulled and waited for.
+void waitForAPulledStick(seabass::gui::PulledTaskRerun &rerun)
+{
+    rerun.begin(QStringLiteral("The backup of USB Stick STICKA"), {});
+    rerun.end(true);
+    rerun.watchForTesting().arm(QStringLiteral("/media/STICKA"), QStringLiteral("strong"), QStringLiteral("library"),
+                                QString(), QString());
+}
+
 void aClosedBackupPageDropsItsRerun()
 {
     Fixture f;
     StickJobs *jobs = StickJobs::instance();
     QPointer<StickBackupController> backup(f.open(f.stickA, "STICKA"));
-    // A run just ended that wrote nothing: a pull heard in the next moment
-    // would still make it wait for its stick.
-    seabass::gui::PulledTaskRerun &rerun = backup->rerunForTesting();
-    rerun.setSettleMsForTesting(60'000);
-    rerun.begin(QStringLiteral("The backup of USB Stick STICKA"), {});
-    rerun.end(true);
+    // A run just ended and its stick was pulled: it waits for the stick.
+    waitForAPulledStick(backup->rerunForTesting());
     spinABit();
-    expect(backup && backup->rerunPending(), "page open: the run still listens for its stick");
+    expect(backup && backup->rerunPending(), "page open: the run waits for its stick");
     jobs->close(backup);
     spinABit();
     expect(backup && !backup->rerunPending(), "page closed: nothing is left to run again");
-    const QString told = QStringLiteral("With its page closed, the backup of USB Stick STICKA does not run again by "
-                                        "itself: open Full Stick Backup to start it again.");
     // Said on the bar, where the user is: the page had nothing open to say
     // it on (its result, if any, was shown on the page).
     seabass::gui::StickJobItem *item = backup ? itemOf(jobs, backup) : nullptr;
     const QVariantMap row = item ? item->result() : QVariantMap();
     expect(row.value(QStringLiteral("kind")).toString() == QStringLiteral("notRerun")
-               && row.value(QStringLiteral("message")).toString() == told,
+               && row.value(QStringLiteral("message")).toString() == closedPageTold,
            "the bar's row says it will not run again by itself", row.value(QStringLiteral("message")).toString().toStdString());
     const QVariantList unseen = backup ? jobs->takeUnseen(backup) : QVariantList();
     const QString message = unseen.isEmpty() ? QString() : unseen.first().toMap().value(QStringLiteral("message")).toString();
-    expect(unseen.size() == 1 && message == told, "and the page says it when opened again", message.toStdString());
+    expect(unseen.size() == 1 && message == closedPageTold, "and the page says it when opened again", message.toStdString());
     expect(jobs->countForTesting() == 1, "the row keeps the job");
+    if (item) {
+        item->dismiss();
+    }
+    expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "Closed, the job goes");
+}
+
+// A write that failed on a stick that was not pulled: the run listened a
+// moment for a late pull that never came. The bar keeps how it ended.
+void aClosedBackupPageKeepsAPlainFailure()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<StickBackupController> backup(f.open(f.stickA, "STICKA"));
+    seabass::gui::PulledTaskRerun &rerun = backup->rerunForTesting();
+    rerun.setSettleMsForTesting(60'000);
+    rerun.begin(QStringLiteral("The backup of USB Stick STICKA"), {});
+    rerun.end(false);
+    spinABit();
+    expect(backup && backup->rerunPending(), "page open: the run listens a moment for a late pull");
+    const QString failed = QStringLiteral("The backup could not be written, so it was not changed: Input/output error");
+    jobs->close(backup);
+    // How the run ended, said while no page has it.
+    emit backup->outcome(QStringLiteral("failed"), failed, 0);
+    spinABit();
+    expect(backup && !backup->rerunPending(), "page closed: nothing is left to run again");
+    seabass::gui::StickJobItem *item = backup ? itemOf(jobs, backup) : nullptr;
+    const QVariantMap row = item ? item->result() : QVariantMap();
+    expect(row.value(QStringLiteral("kind")).toString() == QStringLiteral("failed")
+               && row.value(QStringLiteral("message")).toString() == failed,
+           "the bar still says it failed and why, and nothing about running again",
+           row.value(QStringLiteral("message")).toString().toStdString());
+    expect(jobs->countForTesting() == 1, "the row keeps the job");
+    if (item) {
+        item->dismiss();
+    }
+    expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "Closed, the job goes");
+}
+
+// A pull, and the bar already shows how the run ended: that stays, and the
+// sentence comes after it.
+void aClosedBackupPageAddsToAShownResult()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<StickBackupController> backup(f.open(f.stickA, "STICKA"));
+    waitForAPulledStick(backup->rerunForTesting());
+    spinABit();
+    const QString failed = QStringLiteral("The backup could not be written, so it was not changed: Input/output error");
+    jobs->close(backup);
+    emit backup->outcome(QStringLiteral("failed"), failed, 0);
+    spinABit();
+    expect(backup && !backup->rerunPending(), "page closed: nothing is left to run again");
+    seabass::gui::StickJobItem *item = backup ? itemOf(jobs, backup) : nullptr;
+    const QVariantMap row = item ? item->result() : QVariantMap();
+    expect(row.value(QStringLiteral("kind")).toString() == QStringLiteral("failed")
+               && row.value(QStringLiteral("message")).toString() == failed + QLatin1Char(' ') + closedPageTold,
+           "the result and its reason stay, the sentence follows", row.value(QStringLiteral("message")).toString().toStdString());
     if (item) {
         item->dismiss();
     }
@@ -2769,6 +2832,8 @@ int main(int argc, char **argv)
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
     aClosedBackupPageDropsItsRerun();
+    aClosedBackupPageKeepsAPlainFailure();
+    aClosedBackupPageAddsToAShownResult();
     aSecondJobIsRefused();
     stopAllKeepsWhatWasCopied();
     aRefusedKeepStillLetsTheWindowClose();

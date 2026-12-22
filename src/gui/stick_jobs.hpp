@@ -71,6 +71,8 @@ public:
 
     void setHasPage(bool hasPage);
     void setResult(const QVariantMap &result);
+    // Adds a sentence after the shown result's message, which stays.
+    void appendToMessage(const QString &sentence);
 
 signals:
     void changed();

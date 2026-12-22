@@ -964,12 +964,18 @@ void pulledBackupComesBackToABusyPage()
 // fails (a read or write error, as when that stick is pulled mid-write);
 // the pull is heard only after the run ended, as it usually is. Carry On
 // once that very stick is back. A full disk, a cancel, or a drive that
-// cannot be told apart from another waits for nothing.
+// cannot be told apart from another waits for nothing. The same when the
+// pull fails the index being written (commit) or the journal as the update
+// starts (begin).
 void archiveStickPulledDuringTheWrite()
 {
-    enum class Case { PulledLate, DiskFullThenPull, UserStopped, DriveWithoutId };
-    for (const Case c : {Case::PulledLate, Case::DiskFullThenPull, Case::UserStopped, Case::DriveWithoutId}) {
+    enum class Case { PulledLate, PulledDuringCommit, PulledDuringBegin, DiskFullThenPull, UserStopped, DriveWithoutId };
+    for (const Case c : {Case::PulledLate, Case::PulledDuringCommit, Case::PulledDuringBegin, Case::DiskFullThenPull,
+                         Case::UserStopped, Case::DriveWithoutId}) {
+        const bool waits = c == Case::PulledLate || c == Case::PulledDuringCommit || c == Case::PulledDuringBegin;
         const std::string what = c == Case::PulledLate         ? "archive stick pulled mid-write, heard late: "
+                                 : c == Case::PulledDuringCommit ? "archive stick pulled while the index is written, heard late: "
+                                 : c == Case::PulledDuringBegin  ? "archive stick pulled as the update starts, heard late: "
                                  : c == Case::DiskFullThenPull ? "archive disk full, then its stick pulled: "
                                  : c == Case::UserStopped      ? "backup stopped by the user, ends failed, then pulled: "
                                                                : "archive on a drive without an id, pulled mid-write: ";
@@ -1010,7 +1016,19 @@ void archiveStickPulledDuringTheWrite()
             wasBackingUp = page.backingUp();
         });
         StickBackupController *pagePtr = &page;
+        bool failedOnce = false;
+        archiveFileOpForTesting = [c, &failedOnce](std::string_view file, std::string_view op) {
+            const bool hit = (c == Case::PulledDuringCommit && file == "archive" && op == "barrier")
+                             || (c == Case::PulledDuringBegin && file == "journal" && op == "append");
+            if (hit && !failedOnce) {
+                failedOnce = true;
+                throw seabass::infrastructure::stick_backup::ArchiveIoError("Input/output error");
+            }
+        };
         archiveWriteForTesting = [c, pagePtr] {
+            if (c == Case::PulledDuringCommit || c == Case::PulledDuringBegin) {
+                return;
+            }
             if (c == Case::DiskFullThenPull) {
                 throw seabass::infrastructure::stick_backup::ArchiveDiskFullError("No space left on device");
             }
@@ -1021,12 +1039,16 @@ void archiveStickPulledDuringTheWrite()
         };
         f.backUp();
         archiveWriteForTesting = {};
+        archiveFileOpForTesting = {};
         expect(runs == 1 && !page.busy(), what + "the run ran and failed");
+        if (c == Case::PulledDuringCommit || c == Case::PulledDuringBegin) {
+            expect(failedOnce, what + "the run reached the operation that fails");
+        }
         // Only now, with the run over, is the pull heard.
         fs::rename(arch, f.root / "ARCH-away");
         seabass::gui::StickEvents::instance().announceStickGone(archRoot);
         spinUntil([] { return false; }, 300);
-        if (c != Case::PulledLate) {
+        if (!waits) {
             expect(!page.rerunForTesting().waiting() && !page.canCarryOn(), what + "nothing waits for the stick");
         } else {
             expect(page.rerunForTesting().waiting() && !page.canCarryOn(),
@@ -1036,7 +1058,7 @@ void archiveStickPulledDuringTheWrite()
         seabass::gui::StickEvents::instance().announceStickBack(archRoot, QStringLiteral("hardware"),
                                                                 c == Case::DriveWithoutId ? QString()
                                                                                           : QStringLiteral("uuid-R"));
-        if (c == Case::PulledLate) {
+        if (waits) {
             spinUntil([&] { return page.canCarryOn(); });
             expect(runs == 1 && page.canCarryOn(), what + "back: Carry On, nothing runs by itself");
         } else {

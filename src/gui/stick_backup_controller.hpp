@@ -115,6 +115,9 @@ public:
     // Something could still run again or be offered (StickJobs: a page
     // closed meanwhile drops it and says so).
     bool rerunPending() const { return m_rerun.pending(); }
+    // A stick was really pulled: its return is waited for, or Carry On is
+    // offered. Not a late pull merely listened for after a failed write.
+    bool rerunHeardAPull() const { return m_rerun.waiting() || m_rerun.carryOnOffered(); }
     void dropRerun();
     // Tests: ends a backup run of `activity` ("backup", "keep" or
     // "discard") with `outcome`, as onRunFinished does, without running one:

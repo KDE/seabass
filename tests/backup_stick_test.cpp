@@ -1008,6 +1008,59 @@ int main()
         assert(outcome.archiveWriteFailed == !full && "only a write that is not a full disk says so");
     }
     std::cout << "case 22 (#232: a failed archive write says whether the disk was full) OK\n";
+    // Case 23 (#232): the same for every read or write of the archive and
+    // its journal, wherever in the run it fails: the archive's barrier when
+    // the index is written, its read-back, and the journal when the update
+    // starts. A full disk does not say so, nor a read-back that reads but
+    // does not verify.
+    {
+        namespace sb = seabass::infrastructure::stick_backup;
+        enum class Fails { CommitBarrierIo, CommitReadIo, BeginJournalIo, CommitBarrierFull, CommitReadFormat };
+        for (const Fails fails : {Fails::CommitBarrierIo, Fails::CommitReadIo, Fails::BeginJournalIo, Fails::CommitBarrierFull,
+                                  Fails::CommitReadFormat}) {
+            Fixture f("op-failed-" + std::to_string(static_cast<int>(fails)));
+            assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
+            writeFile(f.stick / "Contents" / "a.mp3", pseudoRandom(100'000, 41), 1'700'000'800);
+            bool committing = false;
+            bool thrown = false;
+            f.options.onProgress = [&](const BackupProgress &p) {
+                committing = committing || p.phase == BackupProgress::Phase::Verifying;
+            };
+            archiveFileOpForTesting = [&](std::string_view file, std::string_view op) {
+                if (thrown) {
+                    return;
+                }
+                const bool begin = fails == Fails::BeginJournalIo;
+                const bool barrier = fails == Fails::CommitBarrierIo || fails == Fails::CommitBarrierFull;
+                const bool hit = begin ? file == "journal" && op == "append"
+                                       : committing && file == "archive" && op == (barrier ? "barrier" : "readAt");
+                if (!hit) {
+                    return;
+                }
+                thrown = true;
+                switch (fails) {
+                case Fails::CommitBarrierFull:
+                    throw sb::ArchiveDiskFullError("No space left on device");
+                case Fails::CommitReadFormat:
+                    throw sb::ArchiveFormatError("bad central directory");
+                default:
+                    throw sb::ArchiveIoError("Input/output error");
+                }
+            };
+            const BackupStickOutcome outcome = BackupStick::execute(f.options);
+            archiveFileOpForTesting = nullptr;
+            f.options.onProgress = {};
+            const bool io = fails == Fails::CommitBarrierIo || fails == Fails::CommitReadIo || fails == Fails::BeginJournalIo;
+            assert(thrown && "the operation was reached");
+            assert(outcome.status == BackupOutcomeStatus::Failed && !outcome.stickGone);
+            if (outcome.archiveWriteFailed != io) {
+                std::cerr << "case 23 fails=" << static_cast<int>(fails) << ": archiveWriteFailed=" << outcome.archiveWriteFailed
+                          << " message: " << outcome.message << "\n";
+            }
+            assert(outcome.archiveWriteFailed == io && "only a read or write error says so");
+        }
+    }
+    std::cout << "case 23 (#232: a failed read or write anywhere on the archive or its journal says so) OK\n";
 
     std::cout << "all cases passed\n";
     return 0;

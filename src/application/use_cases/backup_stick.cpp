@@ -12,6 +12,7 @@
 #include "domain/library_fingerprint.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <ctime>
 #include <fstream>
 #include <map>
@@ -48,6 +49,7 @@ namespace engine = infrastructure::engine;
 std::function<void()> stickWaitForTesting;
 std::function<void()> archiveOpenedForTesting;
 std::function<void()> archiveWriteForTesting;
+std::function<void(std::string_view file, std::string_view op)> archiveFileOpForTesting;
 
 namespace
 {
@@ -172,13 +174,79 @@ bool isLocked(const fs::path &lockPath)
     return false;
 }
 
+// Every read and write of the archive or its journal passes through here,
+// so one flag knows whether any of them failed for a read or write error:
+// what a drive pulled from under the run looks like (#232). A full disk
+// is not that. Nor is an archive that reads but does not verify, which
+// throws ArchiveFormatError, not ArchiveIoError.
+class WatchedArchiveFile final : public ArchiveFile
+{
+public:
+    WatchedArchiveFile(std::unique_ptr<ArchiveFile> file, std::string_view name, std::shared_ptr<std::atomic<bool>> failed)
+        : m_file(std::move(file)), m_name(name), m_failed(std::move(failed))
+    {
+    }
+
+    std::uint64_t size() const override
+    {
+        return watch("size", [&] { return m_file->size(); });
+    }
+    void append(std::span<const std::byte> bytes) override
+    {
+        watch("append", [&] { m_file->append(bytes); });
+    }
+    void readAt(std::uint64_t offset, std::span<std::byte> out) const override
+    {
+        watch("readAt", [&] { m_file->readAt(offset, out); });
+    }
+    void truncate(std::uint64_t newSize) override
+    {
+        watch("truncate", [&] { m_file->truncate(newSize); });
+    }
+    void barrier() override
+    {
+        watch("barrier", [&] { m_file->barrier(); });
+    }
+
+    // Also for what stands in for a write in tests (archiveWriteForTesting).
+    template<typename F>
+    auto watch(std::string_view op, F &&f) const -> decltype(f())
+    {
+        return watched(m_name, op, m_failed, std::forward<F>(f));
+    }
+
+    template<typename F>
+    static auto watched(std::string_view name, std::string_view op, const std::shared_ptr<std::atomic<bool>> &failed, F &&f)
+        -> decltype(f())
+    {
+        try {
+            if (archiveFileOpForTesting) {
+                archiveFileOpForTesting(name, op);
+            }
+            return f();
+        } catch (const ArchiveDiskFullError &) {
+            throw;
+        } catch (const ArchiveIoError &) {
+            failed->store(true);
+            throw;
+        }
+    }
+
+private:
+    std::unique_ptr<ArchiveFile> m_file;
+    std::string_view m_name;
+    std::shared_ptr<std::atomic<bool>> m_failed;
+};
+
 // The archive and its journal, opened and recovered, plus what the
 // previous generation says. Owns the files: Zip64Reader keeps a pointer
 // into `archive`.
 struct OpenedArchive
 {
-    std::unique_ptr<PosixArchiveFile> archive;
-    std::unique_ptr<PosixArchiveFile> journal;
+    // Whether a read or write of either file failed: set by WatchedArchiveFile.
+    std::shared_ptr<std::atomic<bool>> ioFailed = std::make_shared<std::atomic<bool>>(false);
+    std::unique_ptr<WatchedArchiveFile> archive;
+    std::unique_ptr<WatchedArchiveFile> journal;
     // The backup as it was before an update that did not finish, which is
     // what the next run rolls it back to. Before `reader`, which reads it.
     std::unique_ptr<SettledArchiveView> settled;
@@ -194,6 +262,13 @@ struct OpenedArchive
     std::string error;
 
     const ArchiveFile &readable() const { return settled ? static_cast<const ArchiveFile &>(*settled) : *archive; }
+
+    std::unique_ptr<WatchedArchiveFile> watchedFile(const fs::path &path, std::string_view name, PosixArchiveFile::OpenMode mode) const
+    {
+        return WatchedArchiveFile::watched(name, "open", ioFailed, [&] {
+            return std::make_unique<WatchedArchiveFile>(std::make_unique<PosixArchiveFile>(path, mode), name, ioFailed);
+        });
+    }
 
     // `recover`: apply a leftover journal, truncating the archive back to
     // its pre-update length, before reading. Only execute() does that.
@@ -224,9 +299,9 @@ struct OpenedArchive
         try {
             if (recover) {
                 fs::create_directories(options.archivePath.parent_path(), ec);
-                archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadWrite);
-                journal = std::make_unique<PosixArchiveFile>(BackupStick::journalPathFor(options.archivePath),
-                                                             PosixArchiveFile::OpenMode::ReadWrite);
+                archive = watchedFile(options.archivePath, "archive", PosixArchiveFile::OpenMode::ReadWrite);
+                journal = watchedFile(BackupStick::journalPathFor(options.archivePath), "journal",
+                                      PosixArchiveFile::OpenMode::ReadWrite);
                 const RecoveryOutcome recovered = recoverOnOpen(*archive, *journal, false);
                 // What an earlier run that did not finish mending left, and what this open found. Written down
                 // again, since only a committed backup of those files settles it.
@@ -248,7 +323,7 @@ struct OpenedArchive
                 // Reading only, so read-only: a backup that is write
                 // protected (a reference copy, a read-only share) can
                 // still be previewed against and verified.
-                archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+                archive = watchedFile(options.archivePath, "archive", PosixArchiveFile::OpenMode::ReadOnly);
                 if (archiveOpenedForTesting) {
                     archiveOpenedForTesting();
                 }
@@ -271,7 +346,7 @@ struct OpenedArchive
                     if (!unfinished) {
                         // A run may have finished since: its end is past the
                         // size remembered from the first opening.
-                        archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadOnly);
+                        archive = watchedFile(options.archivePath, "archive", PosixArchiveFile::OpenMode::ReadOnly);
                     }
                     if (unfinished && state.record.preLength <= archive->size()) {
                         settled = std::make_unique<SettledArchiveView>(*archive, state.record.preLength);
@@ -821,7 +896,6 @@ struct PendingBackup::Impl
     {
         BackupStickOutcome outcome;
         const bool diskFull = dynamic_cast<const ArchiveDiskFullError *>(&e) != nullptr;
-        outcome.archiveWriteFailed = !diskFull;
         outcome.message = diskFull
             ? std::string("The disk with the backups is full, so ")
                 + (firstBackup ? "no backup was made" : "the backup was not changed") + ". Free up some space and try again."
@@ -1247,6 +1321,17 @@ BackupPreview BackupStick::preview(const BackupStickOptions &options, ProgressRe
 
 BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, ProgressReporter &reporter)
 {
+    const auto archiveIoFailed = std::make_shared<std::atomic<bool>>(false);
+    BackupStickOutcome outcome = executeRun(options, reporter, archiveIoFailed);
+    // The one place, whatever exit the run took: a run that failed while the archive or its journal failed a read
+    // or a write, which is what a pull of the drive they are on looks like.
+    outcome.archiveWriteFailed = outcome.status == BackupOutcomeStatus::Failed && archiveIoFailed->load();
+    return outcome;
+}
+
+BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, ProgressReporter &reporter,
+                                           const std::shared_ptr<std::atomic<bool>> &archiveIoFailed)
+{
     BackupStickOutcome outcome;
     if (infrastructure::local::isBrowsedBackupRoot(options.stickRoot)) {
         outcome.message = infrastructure::local::browsedBackupRefusal(options.stickLabel);
@@ -1284,6 +1369,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         return outcome;
     }
     OpenedArchive &opened = impl->opened;
+    opened.ioFailed = archiveIoFailed;
     if (!opened.open(options, true)) {
         outcome.message = opened.error;
         return outcome;
@@ -1580,7 +1666,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         std::optional<ArchiveUpdater::AppendedEntry> appended;
         try {
             if (archiveWriteForTesting) {
-                archiveWriteForTesting();
+                opened.archive->watch("write", archiveWriteForTesting);
             }
             appended = updater.appendFile(file->relativePath, file->mtimeUnix, bytes, options.cancel,
                                           [&](std::uint64_t bytes) {
@@ -1686,7 +1772,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             DbSetCapture capture;
             try {
                 if (archiveWriteForTesting) {
-                    archiveWriteForTesting();
+                    opened.archive->watch("write", archiveWriteForTesting);
                 }
                 capture = captureDbSet(
                     options.stickRoot, mainDb, updater, 3,
