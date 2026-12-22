@@ -2235,6 +2235,104 @@ TestCase {
         player.stop();
     }
 
+    // #397, as Browse's pane does it: the stick is read after the popup
+    // has opened, so the popup hears trackChanged before what it says of
+    // the loaded side has followed. The box's switch still goes on from
+    // the place, playing if it played, one way and back.
+    function test_aSwitchInThePaneKeepsThePlace_data() {
+        return [{tag: "one file, playing", sameFile: true, plays: true},
+                {tag: "one file, paused", sameFile: true, plays: false},
+                {tag: "two files, playing", sameFile: false, plays: true},
+                {tag: "two files, paused", sameFile: false, plays: false}];
+    }
+    // The pane on the real player and two copies of a 60 s track, the
+    // popup open and the player at `placeMs`, the sides handed over last.
+    function openPaneOnRealFiles(sameFile, plays, placeMs) {
+        const dir = stickFixture.scratchDirectory() + "/pane-switch-" + (sameFile ? "same" : "two");
+        const rekordboxFile = dir + "/rekordbox copy.wav";
+        const engineFile = sameFile ? rekordboxFile : dir + "/engine copy.wav";
+        verify(artworkFixture.writeBeatWav(rekordboxFile, 60, 120));
+        if (!sameFile) {
+            verify(artworkFixture.writeBeatWav(engineFile, 60, 120));
+        }
+        const stick = createTemporaryObject(fakeStick, testCase, {rekordboxFile: rekordboxFile, engineFile: engineFile});
+        const player = createTemporaryObject(realPlayer, testCase);
+        const panel = createTemporaryObject(panelComponent, testCase, {
+            addCueController: {statusMessage: "", errorMessage: "", busy: false},
+            playbackController: player,
+            stickController: stick,
+            rekordboxPath: "/fixture/PIONEER",
+            enginePath: "/fixture/Engine Library",
+            format: "rekordbox",
+            libraryPath: "",
+        });
+        verify(panel !== null);
+        panel.showFor({sourceId: "42", title: "Shown Track", artist: "Someone", cues: [], durationSeconds: 60,
+                       playlistNames: [], streamingSource: "", filePath: rekordboxFile});
+        waitForPolish(testCase.Window.window);
+        const waveform = findChild(panel, "trackDetailPanelWaveform");
+        mouseClick(waveform, waveform.width / 2, waveform.height / 2);
+        const popup = findChild(panel, "waveformZoomPopup");
+        verify(popup !== null);
+        tryCompare(popup, "opened", true);
+        compare(player.currentFilePath, rekordboxFile, "rekordbox's copy is loaded");
+        tryVerify(() => popup.lengthKnown, 10000, "its length is known");
+        compare(popup.hasSides, false, "the stick is not read yet");
+        if (plays) {
+            player.play();
+            tryVerify(() => player.playing, 5000, "playing");
+        }
+        player.seek(placeMs);
+        tryVerify(() => player.position >= placeMs - 100 && player.position < placeMs + 1000, 5000, "seeked");
+        stick.pairs = {"rekordbox|42": "42", "engine|e42": "42"};
+        stick.libraryChanged();
+        compare(popup.loadedSide, 0, "the stick is read: on rekordbox's side");
+        return {popup: popup, player: player, panel: panel};
+    }
+    function test_aSwitchInThePaneKeepsThePlace(data) {
+        const open = openPaneOnRealFiles(data.sameFile, data.plays, 20000);
+        const player = open.player;
+        const popup = open.popup;
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        for (const side of [1, 0]) {
+            const before = player.position;
+            box.activated(side);
+            compare(player.currentFormat, side === 1 ? "engine" : "rekordbox", "that side's copy is loaded");
+            tryVerify(() => popup.pendingSideMs < 0 && popup.lengthKnown, 10000, "the switch has finished");
+            const at = () => player.position >= before - 100 && player.position < before + 2000;
+            tryVerify(at, 5000, "at the same place after the switch to " + side + ", was " + before);
+            if (data.plays) {
+                tryVerify(() => player.playing, 5000, "still playing after the switch to " + side);
+            }
+            wait(200);
+            compare(player.playing, data.plays, "as it was after the switch to " + side);
+            verify(at(), "and stays there: " + player.position + ", was " + before);
+        }
+        player.stop();
+    }
+    // The same order, and another track (a media key, the queue) before the
+    // side's length came: that one is not moved, nor made to play.
+    function test_aSwitchInThePaneOvertakenByAnotherTrackIsGivenUp() {
+        const open = openPaneOnRealFiles(false, true, 20000);
+        const player = open.player;
+        const popup = open.popup;
+        const other = stickFixture.scratchDirectory() + "/pane-switch-two/other track.wav";
+        verify(artworkFixture.writeBeatWav(other, 60, 120));
+        findChild(popup.contentItem, "zoomSideBox").activated(1);
+        verify(popup.pendingSideMs >= 0, "the switch waits for the length");
+        verify(popup.pendingSidePlays, "and is to play on");
+        player.load("rekordbox", "", "99", other, "Other", "", "", [], "", false);
+        compare(popup.pendingSideMs, -1, "given up for the other track");
+        compare(popup.pendingSidePlays, false, "with its playing on");
+        tryVerify(() => popup.lengthKnown, 10000, "the other track is there");
+        wait(300);
+        compare(player.currentSourceId, "99");
+        compare(player.playing, false, "not started");
+        verify(player.position < 200, "at its start: " + player.position);
+        compare(popup.attached, true, "and followed");
+        player.stop();
+    }
+
     // #397: paused and scrolled away, the switch to another file keeps
     // the view where it was scrolled to, also once the player says the
     // seek has landed, which is after the copy has loaded.
@@ -3063,6 +3161,9 @@ TestCase {
         QtObject {
             id: stick
             property var pairs: ({})
+            // Real audio for the two copies, of no library to read.
+            property string rekordboxFile: ""
+            property string engineFile: ""
             property var loads: []
             property var detailAsks: []
             property int releases: 0
@@ -3094,12 +3195,13 @@ TestCase {
             function comparisonBeatTicks(id, widthPx) { return []; }
             function engineBeatTicks(id, widthPx) { return []; }
             function zoomTrack(id) {
-                return {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: id,
-                        filePath: "/fixture/Contents/shown.mp3", title: "Shown Track", artist: "Someone"};
+                return {format: "rekordbox", libraryPath: rekordboxFile.length > 0 ? "" : "/fixture/PIONEER", sourceId: id,
+                        filePath: rekordboxFile || "/fixture/Contents/shown.mp3", title: "Shown Track", artist: "Someone"};
             }
             function engineZoomTrack(id) {
-                return {format: "engine", libraryPath: "/fixture/Engine Library", sourceId: "e" + id,
-                        filePath: "/fixture/Engine Library/Music/shown.mp3", title: "Shown Track", artist: "Someone"};
+                return {format: "engine", libraryPath: engineFile.length > 0 ? "" : "/fixture/Engine Library",
+                        sourceId: "e" + id, filePath: engineFile || "/fixture/Engine Library/Music/shown.mp3",
+                        title: "Shown Track", artist: "Someone"};
             }
         }
     }

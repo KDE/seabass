@@ -97,7 +97,7 @@ SeabassDialog {
         // A side switch left unfinished when it last closed is dropped:
         // no seek or zoom of it reaches this opening. Each opening starts
         // on what the library holds now, not on a side only viewed.
-        root.pendingSideMs = -1;
+        root.dropSideSwitch();
         root.sideSeekLanding = false;
         root.viewedSide = -1;
         root.attached = true;
@@ -128,9 +128,9 @@ SeabassDialog {
     function handSideSwitchToPlayer() {
         const ms = root.pendingSideMs;
         const plays = root.pendingSidePlays;
-        root.pendingSideMs = -1;
-        root.pendingSidePlays = false;
-        if (ms < 0 || root.loadedSide !== root.pendingSide) {
+        const switched = ms >= 0 && root.holds(root.pendingSideTrack);
+        root.dropSideSwitch();
+        if (!switched) {
             return;
         }
         console.info(playbackLog, "popup: closed mid-switch, the player goes on at", ms, plays ? "playing" : "paused");
@@ -487,15 +487,18 @@ SeabassDialog {
             // The other side's copy, picked in the box: it goes back to
             // where the player was, at the zoom it had, once its length
             // is known (finishSideSwitch()). Any other track (a media key
-            // before that) drops the switch.
+            // before that) drops the switch. Asked of the player, not of
+            // loadedSide: that follows this same signal, and where the
+            // sides came after the popup opened it follows after this
+            // handler, so here it still names the side before (#397).
             if (root.pendingSideMs >= 0) {
-                if (root.loadedSide === root.pendingSide) {
+                if (root.holds(root.pendingSideTrack)) {
                     Qt.callLater(root.finishSideSwitch);
                     return;
                 }
-                console.info(playbackLog, "popup: another track than the side switched to, switch dropped; loaded side",
-                             root.loadedSide, "asked", root.pendingSide);
-                root.pendingSideMs = -1;
+                console.info(playbackLog, "popup: another track than the side switched to, switch dropped; loaded",
+                             root.controller.currentFormat, root.controller.currentSourceId, "asked side", root.pendingSide);
+                root.dropSideSwitch();
             }
             root.attach();
         }
@@ -657,11 +660,20 @@ SeabassDialog {
     // whether it plays and whether the view follows the playhead.
     property real pendingSideMs: -1
     property int pendingSide: -1
+    // The copy asked for, as it was given to the player: the sides can be
+    // handed over afresh while it loads.
+    property var pendingSideTrack: null
     property bool pendingSideFollow: false
     property bool pendingSidePlays: false
     // finishSideSwitch()'s seek, until the player says it has landed.
     property bool sideSeekLanding: false
     property real heldSpanMs: 0
+    function dropSideSwitch() {
+        root.pendingSideMs = -1;
+        root.pendingSide = -1;
+        root.pendingSideTrack = null;
+        root.pendingSidePlays = false;
+    }
     function showSide(index) {
         const side = root.sides[index];
         if (side && side.available === true) {
@@ -682,6 +694,7 @@ SeabassDialog {
         root.pendingSideFollow = root.attached;
         root.pendingSideMs = c.position || 0;
         root.pendingSide = index;
+        root.pendingSideTrack = t;
         root.heldSpanMs = root.shownSpanMs;
         root.manualMs = root.centerMs;
         root.attached = false;
@@ -694,18 +707,18 @@ SeabassDialog {
                t.fallbackArtworkPath || "", false);
     }
     function finishSideSwitch() {
-        if (root.pendingSideMs < 0 || !root.lengthKnown) {
+        if (root.pendingSideMs < 0 || !root.lengthKnown || !root.holds(root.pendingSideTrack)) {
             return;
         }
         console.info(playbackLog, "popup: switch done, seek to", root.pendingSideMs, root.pendingSidePlays ? "and play" : "");
         const ms = root.pendingSideMs;
         const follow = root.pendingSideFollow;
-        root.pendingSideMs = -1;
+        const plays = root.pendingSidePlays;
+        root.dropSideSwitch();
         root.spanBars = root.heldSpanMs / root.barMs;
         root.sideSeekLanding = true;
         root.controller.seek(ms);
-        if (root.pendingSidePlays) {
-            root.pendingSidePlays = false;
+        if (plays) {
             root.controller.play();
         }
         root.resync(ms);
@@ -719,7 +732,7 @@ SeabassDialog {
         if (root.pendingSideMs >= 0 && c && c.durationSerial !== undefined && c.durationSerial === c.trackSerial
                 && !(c.duration > 0)) {
             console.info(playbackLog, "popup: the side's file gave no length, switch dropped");
-            root.pendingSideMs = -1;
+            root.dropSideSwitch();
             root.attach();
         }
     }
