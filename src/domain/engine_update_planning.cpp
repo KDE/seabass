@@ -3738,7 +3738,7 @@ private:
             std::vector<CuePoint> cues =
                 withEngineCuesOverEmptyPads(withEngineCuesOverStartCues(r.cues, goingBack), emptyGoingBack);
             cues.insert(cues.end(), extra.begin(), extra.end());
-            return cuePlan(r, e, SyncPlan::Direction::ToA, std::move(cues), tol);
+            return cuePlan(r, e, SyncPlan::Direction::ToA, keepColoursOverEngineDefaults(std::move(cues), r.cues), tol);
         };
 
         std::vector<std::string> written;

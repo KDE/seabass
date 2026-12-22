@@ -2733,6 +2733,68 @@ int main(int argc, char **argv)
         std::cout << "case (a memory loop is held by a hot loop only on the catalog's own pad) OK\n";
     }
 
+    // Engine gives a pad it was handed no colour for its own default (pad 1
+    // yellow, 2 orange, 3 purple, 4 red), so that colour coming back onto
+    // rekordbox or OneLibrary is nobody's choice: the pad keeps what it has,
+    // no colour included. Any other colour comes across, a pad the target
+    // holds nothing on takes Engine's, and Engine is written as before.
+    for (const std::string &format : {std::string("rekordbox"), std::string("onelibrary")}) {
+        for (const bool engineFirst : {false, true}) {
+            const auto cue = [](int pad, double ms, const std::string &colour, double endMs = 0.0) {
+                CuePoint c{CuePoint::Kind::Hot, pad, ms, colour, ""};
+                c.isLoop = endMs > 0.0;
+                c.loopEndMs = endMs;
+                return c;
+            };
+            Track r = makeTrack("r1", "song.mp3", 200.0,
+                                {cue(1, 10000.0, "#00FF00"), cue(2, 20000.0, ""), cue(3, 30000.0, "#000000"),
+                                 cue(4, 40000.0, "#24FF8C"), cue(6, 60000.0, "", 62000.0), cue(7, 70000.0, "")});
+            Track e = makeTrack("e1", "song.mp3", 200.0,
+                                {cue(1, 11000.0, "#F4D338"), cue(2, 20000.0, "#EF8130"), cue(3, 30000.0, "#AA55C4"),
+                                 cue(4, 40000.0, "#CE3239"), cue(5, 50000.0, "#F4D338"),
+                                 cue(6, 60000.0, "#EF8130", 62000.0), cue(7, 70000.0, "#112233")});
+            r.format = format;
+            e.format = "engine";
+            const SyncPlan plan = SyncPlanner::plan(engineFirst ? SyncMatch{e, r} : SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice && "pad 1 is in two places");
+            const auto colourOn = [](const std::vector<CuePoint> &cues, int pad) {
+                for (const CuePoint &c : cues) {
+                    if (c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad) {
+                        return c.color;
+                    }
+                }
+                assert(false && "the pad is written");
+                return std::string();
+            };
+            const auto &fromEngine = engineFirst ? plan.cuesIfAWins : plan.cuesIfBWins;
+            assert(colourOn(fromEngine, 1) == "#00FF00" && "moved in Engine, still rekordbox's green");
+            assert(colourOn(fromEngine, 2).empty() && "no colour stays none");
+            assert(colourOn(fromEngine, 3).empty() && "black is rekordbox's none");
+            assert(colourOn(fromEngine, 4) == "#24FF8C" && "pad 4's default over a colour");
+            assert(colourOn(fromEngine, 5) == "#F4D338" && "a new pad takes Engine's colour");
+            assert(colourOn(fromEngine, 6).empty() && "a hot loop as a hot cue");
+            assert(colourOn(fromEngine, 7) == "#112233" && "a colour that is not the default is a choice");
+            const auto &ontoEngine = engineFirst ? plan.cuesIfBWins : plan.cuesIfAWins;
+            assert(colourOn(ontoEngine, 1) == "#00FF00");
+            assert(colourOn(ontoEngine, 4) == "#24FF8C");
+        }
+    }
+    std::cout << "case (Engine's default pad colour is not carried back) OK\n";
+
+    // The same without a question: Engine's cue goes onto a 0:00 cue
+    // rekordbox's export left on the pad, which keeps having no colour.
+    {
+        Track r = makeTrack("r1", "song.mp3", 200.0, {CuePoint{CuePoint::Kind::Hot, 1, 0.0, "", ""}});
+        Track e = makeTrack("e1", "song.mp3", 200.0, {CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "#F4D338", ""}});
+        r.format = "rekordbox";
+        e.format = "engine";
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToA);
+        assert(plan.cuesToApply.size() == 1 && plan.cuesToApply[0].positionMs == 30000.0);
+        assert(plan.cuesToApply[0].color.empty());
+        std::cout << "case (a plain sync onto a pad keeps its lack of colour) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

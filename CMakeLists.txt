@@ -5416,6 +5416,51 @@ if(TARGET seabass_edit)
             # ctest's default 1500 s under any load (#208).
             set_tests_properties(original_analysis_restore_test PROPERTIES TIMEOUT 3600)
         endif()
+        # Sync Cue Points as a whole workflow on MP3s with a lead-in (#245).
+        add_executable(analysis_workflows_test
+            tests/onelibrary_rows_apart.cpp
+            src/gui/track_import_controller.hpp
+            src/gui/track_import_controller.cpp
+            src/gui/track_import_analysis.cpp
+            src/gui/analysis_resources.cpp
+            src/gui/track_import_cover.cpp
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/edit/track_reanalysis_prepare.cpp
+            src/gui/edit/analysis_restore_prepare.cpp
+            src/gui/original_analysis_controller.hpp
+            src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
+            src/gui/stick_catalogs.cpp
+            src/gui/damaged_audio_view.hpp
+            src/gui/damaged_audio_view.cpp
+            src/gui/rekordbox_export_sync_controller.hpp
+            src/gui/rekordbox_export_sync_controller.cpp
+            src/gui/rekordbox_export_sync_list_model.hpp
+            src/gui/rekordbox_export_sync_list_model.cpp
+            src/gui/staged_cue_edit_controller.hpp
+            src/gui/staged_cue_edit_controller.cpp
+            src/gui/sync_plan_list_model.hpp
+            src/gui/sync_plan_list_model.cpp
+            src/gui/cue_offset_list_model.hpp
+            src/gui/cue_offset_list_model.cpp
+            src/gui/sync_controller.hpp
+            src/gui/sync_controller.cpp
+            src/gui/engine_library_creation_task.hpp
+            src/gui/engine_library_creation_task.cpp
+            tests/analysis_workflows_test.cpp
+        )
+        target_include_directories(analysis_workflows_test PRIVATE src tests)
+        target_link_libraries(analysis_workflows_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        if(TARGET seabass_audio_qt)
+            target_link_libraries(analysis_workflows_test PRIVATE seabass_audio_qt)
+        endif()
+        foreach(_analysis_case sync plain-sync)
+            add_test(NAME analysis_workflows_${_analysis_case}_test COMMAND analysis_workflows_test
+                ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_analysis_case})
+            set_tests_properties(analysis_workflows_${_analysis_case}_test PROPERTIES LABELS "integration"
+                ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        endforeach()
         # Restore original analysis of one track, from its row's menu, and
         # the kept original read back for the zoomed waveform.
         add_executable(original_analysis_track_restore_test

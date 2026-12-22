@@ -37,6 +37,7 @@
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "domain/engine_pad_colours.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/work_counters.hpp"
 
@@ -50,22 +51,6 @@ namespace
 {
 
 constexpr int HotCueSlotCount = 8;
-
-// Engine's own colour for a pad, for a cue or loop that brings none.
-// Measured on WHALESHARK2 (2026-10-02) from the cues Engine OS itself
-// labelled "Cue N" / "Loop N": pad 1 yellow, 2 orange, 3 purple, 4 red.
-// No sample for pads 5 to 8 on that stick, so those repeat the four:
-// visible is what matters here, not which shade.
-djinterop::pad_color defaultPadColor(int slot)
-{
-    static const djinterop::pad_color palette[4] = {
-        {0xF4, 0xD3, 0x38, 0xFF},
-        {0xEF, 0x81, 0x30, 0xFF},
-        {0xAA, 0x55, 0xC4, 0xFF},
-        {0xCE, 0x32, 0x39, 0xFF},
-    };
-    return palette[((slot - 1) % 4 + 4) % 4];
-}
 
 // A pad's colour, never without one. The Prime 4 does not show a saved
 // loop whose colour has alpha 0, and a hot cue is the same kind of
@@ -84,7 +69,8 @@ djinterop::pad_color padColor(const std::string &color, int slot)
         };
         return djinterop::pad_color{hexByte(1), hexByte(3), hexByte(5), 0xFF};
     }
-    return defaultPadColor(slot);
+    const domain::PadColour def = domain::engineDefaultPadColour(slot);
+    return djinterop::pad_color{def.r, def.g, def.b, 0xFF};
 }
 
 // A pad's colour as Engine stored it (writeEngineStoredCues()): the cue

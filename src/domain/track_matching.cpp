@@ -4,6 +4,8 @@
 
 #include "domain/track_matching.hpp"
 
+#include "domain/engine_pad_colours.hpp"
+
 #include "domain/matching_policy.hpp"
 
 #include <algorithm>
@@ -283,6 +285,27 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming, const 
                 cue.color = had.color;
                 break;
             }
+        }
+    }
+    return incoming;
+}
+
+std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing)
+{
+    for (CuePoint &cue : incoming) {
+        if (cue.kind != CuePoint::Kind::Hot || cue.color != engineDefaultPadColourHex(cue.hotCueNumber)) {
+            continue;
+        }
+        const CuePoint *had = nullptr;
+        for (const CuePoint &other : existing) {
+            if (other.kind == CuePoint::Kind::Hot && other.hotCueNumber == cue.hotCueNumber
+                && (had == nullptr || other.isLoop == cue.isLoop)) {
+                had = &other;
+            }
+        }
+        if (had != nullptr) {
+            // rekordbox's black is its "no colour", which is not written.
+            cue.color = had->color == "#000000" ? std::string() : had->color;
         }
     }
     return incoming;

@@ -1625,6 +1625,17 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
     if (result.kind == SyncPlan::Kind::Conflict) {
         result.cuesIfAWins = onto(false, std::move(result.cuesIfAWins));
         result.cuesIfBWins = onto(true, std::move(result.cuesIfBWins));
+    }
+    // Every write from Engine onto the other side leaves through here.
+    if (aIsEngine != bIsEngine) {
+        const std::vector<CuePoint> &own = (aIsEngine ? original.trackB : original.trackA).cues;
+        std::vector<CuePoint> &fromEngine = aIsEngine ? result.cuesIfAWins : result.cuesIfBWins;
+        fromEngine = keepColoursOverEngineDefaults(std::move(fromEngine), own);
+        if (result.direction == toX) {
+            result.cuesToApply = keepColoursOverEngineDefaults(std::move(result.cuesToApply), own);
+        }
+    }
+    if (result.kind == SyncPlan::Kind::Conflict) {
         if (result.needsChoice) {
             const std::string said = result.reasonText;
             for (const std::string &text :
