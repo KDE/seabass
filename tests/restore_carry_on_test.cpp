@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -99,6 +100,8 @@ enum class Case
     PlayerChangedAFile,
     AnotherStickAtCarryOn,
     ExactKeepsFilesAddedAfterTheStop,
+    ArchiveChangedWhileAway,
+    AnotherBackupPickedWhileWaiting,
 };
 
 std::string nameOf(Case c)
@@ -120,6 +123,10 @@ std::string nameOf(Case c)
         return "another stick at Carry On: ";
     case Case::ExactKeepsFilesAddedAfterTheStop:
         return "Exact, files added after the stop: ";
+    case Case::ArchiveChangedWhileAway:
+        return "the backup changed while the stick was away: ";
+    case Case::AnotherBackupPickedWhileWaiting:
+        return "another backup picked while waiting: ";
     }
     return {};
 }
@@ -268,6 +275,24 @@ void aPulledRestoreOffersCarryOn(Case c)
     // Closing the report while it waits (review MUST 1): the wait stays.
     page.clearResult();
     expect(page.rerunForTesting().waiting() && page.waitingForStick(), what + "Close keeps the wait");
+    if (c == Case::AnotherBackupPickedWhileWaiting) {
+        // Carry On is for the backup whose restore stopped (review MUST 5).
+        const fs::path other = f.archive.parent_path() / "OTHER.zip";
+        fs::copy_file(f.archive, other);
+        page.setArchivePath(pathToQString(other));
+        spinABit();
+        expect(!page.rerunForTesting().waiting() && !page.waitingForStick(), what + "the wait is dropped");
+        f.putBack();
+        spinABit();
+        spinABit();
+        expect(!page.canCarryOn() && runs == 1, what + "back, nothing is offered and nothing runs");
+        return;
+    }
+    if (c == Case::ArchiveChangedWhileAway) {
+        // Updated by a backup while the stick was away: no longer what
+        // the restore that stopped was writing.
+        fs::last_write_time(f.archive, fs::last_write_time(f.archive) + std::chrono::hours(1));
+    }
 
     f.putBack();
     spinUntil([&] { return page.canCarryOn() || !page.rerunForTesting().waiting(); }, 500);
@@ -290,6 +315,14 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(page.carryOnAdvice().isEmpty(), what + "a clean stick needs no advice", page.carryOnAdvice().toStdString());
     }
 
+    if (c == Case::ArchiveChangedWhileAway) {
+        page.carryOn();
+        spinUntil([&] { return !page.canCarryOn() && !page.busy(); }, 500);
+        spinABit();
+        expect(runs == 1 && !page.canCarryOn() && page.errorMessage().contains(QStringLiteral("The backup changed")),
+               what + "Carry On refuses, nothing runs", page.errorMessage().toStdString());
+        return;
+    }
     if (c == Case::AnotherStickAtCarryOn) {
         // Swapped for another stick at the same place after the offer.
         f.targetId = QStringLiteral("uuid-X");
@@ -354,7 +387,8 @@ int main(int argc, char **argv)
 
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
                          Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
-                         Case::ExactKeepsFilesAddedAfterTheStop}) {
+                         Case::ExactKeepsFilesAddedAfterTheStop, Case::ArchiveChangedWhileAway,
+                         Case::AnotherBackupPickedWhileWaiting}) {
         aPulledRestoreOffersCarryOn(c);
     }
 

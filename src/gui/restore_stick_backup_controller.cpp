@@ -168,7 +168,6 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
     m_rerun.setDamageStillOffersCarryOn(true);
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] { m_rerun.offerCarryOnInstead(); });
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, [this] {
-        m_archiveAtOffer = m_rerun.carryOnOffered() ? archiveStamp() : QString();
         if (!m_rerun.carryOnOffered()) {
             m_carryOnAdvice.clear();
         }
@@ -325,6 +324,11 @@ void RestoreStickBackupController::setArchivePath(const QString &path)
         return;
     }
     m_archivePath = cleaned;
+    // Carry On restores the backup whose restore stopped: another one
+    // picked drops the wait for the stick and the offer (review MUST 5).
+    if (!m_restoring) {
+        m_rerun.cancel();
+    }
     m_archiveInfo.clear();
     m_preview.clear();
     m_result.clear();
@@ -711,6 +715,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         m_runIsCarryOn = carryOnRun;
         if (!carryOnRun) {
             m_extrasAtStop.reset();
+            m_archiveRestored = archiveStamp();
         }
     }
     // The backup's library is free all the same, but a copy from its stick
@@ -868,16 +873,7 @@ void RestoreStickBackupController::carryOn()
     if (!canCarryOn()) {
         return;
     }
-    if (archiveStamp() != m_archiveAtOffer) {
-        // Read before cancel(), which clears the stamp.
-        const bool otherBackup = !m_archiveAtOffer.startsWith(m_archivePath + QLatin1Char('|'));
-        m_rerun.cancel();
-        const QString message = otherBackup
-            ? QStringLiteral("Carry On was for the backup whose restore stopped, and another backup is picked now. "
-                             "Press Restore to restore it.")
-            : QStringLiteral("The backup changed since Carry On was offered. Press Restore to restore it again.");
-        setErrorMessage(message);
-        emit actionFeedback(message, true, QString());
+    if (refuseCarryOnForArchive()) {
         return;
     }
     // What a player may have written since the restore stopped is looked
@@ -892,6 +888,23 @@ void RestoreStickBackupController::carryOn()
         }
         return changed;
     }));
+}
+
+bool RestoreStickBackupController::refuseCarryOnForArchive()
+{
+    if (archiveStamp() == m_archiveRestored) {
+        return false;
+    }
+    const bool otherBackup = !m_archiveRestored.startsWith(m_archivePath + QLatin1Char('|'));
+    m_rerun.cancel();
+    const QString message = otherBackup
+        ? QStringLiteral("Carry On was for the backup whose restore stopped, and another backup is picked now. "
+                         "Press Restore to restore it.")
+        : QStringLiteral("The backup changed since the restore stopped, so Carry On would mix two backups on the "
+                         "USB Stick. Press Restore to restore it again.");
+    setErrorMessage(message);
+    emit actionFeedback(message, true, QString());
+    return true;
 }
 
 void RestoreStickBackupController::carryOnAnyway()
@@ -923,6 +936,10 @@ void RestoreStickBackupController::startCarryOn()
     // starts nothing, and the offer stays for later.
     if (!copyRefusal(target).isEmpty()) {
         restore(target, m_lastExact, true);
+        return;
+    }
+    // Asked again: the player question may have stood open a while.
+    if (refuseCarryOnForArchive()) {
         return;
     }
     if (!m_rerun.takeCarryOn()) {

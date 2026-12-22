@@ -309,9 +309,14 @@ private:
     // The target's strong identity when the restore began: Carry On goes
     // only onto that very stick.
     QString m_lastTargetIdentity;
-    // The archive when Carry On was offered ("path|size|mtime"): another
-    // or a changed archive takes the offer away.
-    QString m_archiveAtOffer;
+    // The archive the restore that stopped read ("path|size|mtime"), taken
+    // when it began, before a pull could stop it (review MUST 5): another
+    // or a changed archive takes the offer away. Carry On writes this
+    // backup or nothing.
+    QString m_archiveRestored;
+    // True when the backup picked now is no longer m_archiveRestored;
+    // sets the message saying so. False: the same, unchanged.
+    bool refuseCarryOnForArchive();
     QString m_carryOnAdvice;
     // The target's library files at the start of the restore that stopped.
     std::vector<application::RestoreFileStamp> m_lastStamps;
