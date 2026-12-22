@@ -4964,6 +4964,13 @@ int main(int argc, char **argv)
             assert(reading->load() && controller.busy() && controller.progressStep() != QLatin1String("analysis"));
         };
 
+        // On Windows a save waits for a read the user asked for (#271,
+        // readsHoldUpWrites()), so it would not meet the read held in 29i
+        // and 29j, only start once the hold runs out. They are about what
+        // is said when the two meet, so it is set as it is elsewhere.
+        const bool readsHeldUpWrites = seabass::application::PrefetchRegistry::readsHoldUpWrites();
+        seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
+
         // 29i. A queue dropped while the head goes back into it quietly
         //      (a save met its read) is still said by name: nothing that
         //      waited goes without a word.
@@ -5049,6 +5056,8 @@ int main(int argc, char **argv)
             assert(session->pendingCount() == 0);
             std::cout << "case 29j (a failed save that met the head's read stops the queue it went back into) OK\n";
         }
+
+        seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(readsHeldUpWrites);
 
         // 29k. A drop under the open result of a batch waiting for Save,
         //      into the same playlist: no wait, the two join, and the
