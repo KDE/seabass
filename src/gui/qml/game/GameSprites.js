@@ -204,7 +204,99 @@ function powerupRects(type) {
     return toRects(grid.map(r => r.join("")), { c: c, b: "#0d1822", w: "#ffffff" })
 }
 
+const sharkColours = { d: "#4a6a86", l: "#b8cddb", w: "#ffffff", k: "#0d1822", r: "#c0565f" }
+const sharkFrames = [
+    ["........dd..........", ".......ddd........dd.", "..kdddddddddddd..ddd.", ".kddddddddddddddddddd", "kdwdddddddddddddddddd", "kkrlllllllllllllllll.", ".kllllllllllllllllll.", "..lllllllllll..lll...", "..........ll.........", "....................."],
+    ["........dd..........", ".......ddd...........", "..kdddddddddddd..dd..", ".kddddddddddddddddddd", "kdwdddddddddddddddddd", "kkrlllllllllllllllll.", ".kllllllllllllllllll.", "..lllllllllll..lll.ll", "..........ll.......l.", "....................."]
+]
+
+const anglerColours = { b: "#5a3a70", d: "#3a2450", y: "#ffe070", w: "#ffffff", k: "#0d1822", t: "#e8e8e8" }
+const anglerFrames = [
+    ["........yy....", ".......y..y...", "......y...y...", "....bbbbb.y...", "..bbbbbbbbbb..", ".bbwkbbbbbbbb.", ".bbbbbbbbbbbbd", ".btbtbtbbbbbdd", ".bbbbbbbbbbbd.", "..dbbbbbbbdd..", "...dddddddd...", "....d....d...."],
+    ["........yy....", "........y.y...", ".......y..y...", "....bbbbb.y...", "..bbbbbbbbbb..", ".bbwkbbbbbbbb.", ".bbbbbbbbbbbbd", ".btbtbtbbbbbdd", ".bbbbbbbbbbbd.", "..dbbbbbbbdd..", "...dddddddd...", "...d.....d...."]
+]
+
+const squidColours = { b: "#e07a9a", d: "#a8456a", w: "#ffffff", k: "#0d1822" }
+const squidFrames = [
+    ["....bb....", "...bbbb...", "..bbbbbb..", "..bwkbwkb.", "..bbbbbbb.", "...bbbbb..", "..d.d.d.d.", "..d.d.d.d.", "..d.d.d.d.", "...d.d.d..", "...d...d..", ".........."],
+    ["....bb....", "...bbbb...", "..bbbbbb..", "..bwkbwkb.", "..bbbbbbb.", "...bbbbb..", "...ddddd..", "...d.d.d..", "....d.d...", "....d.d...", "...........", ".........."]
+]
+
+// The kraken's body, 56 x 50: a dome, two angry eyes, a beak. The
+// tentacles are drawn by the view so they can wave.
+function krakenGrid() {
+    const W = 56
+    const H = 50
+    const px = blank(W, H)
+    for (let y = 0; y < 38; y++) {
+        for (let x = 0; x < W; x++) {
+            const dx = (x - 27.5) / 27
+            const dy = (y - 22) / 22
+            if (dx * dx + dy * dy <= 1) {
+                px[y][x] = y < 14 ? "d" : (y < 28 ? "m" : "l")
+                if ((x * 7 + y * 3) % 11 === 0 && y < 24) {
+                    px[y][x] = "s"
+                }
+            }
+        }
+    }
+    for (const ex of [14, 33]) {
+        for (let y = 20; y < 29; y++) {
+            for (let x = ex; x < ex + 9; x++) {
+                px[y][x] = "w"
+            }
+        }
+        for (let y = 23; y < 28; y++) {
+            for (let x = ex + 2; x < ex + 7; x++) {
+                px[y][x] = "k"
+            }
+        }
+        for (let x = ex; x < ex + 9; x++) {
+            px[18 + (ex === 14 ? Math.floor((x - ex) / 3) : 2 - Math.floor((x - ex) / 3))][x] = "k"
+        }
+    }
+    for (let y = 31; y < 38; y++) {
+        for (let x = 22 + (y - 31) / 2; x < 34 - (y - 31) / 2; x++) {
+            px[y][Math.floor(x)] = "r"
+        }
+    }
+    outline(px, "k")
+    return px
+}
+const krakenColours = { d: "#6a2a8a", m: "#8e45b0", l: "#b070d0", s: "#52206e", w: "#fff2c0", k: "#1a0a26", r: "#d04050" }
+const krakenFlashColours = { d: "#ffffff", m: "#ffffff", l: "#ffffff", s: "#e8e8e8", w: "#ffffff", k: "#ffffff", r: "#ffffff" }
+
+const harpoonColours = { w: "#e8eef2", s: "#9fb3c2", k: "#0d1822", h: "#c8d0d8", r: "#c0565f" }
+const harpoonShotGrid = ["..........h.", "rssssssshhh.", "..........h."]
+
+function harpoonPickup() {
+    const c = "#d8e4ee"
+    const grid = blank(11, 11)
+    for (let y = 0; y < 11; y++) {
+        for (let x = 0; x < 11; x++) {
+            const d = Math.sqrt((x - 5) * (x - 5) + (y - 5) * (y - 5))
+            if (d <= 5.2 && d >= 4.0) {
+                grid[y][x] = "c"
+            } else if (d < 4.0) {
+                grid[y][x] = "b"
+            }
+        }
+    }
+    for (const p of [[2, 8], [3, 7], [4, 6], [5, 5], [6, 4], [7, 3], [7, 4], [7, 5], [6, 3], [5, 3], [8, 2], [8, 3], [8, 4]]) {
+        grid[p[1]][p[0]] = "w"
+    }
+    return toRects(grid.map(r => r.join("")), { c: c, b: "#0d1822", w: "#ffffff" })
+}
+
 // The finished set, built once.
+const shark = sharkFrames.map(f => toRects(f, sharkColours))
+const angler = anglerFrames.map(f => toRects(f, anglerColours))
+const squid = squidFrames.map(f => toRects(f, squidColours))
+const kraken = toRects(krakenGrid().map(r => r.join("")), krakenColours)
+const krakenFlash = toRects(krakenGrid().map(r => r.join("")), krakenFlashColours)
+const harpoonShot = toRects(harpoonShotGrid, harpoonColours)
+const harpoonItem = harpoonPickup()
+
 const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(fishFrame(p).map(r => r.join("")), fishColours))
 const jelly = jellyFrames.map(f => toRects(f, jellyColours))
 const pearl = toRects(pearlGrid, pearlColours)

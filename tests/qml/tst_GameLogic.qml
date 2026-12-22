@@ -85,11 +85,18 @@ TestCase {
         clearField(s);
         s.fish.x = s.level.length - 10;
         s.cam = s.level.length - Levels.width;
-        let ended = false;
-        for (let i = 0; i < 60 && !ended; ++i) {
-            ended = Logic.step(s, { ax: 1, ay: 0, fire: false }).indexOf("levelend") >= 0;
+        for (let i = 0; i < 60; ++i) {
+            verify(Logic.step(s, { ax: 1, ay: 0, fire: false }).indexOf("levelend") < 0);
         }
-        verify(ended, "no levelend event at the end of the level");
+        // Reaching the end starts the kraken, it does not win the level.
+        compare(s.status, "playing");
+        verify(s.boss !== null);
+        Logic.hitBoss(s, 9999, []);
+        let ended = false;
+        for (let i = 0; i < 200 && !ended; ++i) {
+            ended = Logic.step(s, idle).indexOf("levelend") >= 0;
+        }
+        verify(ended, "no levelend event after the kraken died");
         compare(s.status, "levelend");
 
         const d = fresh();
@@ -117,7 +124,7 @@ TestCase {
         return [
             { tag: "easy", mode: "easy", air: 7 },
             { tag: "normal", mode: "normal", air: 5 },
-            { tag: "hard", mode: "hard", air: 3 }
+            { tag: "hard", mode: "hard", air: 4 }
         ];
     }
 
@@ -130,7 +137,7 @@ TestCase {
         return [
             { tag: "easy", mode: "easy", max: 9 },
             { tag: "normal", mode: "normal", max: 9 },
-            { tag: "hard", mode: "hard", max: 5 }
+            { tag: "hard", mode: "hard", max: 6 }
         ];
     }
 
@@ -152,9 +159,9 @@ TestCase {
 
     function test_difficultyHurtInvulnerability_data() {
         return [
-            { tag: "easy", mode: "easy", ticks: 90 },
-            { tag: "normal", mode: "normal", ticks: 60 },
-            { tag: "hard", mode: "hard", ticks: 25 }
+            { tag: "easy", mode: "easy", ticks: 90, cost: 1 },
+            { tag: "normal", mode: "normal", ticks: 45, cost: 1 },
+            { tag: "hard", mode: "hard", ticks: 20, cost: 2 }
         ];
     }
 
@@ -165,7 +172,7 @@ TestCase {
         const events = Logic.step(s, idle);
         verify(events.indexOf("hit") >= 0);
         compare(s.hurt, data.ticks);
-        compare(s.air, 3);
+        compare(s.air, 4 - data.cost);
     }
 
     function test_shieldedHurtStaysThirty_data() {
@@ -246,7 +253,7 @@ TestCase {
             { tag: "easy", mode: "easy", start: 4, after: 7 },
             { tag: "normal", mode: "normal", start: 4, after: 6 },
             { tag: "hard", mode: "hard", start: 3, after: 4 },
-            { tag: "hard capped", mode: "hard", start: 5, after: 5 }
+            { tag: "hard capped", mode: "hard", start: 6, after: 6 }
         ];
     }
 
@@ -261,8 +268,8 @@ TestCase {
     function test_difficultyPearlRefill_data() {
         return [
             { tag: "easy", mode: "easy", every: 8 },
-            { tag: "normal", mode: "normal", every: 10 },
-            { tag: "hard", mode: "hard", every: 25 }
+            { tag: "normal", mode: "normal", every: 12 },
+            { tag: "hard", mode: "hard", every: 30 }
         ];
     }
 
@@ -308,8 +315,8 @@ TestCase {
     function test_difficultyEelSpeed_data() {
         return [
             { tag: "easy", mode: "easy", speed: 2.6 * 0.75 },
-            { tag: "normal", mode: "normal", speed: 2.6 },
-            { tag: "hard", mode: "hard", speed: 2.6 * 1.4 }
+            { tag: "normal", mode: "normal", speed: 2.6 * 1.1 },
+            { tag: "hard", mode: "hard", speed: 2.6 * 1.5 }
         ];
     }
 
@@ -326,8 +333,8 @@ TestCase {
     function test_difficultyJellyDrift_data() {
         return [
             { tag: "easy", mode: "easy", speed: 0.3 * 0.75 },
-            { tag: "normal", mode: "normal", speed: 0.3 },
-            { tag: "hard", mode: "hard", speed: 0.3 * 1.4 }
+            { tag: "normal", mode: "normal", speed: 0.3 * 1.1 },
+            { tag: "hard", mode: "hard", speed: 0.3 * 1.5 }
         ];
     }
 
@@ -354,6 +361,181 @@ TestCase {
         Logic.step(s, idle);
         // vx = (0 + current) * 0.94
         fuzzyCompare(s.fish.vx, -0.1 * data.scale * 0.94, 0.0001);
+    }
+
+    // ---- Enemies, kraken, harpoons ---------------------------------
+
+    function bossState(difficulty, level) {
+        const s = Logic.newState(level, 0, 9, difficulty);
+        clearField(s);
+        s.harpoonItems = [];
+        s.fish.x = s.level.length - 200;
+        s.fish.y = 80;
+        s.cam = s.level.length - Levels.width;
+        Logic.step(s, idle);
+        return s;
+    }
+
+    function test_hardHasMoreEnemies() {
+        for (let li = 0; li < Levels.levels.length; ++li) {
+            const e = Logic.newState(li, 0, 5, "easy").enemies.length;
+            const n = Logic.newState(li, 0, 5, "normal").enemies.length;
+            const h = Logic.newState(li, 0, 5, "hard").enemies.length;
+            compare(e, n);
+            verify(h > n * 1.4, "hard has too few enemies on level " + li);
+        }
+    }
+
+    function test_hardHasFewerHarpoons() {
+        const e = Logic.newState(0, 0, 5, "easy");
+        const h = Logic.newState(0, 0, 5, "hard");
+        verify(h.harpoonItems.length < e.harpoonItems.length);
+        compare(h.harpoons, 0);
+        verify(e.harpoons > 0);
+    }
+
+    function test_sharkChargesAtTheFish() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = 100;
+        s.fish.y = 80;
+        const e = Logic.makeEnemy({ type: "shark", x: 200, y: 80 }, 0, "normal");
+        s.enemies = [e];
+        const x0 = e.x;
+        Logic.step(s, idle);
+        Logic.step(s, idle);
+        verify(x0 - e.x > 4, "shark does not charge");
+    }
+
+    function test_anglerLunges() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = 100;
+        s.fish.y = 80;
+        const e = Logic.makeEnemy({ type: "angler", x: 150, y: 80 }, 0, "normal");
+        s.enemies = [e];
+        let moved = 0;
+        for (let i = 0; i < 10; ++i) {
+            const x = e.x;
+            Logic.step(s, idle);
+            moved += Math.abs(e.x - x);
+        }
+        verify(moved > 5, "angler does not lunge");
+    }
+
+    function test_squidShootsInk() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = 100;
+        s.fish.y = 80;
+        s.enemies = [Logic.makeEnemy({ type: "squid", x: 200, y: 80 }, 0, "normal")];
+        for (let i = 0; i < 150 && s.inks.length === 0; ++i) {
+            s.fish.air = 9;
+            Logic.step(s, idle);
+        }
+        verify(s.inks.length > 0, "squid never shot ink");
+    }
+
+    function test_krakenAppearsAndLocksTheCamera() {
+        const s = bossState("normal", 0);
+        verify(s.boss !== null);
+        compare(s.status, "playing");
+        const cam = s.cam;
+        for (let i = 0; i < 30; ++i) {
+            s.air = 9;
+            Logic.step(s, { ax: 1, ay: 0, fire: false });
+        }
+        fuzzyCompare(s.cam, cam, 1.5);
+        verify(s.fish.x < s.boss.x);
+    }
+
+    function test_krakenGrowsWithLevelAndDifficulty() {
+        const hp = (d, l) => Logic.newState(l, 0, 5, d).level && bossState(d, l).boss.maxHp;
+        verify(hp("easy", 0) < hp("normal", 0));
+        verify(hp("normal", 0) < hp("hard", 0));
+        verify(hp("normal", 0) < hp("normal", 1));
+        verify(hp("normal", 1) < hp("normal", 2));
+        verify(bossState("hard", 2).boss.rate < bossState("easy", 0).boss.rate);
+    }
+
+    function test_bubbleAndHarpoonHurtTheKraken() {
+        const s = bossState("normal", 0);
+        const b = s.boss;
+        const hp = b.hp;
+        s.harpoons = 0;
+        // a bubble straight into the body
+        s.shots = [{ x: b.x + 10, y: b.y + 20, life: 30 }];
+        Logic.step(s, idle);
+        compare(b.hp, hp - 1);
+        s.harpoons = 1;
+        s.shots = [{ x: b.x + 10, y: b.y + 20, life: 30, harpoon: true }];
+        Logic.step(s, idle);
+        compare(b.hp, hp - 1 - Logic.harpoonDamage);
+        verify(b.flash > 0);
+    }
+
+    function test_harpoonPickupFireAndEmpty() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.harpoons = 0;
+        s.harpoonItems = [{ x: s.fish.x + 10, y: s.fish.y + 4, got: false }];
+        Logic.step(s, idle);
+        compare(s.harpoons, 1);
+        compare(s.popups[s.popups.length - 1].text, "Harpoon");
+        const fire = { ax: 0, ay: 0, fire: false, harpoon: true };
+        const events = Logic.step(s, fire);
+        verify(events.indexOf("shoot") >= 0);
+        compare(s.harpoons, 0);
+        compare(s.shots.filter(x => x.harpoon).length, 1);
+        // empty: nothing flies
+        s.shots = [];
+        s.harpoonCooldown = 0;
+        const again = Logic.step(s, fire);
+        compare(s.shots.length, 0);
+        compare(again.indexOf("shoot"), -1);
+        compare(s.harpoons, 0);
+    }
+
+    function test_harpoonKillsAnEnemy() {
+        const s = Logic.newState(0, 0, 9, "hard");
+        clearField(s);
+        s.harpoons = 1;
+        const e = Logic.makeEnemy({ type: "shark", x: s.fish.x + 60, y: s.fish.y + 4 }, 0, "hard");
+        s.enemies = [e];
+        s.fish.y = e.y - 4;
+        let fired = false;
+        for (let i = 0; i < 40 && e.hp > 0; ++i) {
+            s.air = 9;
+            s.hurt = 100;
+            Logic.step(s, { ax: 0, ay: 0, fire: false, harpoon: !fired });
+            fired = true;
+        }
+        verify(e.hp <= 0, "a harpoon should kill a shark");
+    }
+
+    // The kraken can be beaten with bubbles alone, in every mode and level.
+    function test_krakenBeatableWithBubbles_data() {
+        const rows = [];
+        for (const m of ["easy", "normal", "hard"]) {
+            for (let l = 0; l < Levels.levels.length; ++l) {
+                rows.push({ tag: m + "-" + l, mode: m, level: l });
+            }
+        }
+        return rows;
+    }
+
+    function test_krakenBeatableWithBubbles(data) {
+        const s = bossState(data.mode, data.level);
+        let ended = false;
+        for (let i = 0; i < 4000 && !ended; ++i) {
+            s.air = 9;
+            s.hurt = 100;
+            s.harpoons = 0;
+            s.fish.y = Math.max(20, Math.min(140, s.boss.y + 22));
+            s.fish.x = s.boss.x - 80;
+            ended = Logic.step(s, { ax: 0, ay: 0, fire: true, harpoon: false }).indexOf("levelend") >= 0;
+        }
+        verify(ended, "kraken never fell: " + data.tag + " hp left " + s.boss.hp);
     }
 
     function test_everyModeValidAgainstLevels() {

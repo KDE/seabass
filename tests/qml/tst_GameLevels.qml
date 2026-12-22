@@ -26,7 +26,16 @@ TestCase {
         for (const t of Levels.enemyTypes) {
             verify(seen[t] === true, "enemy type never used: " + t);
         }
-        verify(Levels.enemyTypes.length >= 4);
+        verify(Levels.enemyTypes.length >= 7);
+        for (const n of ["shark", "angler", "squid"]) {
+            verify(Levels.enemyTypes.indexOf(n) >= 0, n);
+        }
+    }
+
+    function test_everyLevelHasHarpoons() {
+        for (const level of Levels.levels) {
+            verify(level.harpoons.length >= 2);
+        }
     }
 
     function test_badLevelIsRejected() {
@@ -35,6 +44,12 @@ TestCase {
         const broken = JSON.parse(JSON.stringify(Levels.levels[0]));
         broken.current = 0.5;
         verify(Levels.validate(broken) !== "");
+        const noHarpoons = JSON.parse(JSON.stringify(Levels.levels[0]));
+        noHarpoons.harpoons = [];
+        verify(Levels.validate(noHarpoons) !== "");
+        const drowned = JSON.parse(JSON.stringify(Levels.levels[0]));
+        drowned.harpoons[0].y = 400;
+        verify(Levels.validate(drowned) !== "");
         const unknown = JSON.parse(JSON.stringify(Levels.levels[0]));
         unknown.enemies.push({ type: "dragon", x: 500, y: 60 });
         verify(Levels.validate(unknown) !== "");
@@ -42,6 +57,13 @@ TestCase {
 
     function test_spritesHaveRects() {
         for (const name of ["jelly", "pearl", "crab", "eel", "pufferSmall", "pufferBig"]) {
+            verify(Sprites[name].length > 0, name);
+        }
+        for (const name of ["shark", "angler", "squid"]) {
+            verify(Sprites[name].length === 2, name);
+            verify(Sprites[name][0].length > 0, name);
+        }
+        for (const name of ["kraken", "krakenFlash", "harpoonShot", "harpoonItem"]) {
             verify(Sprites[name].length > 0, name);
         }
         verify(Sprites.fish.length === 4);
