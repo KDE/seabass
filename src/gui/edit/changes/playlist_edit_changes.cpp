@@ -2723,6 +2723,7 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
 
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
+    m_foundInPlaylist = false;
     QStringList libraries;
     try {
         // An import's add finds the playlist by its titles in each library.
@@ -2736,6 +2737,11 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     int added = 0;
     int aligned = 0;  // in another order before: the whole of it written
     std::vector<std::string> leftAlone;
+    // #410: the libraries whose playlist held the file already (the
+    // writer added nothing), and those with no row for it, which the
+    // stager asked about before it staged the add.
+    QStringList alreadyIn;
+    QStringList withoutRow;
     // The libraries where the node at that path is a folder: said in the
     // save's summary too.
     QStringList folders;
@@ -2866,7 +2872,12 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 }
             } else if (!playlist || ids.empty()) {
                 leftAlone.push_back(playlist ? "rekordbox has no row for the file" : "rekordbox has no such playlist");
-            } else if (rows.appendPlaylistEntries(*playlist, {ids.front()}) > 0) {
+                if (playlist) {
+                    withoutRow << QStringLiteral("rekordbox");
+                }
+            } else if (rows.appendPlaylistEntries(*playlist, {ids.front()}) == 0) {
+                alreadyIn << QStringLiteral("rekordbox");
+            } else {
                 rows.endEdit();
                 session.noteItemApplied();
                 ++added;
@@ -2960,8 +2971,12 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 try {
                     addedHere = byTitles ? writer.addToPlaylistById(*byTitles, m_filePath)
                                          : writer.addToPlaylist(m_playlist, m_filePath);
+                    if (!addedHere) {
+                        alreadyIn << QStringLiteral("onelibrary");
+                    }
                 } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                     leftAlone.push_back("OneLibrary has no row for the file");
+                    withoutRow << QStringLiteral("onelibrary");
                 }
                 if (addedHere) {
                     ++added;
@@ -2997,8 +3012,13 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 // playlist should hold is a guess (Clean Up first).
                 leftAlone.push_back(ids.empty() ? "Engine has no row for the file"
                                                 : "Engine has " + std::to_string(ids.size()) + " rows for the file");
-            } else if (infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
-                                                                              std::nullopt)) {
+                if (ids.empty()) {
+                    withoutRow << QStringLiteral("engine");
+                }
+            } else if (!infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
+                                                                               std::nullopt)) {
+                alreadyIn << QStringLiteral("engine");
+            } else {
                 session.noteItemApplied();
                 ++added;
                 if (m_toIndex) {
@@ -3041,6 +3061,17 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     for (const auto &why : notPlaced) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" added to \"" + m_playlist + "\" but not placed there: "
                          + why);
+    }
+    // #410: in the playlist already wherever it could go (the libraries
+    // without a row for the file were known when the add was staged):
+    // found done, not added. Said as such by the save's summary, whatever
+    // order followShownOrder() may have put in beside it.
+    if (added == 0 && !alreadyIn.isEmpty() && alreadyIn.size() + withoutRow.size() == libraries.size()
+        && folders.isEmpty() && childNotes.isEmpty()) {
+        m_foundInPlaylist = true;
+        ctx.log().record("playlist-add: \"" + m_filePath + "\" is in \"" + m_playlist + "\" already in "
+                         + spokenLibraries(alreadyIn).toStdString() + ", nothing added");
+        return ChangeOutcome::skip();
     }
     if (added == 0 && aligned == 0) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" added to \"" + m_playlist + "\" nowhere, skipped");

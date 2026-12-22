@@ -130,6 +130,12 @@ public:
     // it (its "leftAloneNoted" count) instead of the cue points reason it
     // gives the other left-alone skips.
     virtual bool notesWhyLeftAlone() const { return false; }
+    // The last apply() skipped because what the change was for was there
+    // already (#410: a track the playlist holds in every library it
+    // reaches). Nothing went wrong and nothing was written: the summary
+    // counts its units apart ("alreadyDone"), neither written nor skipped
+    // and out of the total, so a save of only such changes lands whole.
+    virtual bool foundDone() const { return false; }
     // Past-tense verb for the summary, in the user's terms rather than
     // the code's: what THEY asked for, not what the save did to make it
     // happen.

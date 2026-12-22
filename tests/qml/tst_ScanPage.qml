@@ -1964,6 +1964,20 @@ TestCase {
         compare(label.text, "2 tracks added to \"Peak\"");
         toast.dismiss();
 
+        // #410: a track the playlist held already is said as such, not as
+        // added, though nothing was written.
+        page.playlistEditController.lastSavedSummary = "Already in \"Peak\", nothing added";
+        page.showSaved({written: 0, total: 0, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
+                        error: "", cancelled: false});
+        compare(toast.showing, true, "found there already: said, not left silent");
+        compare(label.text, "Already in \"Peak\", nothing added");
+        toast.dismiss();
+        page.playlistEditController.lastSavedSummary = "";
+        page.showSaved({written: 0, total: 0, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
+                        error: "", cancelled: false});
+        compare(label.text, "1 playlist entry already there, nothing added", "the save's own words without the controller's");
+        toast.dismiss();
+
         page.showSaved({written: 1, total: 2, skipped: 1, unit: "playlist entries", verb: "added", error: "",
                         cancelled: false});
         compare(toast.showing, false, "a save that fell short gets the dialog, not the toast");

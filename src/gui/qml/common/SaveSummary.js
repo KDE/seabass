@@ -31,12 +31,27 @@ function wholeSaveText(summary) {
     if (isUndo(summary)) {
         return undoneText();
     }
-    let unit = summary.unit;
-    if (summary.written === 1) {
-        unit = unit.endsWith("ies") ? unit.substring(0, unit.length - 3) + "y"
+    const unitFor = n => {
+        const unit = summary.unit;
+        return n !== 1 ? unit
+            : unit.endsWith("ies") ? unit.substring(0, unit.length - 3) + "y"
             : unit.endsWith("s") ? unit.substring(0, unit.length - 1) : unit;
-    }
+    };
     // Informational clauses (SaveContext::addSummaryInfo) after the count.
     const clauses = summary.infoClauses ? Array.from(summary.infoClauses) : [];
-    return [summary.written + " " + unit + " " + summary.verb].concat(clauses).join(", ");
+    // Changes that found what they were for there already (#410: a track
+    // the playlist held): never counted as done, said on their own.
+    const already = summary.alreadyDone > 0 ? summary.alreadyDone : 0;
+    const count = already > 0 && summary.written === 0
+        ? already + " " + unitFor(already) + " already there, nothing " + summary.verb
+        : summary.written + " " + unitFor(summary.written) + " " + summary.verb
+            + (already === 0 ? "" : "; " + already + (already === 1 ? " was" : " were") + " already there");
+    return [count].concat(clauses).join(", ");
+}
+
+// The changes found done, as a sentence after the count of a summary that
+// opens anyway: "2 were already there." Empty when there were none.
+function alreadyDoneSentence(summary) {
+    const already = summary && summary.alreadyDone > 0 ? summary.alreadyDone : 0;
+    return already === 0 ? "" : already + (already === 1 ? " was" : " were") + " already there.";
 }

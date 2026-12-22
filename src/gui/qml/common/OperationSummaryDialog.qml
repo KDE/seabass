@@ -143,7 +143,9 @@ SeabassDialog {
         const count = dialog.written === dialog.total
             ? String(dialog.written)
             : dialog.written + " of " + dialog.total;
-        return count + " " + noun + " " + dialog.verb + ".";
+        // What was there already (#410) is no part of the count: said after it.
+        const already = SaveSummary.alreadyDoneSentence(dialog.summary);
+        return count + " " + noun + " " + dialog.verb + "." + (already.length > 0 ? " " + already : "");
     }
 
     // "1 cues added" is the same kind of wrongness one word smaller.

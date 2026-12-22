@@ -749,6 +749,10 @@ private:
     // Where a folder was made, deleted from or moved to, as (its own name,
     // its folder's path): by kind and path, from the requests' titles.
     std::map<QString, std::pair<QString, QString>> m_appliedWhere;
+    // #410: the adds this save found done (the playlist held the track
+    // already), by playlist: said apart, never counted as added.
+    std::map<QString, int> m_appliedAlreadyIn;
+    QString describeAlreadyIn(const QString &leaving) const;
     void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids

@@ -329,13 +329,22 @@ TestCase {
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
         const file = playlistFilesOf(stick, "engine", "Playlist 001")[0];
         verify(file !== undefined && file.length > 0);
+        // The two named in OneLibrary alone take a file OneLibrary has a
+        // row for, and holds in neither: an add that adds nothing is no
+        // "track added" (#410), and each of them has to count.
+        const held = playlistFilesOf(stick, "onelibrary", "Playlist 002")
+            .concat(playlistFilesOf(stick, "onelibrary", "Playlist 003"));
+        const oneLibraryFile = playlistFilesOf(stick, "onelibrary", "Playlist 001").filter(f => held.indexOf(f) < 0)[0];
+        verify(oneLibraryFile !== undefined && oneLibraryFile.length > 0);
         verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Dash/001"));
         verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 003", "Slash/001"));
         const browse = createTemporaryObject(playlistEditComponent, testCase);
         browse.discardLeftOverEdits(pioneer, engine);
         verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
-        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Slash/001", file, "Added")), browse.errorMessage);
-        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/001", file, "Added")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Slash/001", oneLibraryFile, "Added")),
+               browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/001", oneLibraryFile, "Added")),
+               browse.errorMessage);
         verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/Inside", file, "Added")), browse.errorMessage);
         const summary = saveAndWait(session);
         verify(!summary.error, JSON.stringify(summary));

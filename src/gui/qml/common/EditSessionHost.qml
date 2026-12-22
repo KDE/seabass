@@ -738,7 +738,7 @@ Item {
                 const view = internal.stackViewOf(host);
                 const win = host.Window.window;
                 internal.afterSummary();
-                if (leaving && summary.written > 0) {
+                if (leaving && (summary.written > 0 || summary.alreadyDone > 0)) {
                     internal.sayElsewhere(view, win, SaveSummary.wholeSaveText(summary));
                 }
                 return;

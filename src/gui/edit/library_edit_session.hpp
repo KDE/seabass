@@ -271,6 +271,10 @@ public:
     // they are off the pending list, so a page that shows what was
     // written asks this first.
     QStringList lastSkippedIds() const { return m_lastSkippedIds; }
+    // Of those, the ones whose change found what it was for there already
+    // (PendingChange::foundDone): a page saying what the save did tells
+    // them apart from the skips (#410: "Already in ..., nothing added").
+    QStringList lastFoundDoneIds() const { return m_lastFoundDoneIds; }
 
     Q_INVOKABLE void save();
     // The same save, for a page that shows the progress itself (an
@@ -394,6 +398,7 @@ private:
     QFutureWatcher<infrastructure::backup::StickSpace> m_stickSpaceWatcher;
     std::vector<std::shared_ptr<PendingChange>> m_changes;
     QStringList m_lastSkippedIds;
+    QStringList m_lastFoundDoneIds;
     std::vector<UndoableBackup> m_lastBackups;
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
@@ -468,6 +473,7 @@ private:
     // The first half's summary and skipped ids while the second runs.
     QVariantMap m_firstHalfSummary;
     QStringList m_firstHalfSkippedIds;
+    QStringList m_firstHalfFoundDoneIds;
     // One bar for both halves (#58): each half's own count is drawn into
     // its stretch [m_barFrom, m_barTo) of a bar kBothHalvesBar long, so it
     // never runs back when the second half starts. m_barTo 0: one save,

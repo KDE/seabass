@@ -744,6 +744,61 @@ TestCase {
         compare(JSON.stringify(order(again)), JSON.stringify(wanted), "the stick holds it at its place");
     }
 
+    // #410: adding a track the playlist holds already adds nothing, and
+    // the save says so, in place of "1 track added". Beside a track that
+    // does go in, the two are counted apart. The anonymized fixture has
+    // these files in OneLibrary alone; the other libraries have no row for
+    // them, which the add was told of when it was staged (addAnyway).
+    function test_aTrackThePlaylistHoldsIsNotCountedAsAdded() {
+        const t = scannedCopy(null);
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        const scan = createTemporaryObject(scanControllerComponent, testCase);
+        scan.scan("onelibrary", t.pioneer);
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "onelibrary scanned");
+        const files = [];
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            files.push(scan.tracks.trackAt(i));
+        }
+        // A playlist with a track in it, and a track it does not hold.
+        const held = files.filter(r => r.filePath.length > 0 && r.playlistNames && r.playlistNames.length > 0)[0];
+        verify(held !== undefined, "a track in a playlist");
+        const playlist = held.playlistNames[0];
+        const other = files.filter(r => r.filePath.length > 0 && r.filePath !== held.filePath
+                                        && (!r.playlistNames || r.playlistNames.indexOf(playlist) < 0))[0];
+        verify(other !== undefined, "a track not in " + playlist);
+        scan.filterByPlaylist(playlist);
+        const before = scan.tracks.trackCount();
+
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, held.filePath, held.title)),
+               browse.errorMessage);
+        let summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.written, 0, JSON.stringify(summary));
+        compare(summary.skipped, 0, "nothing went wrong: " + JSON.stringify(summary));
+        compare(summary.alreadyDone, 1, JSON.stringify(summary));
+        compare(browse.lastSavedSummary, "Already in \"" + playlist + "\", nothing added");
+        verify(noDashes(browse.lastSavedSummary));
+
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, held.filePath, held.title)),
+               browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, other.filePath, other.title)),
+               browse.errorMessage);
+        summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.written, 1, JSON.stringify(summary));
+        compare(summary.total, 1, JSON.stringify(summary));
+        compare(summary.skipped, 0, JSON.stringify(summary));
+        compare(summary.alreadyDone, 1, JSON.stringify(summary));
+        compare(browse.lastSavedSummary, "1 track added to \"" + playlist + "\"; 1 was already in it");
+
+        const again = createTemporaryObject(scanControllerComponent, testCase);
+        again.scan("onelibrary", t.pioneer);
+        tryVerify(() => !again.busy && again.playlistNames.length > 0, 120000, "onelibrary scanned again");
+        again.filterByPlaylist(playlist);
+        compare(again.tracks.trackCount(), before + 1, "the one track went in, the held one is there once");
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the

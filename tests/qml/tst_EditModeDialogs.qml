@@ -560,6 +560,35 @@ TestCase {
         dialog.close();
     }
 
+    // #410: a change that found what it was for there already (a track the
+    // playlist holds) is no skip and nothing written. A save of only such
+    // changes lands whole and says so; beside real adds it is counted on
+    // its own, never as added.
+    function test_summaryDialogSaysWhatWasThereAlready() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const toast = createTemporaryObject(toastSinkComponent, testCase);
+        dialog.toastSink = toast;
+        dialog.show({written: 0, total: 0, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
+                     cancelled: false, error: ""});
+        compare(dialog.opened, false, "nothing went wrong: no dialog");
+        compare(toast.count, 1);
+        compare(toast.text, "1 playlist entry already there, nothing added");
+        dialog.show({written: 2, total: 2, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
+                     cancelled: false, error: ""});
+        compare(toast.count, 2);
+        compare(toast.text, "2 playlist entries added; 1 was already there");
+        dialog.show({written: 1, total: 1, skipped: 0, alreadyDone: 3, unit: "playlist entries", verb: "added",
+                     cancelled: false, error: ""});
+        compare(toast.text, "1 playlist entry added; 3 were already there");
+        // Opened for something else, the count says it too.
+        dialog.show({written: 1, total: 1, skipped: 0, alreadyDone: 2, unit: "playlist entries", verb: "added",
+                     cancelled: false, error: "", notes: "Something to read."});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "1 playlist entry added. 2 were already there.");
+        compare(dialog.title, "Done");
+        dialog.close();
+    }
+
     // A track Sync left alone (#155: it could not tell which OneLibrary row
     // its cue points belong to) is a skip too, but it did not change on the
     // stick after the scan: saying so stood right above the note saying

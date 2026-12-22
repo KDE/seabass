@@ -101,6 +101,18 @@ private:
     seabass::gui::ChangeOutcome m_outcome;
 };
 
+// A change that finds what it was for there already (#410: a track the
+// playlist holds): a skip that says it was found done.
+class FoundDoneChange : public NoopChange
+{
+public:
+    explicit FoundDoneChange(QString id)
+        : NoopChange(std::move(id), nullptr, seabass::gui::ChangeOutcome::skip())
+    {
+    }
+    bool foundDone() const override { return true; }
+};
+
 // A change that says it has begun, for a test that stops the save while it is being written.
 class StartedChange : public NoopChange
 {
@@ -1269,6 +1281,42 @@ int main(int argc, char **argv)
         registry.closeSession(id);
         fs::remove_all(folder);
         std::cout << "case 18 (#155: a left-alone change is counted apart from the other skips) OK\n";
+    }
+
+    // Case 18b (#410): a change that found what it was for there already
+    // (a track the playlist holds) is neither written nor a skip: counted
+    // apart in "alreadyDone", out of the total, so a save of only such
+    // changes lands whole and says so, and the session names it.
+    {
+        const fs::path folder = scratch / "found-done";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        std::ofstream(folder / ".test-stick-id") << "strong:found-done";
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-found-done");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("FD"),
+                                                           seabass::gui::pathToQString(folder / "PIONEER"));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:written"))));
+        assert(session->stage(std::make_unique<FoundDoneChange>(QStringLiteral("test:found-done"))));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        if (!summary.value("error").toString().isEmpty()) {
+            std::cerr << "the found-done save failed: " << summary.value("error").toString().toStdString() << "\n";
+            assert(false);
+        }
+        std::cout << "  written " << summary.value("written").toInt() << " of " << summary.value("total").toInt()
+                  << ", skipped " << summary.value("skipped").toInt() << ", already done "
+                  << summary.value("alreadyDone").toInt() << "\n";
+        assert(summary.value("written").toInt() == 1 && summary.value("total").toInt() == 1);
+        assert(summary.value("skipped").toInt() == 0 && "found done is no skip");
+        assert(summary.value("alreadyDone").toInt() == 1 && "and is counted apart");
+        assert(session->lastSkippedIds().contains(QStringLiteral("test:found-done")));
+        assert(session->lastFoundDoneIds() == QStringList{QStringLiteral("test:found-done")});
+        registry.closeSession(id);
+        fs::remove_all(folder);
+        std::cout << "case 18b (#410: a change found done is counted apart, neither written nor skipped) OK\n";
     }
 
     // Case 19: a change that meets a damaged Engine row is skipped, and so

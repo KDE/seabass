@@ -864,6 +864,7 @@ void LibraryEditSession::save()
         m_savingHalf = SaveHalf::First;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
+        m_firstHalfFoundDoneIds.clear();
         // Each half's share of the one bar by its units, one more each for
         // its backup and commit.
         int firstUnits = 1;
@@ -1457,6 +1458,11 @@ void LibraryEditSession::onSaveFinished()
     // The part of skippedUnits not written for a damaged Engine row
     // (SaveLoopResult::damagedRowIds), which has a reason of its own too.
     int damagedRowUnits = 0;
+    // Skips whose change found what it was for there already
+    // (PendingChange::foundDone, #410): neither written nor skipped, and
+    // out of the total, so a save of only these lands whole.
+    int alreadyDoneUnits = 0;
+    QStringList foundDoneIds;
     int stillPendingUnits = 0;
     // A half counts its own changes only: the other half's are no part of
     // this save (the first half's tree edits wait for the second).
@@ -1471,7 +1477,10 @@ void LibraryEditSession::onSaveFinished()
             continue;
         }
         if (applied.count(change->id())) {
-            if (skipped.count(change->id())) {
+            if (skipped.count(change->id()) && !damagedRow.count(change->id()) && change->foundDone()) {
+                alreadyDoneUnits += change->unitsWritten();
+                foundDoneIds << change->id();
+            } else if (skipped.count(change->id())) {
                 skippedUnits += change->unitsWritten();
                 if (damagedRow.count(change->id())) {
                     damagedRowUnits += change->unitsWritten();
@@ -1574,6 +1583,7 @@ void LibraryEditSession::onSaveFinished()
         {"leftAlone", leftAloneUnits},
         {"leftAloneNoted", leftAloneNotedUnits},
         {"damagedRow", damagedRowUnits},
+        {"alreadyDone", alreadyDoneUnits},
         {"unit", m_savingUnit},
         {"verb", m_savingVerb},
         // Which page staged the changes this save wrote, so a page open
@@ -1629,6 +1639,11 @@ void LibraryEditSession::onSaveFinished()
         if (finished && !stopped && !otherEditsLeft) {
             m_firstHalfSummary = summary;
             m_firstHalfSkippedIds = skippedIds;
+            m_firstHalfFoundDoneIds = foundDoneIds;
+            // Asked by whoever hears of these now (changeApplied): this
+            // half's, until the whole click is in.
+            m_lastSkippedIds = skippedIds;
+            m_lastFoundDoneIds = foundDoneIds;
             for (const QString &id : std::as_const(appliedToTell)) {
                 emit changeApplied(id);
             }
@@ -1656,6 +1671,7 @@ void LibraryEditSession::onSaveFinished()
                 addTreeEditsNotTriedNote(summary, TreeEditsNotTried::Cancelled);
                 m_firstHalfSummary.clear();
                 m_firstHalfSkippedIds.clear();
+                m_firstHalfFoundDoneIds.clear();
                 m_savingHalf = SaveHalf::None;
             } else {
                 // Refused before it wrote or backed up anything: said as the
@@ -1667,9 +1683,10 @@ void LibraryEditSession::onSaveFinished()
                 }
                 summary = {{"written", 0},     {"total", units},       {"skipped", 0},
                            {"leftAlone", 0},   {"leftAloneNoted", 0},  {"damagedRow", 0},
-                           {"cancelled", false},
+                           {"alreadyDone", 0}, {"cancelled", false},
                            {"error", refusal}, {"rolledBack", false}};
                 skippedIds.clear();
+                foundDoneIds.clear();
             }
         } else {
             // Not all of the first half is in: the tree edits were not
@@ -1697,8 +1714,10 @@ void LibraryEditSession::onSaveFinished()
     if (m_savingHalf == SaveHalf::Second) {
         summary = bothHalvesSummary(m_firstHalfSummary, summary);
         skippedIds = m_firstHalfSkippedIds + skippedIds;
+        foundDoneIds = m_firstHalfFoundDoneIds + foundDoneIds;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
+        m_firstHalfFoundDoneIds.clear();
     }
     m_savingHalf = SaveHalf::None;
     m_barFrom = 0;
@@ -1719,6 +1738,7 @@ void LibraryEditSession::onSaveFinished()
     m_sourceReads.reset();
     setWriting(false);
     m_lastSkippedIds = skippedIds;
+    m_lastFoundDoneIds = foundDoneIds;
     for (const QString &id : std::as_const(appliedToTell)) {
         emit changeApplied(id);
     }
@@ -1752,7 +1772,7 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
         return parts.join(by);
     };
     QVariantMap both = first;
-    for (const char *key : {"written", "total", "skipped", "leftAlone", "leftAloneNoted", "damagedRow"}) {
+    for (const char *key : {"written", "total", "skipped", "leftAlone", "leftAloneNoted", "damagedRow", "alreadyDone"}) {
         both[QLatin1String(key)] = sum(key);
     }
     both[QStringLiteral("warning")] = joined("warning", QStringLiteral("; "));

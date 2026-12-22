@@ -4540,13 +4540,15 @@ Page {
             }
             return;
         }
-        if (!whole || !(summary.written > 0)) {
+        // A track the playlist held already (#410) wrote nothing, and is
+        // said all the same: the add was asked for.
+        if (!whole || !(summary.written > 0 || summary.alreadyDone > 0)) {
             return;
         }
         const edits = ("lastSavedSummary" in root.playlistEditController)
             ? root.playlistEditController.lastSavedSummary : "";
         savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-            : edits.length > 0 ? edits : summary.written + " " + summary.unit + " " + summary.verb);
+            : edits.length > 0 ? edits : SaveSummary.wholeSaveText(summary));
     }
 
     property int selectedPlaylistIndex: 0

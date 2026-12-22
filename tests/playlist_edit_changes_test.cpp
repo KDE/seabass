@@ -382,9 +382,11 @@ int main(int argc, char **argv)
     //    three; asked again, a skip. Then a playlist created and filled in
     //    one save, the create staged first.
     {
-        const auto result = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03),
-                                                                       QStringLiteral("Tone A03"), all));
+        const auto change = std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03),
+                                                                  QStringLiteral("Tone A03"), all);
+        const auto result = save(change);
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+        assert(!change->foundDone() && "added: not found done");
         infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
         uint32_t q1 = 0;
         for (const auto &n : rows.playlistTree()) {
@@ -396,9 +398,14 @@ int main(int argc, char **argv)
         assert((engineMembers(library, "Q1")
                 == std::vector<std::int64_t>{engineId[A01.relative], engineId[A02.relative], engineId[A04.relative],
                                              engineId[A05.relative], engineId[A03.relative]}));
-        const auto again = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03),
-                                                                      QStringLiteral("Tone A03"), all));
+        // #410: already in Q1 in every library, so nothing is added, and
+        // the change says so: the summary counts it as found done, not as
+        // added and not as a skip for something that went wrong.
+        const auto againChange = std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03),
+                                                                       QStringLiteral("Tone A03"), all);
+        const auto again = save(againChange);
         assert(again.skippedIds.size() == 1 && "already there: a skip");
+        assert(againChange->foundDone() && "#410: already in the playlist everywhere, found done");
         assert(engineMembers(library, "Q1").size() == 5
                && infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Q1").size() == 5);
 

@@ -648,6 +648,9 @@ public:
     // each keeps its own.
     void shownIn(QString format) { m_shownIn = std::move(format); }
     bool ordersPlaylist() const override { return !m_shownIn.isEmpty(); }
+    // #410: the last apply() added the file nowhere because the playlist
+    // held it already, in every library that has a row for it.
+    bool foundDone() const override { return m_foundInPlaylist; }
 
 private:
     QString m_pioneerRoot;
@@ -663,6 +666,7 @@ private:
     std::vector<std::string> m_titles;
     OnlyPlaylist m_only;
     QString m_shownIn;
+    bool m_foundInPlaylist = false;
 };
 
 // Takes one file out of a playlist in every library on the stick that has

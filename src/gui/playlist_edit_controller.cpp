@@ -460,6 +460,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                 m_appliedMovedTo.clear();
                 m_appliedMoveNodes.clear();
                 m_appliedWhere.clear();
+                m_appliedAlreadyIn.clear();
                 if (m_lastSavedSummary != described) {
                     m_lastSavedSummary = described;
                     emit lastSavedSummaryChanged();
@@ -4034,6 +4035,15 @@ void PlaylistEditController::noteApplied(const QString &changeId)
             return;  // counted with its first move
         }
     }
+    // An add the save skipped added nothing, so it is no "track added"
+    // (#410). One that found the track in the playlist already is said
+    // as such; any other skip the save's summary says.
+    if (kind == QLatin1String("add-to-playlist") && m_session && m_session->lastSkippedIds().contains(changeId)) {
+        if (m_session->lastFoundDoneIds().contains(changeId)) {
+            ++m_appliedAlreadyIn[playlist];
+        }
+        return;
+    }
     ++m_appliedKinds[kind];
     if (kind == QLatin1String("create-folder")) {
         if (const auto it = m_requests.find(changeId); it != m_requests.end()) {
@@ -4066,10 +4076,43 @@ void PlaylistEditController::noteWhere(const QString &kind, const QString &subje
     }
 }
 
+QString PlaylistEditController::describeAlreadyIn(const QString &leaving) const
+{
+    // The adds found done in playlists other than `leaving` (the one the
+    // sentence before named): "1 track was already in "Peak"".
+    int n = 0;
+    QStringList playlists;
+    for (const auto &[playlist, count] : m_appliedAlreadyIn) {
+        if (playlist != leaving) {
+            n += count;
+            playlists << playlist;
+        }
+    }
+    if (n == 0) {
+        return {};
+    }
+    const QString tracks = n == 1 ? QStringLiteral("1 track was") : QStringLiteral("%1 tracks were").arg(n);
+    return playlists.size() == 1 ? QStringLiteral("%1 already in \"%2\"").arg(tracks, playlists.front())
+                                 : QStringLiteral("%1 already in their playlists").arg(tracks);
+}
+
 QString PlaylistEditController::describeApplied() const
 {
     if (m_appliedPlaylists.empty()) {
-        return {};
+        // Nothing but adds of tracks the playlists held already.
+        int n = 0;
+        for (const auto &[playlist, count] : m_appliedAlreadyIn) {
+            n += count;
+        }
+        if (n == 0) {
+            return {};
+        }
+        if (m_appliedAlreadyIn.size() > 1) {
+            return QStringLiteral("%1 tracks already in their playlists, nothing added").arg(n);
+        }
+        const QString playlist = m_appliedAlreadyIn.begin()->first;
+        return n == 1 ? QStringLiteral("Already in \"%1\", nothing added").arg(playlist)
+                      : QStringLiteral("%1 tracks already in \"%2\", nothing added").arg(n).arg(playlist);
     }
     const auto tracks = [](int n, const char *verb) {
         return QStringLiteral("%1 %2 %3").arg(n).arg(n == 1 ? QStringLiteral("track") : QStringLiteral("tracks"),
@@ -4081,7 +4124,9 @@ QString PlaylistEditController::describeApplied() const
     };
     // One folder or playlist is told in a sentence about it.
     if (m_appliedPlaylists.size() == 1) {
-        return describeAppliedOne(*m_appliedPlaylists.begin());
+        const QString one = describeAppliedOne(*m_appliedPlaylists.begin());
+        const QString already = describeAlreadyIn(*m_appliedPlaylists.begin());
+        return already.isEmpty() ? one : one + QStringLiteral("; ") + already;
     }
     // In the order a playlist's life runs, whatever order the save had.
     QStringList parts;
@@ -4147,7 +4192,9 @@ QString PlaylistEditController::describeApplied() const
     if (other > 0) {
         parts << QStringLiteral("%1 %2").arg(other).arg(other == 1 ? QStringLiteral("change") : QStringLiteral("changes"));
     }
-    return QStringLiteral("%1 playlists saved: ").arg(m_appliedPlaylists.size()) + parts.join(QStringLiteral(", "));
+    const QString already = describeAlreadyIn(QString());
+    return QStringLiteral("%1 playlists saved: ").arg(m_appliedPlaylists.size()) + parts.join(QStringLiteral(", "))
+           + (already.isEmpty() ? QString() : QStringLiteral("; ") + already);
 }
 
 QString PlaylistEditController::describeAppliedOne(const QString &subject) const
@@ -4228,8 +4275,14 @@ QString PlaylistEditController::describeAppliedOne(const QString &subject) const
     // where nothing else is said of it, short beside what is.
     QStringList moves;
     const bool alone = life.isEmpty();
+    // Adds of tracks it held already (#410), after the ones that went in.
+    const auto alreadyAt = m_appliedAlreadyIn.find(subject);
+    const int already = alreadyAt == m_appliedAlreadyIn.end() ? 0 : alreadyAt->second;
     if (const int n = count("add-to-playlist")) {
-        moves << tracks(n, "added") + (alone ? QStringLiteral(" to ") + leaf : QString());
+        moves << tracks(n, "added") + (alone ? QStringLiteral(" to ") + leaf : QString())
+                     + (already == 0   ? QString()
+                        : already == 1 ? QStringLiteral("; 1 was already in it")
+                                       : QStringLiteral("; %1 were already in it").arg(already));
     }
     if (const int n = count("move-in-playlist")) {
         moves << tracks(n, "moved") + (alone ? QStringLiteral(" in ") + leaf : QString());
@@ -4255,7 +4308,12 @@ QString PlaylistEditController::describeAppliedOne(const QString &subject) const
             moves.last() += QStringLiteral(" to ") + leaf;
         }
     }
-    return (life + moves).join(QStringLiteral(", "));
+    QString said = (life + moves).join(QStringLiteral(", "));
+    if (already > 0 && count("add-to-playlist") == 0) {
+        said += already == 1 ? QStringLiteral("; 1 track was already in it, nothing added")
+                             : QStringLiteral("; %1 tracks were already in it, nothing added").arg(already);
+    }
+    return said;
 }
 
 void PlaylistEditController::setBusy(bool busy)
