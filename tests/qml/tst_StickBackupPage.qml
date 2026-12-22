@@ -76,6 +76,8 @@ TestCase {
             compact: function() { this.calls.push("compact"); },
             compactionPreflight: function() { this.calls.push("compactionPreflight"); return this.preflight; },
             openArchiveFolder: function() { this.calls.push("openArchiveFolder"); },
+            backUpToNewFile: function() { this.calls.push("backUpToNewFile"); },
+            backUpAnyway: function() { this.calls.push("backUpAnyway"); },
         };
         for (var key in overrides) {
             c[key] = overrides[key];
@@ -566,6 +568,45 @@ TestCase {
     // written is worse than no backup, and nothing records the failed
     // verification, so a kept archive goes on showing VERIFIED and is
     // offered as a good backup later. See the dialog's own comment.
+    // A stick a restore did not finish (#232), over the very backup the
+    // restore came from: New Backup is the default and takes Return, and
+    // Update Anyway, which replaces the good copy, can never take focus.
+    function test_halfRestoredStickDefaultsToANewBackup() {
+        var page = makePage({});
+        var dialog = findChild(page, "halfRestoredDialog");
+        dialog.info = { found: true, sameBackup: true, backupName: "MAIN" };
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        waitUntilOpened(dialog);
+        compare(dialog.closePolicy, 0);
+        var update = findChild(page, "halfRestoredUpdateAnywayButton");
+        compare(update.visible, true);
+        compare(update.focusPolicy, Qt.NoFocus);
+        compare(findChild(page, "halfRestoredBackUpButton").visible, false);
+        tryCompare(findChild(page, "halfRestoredNewBackupButton"), "highlighted", true);
+        compare(update.highlighted, false);
+        pressReturnOn(dialog);
+        verify(called(page, "backUpToNewFile"), "Return must make a new backup");
+        verify(!called(page, "backUpAnyway"), "and must not update the good copy");
+    }
+
+    // Into another backup it is one question, Back Up being the default.
+    function test_halfRestoredStickIntoAnotherBackupAsksOnce() {
+        var page = makePage({});
+        var dialog = findChild(page, "halfRestoredDialog");
+        dialog.info = { found: true, sameBackup: false, backupName: "OTHER" };
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        waitUntilOpened(dialog);
+        verify(dialog.headline.indexOf("OTHER") >= 0, dialog.headline);
+        compare(findChild(page, "halfRestoredUpdateAnywayButton").visible, false);
+        compare(findChild(page, "halfRestoredNewBackupButton").visible, false);
+        tryCompare(findChild(page, "halfRestoredBackUpButton"), "highlighted", true);
+        findChild(page, "halfRestoredCancelButton").clicked();
+        tryVerify(function() { return !dialog.visible; });
+        verify(!called(page, "backUpAnyway") && !called(page, "backUpToNewFile"), "Cancel must back up nothing");
+    }
+
     function test_returnTakesTheDefaultOnTheVerifyFailedDialog() {
         var page = makePage({});
         var dialog = findChild(page, "verifyFailedDialog");

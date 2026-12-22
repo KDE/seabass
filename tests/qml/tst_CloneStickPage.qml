@@ -65,6 +65,7 @@ TestCase {
             configure: function(sl, rb, en, tm, tl, dir) { this.calls.push("configure:" + sl + ":" + rb + ":" + en + ":" + tm + ":" + tl + ":" + dir); },
             refresh: function() { this.calls.push("refresh"); },
             start: function(exact) { this.calls.push("start:" + exact); },
+            startAnyway: function(exact) { this.calls.push("startAnyway:" + exact); },
             cancel: function() { this.calls.push("cancel"); },
             clearResult: function() { this.calls.push("clearResult"); },
         };
@@ -118,6 +119,36 @@ TestCase {
     // Create / update a backup stick graduated from experimental on
     // 2026-09-17 (docs/experimental-features.md); the header still
     // carried the EXPERIMENTAL pill afterwards.
+    // A source a restore did not finish on (#232): Cancel is the default
+    // and takes Return; Copy Anyway can never take focus.
+    function test_halfRestoredSourceDefaultsToCancel() {
+        var page = makePage({});
+        var dialog = findChild(page, "halfRestoredDialog");
+        dialog.info = { found: true, sameBackup: true, backupName: "MAIN" };
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        tryVerify(function() { return dialog.opened; }, 5000);
+        compare(dialog.closePolicy, 0);
+        var anyway = findChild(page, "halfRestoredCopyAnywayButton");
+        compare(anyway.focusPolicy, Qt.NoFocus);
+        var cancel = findChild(page, "halfRestoredCancelButton");
+        tryCompare(cancel, "highlighted", true);
+        compare(anyway.highlighted, false);
+        tryVerify(function() { return cancel.activeFocus; }, 5000, "Cancel must hold focus");
+        keyClick(Qt.Key_Return);
+        tryVerify(function() { return !dialog.visible; });
+        for (var i = 0; i < page.controller.calls.length; ++i) {
+            verify(page.controller.calls[i].indexOf("startAnyway") !== 0, "Return must copy nothing");
+        }
+
+        dialog.open();
+        tryVerify(function() { return dialog.opened; }, 5000);
+        anyway.clicked();
+        tryVerify(function() { return !dialog.visible; });
+        verify(page.controller.calls.indexOf("startAnyway:" + findChild(page, "exactCheckBox").checked) >= 0,
+               "Copy Anyway must start the copy");
+    }
+
     function test_carriesNoExperimentalBadge() {
         compare(findChild(makePage(), "experimentalBadge"), null);
     }
