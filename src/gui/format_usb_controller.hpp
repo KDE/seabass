@@ -142,6 +142,10 @@ private:
     QString m_chosenPath;
     application::StickIdentity m_chosenIdentity;
     DirectWriteHold m_writeHold;
+    // The strong ids of the drive being formatted, read before the format
+    // gives it new ones: a restore that did not finish on it is forgotten
+    // once the format has succeeded (#232).
+    QStringList m_formattingStrongIds;
     bool m_busy = false;
     QString m_errorMessage;
     QString m_statusMessage;

@@ -29,6 +29,7 @@
 #include "infrastructure/media/media_factory.hpp"
 #include "nothing_else_running.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 #include "gui/format_usb_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
@@ -218,11 +219,84 @@ void checkFormatRefusedDuringJob()
     std::filesystem::remove_all(mount, ec);
     std::cout << "format page: a drive a restore has is not formatted OK\n";
 }
+// #232: a restore that did not finish is remembered for the stick, so a
+// backup of the half-restored stick asks first. A format leaves nothing of
+// that library: once it has succeeded the record goes. A failed format
+// keeps it. The format task is a stand-in.
+void checkFormatForgetsAnUnfinishedRestore()
+{
+    const std::filesystem::path mount = seabass::testing::scratchRoot() / "seabass_format_half_restored";
+    std::filesystem::create_directories(mount);
+    seabass::infrastructure::media::setStandInSticksForTesting([mount]() {
+        DetectedStick disk;
+        disk.devicePath = "/dev/halfdisk1";
+        disk.wholeDiskPath = "/dev/halfdisk";
+        disk.label = "HALF";
+        disk.capacityBytes = 32ull << 30;
+        disk.mounted = true;
+        disk.mountPoint = seabass::pathToUtf8(mount);
+        return std::vector<DetectedStick>{disk};
+    });
+    const QString strongId = QStringLiteral("uuid:half-restored-format");
+    seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([mount, strongId](const QString &root) {
+        seabass::gui::EditSessionRegistry::ProbedIdentity probed;
+        if (seabass::gui::pathFromQString(root) == mount) {
+            probed.id = strongId;
+            probed.strong = true;
+        }
+        return probed;
+    });
+    seabass::gui::UnfinishedRestoreStore store;
+    seabass::gui::UnfinishedRestore record;
+    record.strongId = strongId;
+    record.stickLabel = QStringLiteral("HALF");
+    record.backupName = QStringLiteral("HALF");
+    record.startedUtc = QStringLiteral("2026-12-22T10:00:00Z");
+    assert(store.put(record));
+    static std::atomic<bool> failIt{true};
+    FormatUsbController::setFormatTaskForTesting([] {
+        seabass::gui::FormatUsbTaskResult result;
+        if (failIt) {
+            result.errorMessage = QStringLiteral("the format failed");
+        }
+        return result;
+    });
+    for (const bool fail : {true, false}) {
+        failIt = fail;
+        FormatUsbController controller;
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        controller.chooseDrive(QStringLiteral("/dev/halfdisk"));
+        controller.format(QStringLiteral("/dev/halfdisk"), QStringLiteral("fat32"), QStringLiteral("HALF"));
+        assert(controller.busy() && "the format started");
+        assert(waitUntil([&] { return !controller.busy(); }, 8000));
+        const auto left = store.find(strongId).lookup;
+        if (fail && left != seabass::gui::UnfinishedRestoreStore::Lookup::Found) {
+            std::cerr << "a failed format dropped the unfinished-restore record\n";
+        }
+        if (!fail && left != seabass::gui::UnfinishedRestoreStore::Lookup::None) {
+            std::cerr << "a format left the unfinished-restore record behind\n";
+        }
+        assert(left == (fail ? seabass::gui::UnfinishedRestoreStore::Lookup::Found
+                             : seabass::gui::UnfinishedRestoreStore::Lookup::None));
+    }
+    FormatUsbController::setFormatTaskForTesting({});
+    seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::error_code ec;
+    std::filesystem::remove_all(mount, ec);
+    std::cout << "format page: a format forgets a restore that did not finish OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
+    {
+        const std::filesystem::path sandbox = seabass::testing::scratchRoot() / "drive_refresh_hung_test_home";
+        std::error_code ec;
+        std::filesystem::remove_all(sandbox, ec);
+        seabass::testing::sandboxSeabassHome(sandbox / "home");
+    }
     QCoreApplication app(argc, argv);
     check<RestoreStickBackupController>("restore page");
     check<FormatUsbController>("format page");
@@ -230,6 +304,7 @@ int main(int argc, char **argv)
     checkThrow<FormatUsbController>("format page");
     checkKeepsOtherErrors();
     checkFormatRefusedDuringJob();
+    checkFormatForgetsAnUnfinishedRestore();
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

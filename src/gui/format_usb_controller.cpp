@@ -13,10 +13,13 @@
 #include <QStringList>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <utility>
+
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/format_usb_stick.hpp"
 #include "domain/usb_filesystem.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/media/media_factory.hpp"
 
@@ -394,6 +397,13 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
     }
     setErrorMessage({});
     setStatusMessage({});
+    m_formattingStrongIds.clear();
+    for (const QString &mountPoint : mountPoints) {
+        const QString strongId = EditSessionRegistry::instance()->strongStickIdentityAt(mountPoint);
+        if (!strongId.isEmpty()) {
+            m_formattingStrongIds << strongId;
+        }
+    }
     setBusy(true);
 
     auto reporter = makeMainThreadShared<QtProgressReporter>();
@@ -415,10 +425,15 @@ void FormatUsbController::onFormatFinished()
     }
     m_writeHold.release(result.errorMessage.isEmpty());
     setBusy(false);
+    const QStringList formatted = std::exchange(m_formattingStrongIds, {});
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
         emit actionFeedback(result.errorMessage, true);
         return;
+    }
+    // Nothing of the half-restored library is left to finish (#232).
+    for (const QString &strongId : formatted) {
+        UnfinishedRestoreStore().remove(strongId);
     }
     setStatusMessage(QStringLiteral("Drive formatted successfully."));
     emit actionFeedback(QStringLiteral("Your USB stick has been formatted. All the data that once was on it is now gone, gone, gone with the wind..."), false);
