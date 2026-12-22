@@ -127,6 +127,38 @@ TestCase {
         compare(view.cheat, true);
     }
 
+    // F toggles fullscreen on the window; Escape then leaves it and does
+    // nothing else. The window may refuse (offscreen platforms), so the
+    // routing is checked through the state the view reports.
+    function test_fullScreenKey() {
+        const view = makeView(scratch + "-fs");
+        const w = testCase.Window.window;
+        verify(w);
+        const before = w.visibility;
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        keyClick(Qt.Key_F);
+        tryCompare(w, "visibility", Window.FullScreen);
+        compare(view.mode, "playing");
+        keyClick(Qt.Key_Escape);
+        tryCompare(w, "visibility", before);
+        compare(view.mode, "playing", "Escape paused instead of leaving fullscreen");
+        keyClick(Qt.Key_F);
+        tryCompare(w, "visibility", Window.FullScreen);
+        keyClick(Qt.Key_F);
+        tryCompare(w, "visibility", before);
+    }
+
+    function test_fullScreenKeyIsIgnoredInNameEntry() {
+        const view = makeView(scratch + "-fsentry");
+        const w = testCase.Window.window;
+        const before = w.visibility;
+        view.mode = "entry";
+        keyClick(Qt.Key_F);
+        wait(50);
+        compare(w.visibility, before);
+    }
+
     function test_muteKeyToggles() {
         const view = makeView(scratch + "-c");
         const before = view.gameStore.muted;

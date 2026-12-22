@@ -158,6 +158,23 @@ FocusScope {
         return true
     }
 
+    // F toggles fullscreen on the window the game sits in; leaving it goes
+    // back to what the window was before (maximized or windowed).
+    property int visibilityBefore: Window.Windowed
+
+    function toggleFullScreen() {
+        const w = root.Window.window
+        if (!w) {
+            return
+        }
+        if (w.visibility === Window.FullScreen) {
+            w.visibility = visibilityBefore
+        } else {
+            visibilityBefore = w.visibility === Window.Minimized || w.visibility === Window.Hidden ? Window.Windowed : w.visibility
+            w.visibility = Window.FullScreen
+        }
+    }
+
     function chooseMenu(id) {
         cheat = false
         if (id === "continue") {
@@ -938,7 +955,7 @@ FocusScope {
             Repeater {
                 model: root.mode === "help" ? [
                     { head: qsTr("Swim and shoot"),
-                      body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on.") },
+                      body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on. F toggles fullscreen.") },
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
@@ -1048,6 +1065,17 @@ FocusScope {
         const h = held
         if (k === Qt.Key_M) {
             store.muted = !store.muted
+            event.accepted = true
+            return
+        }
+        const window = root.Window.window
+        if (k === Qt.Key_Escape && window && window.visibility === Window.FullScreen) {
+            toggleFullScreen()
+            event.accepted = true
+            return
+        }
+        if (k === Qt.Key_F && mode !== "entry") {
+            toggleFullScreen()
             event.accepted = true
             return
         }
