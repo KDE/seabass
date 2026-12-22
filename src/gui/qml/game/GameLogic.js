@@ -34,20 +34,21 @@ const powerupTicks = { shield: 300, fin: 300, magnet: 360, rapid: 300 }
 //   krakenHp           hits the kraken of the first level takes (more in later levels)
 //   krakenRate         ticks between its attacks (fewer in later levels)
 //   krakenWarn         ticks the tentacle sweep shows before it strikes
+//   caveTicks          ticks the fish may stay in the treasure cave (30 ticks are one second)
 //   krakenWash         ticks between harpoons that wash into the arena, at most krakenWashMax
 const difficulties = {
     easy: { startAir: 7, maxAir: 9, hitCost: 1, hurtTicks: 90, powerupScale: 1.5, minHp: 1,
             enemySpeed: 0.75, current: 0.6, pearlRefill: 8, airPickup: 3,
             startHarpoons: 2, harpoonEvery: 1, extraEvery: 0,
-            krakenHp: 12, krakenRate: 130, krakenWarn: 30, krakenWash: 180, krakenWashMax: 6 },
+            caveTicks: 600, krakenHp: 12, krakenRate: 130, krakenWarn: 30, krakenWash: 180, krakenWashMax: 6 },
     normal: { startAir: 5, maxAir: 9, hitCost: 1, hurtTicks: 45, powerupScale: 1, minHp: 1,
               enemySpeed: 1.1, current: 1, pearlRefill: 12, airPickup: 2,
               startHarpoons: 1, harpoonEvery: 1, extraEvery: 0,
-              krakenHp: 20, krakenRate: 90, krakenWarn: 22, krakenWash: 300, krakenWashMax: 4 },
+              caveTicks: 420, krakenHp: 20, krakenRate: 90, krakenWarn: 22, krakenWash: 300, krakenWashMax: 4 },
     hard: { startAir: 4, maxAir: 6, hitCost: 2, hurtTicks: 20, powerupScale: 0.5, minHp: 2,
             enemySpeed: 1.5, current: 1.5, pearlRefill: 30, airPickup: 1,
             startHarpoons: 0, harpoonEvery: 2, extraEvery: 2,
-            krakenHp: 32, krakenRate: 55, krakenWarn: 14, krakenWash: 600, krakenWashMax: 2 }
+            caveTicks: 270, krakenHp: 32, krakenRate: 55, krakenWarn: 14, krakenWash: 600, krakenWashMax: 2 }
 }
 
 // The kraken waits at the end of every level. The fish meets it
@@ -95,6 +96,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         inks: [],             // ink pellets of squids and the kraken
         harpoons: difficulties[mode].startHarpoons,
         harpoonCooldown: 0,
+        cave: null,           // the treasure cave, once the fish has found it (see enterCave)
         boss: null,           // the end of level boss, once the fish is near the end
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
@@ -322,16 +324,122 @@ function hurtFish(state, events) {
     state.fish.vx = -2.5
     events.push("hit")
     if (state.air <= 0) {
-        state.air = 0
-        state.status = "over"
-        state.dying = deathTicks
-        state.hurt = 0
-        state.fish.vx = 0
-        state.fish.vy = 0
-        for (let i = 0; i < 7; ++i) {
-            addDeathBubble(state, (i * 37) % 9 - 4, 1 + i % 3)
+        dieFish(state, events)
+    }
+}
+
+// The fish is out of air: the death sequence starts (see stepDeath).
+function dieFish(state, events) {
+    state.air = 0
+    state.status = "over"
+    state.dying = deathTicks
+    state.hurt = 0
+    state.fish.vx = 0
+    state.fish.vy = 0
+    for (let i = 0; i < 7; ++i) {
+        addDeathBubble(state, (i * 37) % 9 - 4, 1 + i % 3)
+    }
+    events.push("gameover")
+}
+
+// The treasure cave. Its mouth is a hole in the sea floor at level.cave.x;
+// the fish enters by sinking into it. Inside is a room of one screen with a
+// chest and pearls, and a gap in the left wall. Staying longer than
+// caveTicks of the difficulty is the end of the fish, unless it is out in time.
+const caveEntry = 10
+const caveExitX = 6
+const caveChestX = 262
+
+function enterCave(state) {
+    const mode = difficulties[normalizeDifficulty(state.difficulty)]
+    const items = []
+    for (let i = 0; i < 14; ++i) {
+        items.push({ x: 60 + i * 14, y: 80 + Math.round(Math.sin(i * 0.8) * 24), got: false })
+    }
+    state.cave = {
+        active: true,
+        done: false,
+        ticks: mode.caveTicks,
+        total: mode.caveTicks,
+        items: items,
+        chest: { x: caveChestX, y: Levels.floorTop - 14, open: false },
+        outsideX: state.level.cave.x
+    }
+    state.fish.x = 44
+    state.fish.y = fishLowest - 6
+    state.fish.vx = 0
+    state.fish.vy = 0
+    state.fish.face = 1
+    state.shots = []
+    state.inks = []
+}
+
+function leaveCave(state) {
+    state.cave.active = false
+    state.cave.done = true
+    state.fish.x = state.cave.outsideX - 12
+    state.fish.y = fishLowest - 30
+    state.fish.vx = 0
+    state.fish.vy = 0
+    state.cam = Math.max(0, Math.min(state.level.length - Levels.width, state.fish.x - 110))
+}
+
+function collectPearl(state, p, events) {
+    const mode = difficulties[normalizeDifficulty(state.difficulty)]
+    p.got = true
+    state.pearls += 1
+    state.score += 10
+    events.push("pearl")
+    addPopup(state, "+10", p.x, p.y)
+    if (state.pearls % mode.pearlRefill === 0 && state.air < mode.maxAir) {
+        state.air += 1
+    }
+}
+
+// One tick inside the cave: just swimming, no enemies and no current.
+function stepCave(state, input, events) {
+    const cave = state.cave
+    const fish = state.fish
+    const boost = state.timers.fin > 0 ? 1.6 : 1
+    fish.vx = (fish.vx + input.ax * 0.18 * boost) * 0.94
+    fish.vy = (fish.vy + input.ay * 0.16 * boost) * 0.92 + 0.004
+    if (input.ax !== 0) {
+        fish.face = input.ax > 0 ? 1 : -1
+    }
+    fish.x += fish.vx
+    fish.y += fish.vy
+    fish.y = Math.max(14, Math.min(fishLowest, fish.y))
+    fish.x = Math.max(0, Math.min(Levels.width - fishWidth - 4, fish.x))
+
+    if (fish.x <= caveExitX && fish.y >= fishLowest - 34) {
+        leaveCave(state)
+        return
+    }
+    const box = fishBox(fish)
+    for (const p of cave.items) {
+        if (!p.got && overlaps(box.x, box.y, box.w, box.h, p.x - 5, p.y - 5, 10, 10)) {
+            collectPearl(state, p, events)
         }
-        events.push("gameover")
+    }
+    const chest = cave.chest
+    if (!chest.open && overlaps(box.x, box.y, box.w, box.h, chest.x - 10, chest.y - 8, 20, 16)) {
+        chest.open = true
+        events.push("powerup")
+        addPopup(state, "Treasure!", chest.x, chest.y - 10)
+        // The pearls fly out in an arc.
+        for (let i = 0; i < 10; ++i) {
+            cave.items.push({ x: chest.x - 36 + i * 8, y: chest.y - 14 - Math.round(Math.sin(i / 9 * Math.PI) * 30), got: false })
+        }
+    }
+    cave.ticks -= 1
+    if (cave.ticks <= 0) {
+        if (state.cheat) {
+            cave.ticks = cave.total
+            state.air = difficulties[normalizeDifficulty(state.difficulty)].maxAir
+        } else {
+            events.push("hit")
+            dieFish(state, events)
+        }
     }
 }
 
@@ -466,6 +574,11 @@ function step(state, input) {
         state.fireCooldown -= 1
     }
 
+    if (state.cave && state.cave.active) {
+        stepCave(state, input, events)
+        return events
+    }
+
     // Swimming, against the current.
     const boost = state.timers.fin > 0 ? 1.6 : 1
     const mode = difficulties[normalizeDifficulty(state.difficulty)]
@@ -572,14 +685,7 @@ function step(state, input) {
             }
         }
         if (overlaps(box.x, box.y, box.w, box.h, p.x - 5, p.y - 5, 10, 10)) {
-            p.got = true
-            state.pearls += 1
-            state.score += 10
-            events.push("pearl")
-            addPopup(state, "+10", p.x, p.y)
-            if (state.pearls % mode.pearlRefill === 0 && state.air < mode.maxAir) {
-                state.air += 1
-            }
+            collectPearl(state, p, events)
         }
     }
     for (const p of state.powerups) {
@@ -594,6 +700,12 @@ function step(state, input) {
         }
     }
 
+    // The cave: sink into its mouth on the sea floor.
+    if (level.cave && !state.boss && !(state.cave && state.cave.done) && state.status === "playing"
+            && Math.abs(fish.x + fishWidth / 2 - level.cave.x) < caveEntry && fish.y >= fishLowest - 6) {
+        enterCave(state)
+        return events
+    }
     if (!state.boss && fish.x >= level.length - arenaStart) {
         state.boss = makeBoss(state)
     }

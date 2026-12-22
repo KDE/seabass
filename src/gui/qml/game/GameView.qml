@@ -420,6 +420,56 @@ FocusScope {
             canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
         }
 
+        // The treasure room: one dark screen, the way out is the light on the left.
+        function paintCave(ctx, g, t) {
+            const c = g.cave
+            ctx.fillStyle = "#04080c"
+            ctx.fillRect(0, 0, Levels.width, Levels.height)
+            ctx.fillStyle = "#0f2531"
+            ctx.fillRect(0, 0, Levels.width, 8)
+            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
+            ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
+            ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
+            // The way out.
+            ctx.fillStyle = "rgba(111,211,255," + (0.35 + 0.15 * Math.sin(t / 7)) + ")"
+            ctx.fillRect(0, Levels.floorTop - 40, 6, 40)
+            for (const p of c.items) {
+                if (p.got) {
+                    continue
+                }
+                ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
+                ctx.fillRect(Math.round(p.x) - 5, Math.round(p.y) - 5, 11, 11)
+                canvas.rects(ctx, Sprites.pearl, p.x - 2.5, p.y - 2.5, 0)
+            }
+            // The chest.
+            const ch = c.chest
+            ctx.fillStyle = "#6b4420"
+            ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 0), 18, ch.open ? 8 : 14)
+            ctx.fillStyle = "#ffd84a"
+            ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 5), 18, 2)
+            if (!ch.open) {
+                ctx.fillRect(Math.round(ch.x) + 8, Math.round(ch.y) + 5, 2, 4)
+            }
+            if (g.status === "over") {
+                canvas.paintDeath(ctx, g, 0, t)
+            } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
+                canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x, g.fish.y, 0)
+            }
+            ctx.font = "bold 8px monospace"
+            ctx.textAlign = "center"
+            for (const q of g.popups) {
+                const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
+                ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                ctx.fillStyle = "#04121e"
+                ctx.fillText(q.text, Math.round(q.x) + 1, py + 1)
+                ctx.fillStyle = "#ffd84a"
+                ctx.fillText(q.text, Math.round(q.x), py)
+            }
+            ctx.globalAlpha = 1
+            ctx.textAlign = "left"
+            canvas.paintHud(ctx, g)
+        }
+
         // Harpoon count at the bottom right, the boss's health on top.
         function paintHud(ctx, g) {
             ctx.font = "bold 8px monospace"
@@ -430,6 +480,19 @@ FocusScope {
             ctx.fillText("x" + g.harpoons, Levels.width - 4, Levels.height - 4)
             canvas.rects(ctx, Sprites.harpoonItem, Levels.width - 30, Levels.height - 15, 0)
             ctx.textAlign = "left"
+            const c = g.cave
+            if (c && c.active) {
+                // The air in the treasure room runs out: a bar that shrinks and blinks when low.
+                const w = 160
+                const x = Math.round((Levels.width - w) / 2)
+                const frac = Math.max(0, c.ticks) / c.total
+                ctx.fillStyle = "#04121e"
+                ctx.fillRect(x - 2, 4, w + 4, 8)
+                ctx.fillStyle = "#3a2a10"
+                ctx.fillRect(x, 6, w, 4)
+                ctx.fillStyle = frac < 0.3 && ((root.ticks >> 2) & 1) ? "#ffffff" : (frac < 0.3 ? "#d04050" : "#ffd84a")
+                ctx.fillRect(x, 6, Math.round(w * frac), 4)
+            }
             const b = g.boss
             if (b) {
                 const w = 160
@@ -523,6 +586,10 @@ FocusScope {
             }
 
             const level = g.level
+            if (g.cave && g.cave.active) {
+                canvas.paintCave(ctx, g, t)
+                return
+            }
             // Rocks of this level, and the gate at the end.
             ctx.fillStyle = "#0f2531"
             for (const r of level.rocks) {
@@ -532,6 +599,16 @@ FocusScope {
                         const inset = Math.round(s * r[1] / (r[2] * 2.6))
                         ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
                     }
+                }
+            }
+            if (!(g.cave && g.cave.done)) {
+                // The cave mouth: a dark hole in the floor, a faint glint inside.
+                const hx = Math.round(level.cave.x - cam)
+                if (hx > -20 && hx < Levels.width + 20) {
+                    ctx.fillStyle = "#02080d"
+                    ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
+                    ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
+                    ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
                 }
             }
             const gx = level.length - 30 - cam

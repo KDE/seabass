@@ -55,6 +55,17 @@ TestCase {
         verify(Levels.validate(unknown) !== "");
     }
 
+    function test_everyLevelHasACave() {
+        for (const level of Levels.levels) {
+            verify(level.cave && level.cave.x > 200 && level.cave.x < level.length - 350);
+        }
+        const bad = JSON.parse(JSON.stringify(Levels.levels[0]));
+        delete bad.cave;
+        verify(Levels.validate(bad) !== "");
+        bad.cave = { x: -5 };
+        verify(Levels.validate(bad) !== "");
+    }
+
     function test_everyLevelHasABoss() {
         const want = ["orca", "ship", "kraken"];
         for (let i = 0; i < Levels.levels.length; ++i) {

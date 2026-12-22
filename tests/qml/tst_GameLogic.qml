@@ -696,4 +696,83 @@ TestCase {
         compare(s.pearls, 8);
         verify(s.popups.length <= 4, "too many popups: " + s.popups.length);
     }
+
+    // ---- The treasure cave ------------------------------------------
+
+    function caveState(difficulty, level) {
+        const s = Logic.newState(level === undefined ? 0 : level, 0, 9, difficulty);
+        clearField(s);
+        s.fish.x = s.level.cave.x - Logic.fishWidth / 2;
+        s.fish.y = Logic.fishLowest;
+        s.cam = s.fish.x - 110;
+        Logic.step(s, idle);
+        return s;
+    }
+
+    function test_enteringTheCaveStartsTheTimer_data() {
+        return [
+            { tag: "easy", difficulty: "easy", ticks: 600 },
+            { tag: "normal", difficulty: "normal", ticks: 420 },
+            { tag: "hard", difficulty: "hard", ticks: 270 }
+        ];
+    }
+
+    function test_enteringTheCaveStartsTheTimer(data) {
+        const s = caveState(data.difficulty);
+        verify(s.cave && s.cave.active);
+        compare(s.cave.ticks, data.ticks);
+        Logic.step(s, idle);
+        compare(s.cave.ticks, data.ticks - 1);
+    }
+
+    function test_leavingTheCaveInTimeKeepsTheFishAndThePearls() {
+        const s = caveState("normal");
+        s.cave.items = [{ x: s.fish.x + 10, y: s.fish.y + 4, got: false }];
+        Logic.step(s, idle);
+        compare(s.pearls, 1);
+        // Swim out through the gap on the left.
+        const left = { ax: -1, ay: 0, fire: false };
+        for (let i = 0; i < 200 && s.cave.active; ++i) {
+            Logic.step(s, left);
+        }
+        verify(!s.cave.active);
+        verify(s.cave.done);
+        compare(s.status, "playing");
+        compare(s.pearls, 1);
+        verify(Math.abs(s.fish.x + Logic.fishWidth / 2 - s.level.cave.x) < 30);
+    }
+
+    function test_theCaveIsEnteredOnlyOnce() {
+        const s = caveState("normal");
+        s.cave.active = false;
+        s.cave.done = true;
+        s.fish.x = s.level.cave.x - Logic.fishWidth / 2;
+        s.fish.y = Logic.fishLowest;
+        Logic.step(s, idle);
+        verify(!s.cave.active);
+    }
+
+    function test_stayingTooLongInTheCaveKills() {
+        const s = caveState("hard");
+        for (let i = 0; i < s.cave.total + 2 && s.status === "playing"; ++i) {
+            Logic.step(s, idle);
+        }
+        compare(s.status, "over");
+    }
+
+    function test_theChestGivesMorePearls() {
+        const s = caveState("normal");
+        const before = s.cave.items.length;
+        s.fish.x = s.cave.chest.x;
+        s.fish.y = s.cave.chest.y - 4;
+        const events = Logic.step(s, idle);
+        verify(s.cave.chest.open);
+        verify(s.cave.items.length > before);
+        verify(events.indexOf("powerup") >= 0);
+    }
+
+    function test_easyCaveGivesMoreTimeThanHard() {
+        verify(caveState("easy").cave.total > caveState("normal").cave.total);
+        verify(caveState("normal").cave.total > caveState("hard").cave.total);
+    }
 }
