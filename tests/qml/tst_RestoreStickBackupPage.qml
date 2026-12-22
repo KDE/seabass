@@ -74,6 +74,7 @@ TestCase {
             property bool canCarryOn: false
             property bool waitingForStick: false
             property string carryOnAdvice: ""
+            property string carryOnSubject: ""
             property int cancelCalls: 0
             property int carryOnCalls: 0
             property int carryOnAnywayCalls: 0
@@ -496,6 +497,11 @@ TestCase {
         verify(findChild(page, "carryOnText").text.indexOf("back and checked") >= 0);
         controller.carryOnAdvice = "It is back, but export.pdb could not be read. Run Check and Repair on it.";
         compare(findChild(page, "carryOnText").text, controller.carryOnAdvice, "the advice replaces the plain text");
+        // The row says where Carry On writes and how (review NIT).
+        compare(findChild(page, "carryOnSubject").visible, false, "no subject: no line");
+        controller.carryOnSubject = "Onto /media/X, Exact restore.";
+        tryCompare(findChild(page, "carryOnSubject"), "visible", true);
+        compare(findChild(page, "carryOnSubject").text, controller.carryOnSubject);
         // The row just appeared: click where the layout has put it.
         verify(waitForPolish(page.Window.window));
         const button = findChild(page, "carryOnButton");

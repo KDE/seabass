@@ -713,11 +713,23 @@ Page {
                 Layout.fillWidth: true
                 visible: root.controller.canCarryOn === true
                 spacing: 8
-                Label {
-                    objectName: "carryOnText"
+                ColumnLayout {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.carryOnText
+                    spacing: 2
+                    Label {
+                        objectName: "carryOnText"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: root.carryOnText
+                    }
+                    Label {
+                        objectName: "carryOnSubject"
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: root.carryOnSubject
+                    }
                 }
                 Button {
                     objectName: "carryOnButton"
@@ -1186,6 +1198,7 @@ Page {
         ? root.controller.carryOnAdvice
         : "The USB Stick is back and checked. Carry On restores the same backup onto it again and "
           + "reads every file, so one the pull cut short is written again."
+    readonly property string carryOnSubject: root.controller.carryOnSubject || ""
 
     readonly property bool failedWithoutReport: root.restoreStarted && !root.restoring && !root.hasResult
         && root.controller.errorMessage.length > 0
@@ -1293,10 +1306,21 @@ Page {
             Layout.fillWidth: true
             visible: !root.restoring && root.controller.canCarryOn === true
             spacing: Theme.rowSpacing
-            Label {
+            ColumnLayout {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: root.carryOnText
+                spacing: 2
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: root.carryOnText
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    text: root.carryOnSubject
+                }
             }
             Button {
                 objectName: "overlayCarryOnButton"

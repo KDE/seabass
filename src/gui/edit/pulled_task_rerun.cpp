@@ -220,6 +220,7 @@ void PulledTaskRerun::onStickGone(const QString &mountPoint)
         if (m_carryOnOffered) {
             // Gone again: what was checked is no longer known.
             cancel();
+            emit offerLostToAPull();
             return;
         }
         if (m_watch.armed()) {
@@ -318,8 +319,9 @@ void PulledTaskRerun::onCameBackWithProblems(const QStringList &problems)
         setCarryOnOffered(true);
         emit backWithAdvice(what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, but ")
                             + findings.join(QStringLiteral("; "))
-                            + QStringLiteral(". Carry On puts the backup's files back over them; if the stick gives "
-                                             "trouble afterwards, run Check and Repair on it."));
+                            + QStringLiteral(". Run Check and Repair on the stick first, then Carry On. Carry On "
+                                             "puts back only the files the backup holds: a damaged file the backup "
+                                             "does not hold stays as it is."));
         return;
     }
     cancel();

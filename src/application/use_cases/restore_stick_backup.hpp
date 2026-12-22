@@ -96,6 +96,11 @@ struct RestoreOptions
     // size and mtime).
     bool checkEveryFile = false;
     bool readErrorsSeen = false;
+    // The target is already partly restored by an earlier restore that
+    // did not finish (#232): a Carry On, or a restore onto a stick noted
+    // as half restored. A run stopped before it writes leaves it so, and
+    // says that rather than "nothing was changed".
+    bool targetPartlyRestored = false;
     CancellationToken cancel = CancellationToken::none();
     // The strong identity of the target stick when the restore was asked
     // for (EditSessionRegistry::strongStickIdentityAt), empty when it has
@@ -267,6 +272,11 @@ struct RestoreSummary
     // be as it was (#342); filesWritten == 0 is not that (a pull during
     // the first file, extras removed before a failed flush).
     bool stickUntouched = false;
+    // With stickUntouched: this run wrote nothing, but the stick was
+    // already partly restored before it (RestoreOptions::
+    // targetPartlyRestored), so it is not "as it was" in the sense the
+    // user would read: it is still half restored.
+    bool stillPartlyRestored = false;
     // The target's library files (PIONEER, Engine Library) as this run
     // found them and as the backup has them, filled once the plan is made.
     // Carrying on after a pull compares them again

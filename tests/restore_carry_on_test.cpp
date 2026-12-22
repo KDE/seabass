@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QMetaObject>
 #include <QStringList>
+#include <QDir>
 #include <QThread>
 
 #include <atomic>
@@ -109,6 +110,11 @@ enum class Case
     ArchiveChangedWhileAway,
     AnotherBackupPickedWhileWaiting,
     LockedAtCarryOn,
+    PulledAgainWhileComparing,
+    CancelledWhileComparing,
+    PulledAgainBeforeThePlan,
+    SlowStickAtCarryOn,
+    PulledWhileAsked,
 };
 
 std::string nameOf(Case c)
@@ -136,6 +142,16 @@ std::string nameOf(Case c)
         return "another backup picked while waiting: ";
     case Case::LockedAtCarryOn:
         return "Exact, Carry On refused by a lock: ";
+    case Case::PulledAgainWhileComparing:
+        return "pulled again while Carry On compares: ";
+    case Case::CancelledWhileComparing:
+        return "cancelled while Carry On compares: ";
+    case Case::PulledAgainBeforeThePlan:
+        return "pulled again before Carry On's plan: ";
+    case Case::SlowStickAtCarryOn:
+        return "a stick too slow to check at Carry On: ";
+    case Case::PulledWhileAsked:
+        return "pulled while the player question is open: ";
     }
     return {};
 }
@@ -314,12 +330,18 @@ void aPulledRestoreOffersCarryOn(Case c)
     }
     expect(page.canCarryOn() && runs == 1, what + "back: Carry On is offered and nothing runs by itself");
     expect(!page.waitingForStick(), what + "offered, no longer waiting");
+    expect(page.carryOnSubject().contains(QDir::toNativeSeparators(mount))
+               && page.carryOnSubject().contains(exact ? QStringLiteral("Exact restore") : QStringLiteral("Overlay")),
+           what + "the offer names the drive and the mode", page.carryOnSubject().toStdString());
     page.clearResult();
     expect(page.canCarryOn(), what + "Close keeps the offer");
     if (c == Case::BackWithDamage) {
         expect(page.carryOnAdvice().contains(QStringLiteral("export.pdb could not be read"))
-                   && page.carryOnAdvice().contains(QStringLiteral("Check and Repair")),
-               what + "the offer says what was found and advises Check and Repair", page.carryOnAdvice().toStdString());
+                   && page.carryOnAdvice().contains(QStringLiteral("Check and Repair on the stick first"))
+                   && page.carryOnAdvice().contains(QStringLiteral("the backup does not hold stays as it is")),
+               what + "the offer says what was found, advises Check and Repair first, and claims nothing for files "
+                      "the backup does not hold",
+               page.carryOnAdvice().toStdString());
     } else {
         expect(page.carryOnAdvice().isEmpty(), what + "a clean stick needs no advice", page.carryOnAdvice().toStdString());
     }
@@ -374,6 +396,113 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(runs == 1 && page.canCarryOn(), what + "refused, nothing runs and Carry On is still offered");
         other.release();
         page.retryLockedAction();
+    } else if (c == Case::PulledWhileAsked) {
+        // Pulled out again while the player question is open (review
+        // NIT): the offer goes, and the page says so instead of going
+        // quiet; the late "Carry On Anyway" does nothing.
+        writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
+        page.carryOn();
+        spinUntil([&] { return !playerChanged.isEmpty(); }, 500);
+        expect(!playerChanged.isEmpty() && page.canCarryOn(), what + "the question is asked");
+        fs::rename(target, away);
+        seabass::gui::StickEvents::instance().announceStickGone(mount);
+        spinABit();
+        page.carryOnAnyway();
+        spinABit();
+        expect(runs == 1 && !page.canCarryOn(), what + "nothing runs and the offer is gone");
+        expect(page.errorMessage().contains(QStringLiteral("pulled out again before Carry On began")),
+               what + "the page says the offer was lost", page.errorMessage().toStdString());
+        return;
+    } else if (c == Case::SlowStickAtCarryOn) {
+        // The look for a player's changes gets a time limit (review
+        // SHOULD): a stick that does not answer is asked about.
+        std::atomic<bool> letGo = false;
+        RestoreStickBackupController::setPlayerCheckHookForTesting([&letGo] {
+            for (int i = 0; i < 500 && !letGo; ++i) {
+                QThread::msleep(10);
+            }
+        });
+        page.setPlayerCheckLimitForTesting(200);
+        page.carryOn();
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; }, 2000);
+        const bool asked = playerChanged.contains(QStringLiteral("Not known: the USB Stick did not answer in time"));
+        const bool offered = page.canCarryOn();
+        letGo = true;
+        spinABit();
+        RestoreStickBackupController::setPlayerCheckHookForTesting({});
+        expect(asked && runs == 1 && offered, what + "the time limit asks, nothing runs and the offer stays",
+               playerChanged.join(QLatin1Char(',')).toStdString());
+        spinABit();
+        expect(runs == 1 && playerChanged.size() == 1, what + "the late answer is not acted on");
+        page.carryOnAnyway();
+    } else if (c == Case::PulledAgainBeforeThePlan) {
+        // Cut before it stamped the player's files (review SHOULD): the
+        // first run's stamps must stay, so the Carry On after it still
+        // sees a player's change.
+        // Pulled while the backup is still being opened: the run never
+        // got as far as its plan, so it made no stamps of its own.
+        std::atomic<bool> cutAgain = false;
+        restoreArchiveReadForTesting = [&cutAgain, mount, target, away] {
+            if (cutAgain.exchange(true)) {
+                return;
+            }
+            fs::rename(target, away);
+            QMetaObject::invokeMethod(
+                qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
+                Qt::QueuedConnection);
+        };
+        page.carryOn();
+        spinUntil([&] { return runs == 2 && !page.busy(); });
+        restoreArchiveReadForTesting = {};
+        spinABit();
+        expect(cutAgain && runs == 2 && !outcomes.isEmpty() && outcomes.back() != QStringLiteral("done"),
+               what + "the Carry On was cut", outcomes.join(QLatin1Char(',')).toStdString());
+        f.putBack();
+        spinUntil([&] { return page.canCarryOn(); }, 500);
+        expect(page.canCarryOn() && runs == 2, what + "back again: Carry On is offered again");
+        writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
+        page.carryOn();
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 2; }, 500);
+        expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 2,
+               what + "the next Carry On still names the player's change", playerChanged.join(QLatin1Char(',')).toStdString());
+        return;
+    } else if (c == Case::PulledAgainWhileComparing || c == Case::CancelledWhileComparing) {
+        // Cut again before Carry On wrote anything (review SHOULD): the
+        // stick is still half restored from the first run, and the page
+        // must not say nothing was changed.
+        std::atomic<bool> cutAgain = false;
+        const bool pull = c == Case::PulledAgainWhileComparing;
+        RestoreStickBackupController::setRestoreProgressHookForTesting(
+            [&cutAgain, pull, mount, target, away](const RestoreProgress &progress, CancellationToken &cancel) {
+                if (progress.phase != RestoreProgress::Phase::Comparing || cutAgain.exchange(true)) {
+                    return;
+                }
+                if (!pull) {
+                    cancel.cancel();
+                    return;
+                }
+                fs::rename(target, away);
+                QMetaObject::invokeMethod(
+                    qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
+                    Qt::QueuedConnection);
+            });
+        page.carryOn();
+        spinUntil([&] { return runs == 2 && !page.busy(); });
+        RestoreStickBackupController::setRestoreProgressHookForTesting({});
+        spinABit();
+        const QString said = page.errorMessage() + QLatin1Char('|') + page.statusMessage();
+        expect(cutAgain && runs == 2 && !outcomes.isEmpty()
+                   && outcomes.back() == QLatin1String(pull ? "removedStillPartly" : "cancelledStillPartly"),
+               what + "the outcome says the stick is still partly restored", outcomes.join(QLatin1Char(',')).toStdString());
+        expect(said.contains(QStringLiteral("still only partly restored")) && !said.contains(QStringLiteral("nothing was changed"))
+                   && !said.contains(QStringLiteral("before anything was written")),
+               what + "the page says it is still partly restored", said.toStdString());
+        if (pull) {
+            f.putBack();
+            spinUntil([&] { return page.canCarryOn(); }, 500);
+            expect(page.canCarryOn() && runs == 2, what + "back again: Carry On is offered again");
+        }
+        return;
     } else {
         page.carryOn();
     }
@@ -655,7 +784,9 @@ int main(int argc, char **argv)
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
                          Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
                          Case::ExactKeepsFilesAddedAfterTheStop, Case::ArchiveChangedWhileAway,
-                         Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn}) {
+                         Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn,
+                         Case::PulledAgainWhileComparing, Case::CancelledWhileComparing,
+                         Case::PulledAgainBeforeThePlan, Case::SlowStickAtCarryOn, Case::PulledWhileAsked}) {
         aPulledRestoreOffersCarryOn(c);
     }
     aLatePullAfterFailedIoIsWaitedFor(true);

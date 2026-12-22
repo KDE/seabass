@@ -298,6 +298,13 @@ ColumnLayout {
                         + "The files restored so far may not all be on the drive; restore again.";
                     case "cancelledUntouched": return "The restore onto " + jobRow.nameInLine
                         + " was cancelled before anything was written. The stick is as it was.";
+                    // The run wrote nothing, but an earlier restore had
+                    // (#232): the stick is still half restored.
+                    case "removedStillPartly": return jobRow.name + " was removed again before the restore wrote anything more. "
+                        + "It is still only partly restored; plug it in and carry on, or restore again.";
+                    case "cancelledStillPartly": return "The restore onto " + jobRow.nameInLine
+                        + " was cancelled before anything more was written. It is still only partly restored; "
+                        + "restore again to finish it.";
                     default: return said.length > 0 ? said : "The restore did not finish.";
                     }
                 }

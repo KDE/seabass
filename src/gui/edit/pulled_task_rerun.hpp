@@ -129,6 +129,9 @@ signals:
     void backWithAdvice(const QString &message);
     // waiting() changed.
     void waitingChanged();
+    // The stick went again while Carry On was offered: the offer is
+    // dropped, and the page says so rather than going quiet.
+    void offerLostToAPull();
 
 private:
     struct Tracked {

@@ -77,6 +77,8 @@ class RestoreStickBackupController : public QObject
     // What the check found on the stick when it came back, when Carry On
     // writes over it (damaged files); empty when it came back clean.
     Q_PROPERTY(QString carryOnAdvice READ carryOnAdvice NOTIFY carryOnChanged)
+    // Where Carry On writes and how, for its row: "Onto E:\, Exact restore."
+    Q_PROPERTY(QString carryOnSubject READ carryOnSubject NOTIFY carryOnChanged)
     // The restore stopped when its stick was pulled, and Seabass waits
     // for that stick to come back to offer Carry On.
     Q_PROPERTY(bool waitingForStick READ waitingForStick NOTIFY carryOnChanged)
@@ -93,6 +95,10 @@ public:
     // restore() takes a copy when it starts.
     using RestoreProgressHook = std::function<void(const application::RestoreProgress &, application::CancellationToken &)>;
     static void setRestoreProgressHookForTesting(RestoreProgressHook hook);
+    // Tests: run on the worker before Carry On looks for a player's
+    // changes, as a slow stick would hold it; and the time that look gets.
+    static void setPlayerCheckHookForTesting(std::function<void()> hook);
+    void setPlayerCheckLimitForTesting(int milliseconds) { m_playerCheckLimit.setInterval(milliseconds); }
 
     QVariantList disks() const { return m_disks; }
     bool listing() const { return m_drivesListing; }
@@ -171,6 +177,7 @@ public:
     Q_INVOKABLE void carryOn();
     Q_INVOKABLE void carryOnAnyway();
     QString carryOnAdvice() const { return m_rerun.carryOnOffered() ? m_carryOnAdvice : QString(); }
+    QString carryOnSubject() const;
     bool canCarryOn() const { return m_rerun.carryOnOffered() && !busy() && !m_checkingPlayerChanges; }
     bool waitingForStick() const { return m_rerun.waiting() && !m_rerun.carryOnOffered() && !busy(); }
     // For StickJobs: a closed page offers nothing (as StickBackupController).
@@ -224,7 +231,9 @@ signals:
     // "cancelledUntouched" (stopped before anything was written),
     // "removed" (the drive went once the restore had touched it),
     // "removedUnchanged" (it went while comparing, before anything was
-    // written) or "failed"; `message` the line the page says. `unread` is
+    // written), "cancelledStillPartly" and "removedStillPartly" (the
+    // same two, onto a stick an earlier restore left partly restored)
+    // or "failed"; `message` the line the page says. `unread` is
     // always 0 (the shape of the backup controller's signal).
     void outcome(const QString &kind, const QString &message, int unread);
     // restore() found a different drive at targetRoot than the one
@@ -350,6 +359,8 @@ private:
     std::vector<application::RestoreFileStamp> m_lastStamps;
     bool m_checkingPlayerChanges = false;
     QFutureWatcher<QStringList> m_playerCheckWatcher;
+    // A stick that does not answer is asked about like a change.
+    QTimer m_playerCheckLimit;
     // Set by startCarryOn() for the restore() it calls, and consumed there.
     bool m_carryOnAsked = false;
     // The run going now is a Carry On.

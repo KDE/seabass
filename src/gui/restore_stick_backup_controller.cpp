@@ -57,6 +57,14 @@ RestoreStickBackupController::RestoreProgressHook &restoreProgressHookForTesting
     return hook;
 }
 
+std::function<void()> &playerCheckHookForTesting()
+{
+    static std::function<void()> hook;
+    return hook;
+}
+
+constexpr int PlayerCheckLimitMs = 60000;
+
 QVariantMap diskToVariant(const DetectedStick &disk)
 {
     QVariantMap map;
@@ -182,13 +190,38 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
     });
     // Said before carryOnChanged() of the same offer (setCarryOnOffered()
     // comes first): kept until the offer goes.
+    connect(&m_rerun, &PulledTaskRerun::offerLostToAPull, this, [this] {
+        const QString message = QStringLiteral(
+            "The USB Stick was pulled out again before Carry On began. It is still only partly restored: plug it in "
+            "and restore it again.");
+        setErrorMessage(message);
+        emit actionFeedback(message, true, QString());
+    });
     connect(&m_rerun, &PulledTaskRerun::backWithAdvice, this, [this](const QString &message) {
         m_carryOnAdvice = message;
         emit carryOnChanged();
     });
+    m_playerCheckLimit.setSingleShot(true);
+    m_playerCheckLimit.setInterval(PlayerCheckLimitMs);
+    connect(&m_playerCheckLimit, &QTimer::timeout, this, [this] {
+        if (!m_checkingPlayerChanges) {
+            return;
+        }
+        // The read stays on its own thread until the stick lets go; its
+        // answer, if it comes, is no longer waited for.
+        m_checkingPlayerChanges = false;
+        emit carryOnChanged();
+        if (m_rerun.carryOnOffered()) {
+            emit playerChangedFiles({QStringLiteral("Not known: the USB Stick did not answer in time")});
+        }
+    });
     connect(&m_playerCheckWatcher, &QFutureWatcher<QStringList>::finished, this, [this] {
         QString thrown;
         const QStringList changed = takeResult(m_playerCheckWatcher, &thrown);
+        if (!m_checkingPlayerChanges) {
+            return;  // given up on at the time limit
+        }
+        m_playerCheckLimit.stop();
         m_checkingPlayerChanges = false;
         emit carryOnChanged();
         if (!m_rerun.carryOnOffered()) {
@@ -196,7 +229,8 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
         }
         if (!thrown.isEmpty()) {
             // Not knowing is asked like a change: the person decides.
-            emit playerChangedFiles({thrown});
+            qWarning() << "Carry On could not look for a player's changes:" << thrown;
+            emit playerChangedFiles({QStringLiteral("Not known: the USB Stick could not be read")});
             return;
         }
         if (!changed.isEmpty()) {
@@ -210,6 +244,11 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
 void RestoreStickBackupController::setRestoreProgressHookForTesting(RestoreProgressHook hook)
 {
     restoreProgressHookForTesting() = std::move(hook);
+}
+
+void RestoreStickBackupController::setPlayerCheckHookForTesting(std::function<void()> hook)
+{
+    playerCheckHookForTesting() = std::move(hook);
 }
 
 RestoreStickBackupController::~RestoreStickBackupController()
@@ -733,7 +772,12 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         m_rerun.begin(tr("The restore onto %1").arg(targetRoot), sticks);
         m_lastExact = exact;
         m_lastTargetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot);
-        m_lastStamps.clear();
+        // A Carry On keeps the stamps it carries on from until it makes
+        // new ones: one cut before its plan leaves the old ones to compare
+        // with (#232).
+        if (!carryOnRun) {
+            m_lastStamps.clear();
+        }
         m_runIsCarryOn = carryOnRun;
         if (!carryOnRun) {
             m_extrasAtStop.reset();
@@ -770,6 +814,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.checkEveryFile = checkEveryFile;
     options.cancel = m_cancel;
     options.targetIdentity = m_lastTargetIdentity.toStdString();
+    options.targetPartlyRestored = carryOnRun || m_recordBefore.has_value();
     if (carryOnRun && exact) {
         const std::vector<std::string> atStop = m_extrasAtStop.value_or(std::vector<std::string>{});
         options.removableExtras = std::set<std::string>(atStop.begin(), atStop.end());
@@ -891,6 +936,16 @@ QString RestoreStickBackupController::archiveStamp() const
     return QStringLiteral("%1|%2|%3").arg(m_archivePath).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
 }
 
+QString RestoreStickBackupController::carryOnSubject() const
+{
+    if (!m_rerun.carryOnOffered()) {
+        return {};
+    }
+    return QStringLiteral("Onto %1, %2.")
+        .arg(QDir::toNativeSeparators(m_restoreTarget),
+             m_lastExact ? QStringLiteral("Exact restore") : QStringLiteral("Overlay (keeps other files)"));
+}
+
 void RestoreStickBackupController::carryOn()
 {
     if (!canCarryOn()) {
@@ -904,7 +959,13 @@ void RestoreStickBackupController::carryOn()
     m_checkingPlayerChanges = true;
     emit carryOnChanged();
     const std::filesystem::path root = pathFromQString(m_restoreTarget);
-    m_playerCheckWatcher.setFuture(QtConcurrent::run([root, stamps = m_lastStamps]() {
+    // A read: on a thread of its own, never on the writes' pool, which
+    // the end of the process waits for without a limit (review SHOULD).
+    m_playerCheckLimit.start();
+    m_playerCheckWatcher.setFuture(runRead([root, stamps = m_lastStamps, hook = playerCheckHookForTesting()]() {
+        if (hook) {
+            hook();
+        }
         QStringList changed;
         for (const std::string &relative : application::filesChangedSinceRestore(root, stamps)) {
             changed << QString::fromStdString(relative);
@@ -1044,7 +1105,9 @@ void RestoreStickBackupController::onRestoreFinished()
                             || status == RestoreSummary::Status::Cancelled
                             || !(lateCounts || m_rerun.pulledWhileRunning());
         if (usable) {
-            m_lastStamps = result->summary.libraryStamps;
+            if (!result->summary.libraryStamps.empty()) {
+                m_lastStamps = result->summary.libraryStamps;
+            }
             if (!m_runIsCarryOn && result->summary.extrasFound) {
                 m_extrasAtStop = result->summary.extrasFound;
             }
@@ -1343,14 +1406,16 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     // untouched only when the run stopped comparing, and the files
     // restored are complete only after a final flush that came back.
     case RestoreSummary::Status::Cancelled:
-        emit outcome(s.stickUntouched           ? QStringLiteral("cancelledUntouched")
+        emit outcome(s.stickUntouched && s.stillPartlyRestored ? QStringLiteral("cancelledStillPartly")
+                     : s.stickUntouched                        ? QStringLiteral("cancelledUntouched")
                      : !s.writeErrors.empty() ? QStringLiteral("cancelledUnflushed")
                                               : QStringLiteral("cancelled"),
                      m_statusMessage, 0);
         break;
     case RestoreSummary::Status::Failed:
         emit outcome(!s.driveRemoved          ? QStringLiteral("failed")
-                     : s.stickUntouched ? QStringLiteral("removedUnchanged")
+                     : s.stickUntouched && s.stillPartlyRestored ? QStringLiteral("removedStillPartly")
+                     : s.stickUntouched                          ? QStringLiteral("removedUnchanged")
                                         : QStringLiteral("removed"),
                      m_errorMessage, 0);
         break;

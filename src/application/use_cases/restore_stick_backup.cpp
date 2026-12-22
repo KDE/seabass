@@ -1639,12 +1639,20 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     bar.toWrite = plan.bytesToWrite;
     if (!comparedAll) {
         summary.stickUntouched = true;
+        summary.stillPartlyRestored = options.targetPartlyRestored;
         if (options.cancel.cancelled()) {
             summary.status = RestoreSummary::Status::Cancelled;
-            summary.message = "cancelled; nothing was changed";
+            summary.message = options.targetPartlyRestored
+                                  ? "cancelled before anything more was written; the stick is still only partly "
+                                    "restored from the restore that stopped earlier. Restore again to finish it"
+                                  : "cancelled; nothing was changed";
         } else {
             summary.driveRemoved = true;
-            summary.message = "The drive went before anything was written. Reconnect it and restore again.";
+            summary.message = options.targetPartlyRestored
+                                  ? "The drive went before anything more was written. It is still only partly "
+                                    "restored from the restore that stopped earlier: reconnect it and carry on, or "
+                                    "restore again."
+                                  : "The drive went before anything was written. Reconnect it and restore again.";
         }
         return summary;
     }
