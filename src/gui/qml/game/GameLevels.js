@@ -18,7 +18,7 @@
 //   harpoons  {x, y} pickups; at least two, they are what hurts the kraken most
 //   rocks     [x, width, height] on the sea floor (decoration, eel homes)
 //   boss      orca | ship | kraken: the enemy at the end of the level
-//   cave      {x}: a hidden hole in the sea floor, just behind a rock; inside
+//   cave      {x, style}: a hidden hole in the sea floor, just behind a rock; inside
 //             is a treasure room, left again against a time limit
 //
 // Add a level by adding an entry here: nothing else needs to change. The
@@ -63,7 +63,7 @@ const levels = [
             { type: "fin", x: 1700, y: 60 }, { type: "rapid", x: 2000, y: 110 }
         ],
         boss: "orca",
-        cave: { x: 1068 },
+        cave: { x: 1068, style: "rock" },
         rocks: [[120, 30, 14], [380, 44, 20], [700, 36, 16], [1000, 50, 24], [1280, 30, 14], [1650, 46, 20], [2000, 38, 18]]
     },
     {
@@ -89,7 +89,7 @@ const levels = [
             { type: "fin", x: 2100, y: 70 }, { type: "rapid", x: 2500, y: 120 }
         ],
         boss: "ship",
-        cave: { x: 1452 },
+        cave: { x: 1452, style: "wreck" },
         rocks: [[300, 40, 22], [400, 30, 28], [800, 50, 20], [1060, 36, 30], [1400, 44, 18], [1800, 40, 32], [2300, 50, 20], [2630, 40, 34]]
     },
     {
@@ -119,7 +119,7 @@ const levels = [
             { type: "fin", x: 2450, y: 110 }, { type: "air", x: 2950, y: 70 }, { type: "shield", x: 3200, y: 100 }
         ],
         boss: "kraken",
-        cave: { x: 1768 },
+        cave: { x: 1768, style: "rock" },
         rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
     }
 ]
@@ -183,7 +183,10 @@ function validate(level) {
     if (["orca", "ship", "kraken"].indexOf(level.boss) < 0) {
         return "unknown boss " + level.boss
     }
-    if (!level.cave || typeof level.cave.x !== "number" || level.cave.x < 200
+    if (!level.cave || (level.cave.style !== "rock" && level.cave.style !== "wreck")) {
+        return "no cave, or it has no style"
+    }
+    if (typeof level.cave.x !== "number" || level.cave.x < 200
             || level.cave.x > level.length - 350) {
         return "no cave, or it is out of place"
     }

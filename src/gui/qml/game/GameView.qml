@@ -474,8 +474,39 @@ FocusScope {
         }
 
         // The treasure room: one dark screen, the way out is the light on the left.
-        function paintCave(ctx, g, t) {
-            const c = g.cave
+        // A wreck lying on the floor, tilted, half in the kelp, a broken hull
+        // with a dark hole and a faint glint.
+        function paintWreckMouth(ctx, hx, t) {
+            const top = Levels.floorTop
+            ctx.fillStyle = "#2a1c10"
+            for (let s = 0; s < 22; s++) {
+                ctx.fillRect(hx - 30 + Math.round(s * 0.5), top - s, 60 - Math.round(s * 1.4), 1)
+            }
+            ctx.fillStyle = "#3a2714"
+            for (let s = 3; s < 22; s += 5) {
+                ctx.fillRect(hx - 28 + Math.round(s * 0.5), top - s, 56 - Math.round(s * 1.4), 1)
+            }
+            ctx.fillStyle = "#4a3418"
+            ctx.fillRect(hx + 14, top - 36, 3, 18)
+            ctx.fillRect(hx + 14, top - 36, 10, 2)
+            ctx.fillStyle = "#02080d"
+            ctx.fillRect(hx - 8, top - 12, 14, 12)
+            ctx.fillStyle = "#2a1c10"
+            ctx.fillRect(hx - 8, top - 13, 3, 3)
+            ctx.fillRect(hx + 3, top - 13, 3, 2)
+            ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
+            ctx.fillRect(hx - 3 + ((t >> 4) % 3), top - 5, 2, 2)
+            // Kelp hiding the front of it.
+            for (const k of [-24, -14, 10, 20]) {
+                for (let s = 0; s < 6; s++) {
+                    ctx.fillStyle = s % 2 ? "#3f9a5c" : "#2f7a4a"
+                    ctx.fillRect(hx + k + Math.round(Math.sin(t / 40 + k + s / 2) * s / 2), top - s * 3, 3, 3)
+                }
+            }
+        }
+
+        // The room behind a rock: bare dark stone.
+        function paintCaveWalls(ctx, t) {
             ctx.fillStyle = "#04080c"
             ctx.fillRect(0, 0, Levels.width, Levels.height)
             ctx.fillStyle = "#0f2531"
@@ -483,6 +514,56 @@ FocusScope {
             ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
             ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
             ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
+        }
+
+        // The hold of a sunken ship: planks, ribs of the hull, a lantern, barrels.
+        function paintWreckWalls(ctx, t) {
+            ctx.fillStyle = "#0a0805"
+            ctx.fillRect(0, 0, Levels.width, Levels.height)
+            for (let y = 8; y < Levels.floorTop; y += 9) {
+                ctx.fillStyle = (y / 9) % 2 ? "#21160c" : "#1a1109"
+                ctx.fillRect(0, y, Levels.width, 8)
+            }
+            ctx.fillStyle = "#3a2714"
+            for (let x = 30; x < Levels.width; x += 52) {
+                ctx.fillRect(x, 8, 5, Levels.floorTop - 8)
+            }
+            ctx.fillStyle = "#3a2714"
+            ctx.fillRect(0, 0, Levels.width, 8)
+            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
+            ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
+            ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
+            // A porthole and a swaying lantern with its glow.
+            ctx.fillStyle = "#5a4a2a"
+            ctx.fillRect(150, 40, 16, 16)
+            ctx.fillStyle = "#1c4a62"
+            ctx.fillRect(152, 42, 12, 12)
+            ctx.fillStyle = "rgba(111,211,255,0.25)"
+            ctx.fillRect(152, 42, 12, 3)
+            const lx = 96 + Math.round(Math.sin(t / 30) * 2)
+            ctx.fillStyle = "rgba(255,200,90," + (0.10 + 0.04 * Math.sin(t / 5)) + ")"
+            ctx.fillRect(lx - 20, 24, 44, 44)
+            ctx.fillStyle = "#6b5a30"
+            ctx.fillRect(lx, 10, 2, 14)
+            ctx.fillStyle = "#ffd070"
+            ctx.fillRect(lx - 2, 24, 6, 7)
+            // Barrels on the floor.
+            for (const bx of [200, 226, 60]) {
+                ctx.fillStyle = "#5a3a1a"
+                ctx.fillRect(bx, Levels.floorTop - 14, 14, 14)
+                ctx.fillStyle = "#2a1a0a"
+                ctx.fillRect(bx, Levels.floorTop - 10, 14, 1)
+                ctx.fillRect(bx, Levels.floorTop - 4, 14, 1)
+            }
+        }
+
+        function paintCave(ctx, g, t) {
+            const c = g.cave
+            if (g.level.cave.style === "wreck") {
+                canvas.paintWreckWalls(ctx, t)
+            } else {
+                canvas.paintCaveWalls(ctx, t)
+            }
             // The way out.
             ctx.fillStyle = "rgba(111,211,255," + (0.35 + 0.15 * Math.sin(t / 7)) + ")"
             ctx.fillRect(0, Levels.floorTop - 40, 6, 40)
@@ -655,13 +736,17 @@ FocusScope {
                 }
             }
             if (!(g.cave && g.cave.done)) {
-                // The cave mouth: a dark hole in the floor, a faint glint inside.
                 const hx = Math.round(level.cave.x - cam)
-                if (hx > -20 && hx < Levels.width + 20) {
-                    ctx.fillStyle = "#02080d"
-                    ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
-                    ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
-                    ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
+                if (hx > -40 && hx < Levels.width + 40) {
+                    if (level.cave.style === "wreck") {
+                        canvas.paintWreckMouth(ctx, hx, t)
+                    } else {
+                        // The cave mouth: a dark hole in the floor, a faint glint inside.
+                        ctx.fillStyle = "#02080d"
+                        ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
+                        ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
+                        ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
+                    }
                 }
             }
             const gx = level.length - 30 - cam
@@ -962,8 +1047,8 @@ FocusScope {
                       body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once.") },
                     { head: qsTr("Bosses"),
                       body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest and the kraken in the Deep. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
-                    { head: qsTr("Treasure cave"),
-                      body: qsTr("Every level hides a cave in the sea floor, just behind a rock. Dive into it for a room full of pearls and a chest, but the air in there runs out: swim back out through the light on the left before the bar on top is empty.") }
+                    { head: qsTr("Treasure cave or wreck"),
+                      body: qsTr("Every level hides a cave or a sunken wreck in the sea floor, just behind a rock. Dive into it for a room full of pearls and a chest, but the air in there runs out: swim back out through the light on the left before the bar on top is empty.") }
                 ] : []
                 delegate: Column {
                     required property var modelData

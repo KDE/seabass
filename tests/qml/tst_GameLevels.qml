@@ -62,8 +62,18 @@ TestCase {
         const bad = JSON.parse(JSON.stringify(Levels.levels[0]));
         delete bad.cave;
         verify(Levels.validate(bad) !== "");
-        bad.cave = { x: -5 };
+        bad.cave = { x: -5, style: "rock" };
         verify(Levels.validate(bad) !== "");
+        bad.cave = { x: 800 };
+        verify(Levels.validate(bad) !== "");
+        bad.cave = { x: 800, style: "wreck" };
+        compare(Levels.validate(bad), "");
+    }
+
+    function test_kelpCaveIsAWreck() {
+        compare(Levels.levels[0].cave.style, "rock");
+        compare(Levels.levels[1].cave.style, "wreck");
+        compare(Levels.levels[2].cave.style, "rock");
     }
 
     function test_everyLevelHasABoss() {
