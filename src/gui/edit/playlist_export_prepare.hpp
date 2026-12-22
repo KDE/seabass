@@ -88,6 +88,9 @@ struct PlaylistExportRequest
     std::function<infrastructure::cleanup::AudioFileWalkResult(const std::string &root,
                                                                const application::CancellationToken &cancel)>
         walk;
+    // Called right after A's libraries are read: a test stands in for a
+    // restore of A that lands while the export is prepared.
+    std::function<void()> afterSourceReadForTesting;
 };
 
 // One track of the playlist, in A's order.

@@ -1410,13 +1410,17 @@ int main(int argc, char **argv)
         };
         {
             auto change = staged();
+            // Named by the other stick's folder, as it is mounted.
+            StickTrackSource named;
+            named.pioneerRoot = pathToUtf8(other / "PIONEER");
+            change->setStickSource(named);
             std::ofstream(onOther, std::ios::binary | std::ios::trunc) << sourceBytes + std::string(4096, 'y');
             const SaveLoopResult refused = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
             const QString expected = QString::fromUtf8(
-                "Imported S\xc3\xb6ng, Hand Built was not imported: its file on the other stick changed since it was "
-                "staged (a restore or another program replaced it), so the cue points and details staged with it may "
-                "not be its own. Nothing was written. Discard these changes and stage the track again from that "
-                "stick.");
+                "Imported S\xc3\xb6ng, Hand Built was not exported: its file on OTHERSTICK5 changed after the "
+                "export was prepared (a restore or another program replaced it), so the cue points and details read "
+                "for it may belong to the old file. Nothing was written. Discard these changes and export the "
+                "playlist again.");
             if (!refused.error.contains(expected)) {
                 std::cerr << "a save of a file replaced since it was staged said: " << refused.error.toStdString()
                           << "\n";

@@ -542,6 +542,32 @@ void askAboutDifference(PlaylistExportRow &row, const Difference &difference)
 
 }  // namespace playlist_export_rules
 
+namespace
+{
+// Each library file of a stick, write-ahead logs included, by its size
+// and modification time, "absent" where there is none: what changes when
+// a restore or another program writes them.
+std::string catalogFilesStamp(const std::string &libraryPath)
+{
+    const fs::path pioneer = pathFromUtf8(catalogPathForFormat(libraryPath, "rekordbox")) / "rekordbox";
+    const fs::path engine = pathFromUtf8(catalogPathForFormat(libraryPath, "engine")) / "Database2";
+    std::string stamp;
+    for (const fs::path &file : {pioneer / "export.pdb", pioneer / "exportLibrary.db", pioneer / "exportLibrary.db-wal",
+                                 engine / "m.db", engine / "m.db-wal"}) {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(file), ec);
+        if (ec) {
+            stamp += pathToUtf8(file.filename()) + " absent\n";
+            continue;
+        }
+        const auto modified = fs::last_write_time(infrastructure::longPathSafe(file), ec);
+        stamp += pathToUtf8(file.filename()) + " " + std::to_string(size) + " "
+                 + (ec ? std::string("?") : std::to_string(modified.time_since_epoch().count())) + "\n";
+    }
+    return stamp;
+}
+}  // namespace
+
 PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &request,
                                              const application::CancellationToken &cancel)
 {
@@ -562,9 +588,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
 
     // Both sticks, every library. Nothing of A is written.
+    //
+    // A's library files as they are before they are read: the same again
+    // once each copied track's file is noted (ImportTrackChange::
+    // setStickSource), or a restore of A, or another program, wrote them
+    // in between and the fields read may not belong to the files noted
+    // (#342).
+    const std::string sourceCatalogsBefore = catalogFilesStamp(sourceLibrary);
     application::NullProgressReporter quiet;
     const StickCatalogRead source = readAllStickCatalogs(sourceLibrary, quiet, cancel);
     cancel.throwIfCancelled();
+    if (request.afterSourceReadForTesting) {
+        request.afterSourceReadForTesting();
+    }
     if (!source.failed.empty()) {
         prepared.refusal = "This stick has a library that could not be read (" + joined(source.failed)
                            + "), so its playlist cannot be exported with any confidence.";
@@ -1310,6 +1346,13 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 row.reason = left.why;
             }
         }
+    }
+    if (catalogFilesStamp(sourceLibrary) != sourceCatalogsBefore) {
+        prepared.refusal = "This stick's libraries changed while the export was prepared (a restore or another "
+                           "program wrote them), so what was read of its tracks may not match their files now. "
+                           "Nothing is staged. Export the playlist again.";
+        prepared.staging = {};
+        return prepared;
     }
     count();
     prepared.staged = !prepared.staging.changes.empty();

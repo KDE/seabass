@@ -55,12 +55,15 @@
 //     gets that far; the words are checked in playlist_export_rules_test.
 // 17. B's playlists unreadable after its catalogs read: refused, the
 //     library named as the page names it.
+// 18. A's libraries written while the export is prepared, after they
+//     were read: refused, nothing staged.
 
 #include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 
 #include <algorithm>
+#include <chrono>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -1441,6 +1444,48 @@ int main(int argc, char **argv)
                 "refused, Engine named as the page names it: " + unread.refusal);
     }
     std::cout << "case 17 (B's playlists unreadable after its catalogs read: refused, the library named) OK\n";
+
+    // 18. A's libraries written while the export is prepared, after they
+    //     were read (a restore of A landing then, #342): the fields read
+    //     may not belong to the files noted for the save, so the export is
+    //     refused and nothing staged. Put back after.
+    {
+        // B has the playlist by now: a new name, so the export gets as far
+        // as staging.
+        PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+        request.choices.existing = PlaylistExportChoices::Existing::NewName;
+        request.choices.newName = "Export While Written";
+        const fs::path pdb = a.pioneer / "rekordbox" / "export.pdb";
+        const fs::file_time_type stamp = fs::last_write_time(pdb);
+        const auto putBack = qScopeGuard([&] {
+            std::error_code ec;
+            fs::last_write_time(pdb, stamp, ec);
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        });
+        // Every question answered first, so it gets as far as staging.
+        {
+            const PreparedPlaylistExport asked = prepare(request, b);
+            for (const auto &row : asked.rows) {
+                if (row.status == PlaylistExportRow::Status::Unsure) {
+                    request.choices.unsure[row.sourceFile] = "copy";
+                } else if (row.status == PlaylistExportRow::Status::Differs) {
+                    request.choices.differing[row.sourceFile] = false;
+                }
+            }
+        }
+        request.afterSourceReadForTesting = [&] { fs::last_write_time(pdb, stamp + std::chrono::seconds(10)); };
+        const PreparedPlaylistExport changed = prepare(request, b);
+        const std::string expected = "This stick's libraries changed while the export was prepared (a restore or "
+                                     "another program wrote them), so what was read of its tracks may not match "
+                                     "their files now. Nothing is staged. Export the playlist again.";
+        require(changed.refusal == expected, "refused, saying why: " + changed.refusal);
+        require(!changed.staged && changed.staging.changes.empty(), "nothing is staged");
+        // Without the write, the same request stages.
+        request.afterSourceReadForTesting = nullptr;
+        const PreparedPlaylistExport unchanged = prepare(request, b);
+        require(unchanged.refusal.empty() && unchanged.staged, "unwritten, it stages: " + unchanged.refusal);
+    }
+    std::cout << "case 18 (A's libraries written while the export is prepared: refused, nothing staged) OK\n";
 
     return 0;
 }

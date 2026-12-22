@@ -867,12 +867,22 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             : *nowMtime > *m_stagedSourceMtime ? *nowMtime - *m_stagedSourceMtime
                                                : *m_stagedSourceMtime - *nowMtime;
         if (sizeError || nowSize != *m_stagedSourceSize || !nowMtime || (apart > 2 && apart != 3600)) {
+            // The other stick by its folder's name, as it is mounted; a
+            // drive root (Windows) has none.
+            const std::string &library =
+                !m_stickSource->pioneerRoot.empty() ? m_stickSource->pioneerRoot : m_stickSource->engineLibraryDir;
+            QString stick = library.empty()
+                ? QString()
+                : pathToQString(pathFromUtf8(library).lexically_normal().parent_path().filename());
+            if (stick.isEmpty()) {
+                stick = QStringLiteral("the other stick");
+            }
             return ChangeOutcome::failure(
-                QStringLiteral("%1 was not imported: its file on the other stick changed since it was staged (a "
-                               "restore or another program replaced it), so the cue points and details staged with "
-                               "it may not be its own. Nothing was written. Discard these changes and stage the "
-                               "track again from that stick.")
-                    .arg(subject()));
+                QStringLiteral("%1 was not exported: its file on %2 changed after the export was prepared (a restore "
+                               "or another program replaced it), so the cue points and details read for it may "
+                               "belong to the old file. Nothing was written. Discard these changes and export the "
+                               "playlist again.")
+                    .arg(subject(), stick));
         }
     }
     // A file copied ahead (setCopiedAhead) is taken only as what it was
