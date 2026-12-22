@@ -169,6 +169,11 @@ set(SEABASS_GUI_QML_FILES
     qml/CamelotWheelPosition.qml
     qml/Main.qml
     qml/MetronomeWindow.qml
+    qml/GameWindow.qml
+    qml/game/GameView.qml
+    qml/game/GameLogic.js
+    qml/game/GameLevels.js
+    qml/game/GameSprites.js
     qml/PlaylistPopupWindow.qml
     qml/StickListPage.qml
     qml/ScanPage.qml

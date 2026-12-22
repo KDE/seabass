@@ -33,6 +33,7 @@
 #include "gui/row_waveform_image_provider.hpp"
 #include "gui/interface_font.hpp"
 #include "gui/linux_desktop.hpp"
+#include "gui/game_arguments.hpp"
 #include "gui/metronome_arguments.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/system_font_metrics.hpp"
@@ -291,7 +292,10 @@ int main(int argc, char **argv)
     // one, or a file: address; one that starts with a dash is named
     // after a "--".
     const seabass::gui::MetronomeArguments metronome = seabass::gui::parseMetronomeArguments(app.arguments());
-    if (metronome.metronome) {
+    if (seabass::gui::parseGameArguments(app.arguments()).justPlay) {
+        // `seabass --justplay`: only the game, no stick or library code.
+        engine->loadFromModule("SeabassGui", "GameWindow");
+    } else if (metronome.metronome) {
         QUrl file;
         if (!metronome.file.isEmpty()) {
             file = QUrl::fromUserInput(metronome.file, QDir::currentPath(), QUrl::AssumeLocalFile);

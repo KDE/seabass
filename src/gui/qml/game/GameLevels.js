@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+.pragma library
+
+// The levels of the little seabass game, as data. The screen is 320 x 180
+// game pixels; x runs from the start (0) to the end (`length`), y from the
+// surface (0) down to the sea floor (164).
+//
+//   id        short name, kept in the savegame's list of opened levels
+//   title     shown when the level starts (translated where it is shown)
+//   length    where the level ends, in game pixels
+//   current   push on the fish each tick, negative = against it
+//   pearls    [x, y]
+//   enemies   {type: jelly | crab | eel | puffer, x, y}
+//   powerups  {type: shield | fin | magnet | air | rapid, x, y}
+//   rocks     [x, width, height] on the sea floor (decoration, eel homes)
+//
+// Add a level by adding an entry here: nothing else needs to change. The
+// tune of a level is picked by its number (chiptune.cpp).
+
+const width = 320
+const height = 180
+const floorTop = 164
+const powerupTypes = ["shield", "fin", "magnet", "air", "rapid"]
+const enemyTypes = ["jelly", "crab", "eel", "puffer"]
+
+function row(from, to, step, y, wobble) {
+    const out = []
+    let i = 0
+    for (let x = from; x <= to; x += step) {
+        out.push([x, y + Math.round(Math.sin(i * 0.9) * wobble)])
+        i += 1
+    }
+    return out
+}
+
+const levels = [
+    {
+        id: "shallows",
+        title: "The Shallows",
+        length: 2400,
+        current: -0.012,
+        pearls: [].concat(row(180, 420, 24, 70, 14), row(560, 800, 24, 110, 18), row(980, 1220, 24, 60, 20),
+                          row(1400, 1640, 24, 100, 16), row(1800, 2100, 30, 80, 24)),
+        enemies: [
+            { type: "jelly", x: 330, y: 60 }, { type: "jelly", x: 640, y: 90 }, { type: "jelly", x: 900, y: 50 },
+            { type: "crab", x: 760, y: 0 }, { type: "crab", x: 1300, y: 0 },
+            { type: "jelly", x: 1150, y: 100 }, { type: "jelly", x: 1500, y: 70 },
+            { type: "crab", x: 1900, y: 0 }, { type: "jelly", x: 2050, y: 90 }
+        ],
+        powerups: [
+            { type: "shield", x: 500, y: 95 }, { type: "air", x: 1100, y: 120 },
+            { type: "fin", x: 1700, y: 60 }, { type: "rapid", x: 2000, y: 110 }
+        ],
+        rocks: [[120, 30, 14], [380, 44, 20], [700, 36, 16], [1000, 50, 24], [1280, 30, 14], [1650, 46, 20], [2000, 38, 18]]
+    },
+    {
+        id: "kelp",
+        title: "The Kelp Forest",
+        length: 3000,
+        current: -0.02,
+        pearls: [].concat(row(200, 500, 25, 90, 30), row(700, 1000, 25, 50, 20), row(1150, 1450, 25, 120, 16),
+                          row(1650, 1950, 25, 70, 28), row(2200, 2600, 25, 100, 24)),
+        enemies: [
+            { type: "eel", x: 420, y: 140 }, { type: "jelly", x: 560, y: 60 }, { type: "crab", x: 700, y: 0 },
+            { type: "puffer", x: 880, y: 80 }, { type: "eel", x: 1080, y: 148 }, { type: "jelly", x: 1250, y: 100 },
+            { type: "puffer", x: 1500, y: 60 }, { type: "crab", x: 1620, y: 0 }, { type: "eel", x: 1820, y: 140 },
+            { type: "jelly", x: 2000, y: 50 }, { type: "puffer", x: 2250, y: 100 }, { type: "crab", x: 2450, y: 0 },
+            { type: "eel", x: 2650, y: 146 }
+        ],
+        powerups: [
+            { type: "magnet", x: 450, y: 70 }, { type: "shield", x: 1050, y: 90 }, { type: "air", x: 1550, y: 110 },
+            { type: "fin", x: 2100, y: 70 }, { type: "rapid", x: 2500, y: 120 }
+        ],
+        rocks: [[300, 40, 22], [400, 30, 28], [800, 50, 20], [1060, 36, 30], [1400, 44, 18], [1800, 40, 32], [2300, 50, 20], [2630, 40, 34]]
+    },
+    {
+        id: "deep",
+        title: "The Deep",
+        length: 3600,
+        current: -0.03,
+        pearls: [].concat(row(220, 520, 28, 100, 40), row(760, 1100, 28, 60, 30), row(1300, 1700, 30, 110, 22),
+                          row(1900, 2300, 28, 80, 40), row(2500, 2900, 28, 120, 20), row(3050, 3350, 30, 70, 30)),
+        enemies: [
+            { type: "puffer", x: 380, y: 70 }, { type: "eel", x: 560, y: 146 }, { type: "jelly", x: 700, y: 100 },
+            { type: "crab", x: 820, y: 0 }, { type: "puffer", x: 1000, y: 110 }, { type: "eel", x: 1180, y: 140 },
+            { type: "jelly", x: 1320, y: 60 }, { type: "jelly", x: 1420, y: 120 }, { type: "puffer", x: 1600, y: 80 },
+            { type: "crab", x: 1760, y: 0 }, { type: "eel", x: 1940, y: 148 }, { type: "puffer", x: 2150, y: 60 },
+            { type: "jelly", x: 2350, y: 90 }, { type: "crab", x: 2520, y: 0 }, { type: "eel", x: 2700, y: 142 },
+            { type: "puffer", x: 2900, y: 100 }, { type: "jelly", x: 3050, y: 60 }, { type: "eel", x: 3250, y: 146 },
+            { type: "crab", x: 3380, y: 0 }
+        ],
+        powerups: [
+            { type: "shield", x: 650, y: 80 }, { type: "air", x: 1250, y: 100 }, { type: "magnet", x: 1850, y: 90 },
+            { type: "fin", x: 2450, y: 110 }, { type: "air", x: 2950, y: 70 }, { type: "shield", x: 3200, y: 100 }
+        ],
+        rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
+    }
+]
+
+// "" when the level is well formed, otherwise what is wrong with it.
+function validate(level) {
+    if (!level || typeof level !== "object") {
+        return "not a level"
+    }
+    if (typeof level.id !== "string" || level.id.length === 0) {
+        return "no id"
+    }
+    if (typeof level.title !== "string" || level.title.length === 0) {
+        return "no title"
+    }
+    if (!(level.length >= width * 3)) {
+        return "too short"
+    }
+    if (!(level.current < 0)) {
+        return "no current against the fish"
+    }
+    const inside = (p, y0, y1) => p.x >= 40 && p.x <= level.length - 60 && p.y >= y0 && p.y <= y1
+    if (!Array.isArray(level.pearls) || level.pearls.length < 10) {
+        return "too few pearls"
+    }
+    for (const p of level.pearls) {
+        if (!inside({ x: p[0], y: p[1] }, 10, floorTop - 14)) {
+            return "pearl out of the water at " + p[0]
+        }
+    }
+    if (!Array.isArray(level.enemies) || level.enemies.length < 3) {
+        return "too few enemies"
+    }
+    for (const e of level.enemies) {
+        if (enemyTypes.indexOf(e.type) < 0) {
+            return "unknown enemy " + e.type
+        }
+        if (!inside(e, 0, floorTop)) {
+            return "enemy outside the level at " + e.x
+        }
+    }
+    if (!Array.isArray(level.powerups) || level.powerups.length < 1) {
+        return "no powerups"
+    }
+    for (const p of level.powerups) {
+        if (powerupTypes.indexOf(p.type) < 0) {
+            return "unknown powerup " + p.type
+        }
+        if (!inside(p, 10, floorTop - 14)) {
+            return "powerup out of the water at " + p.x
+        }
+    }
+    if (!Array.isArray(level.rocks)) {
+        return "no rocks list"
+    }
+    return ""
+}
+
+function validateAll() {
+    const seen = {}
+    for (let i = 0; i < levels.length; ++i) {
+        const problem = validate(levels[i])
+        if (problem !== "") {
+            return "level " + i + ": " + problem
+        }
+        if (seen[levels[i].id]) {
+            return "level " + i + ": duplicate id"
+        }
+        seen[levels[i].id] = true
+    }
+    return ""
+}

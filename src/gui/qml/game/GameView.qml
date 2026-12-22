@@ -1,0 +1,685 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Window
+import SeabassGui
+import "GameLevels.js" as Levels
+import "GameLogic.js" as Logic
+import "GameSprites.js" as Sprites
+
+// The game: a small fish swims through three levels against the current,
+// pops enemies with bubbles, and collects pearls. Self-contained, so any
+// page can show it. It draws a 320 x 180 picture, scaled up by a whole
+// number with no smoothing, runs at about 30 steps a second, and stands
+// still while it is not on screen. Progress is written only when a level
+// ends, when the game is paused and when it is closed (saveNow()).
+// Nothing here uses the network.
+
+FocusScope {
+    id: root
+
+    // Where the files go; empty means the application data folder.
+    property string dataDirectory: ""
+    // Only the tests use these.
+    readonly property alias gameStore: store
+    readonly property alias gameAudio: audio
+    readonly property alias gameMode: root.mode
+
+    // title | scores | playing | paused | levelend | over | entry | won
+    property string mode: "title"
+    property var game: null
+    property var unlocked: []
+    property int selected: 0
+    property int finalScore: 0
+    property string endReason: ""
+
+    property int hudPearls: 0
+    property int hudAir: 0
+    property int hudScore: 0
+    property var hudTimers: []
+
+    readonly property bool shown: visible && (!Window.window
+                                              || (Window.window.visible && Window.window.visibility !== Window.Minimized))
+    readonly property int pixelScale: Math.max(1, Math.floor(Math.min(width / Levels.width, height / Levels.height)))
+
+    property var held: ({})
+    property real pointerX: 0
+    property real pointerY: 0
+    property bool pointerDown: false
+    property int ticks: 0
+    property var ambient: []
+
+    focus: true
+    clip: true
+
+    GameStore {
+        id: store
+        directory: root.dataDirectory
+    }
+
+    GameAudio {
+        id: audio
+        muted: store.muted
+    }
+
+    readonly property var menuItems: {
+        const items = []
+        if (store.hasSave) {
+            items.push({ id: "continue", label: qsTr("Continue") })
+        }
+        items.push({ id: "new", label: qsTr("New game") })
+        items.push({ id: "scores", label: qsTr("High scores") })
+        return items
+    }
+
+    function levelTitle(i) {
+        const titles = [qsTr("The Shallows"), qsTr("The Kelp Forest"), qsTr("The Deep")]
+        return i < titles.length ? titles[i] : Levels.levels[i].title
+    }
+
+    function startLevel(index, pearls, air) {
+        game = Logic.newState(index, pearls, air)
+        if (unlocked.indexOf(Levels.levels[index].id) < 0) {
+            unlocked = unlocked.concat([Levels.levels[index].id])
+        }
+        mode = "playing"
+        audio.playTune(index)
+        syncHud()
+        canvas.requestPaint()
+    }
+
+    function chooseMenu(id) {
+        if (id === "continue") {
+            unlocked = store.unlocked
+            const index = Math.min(store.level, Levels.levels.length - 1)
+            startLevel(index, store.pearls, store.air)
+        } else if (id === "new") {
+            store.newGame()
+            unlocked = []
+            startLevel(0, 0, Logic.startAir)
+        } else if (id === "scores") {
+            mode = "scores"
+        }
+        audio.playEffect("select")
+    }
+
+    // Writes where the player stands: the start of the level, so a retry
+    // can never count pearls twice.
+    function saveNow() {
+        if (game && (mode === "playing" || mode === "paused")) {
+            store.saveProgress(game.levelIndex, game.carryPearls, game.carryAir, unlocked)
+        }
+    }
+
+    function pause() {
+        if (mode === "playing") {
+            mode = "paused"
+            audio.suspend()
+            saveNow()
+        }
+    }
+
+    function resume() {
+        if (mode === "paused") {
+            mode = "playing"
+            audio.resume()
+        }
+    }
+
+    function toTitle() {
+        audio.stopTune()
+        mode = "title"
+        selected = 0
+        audio.playTune(-1)
+    }
+
+    function finishLevel() {
+        audio.stopTune()
+        audio.playEffect("levelend")
+        const next = game.levelIndex + 1
+        if (next < Levels.levels.length) {
+            const id = Levels.levels[next].id
+            const list = unlocked.indexOf(id) < 0 ? unlocked.concat([id]) : unlocked
+            unlocked = list
+            store.saveProgress(next, game.pearls, game.air, list)
+            mode = "levelend"
+        } else {
+            finalScore = game.score
+            endReason = qsTr("You made it through the deep")
+            store.newGame()
+            mode = store.qualifies(finalScore) ? "entry" : "won"
+        }
+    }
+
+    function finishGame() {
+        audio.stopTune()
+        finalScore = game.score
+        endReason = qsTr("Out of air")
+        mode = store.qualifies(finalScore) ? "entry" : "over"
+    }
+
+    function submitName(name) {
+        store.submitScore(name, finalScore)
+        mode = "scores"
+    }
+
+    function nextLevel() {
+        const index = Math.min(store.level, Levels.levels.length - 1)
+        startLevel(index, store.pearls, store.air)
+    }
+
+    function syncHud() {
+        if (!game) {
+            return
+        }
+        hudPearls = game.pearls
+        hudAir = game.air
+        hudScore = game.score
+        const list = Logic.activeTimers(game)
+        const key = JSON.stringify(list.map(t => [t.type, Math.ceil(t.ticks / 30)]))
+        if (key !== JSON.stringify(hudTimers.map(t => [t.type, Math.ceil(t.ticks / 30)]))) {
+            hudTimers = list
+        }
+    }
+
+    function input() {
+        let ax = (held.left ? -1 : 0) + (held.right ? 1 : 0)
+        let ay = (held.up ? -1 : 0) + (held.down ? 1 : 0)
+        let fire = !!held.fire
+        if (pointerDown && game) {
+            // Steer toward the finger or mouse, relative to the fish.
+            const fx = (game.fish.x - game.cam + 15) * pixelScale + canvas.x
+            const fy = (game.fish.y + 8) * pixelScale + canvas.y
+            ax = Math.max(-1, Math.min(1, (pointerX - fx) / (20 * pixelScale)))
+            ay = Math.max(-1, Math.min(1, (pointerY - fy) / (20 * pixelScale)))
+            fire = true
+        }
+        return { ax: ax, ay: ay, fire: fire }
+    }
+
+    function tick() {
+        ticks += 1
+        if (mode === "playing" && game) {
+            const events = Logic.step(game, input())
+            for (const e of events) {
+                if (e === "levelend") {
+                    continue
+                }
+                audio.playEffect(e)
+            }
+            syncHud()
+            if (game.status === "levelend") {
+                finishLevel()
+            } else if (game.status === "over" && game.fish.y <= 10) {
+                finishGame()
+            }
+        }
+        if (mode === "playing" || mode === "title" || mode === "scores" || mode === "levelend") {
+            canvas.requestPaint()
+        }
+    }
+
+    onShownChanged: {
+        if (!shown) {
+            pause()
+        } else if (mode === "title") {
+            audio.playTune(-1)
+        }
+    }
+
+    Component.onCompleted: {
+        for (let i = 0; i < 40; i++) {
+            ambient.push({ x: Math.random() * Levels.width, y: Math.random() * Levels.height, r: Math.random() })
+        }
+        if (shown) {
+            audio.playTune(-1)
+        }
+    }
+
+    Component.onDestruction: saveNow()
+
+    Timer {
+        interval: 33
+        repeat: true
+        running: root.shown
+        onTriggered: root.tick()
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#04121e"
+    }
+
+    Canvas {
+        id: canvas
+        width: Levels.width
+        height: Levels.height
+        scale: root.pixelScale
+        transformOrigin: Item.TopLeft
+        x: Math.round((root.width - Levels.width * root.pixelScale) / 2)
+        y: Math.round((root.height - Levels.height * root.pixelScale) / 2)
+        renderTarget: Canvas.Image
+        smooth: false
+        antialiasing: false
+
+        function rects(ctx, list, ox, oy, flipWidth) {
+            for (const r of list) {
+                ctx.fillStyle = r[4]
+                const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
+                ctx.fillRect(Math.round(ox + x), Math.round(oy + r[1]), r[2], r[3])
+            }
+        }
+
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.imageSmoothingEnabled = false
+            const t = root.ticks
+            const g = root.game
+            const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won")
+            const cam = playing ? g.cam : t * 0.4
+            const bands = ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"]
+            for (let i = 0; i < bands.length; i++) {
+                ctx.fillStyle = bands[i]
+                ctx.fillRect(0, i * 30, Levels.width, 30)
+            }
+            // Light rays from the surface.
+            ctx.fillStyle = "rgba(191,239,255,0.07)"
+            for (let i = 0; i < 5; i++) {
+                const rx = ((i * 90 - cam * 0.2) % 450 + 450) % 450 - 60
+                ctx.beginPath()
+                ctx.moveTo(rx, 0)
+                ctx.lineTo(rx + 24, 0)
+                ctx.lineTo(rx + 64, Levels.floorTop)
+                ctx.lineTo(rx + 28, Levels.floorTop)
+                ctx.closePath()
+                ctx.fill()
+            }
+            // Surface shimmer.
+            ctx.fillStyle = "#4fb3cf"
+            for (let x = 0; x < Levels.width; x += 4) {
+                ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
+            }
+            // Far rocks.
+            ctx.fillStyle = "#0a2233"
+            for (let i = 0; i < 6; i++) {
+                const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
+                const rh = 30 + (i * 37) % 28
+                for (let s = 0; s < rh; s += 2) {
+                    const half = Math.round((rh - s) * 0.9 + 6)
+                    ctx.fillRect(rx - half + 40, Levels.floorTop - s, half * 2, 2)
+                }
+            }
+            // Plankton.
+            ctx.fillStyle = "#6fa7bf"
+            for (const a of root.ambient) {
+                const px = ((a.x - cam * (0.3 + a.r * 0.3)) % 320 + 320) % 320
+                ctx.fillRect(Math.round(px), Math.round((a.y + Math.sin((t + a.x) / 40) * 3 + 180) % 164), 1, 1)
+            }
+            // Kelp.
+            for (let i = 0; i < 12; i++) {
+                const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
+                const kh = 5 + (i * 3) % 6
+                for (let s = 0; s < kh; s++) {
+                    const sway = Math.sin(t / 40 + i + s / 2) * (s / 2)
+                    ctx.fillStyle = s % 2 ? "#3f9a5c" : "#2f7a4a"
+                    ctx.fillRect(Math.round(kx + sway), Levels.floorTop - s * 3, 3, 3)
+                }
+            }
+            // Floor, with speckles.
+            ctx.fillStyle = "#16303f"
+            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
+            for (let x = 0; x < Levels.width; x += 7) {
+                const wx = Math.floor(x + cam) 
+                ctx.fillStyle = (wx * 7) % 3 ? "#21485b" : "#1a3a4b"
+                ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
+            }
+
+            if (!playing) {
+                ctx.fillStyle = "#0f2531"
+                canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, 70 + Math.round(Math.sin(t / 15) * 4), 0)
+                return
+            }
+
+            const level = g.level
+            // Rocks of this level, and the gate at the end.
+            ctx.fillStyle = "#0f2531"
+            for (const r of level.rocks) {
+                const rx = r[0] - cam
+                if (rx > -r[1] && rx < Levels.width) {
+                    for (let s = 0; s < r[2]; s += 2) {
+                        const inset = Math.round(s * r[1] / (r[2] * 2.6))
+                        ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
+                    }
+                }
+            }
+            const gx = level.length - 30 - cam
+            if (gx > -10 && gx < Levels.width) {
+                ctx.fillStyle = "rgba(255,216,74," + (0.55 + 0.25 * Math.sin(t / 8)) + ")"
+                ctx.fillRect(Math.round(gx), 0, 3, Levels.floorTop)
+                ctx.fillRect(Math.round(gx + 20), 0, 3, Levels.floorTop)
+                ctx.fillRect(Math.round(gx), 0, 23, 3)
+            }
+            for (const p of g.items) {
+                if (p.got) {
+                    continue
+                }
+                const sx = p.x - cam
+                if (sx < -10 || sx > Levels.width + 10) {
+                    continue
+                }
+                ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
+                ctx.fillRect(Math.round(sx) - 5, Math.round(p.y) - 5, 11, 11)
+                canvas.rects(ctx, Sprites.pearl, sx - 2.5, p.y - 2.5, 0)
+            }
+            for (const p of g.powerups) {
+                if (!p.got) {
+                    canvas.rects(ctx, Sprites.powerups[p.type], p.x - cam - 5, p.y - 5 + Math.round(Math.sin(t / 10 + p.x) * 2), 0)
+                }
+            }
+            for (const e of g.enemies) {
+                const sx = e.x - cam
+                if (sx < -30 || sx > Levels.width + 30) {
+                    continue
+                }
+                if (e.type === "jelly") {
+                    canvas.rects(ctx, Sprites.jelly[(t >> 4) & 1], sx, e.y, 0)
+                } else if (e.type === "crab") {
+                    canvas.rects(ctx, Sprites.crab[(t >> 3) & 1], sx, e.y, 0)
+                } else if (e.type === "eel") {
+                    if (e.state === "hidden") {
+                        ctx.fillStyle = "#ffffff"
+                        ctx.fillRect(Math.round(sx), Math.round(e.y), 2, 1)
+                    } else {
+                        canvas.rects(ctx, Sprites.eel[(t >> 2) & 1], sx, e.y, 0)
+                    }
+                } else if (e.type === "puffer") {
+                    if (e.swollen) {
+                        canvas.rects(ctx, Sprites.pufferBig, sx - 3, e.y - 3, 0)
+                    } else {
+                        canvas.rects(ctx, Sprites.pufferSmall, sx, e.y, 0)
+                    }
+                }
+            }
+            ctx.fillStyle = "#bfe9f7"
+            for (const s of g.shots) {
+                ctx.fillRect(Math.round(s.x - cam) - 2, Math.round(s.y) - 2, 4, 4)
+                ctx.fillStyle = "#04121e"
+                ctx.fillRect(Math.round(s.x - cam), Math.round(s.y) - 1, 1, 1)
+                ctx.fillStyle = "#bfe9f7"
+            }
+            // The fish, blinking while hurt.
+            if (!(g.hurt > 0 && ((t >> 2) & 1))) {
+                canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x - cam, g.fish.y, 0)
+            }
+            if (g.timers.shield > 0) {
+                ctx.strokeStyle = "rgba(111,211,255," + (g.timers.shield < 60 && (t >> 2) & 1 ? 0.2 : 0.8) + ")"
+                ctx.strokeRect(Math.round(g.fish.x - cam) - 1.5, Math.round(g.fish.y) - 1.5, 33, 19)
+            }
+            // Bubbles from the fish.
+            if (t % 14 === 0 && g.status === "playing") {
+                root.ambient[t % root.ambient.length].y = g.fish.y + 4
+            }
+        }
+    }
+
+    // Text on top of the picture.
+    Text {
+        id: hud
+        visible: root.game !== null && (root.mode === "playing" || root.mode === "paused")
+        x: Theme.tightSpacing
+        y: Theme.tightSpacing
+        color: "#eef4f7"
+        font.pointSize: Theme.fontNormal
+        font.bold: true
+        text: qsTr("Pearls %1   Air %2   Score %3").arg(root.hudPearls).arg("o".repeat(Math.max(0, root.hudAir))).arg(root.hudScore)
+        style: Text.Outline
+        styleColor: "#04121e"
+    }
+
+    Row {
+        visible: hud.visible
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.tightSpacing
+        spacing: Theme.rowSpacing
+        Repeater {
+            model: root.hudTimers
+            delegate: Text {
+                required property var modelData
+                color: "#ffd84a"
+                font.pointSize: Theme.fontSmall
+                font.bold: true
+                style: Text.Outline
+                styleColor: "#04121e"
+                text: ({ shield: qsTr("Shield"), fin: qsTr("Fin"), magnet: qsTr("Magnet"), rapid: qsTr("Rapid") })[modelData.type]
+                      + " " + Math.ceil(modelData.ticks / 30)
+            }
+        }
+    }
+
+    Rectangle {
+        id: muteButton
+        objectName: "muteButton"
+        visible: hud.visible
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Theme.tightSpacing
+        width: muteLabel.implicitWidth + Theme.rowSpacing * 2
+        height: muteLabel.implicitHeight + Theme.tightSpacing * 2
+        color: "#99051827"
+        border.color: "#7f97ab"
+        Text {
+            id: muteLabel
+            anchors.centerIn: parent
+            color: "#eef4f7"
+            font.pointSize: Theme.fontSmall
+            text: store.muted ? qsTr("Sound off (M)") : qsTr("Sound on (M)")
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: store.muted = !store.muted
+        }
+    }
+
+    // Title, scores, pause and end screens share one dim panel.
+    Rectangle {
+        anchors.fill: parent
+        visible: root.mode !== "playing"
+        color: root.mode === "title" ? "transparent" : "#aa04121e"
+
+        Column {
+            anchors.centerIn: parent
+            spacing: Theme.rowSpacing
+            width: Math.min(parent.width - Theme.sectionSpacing * 2, 420)
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#eef4f7"
+                font.pointSize: Theme.fontHuge
+                font.bold: true
+                style: Text.Outline
+                styleColor: "#04121e"
+                wrapMode: Text.WordWrap
+                text: ({
+                    title: qsTr("Pixel Seabass"),
+                    scores: qsTr("High scores"),
+                    paused: qsTr("Paused"),
+                    levelend: qsTr("Level complete"),
+                    over: qsTr("Game over"),
+                    entry: qsTr("New high score"),
+                    won: qsTr("You won")
+                })[root.mode] || ""
+            }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#c3d3de"
+                font.pointSize: Theme.fontNormal
+                wrapMode: Text.WordWrap
+                visible: text !== ""
+                text: {
+                    if (root.mode === "levelend") {
+                        return qsTr("Next: %1. Press Enter.").arg(root.levelTitle(store.level))
+                    }
+                    if (root.mode === "over" || root.mode === "entry" || root.mode === "won") {
+                        return qsTr("%1. Score %2").arg(root.endReason).arg(root.finalScore)
+                    }
+                    if (root.mode === "paused") {
+                        return qsTr("Press P to go on, Escape for the title")
+                    }
+                    if (root.mode === "title") {
+                        return qsTr("Arrows or WASD swim, Space blows bubbles, P pauses, M mutes")
+                    }
+                    return ""
+                }
+            }
+
+            Repeater {
+                model: root.mode === "title" ? root.menuItems : []
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    height: Theme.fontLarge * 2.4
+                    color: root.selected === index ? "#cc3c5367" : "#8804121e"
+                    border.color: root.selected === index ? "#ffcf4a" : "#5d7790"
+                    Text {
+                        anchors.centerIn: parent
+                        color: "#eef4f7"
+                        font.pointSize: Theme.fontLarge
+                        text: modelData.label
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.chooseMenu(modelData.id)
+                    }
+                }
+            }
+
+            // The name of a new high score.
+            Rectangle {
+                visible: root.mode === "entry"
+                width: parent.width
+                height: Theme.fontLarge * 2.4
+                color: "#cc04121e"
+                border.color: "#ffcf4a"
+                TextInput {
+                    id: nameInput
+                    objectName: "nameInput"
+                    anchors.fill: parent
+                    anchors.margins: Theme.tightSpacing
+                    verticalAlignment: TextInput.AlignVCenter
+                    horizontalAlignment: TextInput.AlignHCenter
+                    color: "#eef4f7"
+                    font.pointSize: Theme.fontLarge
+                    maxLength: 12
+                    focus: root.mode === "entry"
+                    onVisibleChanged: if (visible) { text = ""; forceActiveFocus() }
+                    onAccepted: root.submitName(text)
+                }
+            }
+            Text {
+                visible: root.mode === "entry"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#c3d3de"
+                font.pointSize: Theme.fontSmall
+                text: qsTr("Type your name and press Enter")
+            }
+
+            Repeater {
+                model: root.mode === "scores" ? store.highScores : []
+                delegate: Text {
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    color: "#eef4f7"
+                    font.pointSize: Theme.fontNormal
+                    text: (index + 1) + ".  " + modelData.name + "   " + modelData.score
+                }
+            }
+            Text {
+                visible: root.mode === "scores" && store.highScores.length === 0
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#c3d3de"
+                font.pointSize: Theme.fontNormal
+                text: qsTr("No scores yet")
+            }
+            Text {
+                visible: root.mode === "scores" || root.mode === "over" || root.mode === "won"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffcf4a"
+                font.pointSize: Theme.fontSmall
+                text: qsTr("Press Enter to go back")
+            }
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        enabled: root.mode === "playing"
+        onPressed: mouse => { root.pointerDown = true; root.pointerX = mouse.x; root.pointerY = mouse.y }
+        onPositionChanged: mouse => { root.pointerX = mouse.x; root.pointerY = mouse.y }
+        onReleased: root.pointerDown = false
+        onCanceled: root.pointerDown = false
+    }
+
+    Keys.onPressed: event => {
+        if (event.isAutoRepeat) {
+            return
+        }
+        const k = event.key
+        const h = held
+        if (k === Qt.Key_M) {
+            store.muted = !store.muted
+            event.accepted = true
+            return
+        }
+        if (mode === "playing") {
+            if (k === Qt.Key_Left || k === Qt.Key_A) { h.left = true }
+            else if (k === Qt.Key_Right || k === Qt.Key_D) { h.right = true }
+            else if (k === Qt.Key_Up || k === Qt.Key_W) { h.up = true }
+            else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = true }
+            else if (k === Qt.Key_Space || k === Qt.Key_Z || k === Qt.Key_X) { h.fire = true }
+            else if (k === Qt.Key_P || k === Qt.Key_Escape) { pause() }
+            else { return }
+        } else if (mode === "paused") {
+            if (k === Qt.Key_P) { resume() }
+            else if (k === Qt.Key_Escape) { toTitle() }
+            else { return }
+        } else if (mode === "title") {
+            if (k === Qt.Key_Up || k === Qt.Key_W) { selected = (selected + menuItems.length - 1) % menuItems.length }
+            else if (k === Qt.Key_Down || k === Qt.Key_S) { selected = (selected + 1) % menuItems.length }
+            else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { chooseMenu(menuItems[selected].id) }
+            else { return }
+        } else if (mode === "levelend") {
+            if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { nextLevel() }
+            else { return }
+        } else if (mode === "scores" || mode === "over" || mode === "won") {
+            if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { toTitle() }
+            else { return }
+        } else {
+            return
+        }
+        event.accepted = true
+    }
+
+    Keys.onReleased: event => {
+        if (event.isAutoRepeat) {
+            return
+        }
+        const k = event.key
+        const h = held
+        if (k === Qt.Key_Left || k === Qt.Key_A) { h.left = false }
+        else if (k === Qt.Key_Right || k === Qt.Key_D) { h.right = false }
+        else if (k === Qt.Key_Up || k === Qt.Key_W) { h.up = false }
+        else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = false }
+        else if (k === Qt.Key_Space || k === Qt.Key_Z || k === Qt.Key_X) { h.fire = false }
+    }
+}
