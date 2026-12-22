@@ -93,6 +93,12 @@ LibraryEditSession::CarryOnCheck &carryOnCheckForTesting()
     static LibraryEditSession::CarryOnCheck check;
     return check;
 }
+
+std::function<void()> &carryOnNoteRead()
+{
+    static std::function<void()> hook;
+    return hook;
+}
 }  // namespace
 
 void LibraryEditSession::setCarryOnCheckLimitForTesting(int milliseconds)
@@ -103,6 +109,11 @@ void LibraryEditSession::setCarryOnCheckLimitForTesting(int milliseconds)
 void LibraryEditSession::setCarryOnCheckForTesting(CarryOnCheck check)
 {
     carryOnCheckForTesting() = std::move(check);
+}
+
+void LibraryEditSession::setCarryOnNoteReadForTesting(std::function<void()> hook)
+{
+    carryOnNoteRead() = std::move(hook);
 }
 
 namespace
@@ -2083,10 +2094,20 @@ void LibraryEditSession::startCarryOn()
     const std::set<std::string> ids = m_cutOff->ids;
     const std::set<std::string> allowed = m_cutOff->allowedIds;
     const auto known = m_cutOff->stamps.known;
-    QtConcurrent::run([backupDir, ids, allowed, known]() -> CarryOnComparison {
+    std::set<std::string> folders;
+    for (const UndoableBackup &backup : m_cutOff->backups) {
+        folders.insert(backup.backupDir.toStdString());
+        if (!backup.stickRoot.isEmpty()) {
+            folders.insert(backup.stickRoot.toStdString());
+        }
+    }
+    const auto compare = [backupDir, ids, allowed, known, noteRead = carryOnNoteRead()]() -> CarryOnComparison {
         CarryOnComparison cmp{CarryOnComparison::Found::Same, {}};
         try {
             const std::vector<std::string> records = infrastructure::backup::interruptedSaveRecords(backupDir);
+            if (noteRead) {
+                noteRead();
+            }
             if (records.empty()) {
                 cmp.found = CarryOnComparison::Found::NoteGone;
                 return cmp;
@@ -2114,6 +2135,20 @@ void LibraryEditSession::startCarryOn()
             cmp.changed << QStringLiteral("the backups folder (%1)").arg(QString::fromUtf8(e.what()));
         }
         return cmp;
+    };
+    QtConcurrent::run([compare, folders]() -> CarryOnComparison {
+        CarryOnComparison cmp = compare();
+        // A stick pulled while it was read looks like a note gone, or files
+        // changed. Looked at after the reads, as the stick may go in between.
+        if (cmp.found != CarryOnComparison::Found::Same) {
+            for (const std::string &folder : folders) {
+                std::error_code ec;
+                if (!std::filesystem::is_directory(pathFromUtf8(folder), ec)) {
+                    return {CarryOnComparison::Found::StickGone, {}};
+                }
+            }
+        }
+        return cmp;
     }).then(this, [this, generation](const CarryOnComparison &cmp) {
         carryOnCompared(generation, cmp);
     });
@@ -2138,6 +2173,13 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         return;
     }
     switch (cmp.found) {
+    case CarryOnComparison::Found::StickGone:
+        // Kept: Carry On is still offered once the stick is back.
+        endCarryOn(QStringLiteral("Seabass could not check what the save that did not finish had written, because the "
+                                  "stick, or its backups folder, was not there. Check that the stick is plugged in and "
+                                  "press Carry On again, or discard your changes"),
+                   false, false);
+        return;
     case CarryOnComparison::Found::NoteGone:
         // Undone or finished elsewhere (another computer, an older
         // Seabass): nothing of that save is left to put back, and the
@@ -2157,11 +2199,11 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
     case CarryOnComparison::Found::NoteOther:
         // The stick's note names another save's records now: another save
         // has written this stick since (another Seabass, here or on another
-        // computer). The note is written whole (temp file and rename), and
-        // one that cannot be read or a stick that is not there reads as no
-        // note (NoteGone), so this is not a pull. Putting back, or undoing
-        // any part of that save, could write over the newer work: neither
-        // is offered. The staged changes stay; Save saves them.
+        // computer). The note is written whole (temp file and rename), and a
+        // stick that is not there is StickGone, so this is not a pull.
+        // Putting back, or undoing any part of that save, could write over
+        // the newer work: neither is offered. The staged changes stay; Save
+        // saves them.
         m_cutOff.reset();
         m_carryOnKept.clear();
         m_lastBackups.clear();

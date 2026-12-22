@@ -219,6 +219,9 @@ public:
     // reads, and writes (#371): a pull now cuts it off rather than making
     // it wait for the stick (#229).
     bool writeStarted() const { return m_writing && m_waitOver && m_waitOver->load(); }
+    // Test seam: called on the comparing worker once it has read the
+    // stick's note, before it looks at the files.
+    static void setCarryOnNoteReadForTesting(std::function<void()> hook);
     bool stickPresent() const { return m_stickPresent; }
     QString stickIdentityStrength() const { return m_stickIdentityStrength; }
     // The returned stick is known to be the very one that was pulled: its
@@ -424,7 +427,7 @@ private:
     void startCarryOn();
     struct CarryOnComparison
     {
-        enum class Found { Same, NoteGone, NoteOther, Changed };
+        enum class Found { Same, NoteGone, NoteOther, Changed, StickGone };
         Found found = Found::Same;
         QStringList changed;  // file names, Found::Changed
     };

@@ -53,6 +53,11 @@
 // - case 17: a restore cut off as well, after a save that spelled its files
 //   another way than the restore does: what the restore wrote is not taken
 //   for something else's change.
+// - case 20: the stick pulled as Carry On compares: said as that, nothing
+//   written, and Carry On works once it is back.
+// - case 21: the same with only the backups folder not there.
+// - case 22: the same with the pull after the note was read: not "something
+//   else changed a file".
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1402,6 +1407,53 @@ int main(int argc, char **argv)
             check(!session->canUndo(), "case 18l: Undo is not offered for that save");
             check(stick.lines(TreeLine) == std::vector<int>{1, 0, 0}, "case 18l: nothing put back");
             std::cout << "case 18l (another save since: neither put back nor undone) done\n";
+        }
+    }
+
+    // ---- 20-22. pulled while Carry On compares: a pull, not a note gone or a file changed ----------------
+    {
+        const std::string Gone = "Seabass could not check what the save that did not finish had written, because the stick, "
+                                 "or its backups folder, was not there. Check that the stick is plugged in and press Carry "
+                                 "On again, or discard your changes. Your changes were not saved and are still staged.";
+        const auto backupsOf = [](const Stick &stick) { return stick.root / "Seabass" / "backups"; };
+        const auto awayOf = [](const fs::path &folder) {
+            fs::path away = folder;
+            away += ".away";
+            return away;
+        };
+        for (const int number : {20, 21, 22}) {
+            const std::string c = "case " + std::to_string(number);
+            Stick stick(scratch / ("pulled-" + std::to_string(number)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-%1").arg(number), stick);
+            check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            // 20: the stick, 21: only its backups folder, 22: the stick,
+            // once the note has been read. The session has not heard yet.
+            const fs::path goes = number == 21 ? backupsOf(stick) : stick.root;
+            const auto pull = [&goes, &awayOf] { fs::rename(goes, awayOf(goes)); };
+            if (number == 22) {
+                LibraryEditSession::setCarryOnNoteReadForTesting(pull);
+            } else {
+                pull();
+            }
+            const QVariantMap summary = carryOn(session);
+            LibraryEditSession::setCarryOnNoteReadForTesting(nullptr);
+            const std::string error = summary.value("error").toString().toStdString();
+            check(error == Gone, c + ": it says the stick is not there: " + error);
+            check(summary.value("notes").toString().isEmpty(),
+                  c + ": and nothing about another computer: " + summary.value("notes").toString().toStdString());
+            check(session->pendingCount() == 1 && session->interruptedSave() && session->canUndo(),
+                  c + ": the change stays staged, Carry On still offered");
+            check(!fs::exists(goes), c + ": nothing made where it was");
+            fs::remove_all(goes);
+            fs::rename(awayOf(goes), goes);
+            check(stick.lines() == std::vector<int>{1, 0, 0}, c + ": nothing written (lines " + said(stick.lines()) + ")");
+            const QVariantMap after = carryOn(session);
+            check(after.value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+                  c + ": with the stick back Carry On saves (lines " + said(stick.lines()) + ") "
+                      + after.value("error").toString().toStdString());
+            std::cout << c << " (pulled while Carry On compares) done\n";
         }
     }
 
