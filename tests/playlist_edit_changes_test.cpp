@@ -1512,7 +1512,10 @@ int main(int argc, char **argv)
             assert((oneLibraryChildrenOf("Again") == OneLibraryChildren{{"Set 2", 1}, {"(folder's own)", 0}}));
             if (!result.notes.join(QLatin1Char(' '))
                      .contains(QStringLiteral("holds \"Set 2\", the playlist Seabass made for the tracks of \"Again\", "
-                                              "under another name"))) {
+                                              "under another name"))
+                || !result.notes.join(QLatin1Char(' '))
+                        .contains(QStringLiteral("was added to \"Again\" in Engine DJ, not in rekordbox. If it is "
+                                                 "still that playlist"))) {
                 std::cerr << "case 13h: said (got \"" << result.notes.join(QLatin1Char(' ')).toStdString() << "\")\n";
                 assert(false);
             }

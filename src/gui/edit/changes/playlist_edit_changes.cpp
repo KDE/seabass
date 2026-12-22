@@ -492,6 +492,12 @@ bool onlyEngineTracksRead(SaveContext &ctx, const QString &enginePath, std::int6
 
 }  // namespace
 
+bool onlyEngineTracksBeforeWrite(SaveContext &ctx, const QString &enginePath, std::int64_t engineId,
+                                 const std::vector<std::string> &files)
+{
+    return onlyEngineTracksRead(ctx, enginePath, engineId, files);
+}
+
 std::vector<std::string> pdbPlaylistFiles(const infrastructure::rekordbox::PdbRowWriter &rows,
                                           const std::string &stickRoot, std::uint32_t playlistId)
 {
@@ -582,18 +588,73 @@ PairedChild pairedChildIn(const domain::PlaylistTracksChildren &pairs, const std
 // one is gone (deleted or moved on the Pioneer side: never made again
 // unasked; `remakeGone` says it was asked for), or the folder already holds a playlist of that name that
 // Seabass did not make.
+// #392. Why Seabass neither writes into the folder's renamed child nor
+// makes a second "<name> tracks" beside it: it cannot show the child is
+// still the one it made for Engine's playlist `enginePath`. `empty`: the
+// child holds no tracks to show it by. `outcome` ends the sentence with
+// what happened to the edit ("nothing was changed", ...).
+QString unsureTracksChildText(const QString &library, const std::string &enginePath, const QString &folderName,
+                              const std::string &keptName, const std::string &childName, bool empty,
+                              const QString &outcome)
+{
+    const QString engine = productName(domain::product_names::kEngineDj);
+    const QString why = empty ? QStringLiteral("it holds no tracks that would show it.")
+                              : QStringLiteral("it holds tracks that \"%1\" in %2 does not, or the folder moved.")
+                                    .arg(QString::fromStdString(enginePath), engine);
+    return QStringLiteral("In %1 the folder \"%2\" holds \"%3\", the playlist Seabass made for the tracks of \"%4\", "
+                          "under another name, and Seabass cannot tell it is still that playlist: %5 So it neither "
+                          "writes into it nor makes a second \"%6\" beside it, and %7. If it is still that playlist, "
+                          "name it \"%6\" again; if not, move it out of the folder. Then try again.")
+        .arg(library, folderName, QString::fromStdString(keptName), QString::fromStdString(enginePath), why,
+             QString::fromStdString(childName), outcome);
+}
+
+// Whether a paired child that failed the rule (`paired`) may still be
+// Seabass's: its Engine playlist is the same one (Gone), or one made
+// again at the same path (Stale, the pairing naming `enginePath`).
+bool unsurePairing(const std::vector<domain::PlaylistTracksChild> &pairs, const std::string &format,
+                   std::int64_t folderId, PairedChild paired, const std::string &enginePath)
+{
+    if (paired == PairedChild::Gone) {
+        return true;
+    }
+    const domain::PlaylistTracksChild *pair = domain::pairedChildOf(pairs, format, folderId);
+    return paired == PairedChild::Stale && pair && pair->enginePath == enginePath;
+}
+
 std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &changed, const std::string &format,
                                           const QString &library, std::int64_t folderId, std::int64_t engineId,
                                           const std::string &enginePath, const std::vector<TreeNode> &tree,
-                                          const std::function<bool(std::int64_t)> &onlyEngine,
+                                          const std::function<std::vector<std::string>(std::int64_t)> &filesOf,
+                                          const std::function<bool(const std::vector<std::string> &)> &onlyEngineFiles,
                                           const std::function<std::int64_t(const std::string &)> &create, QString &why,
-                                          bool remakeGone = false)
+                                          const QString &unsureOutcome, bool remakeGone = false)
 {
+    const auto onlyEngine = [&](std::int64_t id) { return onlyEngineFiles(filesOf(id)); };
     const auto folderAt = std::find_if(tree.begin(), tree.end(), [&](const TreeNode &n) { return n.id == folderId; });
     const TreeNode *folder = folderAt == tree.end() ? nullptr : &*folderAt;
     const QString folderName = QString::fromStdString(folder ? folder->name : enginePath);
     std::int64_t childId = 0;
-    switch (pairedChildIn(children.pairs, format, folderId, engineId, tree, onlyEngine, childId)) {
+    const PairedChild paired = pairedChildIn(children.pairs, format, folderId, engineId, tree, onlyEngine, childId);
+    // Still in the folder, renamed, but not shown to be the one (it holds
+    // tracks Engine's playlist does not, none, or the folder moved; or the
+    // pairing names an Engine playlist at this path made again since):
+    // perhaps the user's, perhaps Seabass's. Unsure, so neither written
+    // into nor joined by a second "<name> tracks" (#392). A pairing for
+    // another Engine path is a folder id given to another folder: dropped.
+    if (unsurePairing(children.pairs, format, folderId, paired, enginePath)) {
+        if (const auto kept = std::find_if(tree.begin(), tree.end(),
+                                           [&](const TreeNode &n) {
+                                               return n.id == childId && n.parentId == folderId && !n.isFolder;
+                                           });
+            kept != tree.end()) {
+            why = unsureTracksChildText(library, enginePath, folderName, kept->name,
+                                        domain::playlistTracksChildName(folder ? folder->name : enginePath),
+                                        filesOf(childId).empty(), unsureOutcome);
+            return std::nullopt;
+        }
+    }
+    switch (paired) {
     case PairedChild::Valid: {
         auto pair = std::find_if(children.pairs.begin(), children.pairs.end(),
                                  [&](const auto &p) { return p.format == format && p.folderId == folderId; });
@@ -607,26 +668,6 @@ std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &change
         return childId;
     }
     case PairedChild::Gone:
-        // Still in the folder, renamed, but not shown to be the one (it
-        // holds tracks Engine's playlist does not, or the folder moved):
-        // perhaps the user's, perhaps Seabass's. Unsure, so neither
-        // written into nor joined by a second "<name> tracks" (#392).
-        if (const auto kept = std::find_if(tree.begin(), tree.end(),
-                                           [&](const TreeNode &n) {
-                                               return n.id == childId && n.parentId == folderId && !n.isFolder;
-                                           });
-            kept != tree.end()) {
-            why = QStringLiteral("In %1 the folder \"%3\" holds \"%4\", the playlist Seabass made for the tracks of "
-                                 "\"%2\", under another name, and Seabass cannot tell it is still that playlist: it "
-                                 "holds tracks that \"%2\" in Engine does not, or the folder moved. So it neither "
-                                 "writes into it nor makes a second \"%5\" beside it, and nothing was added there. "
-                                 "If it is still that playlist, name it \"%5\" again; if not, move it out of the "
-                                 "folder. Then try again.")
-                      .arg(library, QString::fromStdString(enginePath), folderName,
-                           QString::fromStdString(kept->name),
-                           QString::fromStdString(domain::playlistTracksChildName(folder ? folder->name : enginePath)));
-            return std::nullopt;
-        }
         if (remakeGone) {
             std::erase_if(children.pairs, [&](const auto &p) { return p.format == format && p.folderId == folderId; });
             changed = true;
@@ -846,6 +887,50 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(
         }
     }
     return std::nullopt;
+}
+
+PioneerTracksChildPlan planPioneerTracksChild(
+    SaveContext &ctx, const QString &pioneerRoot, const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
+    const std::string &folderPath, std::int64_t engineId,
+    const std::function<std::vector<std::string>(std::int64_t)> &filesOf,
+    const std::function<bool(const std::vector<std::string> &)> &onlyEngineFiles, const QString &outcome)
+{
+    PioneerTracksChildPlan plan;
+    std::optional<std::int64_t> folderId;
+    int spelling = 0;
+    for (const auto &[node, spelled] : spelledPaths(tree)) {
+        if (spelled == folderPath) {
+            ++spelling;
+            folderId = node.isFolder ? std::optional<std::int64_t>(node.id) : std::nullopt;
+        }
+    }
+    if (spelling != 1 || !folderId) {
+        return plan;
+    }
+    const TracksChildren children = tracksChildrenOf(ctx, stickRootOfPioneer(pioneerRoot));
+    if (!domain::pairedChildOf(children.pairs, format, *folderId)) {
+        return plan;
+    }
+    const auto onlyEngine = [&](std::int64_t id) { return filesOf && onlyEngineFiles && onlyEngineFiles(filesOf(id)); };
+    std::int64_t childId = 0;
+    const PairedChild paired =
+        pairedChildIn(children.pairs, format, *folderId, engineId, treeNodesOf(tree), onlyEngine, childId);
+    const auto nodeOf = [&](std::int64_t id) -> const PioneerPlaylistNode * {
+        const auto at = std::find_if(tree.begin(), tree.end(), [&](const auto &n) { return n.id == id; });
+        return at == tree.end() ? nullptr : &*at;
+    };
+    const PioneerPlaylistNode *child = nodeOf(childId);
+    const PioneerPlaylistNode *folder = nodeOf(*folderId);
+    if (paired == PairedChild::Valid && child) {
+        plan.child = PioneerTracksChild{childId, folderPath + "/" + child->name};
+    } else if (unsurePairing(children.pairs, format, *folderId, paired, folderPath) && child && folder
+               && child->parentId == *folderId && !child->isFolder) {
+        plan.refusal = unsureTracksChildText(
+            format == "onelibrary" ? QStringLiteral("OneLibrary") : productName(domain::product_names::kRekordbox),
+            folderPath, QString::fromStdString(folderPath), child->name,
+            domain::playlistTracksChildName(folder->name), filesOf && filesOf(childId).empty(), outcome);
+    }
+    return plan;
 }
 
 std::vector<std::string> pioneerTracksChildFormats(const std::vector<domain::PlaylistAlignment> &alignments,
@@ -2086,14 +2171,13 @@ std::map<std::string, PioneerTracksChildMade> makePioneerTracksChildren(
             child = tracksChildIn(
                 children, changed, format, productName(domain::product_names::kRekordbox), folderId, engineId, path,
                 treeNodesOf(rows.playlistTree()),
-                [&](std::int64_t id) {
-                    return onlyEngine(pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(id)));
-                },
+                [&](std::int64_t id) { return pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(id)); },
+                onlyEngine,
                 [&](const std::string &name) -> std::int64_t {
                     here.made = true;
                     return rows.createPlaylist(folderId, name, false, 0, /*titleMayHoldSlash=*/true);
                 },
-                why, /*remakeGone=*/true);
+                why, QStringLiteral("nothing was changed"), /*remakeGone=*/true);
             if (here.made) {
                 rows.endEdit();
                 session.noteItemApplied();
@@ -2105,12 +2189,12 @@ std::map<std::string, PioneerTracksChildMade> makePioneerTracksChildren(
             child = tracksChildIn(
                 children, changed, format, QStringLiteral("OneLibrary"), folderId, engineId, path,
                 treeNodesOf(writer.playlistTree()),
-                [&](std::int64_t id) { return onlyEngine(oneLibraryPlaylistFiles(writer, stickRoot, id)); },
+                [&](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); }, onlyEngine,
                 [&](const std::string &name) -> std::int64_t {
                     here.made = true;
                     return writer.createPlaylistUnder(folderId, name, false, 0);
                 },
-                why, /*remakeGone=*/true);
+                why, QStringLiteral("nothing was changed"), /*remakeGone=*/true);
         }
         if (!child) {
             throw std::runtime_error(why.toStdString());
@@ -2899,11 +2983,14 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             children = tracksChildrenOf(ctx, stickRoot);
         }
         QString why;
-        const auto onlyEngine = [&](std::int64_t childId) {
-            return onlyEngineTracks(ctx, m_enginePath, *engineId, filesOf(childId), AddLabel);
+        const auto onlyEngineFiles = [&](const std::vector<std::string> &files) {
+            return onlyEngineTracks(ctx, m_enginePath, *engineId, files, AddLabel);
         };
         const auto child = tracksChildIn(*children, childrenChanged, format, library, folderId, *engineId, m_playlist,
-                                         tree, onlyEngine, create, why);
+                                         tree, filesOf, onlyEngineFiles, create, why,
+                                         QStringLiteral("\"%1\" was added to \"%2\" in %3, not in %4")
+                                             .arg(m_title, QString::fromStdString(m_playlist),
+                                                  productName(domain::product_names::kEngineDj), library));
         if (!child) {
             childNotes << why;
         }

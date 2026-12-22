@@ -842,6 +842,30 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(
     SaveContext &ctx, const QString &pioneerRoot, const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
     const std::string &folderPath, const QString &enginePath,
     const std::function<std::vector<std::string>(std::int64_t)> &filesOf);
+// Whether every one of `files` (none is no) is a track of the Engine
+// playlist `engineId`, read before this change writes Engine: through the
+// save's Engine session when one is open, else from the stick's read copy
+// (never opening a session, which would back m.db up for nothing).
+bool onlyEngineTracksBeforeWrite(SaveContext &ctx, const QString &enginePath, std::int64_t engineId,
+                                 const std::vector<std::string> &files);
+// The paired child of `format`'s folder at `folderPath`, decided once,
+// before the first write, for the Engine playlist `engineId` the change
+// writes (as it is before this change writes it): `child` when Seabass
+// can show it is the one (pioneerTracksChildAt()'s rule, its tracks
+// through `filesOf` and `onlyEngineFiles`); `refusal` when the child is
+// still in the folder but cannot be shown to be it (renamed, its pairing
+// gone or stale, #392), its sentence ending in `outcome`; neither when the
+// folder has no pairing or its child left the folder.
+struct PioneerTracksChildPlan
+{
+    std::optional<PioneerTracksChild> child;
+    QString refusal;
+};
+PioneerTracksChildPlan planPioneerTracksChild(
+    SaveContext &ctx, const QString &pioneerRoot, const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
+    const std::string &folderPath, std::int64_t engineId,
+    const std::function<std::vector<std::string>(std::int64_t)> &filesOf,
+    const std::function<bool(const std::vector<std::string> &)> &onlyEngineFiles, const QString &outcome);
 // The files of export.pdb's playlist `playlistId`, absolute on the stick,
 // in its order; "" for a row with no track behind it.
 std::vector<std::string> pdbPlaylistFiles(const infrastructure::rekordbox::PdbRowWriter &rows,
