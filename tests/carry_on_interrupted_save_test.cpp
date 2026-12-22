@@ -41,6 +41,9 @@
 //   on when the dialog said so.
 // - case 14: a database file that could not be seen when the save ended is
 //   named as one Seabass cannot tell about; one it saw is not.
+// - case 17: a restore cut off as well, after a save that spelled its files
+//   another way than the restore does: what the restore wrote is not taken
+//   for something else's change.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -108,6 +111,8 @@ const std::string Line = "the change\n";
 
 // While set, every durable write fails as on a stick that is gone.
 std::atomic<bool> pulled{false};
+// Asked at each durable step: true pulls the stick there (case 17).
+std::function<bool()> pullWhen;
 // What else the pull does, as the stick goes (case 14).
 std::function<void()> onPull;
 
@@ -326,7 +331,12 @@ int main(int argc, char **argv)
     EditSessionRegistry::setStickIdentityProbeForTesting(
         [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-S5"), true}; });
     infrastructure::setDurableStepFailureForTests(
-        [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+        [](const std::string &, infrastructure::DurableStep) {
+            if (!pulled && pullWhen && pullWhen()) {
+                pulled = true;
+            }
+            return pulled ? EIO : 0;
+        });
     EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks"));
     const auto open = [&](const QString &id, const Stick &stick) {
         return registry.openSession(id, QStringLiteral("S5"), pathToQString(stick.pioneer), pathToQString(stick.engine));
@@ -886,6 +896,44 @@ int main(int argc, char **argv)
         check(carryOn(session).value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
               "case 16: then Carry On goes through (lines " + said(stick.lines()) + ")");
         std::cout << "case 16 (a save of the stick while another save copies from it) done\n";
+    }
+
+    // ---- 17. the restore cut off too, its files spelled another way than the save's ---------------------
+    // A save names its files as its writer does (Engine's with forward
+    // slashes on Windows too), the restore as the record resolves them
+    // (backslashes there, no "." anywhere).
+    {
+        Stick stick(scratch / "seventeen");
+        std::vector<std::string> spelled;
+        for (const auto &file : stick.standIns) {
+            spelled.push_back(pathToGenericUtf8(file.parent_path() / "." / file.filename()));
+        }
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-seventeen"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        check(session->stage(std::make_unique<LineChange>(spelled, true)), "case 17: the change stages");
+        session->save();
+        const QVariantMap cut = finishOne(finished);
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        check(!cut.value("error").toString().isEmpty() && session->interruptedSave()
+                  && stick.lines() == std::vector<int>{1, 0, 0},
+              "case 17: the pull leaves an interrupted save (lines " + said(stick.lines()) + ")");
+        pulled = false;
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        // The stick goes again once the restore has put the first one back.
+        pullWhen = [&stick] { return read(stick.standIns[0]) == Before; };
+        const std::string again = carryOn(session).value("error").toString().toStdString();
+        pullWhen = nullptr;
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        check(!again.empty() && stick.asBefore() && session->saveFinishesInterruptedFirst(),
+              "case 17: the restore is cut off after its first file, Carry On still offered (lines "
+                  + said(stick.lines()) + ") " + again);
+        pulled = false;
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        const std::string error = carryOn(session).value("error").toString().toStdString();
+        check(error.empty(), "case 17: what the restore wrote is not something else's change: " + error);
+        check(stick.lines() == std::vector<int>{1, 1, 1}, "case 17: the line once in each (lines " + said(stick.lines()) + ")");
+        std::cout << "case 17 (the restore cut off too, its files spelled another way) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

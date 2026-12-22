@@ -1898,29 +1898,27 @@ void LibraryEditSession::onSaveFinished()
             for (const UndoableBackup &backup : result.backups) {
                 m_cutOff->allowedIds.insert(backup.id.toStdString());
             }
-            std::map<std::string, std::size_t> at;
-            for (std::size_t i = 0; i < m_cutOff->stamps.known.size(); ++i) {
-                at[m_cutOff->stamps.known[i].first] = i;
-            }
-            for (const auto &[path, stamp] : result.carryOnStamps.known) {
-                if (const auto it = at.find(path); it != at.end()) {
-                    m_cutOff->stamps.known[it->second].second = stamp;
+            // By normalizedPathKey: the save names a file as its writer
+            // does, the restore as the backup's record resolves it, on
+            // Windows with other slashes. Two stamps of one file would make
+            // what the restore wrote look like something else's change.
+            std::map<std::string, std::pair<std::string, std::optional<infrastructure::StickDatabaseStamp::File>>> files;
+            const auto take = [&files](const CarryOnStamps &stamps) {
+                for (const auto &[path, stamp] : stamps.known) {
+                    files.insert_or_assign(application::normalizedPathKey(path), std::pair{path, std::optional{stamp}});
+                }
+                for (const std::string &path : stamps.unknown) {
+                    files.insert_or_assign(application::normalizedPathKey(path), std::pair{path, std::nullopt});
+                }
+            };
+            take(m_cutOff->stamps);
+            take(result.carryOnStamps);
+            m_cutOff->stamps = {};
+            for (const auto &[key, file] : files) {
+                if (file.second) {
+                    m_cutOff->stamps.known.emplace_back(file.first, *file.second);
                 } else {
-                    m_cutOff->stamps.known.emplace_back(path, stamp);
-                }
-                std::erase(m_cutOff->stamps.unknown, path);
-            }
-            for (const std::string &path : result.carryOnStamps.unknown) {
-                if (const auto it = at.find(path); it != at.end()) {
-                    m_cutOff->stamps.known.erase(m_cutOff->stamps.known.begin() + static_cast<std::ptrdiff_t>(it->second));
-                    at.clear();
-                    for (std::size_t i = 0; i < m_cutOff->stamps.known.size(); ++i) {
-                        at[m_cutOff->stamps.known[i].first] = i;
-                    }
-                }
-                if (std::find(m_cutOff->stamps.unknown.begin(), m_cutOff->stamps.unknown.end(), path)
-                    == m_cutOff->stamps.unknown.end()) {
-                    m_cutOff->stamps.unknown.push_back(path);
+                    m_cutOff->stamps.unknown.push_back(file.first);
                 }
             }
             emit canUndoChanged();
