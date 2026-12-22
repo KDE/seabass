@@ -2816,6 +2816,59 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // #405c review: a new top-level playlist titled with a "/" (#324) that
+    // reads like a path under the folder waiting to be renamed, by its old
+    // name or its new one, is a title: an add where missing stages, and at
+    // Save it is top-level in every library, with no "Box" folder made.
+    function test_aSlashTitleIsNotARenamedFoldersPath() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const picked = stickFixture.plantPlaylist(stick, "Box/Picked", all, 2, ["Box", "Picked"]);
+        compare(picked.length, 2);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const scan = createTemporaryObject(twinScanComponent, testCase);
+        // Picked's track, which the fixture's Engine has no row for.
+        const file = picked[1];
+
+        verify(edits.renameFolder(pioneer, engine, ["Box"], "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        const titles = ["Box/New Here", "Crate/Also New"];
+        for (const name of titles) {
+            edits.createPlaylist(pioneer, engine, name);
+            compare(settledEdits(edits), "", "made " + name);
+            edits.addToPlaylistMakingItWhereMissing(pioneer, engine, name, file, "T", -1);
+            compare(settledEdits(edits), "", "an add where missing to " + name);
+            // The fixture's libraries spell the file differently: asked, and yes.
+            edits.addAnyway(name, file);
+            compare(settledEdits(edits), "", "added where it has a row in " + name);
+        }
+        compare(session.pendingCount, 5, "the rename, both made and both adds");
+
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.pendingCount, 0);
+        for (const format of all) {
+            scan.scan(format, format === "engine" ? engine : pioneer);
+            tryCompare(scan, "busy", false, 60000);
+            for (const name of titles) {
+                const rows = scan.playlistTreeRows.filter(r => r.path === name);
+                compare(JSON.stringify(rows.map(r => [r.name, r.depth, r.folder])),
+                        JSON.stringify([[name, 0, false]]), format + ": " + name + " top-level");
+                compare(scan.playlistTrackCounts[name], format === "engine" ? 0 : 1, format + ": the track in " + name);
+            }
+            compare(scan.playlistTreeRows.filter(r => r.name === "Box").length, 0, format + ": no Box made");
+            compare(scan.playlistTreeRows.filter(r => r.name === "Crate" && r.folder).length, 1, format + ": Crate");
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // #405 review: after a folder rename is staged, the playlists inside it
     // are edited by their new path; one staged by the old path is refused,
     // saying where it is now. Playlists only rekordbox and OneLibrary have
@@ -2857,11 +2910,10 @@ TestCase {
         edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Box/Only", picked[1], "Picked's", -1);
         compare(settledEdits(edits), "\"Box/Only\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
                 "Save it is \"Crate/Only\". Edit it there, or Save first.", "an add where missing by the old path");
-        // One not on the stick yet, by the old path: the import would
-        // make a second "Box" after the rename.
+        // One not on the stick yet, by the old path: said where it would be.
         edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Box/New Here", picked[1], "Picked's", -1);
-        compare(settledEdits(edits), "\"Box/New Here\" is in \"Box\", which waits to be renamed \"Crate\": until " +
-                "you Save it is \"Crate/New Here\". Save first, then add to it.", "a new one where missing by the old path");
+        compare(settledEdits(edits), "\"Box/New Here\" is in \"Box\", which waits to be renamed \"Crate\". Save " +
+                "first, then add to \"Crate/New Here\".", "a new one where missing by the old path");
         compare(session.pendingCount, 1, "nothing staged by the old path");
 
         // Made where missing, moved into or given a new folder by the new
