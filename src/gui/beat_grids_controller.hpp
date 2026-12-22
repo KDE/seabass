@@ -297,6 +297,9 @@ class BeatGridsController : public QObject
 
     // A preview batch: the page's one inline progress bar.
     Q_PROPERTY(bool previewBusy READ previewBusy NOTIFY previewBusyChanged)
+    // A write on this page's stick holds the rows' reads and the preview
+    // back (#371): the page says so, and both go on by themselves after.
+    Q_PROPERTY(bool readsHeld READ readsHeld NOTIFY readsHeldChanged)
     Q_PROPERTY(int previewCurrent READ previewCurrent NOTIFY previewProgressChanged)
     Q_PROPERTY(int previewTotal READ previewTotal NOTIFY previewProgressChanged)
 
@@ -381,6 +384,12 @@ public:
     int statesRevision() const { return m_statesRevision; }
     int tickRevision() const { return m_tickRevision; }
     bool previewBusy() const { return m_preview.busy(); }
+    bool readsHeld() const { return m_rowReadsHeld; }
+    // "rows" or "preview": how many reads of the stick were started.
+    Q_INVOKABLE int readsStartedForTesting(const QString &kind) const
+    {
+        return kind == QLatin1String("preview") ? m_previewRunsStarted : m_rowReadsStarted;
+    }
     int previewCurrent() const { return m_previewCurrent; }
     int previewTotal() const { return m_previewTotal; }
 
@@ -556,6 +565,7 @@ signals:
     void optionsChanged();
     void ticksChanged();
     void previewBusyChanged();
+    void readsHeldChanged();
     void statesChanged();
     void previewProgressChanged();
     void summaryChanged();
@@ -751,6 +761,10 @@ private:
     QStringList m_rowWanted;
     std::uint64_t m_rowGeneration = 1;
     bool m_rowReadsHeld = false;
+    // How many reads of the stick were started: rows (both libraries and
+    // the zoom) and preview runs (readsStartedForTesting()).
+    int m_rowReadsStarted = 0;
+    int m_previewRunsStarted = 0;
     int m_rowAnalysisReads = 0;
     // The opened rows' Engine sides, the same way; few rows are open.
     static constexpr int EngineAnalysisCacheKb = 8 * 1024;

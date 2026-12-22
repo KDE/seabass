@@ -535,14 +535,61 @@ TestCase {
         testCase.heldRestoreRoot = stick;
         const o = openOn(stick);
         showPlaylist(o.page, "T73 Renamed");
-        waitSettled(o.c);
         const view = rowWaveformOf(delegateInView(o.page, b01));
         wait(1500);
+        // During the write: the states wait, and nothing of the stick is
+        // read, not a row and not the preview.
+        compare(row(o.c, b01).pending, true, "B01's state waits for the write");
         compare(o.c.rowAnalysis(b01).ready, false, "B01's analysis waits for the write");
+        compare(o.c.readsStartedForTesting("rows"), 0, "no row is read during the write");
+        compare(o.c.readsStartedForTesting("preview"), 0, "nor the preview");
+        const why = findChild(o.page, "readsHeldLabel");
+        verify(why !== null && why.visible, "the page says why nothing comes yet");
+        compare(why.text, "Seabass is writing to this stick right now. The checks and waveforms go on by themselves "
+                + "once that is done.");
         controllerFixture.releaseStickJob(stick);
         testCase.heldRestoreRoot = "";
-        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "and is read once it is over");
+        // After it, by themselves: no click, no other playlist.
+        waitSettled(o.c, "every state is worked out after the write");
+        verify(o.c.readsStartedForTesting("preview") > 0, "the preview ran");
+        tryVerify(() => o.c.rowAnalysis(b01).ready === true, 30000, "B01 is read once it is over");
         tryVerify(() => view.visible && view.byteColumns > 0, 30000, "and its waveform drawn");
+        verify(!why.visible, "and the page no longer says it waits");
+    }
+
+    // The write ends while the page still reads the libraries (load()
+    // took the hold from the write then): the states and the rows come
+    // all the same once the libraries are in.
+    function test_aWriteEndingWhileThePageLoads() {
+        const stick = t73();
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        verify(controllerFixture.holdStickJob(stick, ""), "a direct write holds the page's stick");
+        testCase.heldRestoreRoot = stick;
+        const page = createTemporaryObject(pageComponent, testCase, {rekordboxPath: stick + "/PIONEER",
+                                                                     enginePath: stick + "/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const c = page.controller;
+        tryVerify(() => c.readsHeld, 5000, "held from the load on");
+        verify(c.loading || !c.loaded, "the libraries are still being read as the write ends");
+        controllerFixture.releaseStickJob(stick);
+        testCase.heldRestoreRoot = "";
+        verify(!c.readsHeld, "and let go as the write ends");
+        tryVerify(() => c.loaded && !c.loading, 120000, "the libraries are read");
+        showPlaylist(page, "T73 Renamed");
+        waitSettled(c, "every state is worked out");
+        tryVerify(() => c.rowAnalysis(b01).ready === true, 30000, "B01 is read");
+    }
+
+    // Nothing held: the page does not say it waits.
+    function test_noWaitSaidWithoutAWrite() {
+        const o = openOn(t73());
+        showPlaylist(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        const why = findChild(o.page, "readsHeldLabel");
+        verify(why !== null && !why.visible, "no write, no word of one");
     }
 
     // A restore onto the page's own stick: nothing on it is read while it

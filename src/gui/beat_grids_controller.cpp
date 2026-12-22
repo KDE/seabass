@@ -1038,6 +1038,7 @@ void BeatGridsController::onWriteStateChanged()
         return;
     }
     m_rowReadsHeld = held;
+    emit readsHeldChanged();
     if (held) {
         // A read under way may meet a file half rewritten: put back, and
         // read again once the write is over.
@@ -1163,6 +1164,7 @@ void BeatGridsController::pumpRowReads()
         [this](const QString &) { pumpRowReads(); },
         [] {},
     };
+    ++m_rowReadsStarted;
     m_rowRead.start(id, stickRootOf(m_library->rekordboxPath), std::move(work), std::move(ending));
 }
 
@@ -1312,6 +1314,7 @@ void BeatGridsController::pumpEngineReads()
         },
         [] {},
     };
+    ++m_rowReadsStarted;
     m_engineRead.start(id, stickRootOf(m_library->rekordboxPath), std::move(work), std::move(ending));
 }
 
@@ -1617,6 +1620,7 @@ void BeatGridsController::pumpZoomDetail()
     m_zoomReadsRekordbox = readRekordbox;
     m_zoomReadsEngine = readEngine;
     ++m_zoomDetailReads;
+    ++m_rowReadsStarted;
     m_zoomRead.start(id, stickRootOf(m_library->rekordboxPath), std::move(work), std::move(ending));
 }
 
@@ -1667,8 +1671,15 @@ void BeatGridsController::load(const QString &rekordboxPath, const QString &engi
     m_enginePath = enginePath;
     attachSession();
     // Held or not by this stick's writes now that its paths are known; the
-    // rows ask for their reads once the libraries are in.
-    m_rowReadsHeld = rowReadsHeld();
+    // rows ask for their reads once the libraries are in, and the preview
+    // runs then (the load's end schedules it). A write that ends before
+    // that finds nothing to start yet; one that ends after starts both
+    // (onWriteStateChanged()).
+    const bool held = rowReadsHeld();
+    if (held != m_rowReadsHeld) {
+        m_rowReadsHeld = held;
+        emit readsHeldChanged();
+    }
     startLoad();
 }
 
@@ -2294,6 +2305,7 @@ void BeatGridsController::runPreview()
         []() {},
     };
     setErrorMessage({});
+    ++m_previewRunsStarted;
     m_preview.restart(key, stickRootOf(m_rekordboxPath), std::move(work), std::move(ending));
 }
 

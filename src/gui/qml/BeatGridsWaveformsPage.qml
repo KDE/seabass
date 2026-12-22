@@ -834,6 +834,19 @@ Page {
                 + " data to check what syncing would change..."
         }
 
+        // A write on this stick holds the checks and the rows' waveforms
+        // back (#371): the rows say "Checking", and this says why and that
+        // nothing needs doing. Only while something is held.
+        Label {
+            objectName: "readsHeldLabel"
+            Layout.fillWidth: true
+            visible: root.usable && root.controller.readsHeld
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            text: "Seabass is writing to this stick right now. The checks and waveforms go on by themselves once that "
+                + "is done."
+        }
+
         // The Damaged badge's repair while it runs (#366): the track being
         // analysed again and how far along it is, so a run is never
         // invisible. Its refusal and outcome come as dialogs above.
