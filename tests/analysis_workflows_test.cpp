@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -166,6 +167,21 @@ void sameCues(const Track &was, const Track &now, double moveMs, const std::stri
     assert(same);
 }
 
+// Every library holds all that dress() made: three pads and two memory cues,
+// which Engine holds as its one main cue.
+void assertDressed(const std::vector<Track> &rows, const std::string &at)
+{
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto memory = std::count_if(rows[i].cues.begin(), rows[i].cues.end(),
+                                          [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; });
+        const auto hot = static_cast<std::ptrdiff_t>(rows[i].cues.size()) - memory;
+        if (hot != 3 || memory != (i == 2 ? 1 : 2)) {
+            std::cerr << at << ", " << Libraries[i] << ": not the dressed cues\n" << cuesOf(rows[i]);
+            assert(false);
+        }
+    }
+}
+
 // What a DJ makes in rekordbox, on rekordbox's beats, in all three libraries.
 void dress(const Stick &stick, const std::string &file, const std::vector<testing::DressedCue> &extra = {})
 {
@@ -297,6 +313,7 @@ void restoreCase(const fs::path &fixture)
     std::map<std::string, std::string> analysis;
     for (const std::string &file : Files) {
         before[file] = rowsOf(stick, file);
+        assertDressed(before[file], file + " before");
         const std::string dat = before[file][0].analysisFile;
         for (const char *extension : {"DAT", "EXT"}) {
             const std::string name = dat.substr(1, dat.size() - 4) + extension;
@@ -310,9 +327,9 @@ void restoreCase(const fs::path &fixture)
     save(sessionOf(stick));
     for (const std::string &file : Files) {
         const std::vector<Track> after = rowsOf(stick, file);
+        assertDressed(after, file + " after Analyse again");
         // One move for every cue of the track, the same in every library: a
         // lead-in left out of any one of them would show here.
-        assert(!after[0].cues.empty() && !before[file][0].cues.empty());
         const double moved = after[0].cues[0].positionMs - before[file][0].cues[0].positionMs;
         std::cout << "  " << file << ": Analyse again moved the cues by " << moved << " ms\n";
         assert(std::abs(moved) > 2.0);
@@ -338,6 +355,7 @@ void restoreCase(const fs::path &fixture)
     save(sessionOf(stick));
     for (const std::string &file : Files) {
         const std::vector<Track> after = rowsOf(stick, file);
+        assertDressed(after, file + " restored");
         for (std::size_t i = 0; i < after.size(); ++i) {
             sameCues(before[file][i], after[i], 0.0, file + " restored, " + Libraries[i]);
             assert(userFieldsOf(after[i]) == userFieldsOf(before[file][i]));
@@ -375,6 +393,7 @@ void interruptedCase(const fs::path &fixture)
     std::map<std::string, std::vector<Track>> before;
     for (const std::string &file : Files) {
         before[file] = rowsOf(stick, file, true);
+        assertDressed(before[file], file + " before");
     }
     const std::map<std::string, std::string> files = filesUnder(stick.root, {"PIONEER"});
     const testing::DatabaseDump engine = testing::dumpDatabase(stick.database());
@@ -414,8 +433,8 @@ void interruptedCase(const fs::path &fixture)
     }
     std::cout << "  " << moved << " row(s) had moved cues when the save died\n";
     // The first track whole, the second in DeviceLibrary only (OneLibrary's
-    // row reads its cues from the same analysis files).
-    assert(moved >= 4);
+    // row reads its cues from the same analysis files). And not all of it.
+    assert(moved >= 4 && moved < static_cast<int>(Files.size() * std::size(Libraries)));
 
     LibraryEditSession *session = sessionOf(stick);
     auto *registry = EditSessionRegistry::instance();
@@ -689,8 +708,18 @@ int main(int argc, char **argv)
     }
     const bool die = std::string(argv[1]) == "--die";
     const std::string scope = die ? "child" : argv[2];
-    testing::sandboxSeabassHome(testing::scratchRoot() / ("analysis_workflows_home_" + scope));
-    testing::sandboxSettings(testing::scratchRoot() / ("analysis_workflows_config_" + scope));
+    // The child ends in _Exit, so what it needs goes in its parent's scratch
+    // directory, beside the stick.
+    const fs::path scratch = die ? pathFromUtf8(argv[2]).parent_path() : testing::scratchRoot();
+    testing::sandboxSeabassHome(scratch / ("analysis_workflows_home_" + scope));
+    testing::sandboxSettings(scratch / ("analysis_workflows_config_" + scope));
+    if (die) {
+        testing::detail::setPathEnv("TMPDIR", scratch);  // its database read copies too
+        testing::detail::setPathEnv("TMP", scratch);
+    }
+    // No stick left behind by a failed assert: the temp directory is RAM on
+    // some machines.
+    std::signal(SIGABRT, [](int) { testing::detail::removeScratch(); });
     QCoreApplication app(argc, argv);
     if (die) {
         return dieHalfway(Stick{pathFromUtf8(argv[2])});
