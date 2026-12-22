@@ -2724,6 +2724,7 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
     m_foundInPlaylist = false;
+    m_reordered = false;
     QStringList libraries;
     try {
         // An import's add finds the playlist by its titles in each library.
@@ -3064,13 +3065,16 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     }
     // #410: in the playlist already wherever it could go (the libraries
     // without a row for the file were known when the add was staged):
-    // found done, not added. Said as such by the save's summary, whatever
-    // order followShownOrder() may have put in beside it.
+    // found done, not added. Where followShownOrder() wrote the order on
+    // the way, the save's summary says that instead (onlyReordered()).
     if (added == 0 && !alreadyIn.isEmpty() && alreadyIn.size() + withoutRow.size() == libraries.size()
         && folders.isEmpty() && childNotes.isEmpty()) {
         m_foundInPlaylist = true;
+        m_reordered = aligned > 0;
         ctx.log().record("playlist-add: \"" + m_filePath + "\" is in \"" + m_playlist + "\" already in "
-                         + spokenLibraries(alreadyIn).toStdString() + ", nothing added");
+                         + spokenLibraries(alreadyIn).toStdString() + ", nothing added"
+                         + (m_reordered ? "; the order of " + m_shownIn.toStdString() + " written to the others"
+                                        : std::string()));
         return ChangeOutcome::skip();
     }
     if (added == 0 && aligned == 0) {

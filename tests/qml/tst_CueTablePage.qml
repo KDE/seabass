@@ -86,6 +86,23 @@ TestCase {
         id: askingEditComponent
         PlaylistEditController {}
     }
+    // The summary a real save hands over, said as any page says it (#410).
+    Component { id: summaryDialogComponent; OperationSummaryDialog {} }
+    Component {
+        id: toastSinkComponent
+        QtObject {
+            property string text: ""
+            function sayDone(t) { text = t; }
+        }
+    }
+    function saidBySummary(summary) {
+        const dialog = createTemporaryObject(summaryDialogComponent, testCase);
+        const sink = createTemporaryObject(toastSinkComponent, testCase);
+        dialog.toastSink = sink;
+        dialog.show(summary);
+        verify(!dialog.opened, "nothing to read: no dialog, " + JSON.stringify(summary));
+        return sink.text;
+    }
     Component {
         id: scanControllerComponent
         ScanController {}
@@ -779,6 +796,7 @@ TestCase {
         compare(summary.alreadyDone, 1, JSON.stringify(summary));
         compare(browse.lastSavedSummary, "Already in \"" + playlist + "\", nothing added");
         verify(noDashes(browse.lastSavedSummary));
+        compare(saidBySummary(summary), "1 playlist entry already there, nothing added", "the save's own words");
 
         verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, held.filePath, held.title)),
                browse.errorMessage);
@@ -791,6 +809,7 @@ TestCase {
         compare(summary.skipped, 0, JSON.stringify(summary));
         compare(summary.alreadyDone, 1, JSON.stringify(summary));
         compare(browse.lastSavedSummary, "1 track added to \"" + playlist + "\"; 1 was already in it");
+        compare(saidBySummary(summary), "1 playlist entry added; 1 was already there");
 
         const again = createTemporaryObject(scanControllerComponent, testCase);
         again.scan("onelibrary", t.pioneer);

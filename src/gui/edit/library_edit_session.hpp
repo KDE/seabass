@@ -275,6 +275,9 @@ public:
     // (PendingChange::foundDone): a page saying what the save did tells
     // them apart from the skips (#410: "Already in ..., nothing added").
     QStringList lastFoundDoneIds() const { return m_lastFoundDoneIds; }
+    // The found-done ones that put an order in step on the way
+    // (PendingChange::onlyReordered); not in lastFoundDoneIds.
+    QStringList lastReorderedIds() const { return m_lastReorderedIds; }
 
     Q_INVOKABLE void save();
     // The same save, for a page that shows the progress itself (an
@@ -399,6 +402,7 @@ private:
     std::vector<std::shared_ptr<PendingChange>> m_changes;
     QStringList m_lastSkippedIds;
     QStringList m_lastFoundDoneIds;
+    QStringList m_lastReorderedIds;
     std::vector<UndoableBackup> m_lastBackups;
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
@@ -474,6 +478,7 @@ private:
     QVariantMap m_firstHalfSummary;
     QStringList m_firstHalfSkippedIds;
     QStringList m_firstHalfFoundDoneIds;
+    QStringList m_firstHalfReorderedIds;
     // One bar for both halves (#58): each half's own count is drawn into
     // its stretch [m_barFrom, m_barTo) of a bar kBothHalvesBar long, so it
     // never runs back when the second half starts. m_barTo 0: one save,

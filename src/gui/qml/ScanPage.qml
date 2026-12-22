@@ -3226,6 +3226,15 @@ Page {
             return root.playlistEditController.pendingRevision >= 0
                 && root.playlistEditController.isAdditionStaged(playlist, filePath);
         }
+        // The playlist holds the track already (#410): adding it would add
+        // nothing. By the row's memberships, so as the library shown has
+        // them; one the track is staged out of takes it again.
+        function holds(playlist) {
+            return row !== null && row.playlistNames !== undefined && row.playlistNames !== null
+                && row.playlistNames.indexOf(playlist) >= 0
+                && !(root.playlistEditController.pendingRevision >= 0
+                     && root.playlistEditController.isRemovalStaged(playlist, filePath));
+        }
         function toggleAdd(playlist) {
             if (addedTo(playlist)) {
                 root.playlistEditController.keepOutOfPlaylist(playlist, filePath);
@@ -3359,10 +3368,12 @@ Page {
         }
         MenuItem {
             objectName: "addToLastPlaylistItem"
-            enabled: !root.copyingToStick
+            readonly property bool held: trackMenu.lastAdd.length > 0 && trackMenu.holds(trackMenu.lastAdd)
+            enabled: !root.copyingToStick && !held
             visible: trackMenu.lastAdd.length > 0
             height: visible ? implicitHeight : 0
-            text: trackMenu.addedTo(trackMenu.lastAdd) ? qsTr("Don't add to \"%1\"").arg(trackMenu.lastAdd)
+            text: held ? qsTr("Add to \"%1\" (already in it)").arg(trackMenu.lastAdd)
+                : trackMenu.addedTo(trackMenu.lastAdd) ? qsTr("Don't add to \"%1\"").arg(trackMenu.lastAdd)
                                                        : qsTr("Add to \"%1\"").arg(trackMenu.lastAdd)
             onTriggered: trackMenu.toggleAdd(trackMenu.lastAdd)
         }
@@ -3483,8 +3494,10 @@ Page {
             MenuItem {
                 property string playlist: ""
                 objectName: "addTo_" + playlist
-                enabled: !root.copyingToStick
-                text: playlist
+                // Held already: listed, greyed, saying why (#410).
+                readonly property bool held: trackMenu.holds(playlist)
+                enabled: !root.copyingToStick && !held
+                text: held ? qsTr("%1 (already in it)").arg(playlist) : playlist
                 checkable: true
                 checked: trackMenu.filePath.length > 0 && trackMenu.addedTo(playlist)
                 onTriggered: {
@@ -4542,7 +4555,7 @@ Page {
         }
         // A track the playlist held already (#410) wrote nothing, and is
         // said all the same: the add was asked for.
-        if (!whole || !(summary.written > 0 || summary.alreadyDone > 0)) {
+        if (!whole || !(summary.written > 0 || summary.alreadyDone > 0 || summary.reordered > 0)) {
             return;
         }
         const edits = ("lastSavedSummary" in root.playlistEditController)

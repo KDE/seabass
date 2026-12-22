@@ -1895,6 +1895,45 @@ TestCase {
         cleanupExperimental();
     }
 
+    // #410: a playlist that holds the track already is in "Add to..." all
+    // the same, greyed and not to be picked, saying why. One the track is
+    // staged out of takes it again. Membership is the shown library's.
+    function test_aPlaylistHoldingTheTrackIsGreyedInAddTo() {
+        const page = makeEditingPage();
+        const fake = page.playlistEditController;
+        fake.newPlaylists = ["Peak", "Chill", "Warm"];
+        const menu = findChild(page, "trackMenu");
+        const addTo = findChild(page, "addToMenu");
+        const row = createTemporaryObject(fakeRowComponent, testCase, {playlistNames: ["Peak", "Chill"]});
+        page.shownPlaylist = "";
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(addTo.count, 3);
+        compare(addTo.itemAt(0).text, "Peak (already in it)");
+        compare(addTo.itemAt(0).enabled, false, "held: not to be picked");
+        compare(addTo.itemAt(1).text, "Chill (already in it)");
+        compare(addTo.itemAt(1).enabled, false);
+        compare(addTo.itemAt(2).text, "Warm");
+        compare(addTo.itemAt(2).enabled, true);
+        menu.itemAt(menu.count - 1).triggered();
+        tryCompare(addTo, "opened", true);
+        waitForRendering(page);
+        saveScreenshot(page, "browse_add_to_already_in");
+        menu.close();
+        tryCompare(menu, "visible", false);
+
+        // Staged out of Chill: it can go in again.
+        fake.removeFromPlaylist("", "", "Chill", row.filePath, row.title, []);
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(addTo.itemAt(1).text, "Chill");
+        compare(addTo.itemAt(1).enabled, true, "staged out: not held any more");
+        compare(addTo.itemAt(0).enabled, false);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        cleanupExperimental();
+    }
+
     // Every close of the row menu takes every Add to entry out of the
     // submenu and the next open puts each back, by its playlist's name:
     // hundreds of times in a session. Kept in a plain object's names,

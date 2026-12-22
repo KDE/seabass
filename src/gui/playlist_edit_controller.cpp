@@ -461,6 +461,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                 m_appliedMoveNodes.clear();
                 m_appliedWhere.clear();
                 m_appliedAlreadyIn.clear();
+                m_appliedReordered.clear();
                 if (m_lastSavedSummary != described) {
                     m_lastSavedSummary = described;
                     emit lastSavedSummaryChanged();
@@ -4037,9 +4038,12 @@ void PlaylistEditController::noteApplied(const QString &changeId)
     }
     // An add the save skipped added nothing, so it is no "track added"
     // (#410). One that found the track in the playlist already is said
-    // as such; any other skip the save's summary says.
+    // as such, or as the order it wrote on the way; any other skip the
+    // save's summary says.
     if (kind == QLatin1String("add-to-playlist") && m_session && m_session->lastSkippedIds().contains(changeId)) {
-        if (m_session->lastFoundDoneIds().contains(changeId)) {
+        if (m_session->lastReorderedIds().contains(changeId)) {
+            m_appliedReordered.insert(playlist);
+        } else if (m_session->lastFoundDoneIds().contains(changeId)) {
             ++m_appliedAlreadyIn[playlist];
         }
         return;
@@ -4096,8 +4100,33 @@ QString PlaylistEditController::describeAlreadyIn(const QString &leaving) const
                                  : QStringLiteral("%1 already in their playlists").arg(tracks);
 }
 
+QString PlaylistEditController::describeReordered(const QString &leaving) const
+{
+    // The playlists other than `leaving` that adds of tracks they held put
+    // in the order of the library they were made in.
+    QStringList playlists;
+    for (const QString &playlist : m_appliedReordered) {
+        if (playlist != leaving) {
+            playlists << playlist;
+        }
+    }
+    if (playlists.isEmpty()) {
+        return {};
+    }
+    return playlists.size() == 1
+               ? QStringLiteral("\"%1\" put in the same order in every library").arg(playlists.front())
+               : QStringLiteral("%1 playlists put in the same order in every library").arg(playlists.size());
+}
+
 QString PlaylistEditController::describeApplied() const
 {
+    const auto joined = [](QString said, const QString &more) {
+        return more.isEmpty() ? said : said + QStringLiteral("; ") + more;
+    };
+    if (m_appliedPlaylists.empty() && !m_appliedReordered.empty()) {
+        // Nothing added, but an order written on the way.
+        return joined(describeReordered(QString()) + QStringLiteral(", nothing added"), describeAlreadyIn(QString()));
+    }
     if (m_appliedPlaylists.empty()) {
         // Nothing but adds of tracks the playlists held already.
         int n = 0;
@@ -4124,9 +4153,12 @@ QString PlaylistEditController::describeApplied() const
     };
     // One folder or playlist is told in a sentence about it.
     if (m_appliedPlaylists.size() == 1) {
-        const QString one = describeAppliedOne(*m_appliedPlaylists.begin());
-        const QString already = describeAlreadyIn(*m_appliedPlaylists.begin());
-        return already.isEmpty() ? one : one + QStringLiteral("; ") + already;
+        const QString subject = *m_appliedPlaylists.begin();
+        QString one = describeAppliedOne(subject);
+        if (m_appliedReordered.count(subject) > 0) {
+            one += QStringLiteral(", put in the same order in every library");
+        }
+        return joined(joined(one, describeAlreadyIn(subject)), describeReordered(subject));
     }
     // In the order a playlist's life runs, whatever order the save had.
     QStringList parts;
@@ -4192,9 +4224,10 @@ QString PlaylistEditController::describeApplied() const
     if (other > 0) {
         parts << QStringLiteral("%1 %2").arg(other).arg(other == 1 ? QStringLiteral("change") : QStringLiteral("changes"));
     }
-    const QString already = describeAlreadyIn(QString());
-    return QStringLiteral("%1 playlists saved: ").arg(m_appliedPlaylists.size()) + parts.join(QStringLiteral(", "))
-           + (already.isEmpty() ? QString() : QStringLiteral("; ") + already);
+    return joined(joined(QStringLiteral("%1 playlists saved: ").arg(m_appliedPlaylists.size())
+                             + parts.join(QStringLiteral(", ")),
+                         describeAlreadyIn(QString())),
+                  describeReordered(QString()));
 }
 
 QString PlaylistEditController::describeAppliedOne(const QString &subject) const

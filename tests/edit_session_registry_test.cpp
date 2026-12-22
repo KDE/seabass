@@ -113,6 +113,15 @@ public:
     bool foundDone() const override { return true; }
 };
 
+// Found done, with something put in step on the way (#410 review: the
+// order of a playlist that held the track already).
+class ReorderedChange : public FoundDoneChange
+{
+public:
+    using FoundDoneChange::FoundDoneChange;
+    bool onlyReordered() const override { return true; }
+};
+
 // A change that says it has begun, for a test that stops the save while it is being written.
 class StartedChange : public NoopChange
 {
@@ -1317,6 +1326,39 @@ int main(int argc, char **argv)
         registry.closeSession(id);
         fs::remove_all(folder);
         std::cout << "case 18b (#410: a change found done is counted apart, neither written nor skipped) OK\n";
+    }
+
+    // Case 18c (#410 review): found done but with the order written on
+    // the way: counted as "reordered", never as already there.
+    {
+        const fs::path folder = scratch / "reordered";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        std::ofstream(folder / ".test-stick-id") << "strong:reordered";
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-reordered");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("RO"),
+                                                           seabass::gui::pathToQString(folder / "PIONEER"));
+        assert(session->stage(std::make_unique<FoundDoneChange>(QStringLiteral("test:found-done"))));
+        assert(session->stage(std::make_unique<ReorderedChange>(QStringLiteral("test:reordered"))));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty());
+        std::cout << "  written " << summary.value("written").toInt() << " of " << summary.value("total").toInt()
+                  << ", skipped " << summary.value("skipped").toInt() << ", already done "
+                  << summary.value("alreadyDone").toInt() << ", reordered " << summary.value("reordered").toInt()
+                  << std::endl;
+        assert(summary.value("written").toInt() == 0 && summary.value("total").toInt() == 0);
+        assert(summary.value("skipped").toInt() == 0);
+        assert(summary.value("alreadyDone").toInt() == 1 && "only the one merely there already");
+        assert(summary.value("reordered").toInt() == 1 && "the reordered one apart");
+        assert(session->lastFoundDoneIds() == QStringList{QStringLiteral("test:found-done")});
+        assert(session->lastReorderedIds() == QStringList{QStringLiteral("test:reordered")});
+        registry.closeSession(id);
+        fs::remove_all(folder);
+        std::cout << "case 18c (#410 review: found done with the order written is counted as reordered) OK\n";
     }
 
     // Case 19: a change that meets a damaged Engine row is skipped, and so

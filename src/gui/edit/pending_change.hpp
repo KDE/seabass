@@ -136,6 +136,11 @@ public:
     // counts its units apart ("alreadyDone"), neither written nor skipped
     // and out of the total, so a save of only such changes lands whole.
     virtual bool foundDone() const { return false; }
+    // Found done, and while at it the change put something in step that
+    // was not (#410 review: an add of a track every library's playlist
+    // holds wrote the order of the library it was made in): counted apart
+    // again ("reordered"), so it is said as that, never as already there.
+    virtual bool onlyReordered() const { return false; }
     // Past-tense verb for the summary, in the user's terms rather than
     // the code's: what THEY asked for, not what the save did to make it
     // happen.

@@ -791,6 +791,23 @@ int main(int argc, char **argv)
             save(shownMove("engine", f, at));
         }
         assertOrder({A05, A02, A04, A01, A03}, "as case 10 wants it, once more");
+
+        // #410 review: a track Q1 holds everywhere, added in a view whose
+        // order the others lack. Nothing is added, but the order is
+        // written: said as that, never as "already there".
+        only("engine", A05, 4);  // Engine: a02 a04 a01 a03 a05
+        {
+            auto held = std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A01), QStringLiteral("Tone"), all);
+            held->shownIn(QStringLiteral("rekordbox"));
+            const auto reordered = save(held);
+            assert(reordered.error.isEmpty() && reordered.appliedIds.size() == 1);
+            assertOrder({A05, A02, A04, A01, A03}, "nothing added, rekordbox's order in all three");
+            assert(held->foundDone() && "nothing added");
+            assert(held->onlyReordered() && "#410 review: the order was written, so not merely already there");
+            const auto again = save(held);
+            assert(again.skippedIds.size() == 1 && held->foundDone() && !held->onlyReordered()
+                   && "in that order already: already there");
+        }
     }
     {
         // The rule itself: which places, in the shown order.

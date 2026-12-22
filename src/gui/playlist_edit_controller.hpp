@@ -753,6 +753,10 @@ private:
     // already), by playlist: said apart, never counted as added.
     std::map<QString, int> m_appliedAlreadyIn;
     QString describeAlreadyIn(const QString &leaving) const;
+    // ...and the playlists such an add put in the order of the library it
+    // was made in (#410 review): said as that, not as "already in".
+    std::set<QString> m_appliedReordered;
+    QString describeReordered(const QString &leaving) const;
     void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids

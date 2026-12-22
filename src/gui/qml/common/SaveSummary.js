@@ -42,16 +42,28 @@ function wholeSaveText(summary) {
     // Changes that found what they were for there already (#410: a track
     // the playlist held): never counted as done, said on their own.
     const already = summary.alreadyDone > 0 ? summary.alreadyDone : 0;
+    const reordered = reorderedClause(summary);
     const count = already > 0 && summary.written === 0
         ? already + " " + unitFor(already) + " already there, nothing " + summary.verb
+        : reordered.length > 0 && summary.written === 0 ? "Nothing " + summary.verb
         : summary.written + " " + unitFor(summary.written) + " " + summary.verb
             + (already === 0 ? "" : "; " + already + (already === 1 ? " was" : " were") + " already there");
-    return [count].concat(clauses).join(", ");
+    return [count + (reordered.length > 0 ? "; " + reordered : "")].concat(clauses).join(", ");
+}
+
+// A change found done that put a playlist's order in step on the way
+// (#410 review): "1 playlist put in the same order in every library".
+function reorderedClause(summary) {
+    const n = summary && summary.reordered > 0 ? summary.reordered : 0;
+    return n === 0 ? "" : (n === 1 ? "1 playlist" : n + " playlists") + " put in the same order in every library";
 }
 
 // The changes found done, as a sentence after the count of a summary that
 // opens anyway: "2 were already there." Empty when there were none.
 function alreadyDoneSentence(summary) {
     const already = summary && summary.alreadyDone > 0 ? summary.alreadyDone : 0;
-    return already === 0 ? "" : already + (already === 1 ? " was" : " were") + " already there.";
+    const reordered = reorderedClause(summary);
+    return [already === 0 ? "" : already + (already === 1 ? " was" : " were") + " already there.",
+            reordered.length === 0 ? "" : reordered.charAt(0).toUpperCase() + reordered.substring(1) + "."]
+        .filter(part => part.length > 0).join(" ");
 }
