@@ -734,11 +734,12 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     }
     if (auto refusal = m_writeHold.acquire(libraryIds, QString(),
                                           // A Carry On waited for goes through
-                                          // startCarryOn() again: same stick, same
-                                          // backup, and still a Carry On.
+                                          // carryOn() again: same stick, same backup,
+                                          // still a Carry On, and the look for
+                                          // changes made meanwhile runs again.
                                           [this, targetRoot, exact, checkEveryFile, carryOnRun] {
                                               if (carryOnRun) {
-                                                  startCarryOn();
+                                                  carryOn();
                                               } else {
                                                   restore(targetRoot, exact, checkEveryFile);
                                               }
@@ -781,6 +782,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         m_runIsCarryOn = carryOnRun;
         if (!carryOnRun) {
             m_extrasAtStop.reset();
+            m_extraStampsAtStop.clear();
             m_archiveRestored = archiveStamp();
         }
         noteRestoreBegins(targetRoot, carryOnRun);
@@ -818,6 +820,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     if (carryOnRun && exact) {
         const std::vector<std::string> atStop = m_extrasAtStop.value_or(std::vector<std::string>{});
         options.removableExtras = std::set<std::string>(atStop.begin(), atStop.end());
+        options.removableExtraStamps = m_extraStampsAtStop;
     }
     // The check reads the target the restore has just written, which every
     // other reader keeps off until the restore is done (#342).
@@ -1048,7 +1051,7 @@ namespace
 // TransferResultFrame.libraryIssueOnly, which decides the report's colours
 // and the overlay's "Ignore" from the result map.
 // Exact carried on after a pull: what it kept, named, the list kept short.
-QString keptAddedAfterStopSentence(const std::vector<std::string> &kept)
+QString namedList(const std::vector<std::string> &kept)
 {
     constexpr std::size_t named = 5;
     QStringList names;
@@ -1059,10 +1062,30 @@ QString keptAddedAfterStopSentence(const std::vector<std::string> &kept)
     if (kept.size() > named) {
         list += QStringLiteral(" and %1 more").arg(kept.size() - named);
     }
-    return (kept.size() == 1 ? QStringLiteral("Kept 1 file not in the backup: %1. It was added after the restore stopped.")
-                             : QStringLiteral("Kept %1 files not in the backup: %2. They were added after the restore stopped.")
-                                   .arg(kept.size()))
-        .arg(list);
+    return list;
+}
+
+QString keptAddedAfterStopSentence(const std::vector<std::string> &kept)
+{
+    // The earlier run listed what was there before it wrote anything:
+    // what it did not list was put on the stick after that, which is all
+    // that is known.
+    return (kept.size() == 1
+                ? QStringLiteral("Kept 1 file not in the backup: %1. It was not on the USB Stick when the restore began.")
+                : QStringLiteral("Kept %1 files not in the backup: %2. They were not on the USB Stick when the restore began.")
+                      .arg(kept.size()))
+        .arg(namedList(kept));
+}
+
+QString keptChangedAfterStopSentence(const std::vector<std::string> &kept)
+{
+    return (kept.size() == 1
+                ? QStringLiteral("Kept 1 file not in the backup because it changed after the restore stopped: %1. "
+                                 "Remove it by hand if it should go.")
+                : QStringLiteral("Kept %1 files not in the backup because they changed after the restore stopped: %2. "
+                                 "Remove them by hand if they should go.")
+                      .arg(kept.size()))
+        .arg(namedList(kept));
 }
 
 bool libraryIssueOnly(const RestoreSummary &s)
@@ -1101,23 +1124,40 @@ void RestoreStickBackupController::onRestoreFinished()
         const bool driveRemoved = usable && result->summary.driveRemoved;
         const bool lateCounts =
             driveRemoved || (usable && (result->summary.archiveReadFailed || result->summary.targetWriteFailed));
+        const bool pulled = m_rerun.pulledWhileRunning();
+        m_targetLeftPartly = !usable || !result->summary.stickUntouched || result->summary.stillPartlyRestored;
         const bool ownEnd = !usable || status == RestoreSummary::Status::Restored
-                            || status == RestoreSummary::Status::Cancelled
-                            || !(lateCounts || m_rerun.pulledWhileRunning());
+                            || status == RestoreSummary::Status::Cancelled || !(lateCounts || pulled);
         if (usable) {
             if (!result->summary.libraryStamps.empty()) {
                 m_lastStamps = result->summary.libraryStamps;
             }
             if (!m_runIsCarryOn && result->summary.extrasFound) {
                 m_extrasAtStop = result->summary.extrasFound;
+                m_extraStampsAtStop = result->summary.extraStamps;
             }
         }
         m_rerun.end(false, lateCounts, ownEnd);
         // A refusal came before anything was written; a throw may have
         // come after.
         const bool refused = thrown.isEmpty() && result && !result->refusal.isEmpty();
-        settleRestoreRecord(usable && status == RestoreSummary::Status::Restored,
-                            refused || (usable && result->summary.stickUntouched));
+        // A Carry On refused before its first write (DJ software running,
+        // the backup locked, no room) leaves the stick as partly restored
+        // as before: the offer stays, with the stick still there, so the
+        // user can press Carry On again (#232). One the user stopped
+        // offers nothing, as a first run stopped does.
+        const bool untouchedNotStopped =
+            usable && result->summary.stickUntouched && status != RestoreSummary::Status::Cancelled;
+        if (m_runIsCarryOn && (refused || untouchedNotStopped) && !driveRemoved && !pulled) {
+            m_rerun.returnCarryOn();
+        }
+        if (refused) {
+            settleRestoreRecord({RecordEnding::Kind::NothingWritten, 0});
+        } else if (usable) {
+            settleRestoreRecord(recordEndingFor(result->summary));
+        } else {
+            settleRestoreRecord({RecordEnding::Kind::Stopped, 0});
+        }
     }
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);
@@ -1139,8 +1179,8 @@ void RestoreStickBackupController::onRestoreFinished()
     applySummary(result->summary);
     // A stick Seabass cannot tell again later gets no record: said where
     // the restore did not end complete (#232).
-    if (result->summary.status != RestoreSummary::Status::Restored && !result->summary.stickUntouched
-        && !m_recordNoted) {
+    const RecordEnding::Kind ending = recordEndingFor(result->summary).kind;
+    if (ending != RecordEnding::Kind::Complete && ending != RecordEnding::Kind::NothingWritten && !m_recordNoted) {
         const QString sentence =
             m_lastTargetIdentity.isEmpty()
                 ? tr(" Seabass cannot recognise this USB Stick again later, so it will not remind you that "
@@ -1191,21 +1231,82 @@ void RestoreStickBackupController::noteRestoreBegins(const QString &targetRoot, 
     emit unfinishedRestoresChanged();
 }
 
-void RestoreStickBackupController::settleRestoreRecord(bool complete, bool nothingWritten)
+RestoreStickBackupController::RecordEnding
+RestoreStickBackupController::recordEndingFor(const RestoreSummary &s)
+{
+    if (s.stickUntouched) {
+        return {RecordEnding::Kind::NothingWritten, 0};
+    }
+    // Every file of the backup on the stick: problems of another kind (a
+    // finding of the library check, a file the backup holds only in part,
+    // one it refuses to place) do not make it half restored, and restoring
+    // again would not change them.
+    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed;
+    switch (s.status) {
+    case RestoreSummary::Status::Restored:
+        return {RecordEnding::Kind::Complete, 0};
+    case RestoreSummary::Status::RestoredWithProblems:
+        return everyFileThere ? RecordEnding{RecordEnding::Kind::Complete, 0}
+                              : RecordEnding{RecordEnding::Kind::EndedWithProblems,
+                                             static_cast<qint64>(s.writeErrors.size())};
+    case RestoreSummary::Status::Cancelled:
+    case RestoreSummary::Status::Failed:
+        break;
+    }
+    return {RecordEnding::Kind::Stopped, 0};
+}
+
+QString RestoreStickBackupController::waitingText() const
+{
+    const QString gone = m_rerun.waitingFor();
+    if (gone.isEmpty()) {
+        return {};
+    }
+    const QString target = QDir::toNativeSeparators(m_restoreTarget);
+    if (gone == m_restoreTarget) {
+        return m_targetLeftPartly
+            ? QStringLiteral("The USB Stick is only partly restored. Plug it back in: Seabass checks it and then offers "
+                             "Carry On, which restores the rest.")
+            : QStringLiteral("The USB Stick was pulled out before anything was written to it. Plug it back in: Seabass "
+                             "checks it and then offers Carry On, which restores it.");
+    }
+    const QString backupStick = QStringLiteral("The USB Stick holding the backup, %1, was pulled out. ")
+                                    .arg(QDir::toNativeSeparators(gone));
+    return backupStick
+           + (m_targetLeftPartly
+                  ? QStringLiteral("%1 is only partly restored. Plug the backup's stick back in: Seabass checks it and "
+                                   "then offers Carry On, which restores the rest.")
+                  : QStringLiteral("Nothing was written to %1. Plug the backup's stick back in: Seabass checks it and "
+                                   "then offers Carry On, which restores it."))
+                 .arg(target);
+}
+
+void RestoreStickBackupController::settleRestoreRecord(RecordEnding ending)
 {
     if (m_lastTargetIdentity.isEmpty()) {
         return;
     }
-    if (complete) {
+    if (ending.kind == RecordEnding::Kind::Complete) {
         m_unfinished.remove(m_lastTargetIdentity);
-    } else if (nothingWritten) {
+    } else if (ending.kind == RecordEnding::Kind::NothingWritten) {
         if (m_recordBefore) {
             m_unfinished.put(*m_recordBefore);
         } else {
             m_unfinished.remove(m_lastTargetIdentity);
         }
     } else {
-        m_unfinished.markStopped(m_lastTargetIdentity, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        const auto noted = ending.kind == RecordEnding::Kind::EndedWithProblems ? m_unfinished.find(m_lastTargetIdentity)
+                                                                                : UnfinishedRestoreStore::Result{};
+        if (noted.lookup == UnfinishedRestoreStore::Lookup::Found) {
+            UnfinishedRestore record = noted.restore;
+            record.stoppedUtc = now;
+            record.endedWithProblems = true;
+            record.filesMissed = ending.filesMissed;
+            m_unfinished.put(record);
+        } else {
+            m_unfinished.markStopped(m_lastTargetIdentity, now);
+        }
     }
     ++m_unfinishedRevision;
     emit unfinishedRestoresChanged();
@@ -1236,7 +1337,9 @@ QVariantMap RestoreStickBackupController::unfinishedRestoreFor(const QString &ta
             {QStringLiteral("exact"), r.exact},
             {QStringLiteral("stickLabel"), r.stickLabel},
             {QStringLiteral("startedUtc"), r.startedUtc},
-            {QStringLiteral("stoppedUtc"), r.stoppedUtc}};
+            {QStringLiteral("stoppedUtc"), r.stoppedUtc},
+            {QStringLiteral("endedWithProblems"), r.endedWithProblems},
+            {QStringLiteral("filesMissed"), r.filesMissed}};
 }
 
 void RestoreStickBackupController::leaveStickAsItIs(const QString &targetRoot)
@@ -1285,6 +1388,11 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
     map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
     map["keptAddedAfterStop"] = toVariantList(s.keptAddedAfterStop);
+    map["keptChangedAfterStop"] = toVariantList(s.keptChangedAfterStop);
+    // The overlay's heading: "finished" only over a stick that holds the
+    // whole backup now; one stopped or missing files is not (delta NIT).
+    const bool stopped = s.status == RestoreSummary::Status::Cancelled || s.status == RestoreSummary::Status::Failed;
+    map["leftPartly"] = !unfinishedSentence(s).isEmpty() || (stopped && (!s.stickUntouched || s.stillPartlyRestored));
     map["bytesWritten"] = static_cast<qlonglong>(s.bytesWritten);
     QVariantList rejected;
     for (const auto &[name, reason] : s.rejected) {
@@ -1323,6 +1431,9 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     }
     if (!s.keptAddedAfterStop.empty()) {
         notesAfter += QLatin1Char(' ') + keptAddedAfterStopSentence(s.keptAddedAfterStop);
+    }
+    if (!s.keptChangedAfterStop.empty()) {
+        notesAfter += QLatin1Char(' ') + keptChangedAfterStopSentence(s.keptChangedAfterStop);
     }
     switch (s.status) {
     case RestoreSummary::Status::Restored:

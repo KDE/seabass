@@ -106,6 +106,8 @@ public:
     void setDamageStillOffersCarryOn(bool offers) { m_damageStillOffersCarryOn = offers; }
     bool running() const { return m_running; }
     bool waiting() const { return m_watch.armed(); }
+    // The stick waited for: the one that went (a task may work on two).
+    QString waitingFor() const { return m_watch.armed() ? m_watch.mountPoint() : QString(); }
     // Anything left that could run again or be offered: a stick waited
     // for, a late pull still listened for, or "Carry on" offered.
     bool pending() const { return m_watch.armed() || m_settle.isActive() || m_carryOnOffered; }

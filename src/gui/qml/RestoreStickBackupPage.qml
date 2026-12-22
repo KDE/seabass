@@ -213,8 +213,12 @@ Page {
             return "";
         }
         const when = root.friendlyTimestamp(r.stoppedUtc || r.startedUtc);
-        let text = "A restore of this stick from " + r.backupName + " did not finish"
-            + (when.length > 0 ? " (" + when + ")" : "") + ", so it holds only part of that backup. ";
+        const missed = r.filesMissed === 1 ? "1 file" : r.filesMissed > 1 ? r.filesMissed + " files" : "some files";
+        let text = "A restore of this stick from " + r.backupName
+            + (r.endedWithProblems === true ? " ended with problems" : " did not finish")
+            + (when.length > 0 ? " (" + when + ")" : "")
+            + (r.endedWithProblems === true ? ": " + missed + " could not be put back, so it" : ", so it")
+            + " holds only part of that backup. ";
         if (r.archiveFound !== true) {
             text += "That backup is no longer where it was: choose it below to restore it again.";
         } else if (r.archiveChanged === true) {
@@ -705,8 +709,7 @@ Page {
                 Layout.fillWidth: true
                 visible: root.controller.waitingForStick === true
                 wrapMode: Text.WordWrap
-                text: "The USB Stick is only partly restored. Plug it back in: Seabass checks it and then offers "
-                    + "Carry On, which restores the rest."
+                text: root.controller.waitingText
             }
             RowLayout {
                 objectName: "carryOnRow"
@@ -1212,7 +1215,7 @@ Page {
             ? "Restoring onto " + (root.selectedDisk ? (root.selectedDisk.label.length > 0 ? root.selectedDisk.label : "the drive")
                                                      : (root.resumed && root.stickJobs && (root.stickJobs.runningName || "").length > 0
                                                         ? root.stickJobs.runningName : "the drive"))
-            : (root.hasResult ? "Restore finished" : "Restore stopped")
+            : (root.hasResult && !root.controller.result.leftPartly ? "Restore finished" : "Restore stopped")
 
         // Which backup this is, by its file, while it runs and in the
         // report after: the form that named it is covered.
@@ -1298,8 +1301,7 @@ Page {
             Layout.fillWidth: true
             visible: !root.restoring && root.controller.waitingForStick === true
             wrapMode: Text.WordWrap
-            text: "The USB Stick is only partly restored. Plug it back in: Seabass checks it and then offers "
-                + "Carry On here, which restores the rest."
+            text: root.controller.waitingText
         }
         RowLayout {
             objectName: "overlayCarryOnRow"

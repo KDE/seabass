@@ -883,6 +883,20 @@ TestCase {
         compare(overlay.visible, false);
     }
 
+    // A report over a stick left only partly restored is not headed
+    // "Restore finished" (S6b delta NIT).
+    function test_aPartlyRestoredReportIsNotHeadedFinished() {
+        var page = makePage([makeDisk({})], {
+            result: {filesWritten: 3, filesUnchanged: 0, directoriesCreated: 0, extrasRemoved: 0, rejected: [],
+                     writeErrors: ["Contents/b.mp3: cut"], warnings: [], missingTracks: [], databaseChecked: true,
+                     leftPartly: true},
+            statusMessage: "Restored 3 files. 1 file could not be written, so the USB Stick is only partly restored.",
+        });
+        var overlay = findChild(page, "restoreOverlay");
+        compare(overlay.visible, true);
+        compare(overlay.title, "Restore stopped");
+    }
+
     // Refused or failed before any report: the reason is on the overlay,
     // since the form's own error line is scrolled out of sight by then.
     function test_aRestoreThatStopsWithoutAReportSaysWhyOnTheOverlay() {

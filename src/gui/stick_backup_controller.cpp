@@ -28,6 +28,7 @@
 #include <chrono>
 #include <filesystem>
 #include <optional>
+#include <utility>
 
 #include "gui/edit/archive_location.hpp"
 #include "application/path_key.hpp"
@@ -121,6 +122,18 @@ QString warningCountText(int count)
     return count == 1 ? StickBackupController::tr("1 warning") : StickBackupController::tr("%n warnings", "", count);
 }
 
+// The same backup file, also when spelled another way.
+bool sameArchiveFile(const QString &a, const QString &b)
+{
+    if (a.isEmpty() || b.isEmpty()) {
+        return false;
+    }
+    const QFileInfo left(a);
+    const QFileInfo right(b);
+    return left.absoluteFilePath() == right.absoluteFilePath()
+        || (left.exists() && right.exists() && left.canonicalFilePath() == right.canonicalFilePath());
+}
+
 }  // namespace
 
 
@@ -166,6 +179,9 @@ struct StickBackupController::RunResult
     VerifyOutcome verify;
     CompactionOutcome compaction;
     QString refusal;
+    // Refused because the backup the run would update is not the one the
+    // user agreed to: the page points at it, and asks for it (#232).
+    QString otherArchive;
 };
 
 StickBackupController::StickBackupController(QObject *parent) : QObject(parent)
@@ -235,7 +251,8 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
     m_enginePath = enginePath;
     m_stickRoot = pathToQString(pathFromQString(anyPath).parent_path());
     m_stickIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_stickRoot);
-    m_halfRestoredConfirmedFor.clear();
+    m_halfRestoredConfirmedArchive.clear();
+    m_newArchiveOnly.clear();
     m_backupDirectory = backupDirectory;
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();
@@ -813,8 +830,12 @@ void StickBackupController::backUp()
     const QString stickRoot = m_stickRoot;
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up a USB stick"));
+    // The answer to the half-restored question is for this run only (#232).
+    const QString confirmedArchive = std::exchange(m_halfRestoredConfirmedArchive, QString());
+    const QString newArchiveOnly = std::exchange(m_newArchiveOnly, QString());
     m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, stickRoot, rekordboxPath, enginePath,
-                                               chosenByName = m_archiveChosenByName]() mutable {
+                                               chosenByName = m_archiveChosenByName, confirmedArchive, newArchiveOnly,
+                                               strongId = m_stickIdAtRead]() mutable {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("backup");
         result->refusal = refuseIfDjSoftwareRunning();
@@ -829,12 +850,40 @@ void StickBackupController::backUp()
         options.stickIdentifier = info.stickIdentifier;
         options.legacyStickIdentifier = info.legacyStickIdentifier;
         options.readLibraryIdentity = libraryIdentityReader(rekordboxPath, enginePath, true, options.cancel);
-        // For the same reasons the backup itself is looked for again. A
-        // typed name is a choice, and stays.
-        if (!chosenByName && application::takeCertainArchive(options)) {
-            // The page's default name is for a backup without one. The
-            // preview after the run brings this backup to the page.
+        if (!newArchiveOnly.isEmpty()) {
+            // New Backup on a half-restored stick: that file, made new, or
+            // nothing. Looking for this stick's backup would find the good
+            // one the restore came from, and update it (#232).
+            options.archivePath = pathFromQString(newArchiveOnly);
+            std::error_code ec;
+            if (fs::exists(options.archivePath, ec) || ec) {
+                result->refusal = StickBackupController::tr(
+                                      "%1 appeared in the backup folder before the new backup started, so nothing "
+                                      "was written. Press Back Up Now again to choose.")
+                                      .arg(QFileInfo(newArchiveOnly).fileName());
+                return result;
+            }
+        } else if (!chosenByName && application::takeCertainArchive(options)) {
+            // For the same reasons the backup itself is looked for again. A
+            // typed name is a choice, and stays. The page's default name is
+            // for a backup without one. The preview after the run brings
+            // this backup to the page.
             options.userName.reset();
+        }
+        // A half-restored stick updates only the backup the user agreed to,
+        // checked here on the file the run writes: the search above, or a
+        // preview after the question, may have moved to another (#232).
+        if (newArchiveOnly.isEmpty() && !strongId.isEmpty()) {
+            const QString writing = pathToQString(options.archivePath);
+            if (!sameArchiveFile(writing, confirmedArchive)
+                && UnfinishedRestoreStore().find(strongId).lookup != UnfinishedRestoreStore::Lookup::None) {
+                result->refusal = StickBackupController::tr(
+                                      "This USB Stick is only partly restored, and the backup to update is %1. Nothing "
+                                      "was written. Press Back Up Now again to decide for that backup.")
+                                      .arg(QFileInfo(writing).fileName());
+                result->otherArchive = writing;
+                return result;
+            }
         }
         // Stopped at any point up to here (the DJ software scan, the
         // archive search, its library read) must not go on to execute():
@@ -886,9 +935,12 @@ void StickBackupController::backUp()
 
 bool StickBackupController::askIfHalfRestored()
 {
-    if (m_stickIdAtRead.isEmpty() || m_halfRestoredConfirmedFor == m_stickIdAtRead) {
+    if (m_stickIdAtRead.isEmpty() || sameArchiveFile(m_halfRestoredConfirmedArchive, m_archivePath)) {
         return false;
     }
+    // Asked anew: an answer for another backup does not count.
+    m_halfRestoredConfirmedArchive.clear();
+    m_newArchiveOnly.clear();
     const auto found = UnfinishedRestoreStore().find(m_stickIdAtRead);
     if (found.lookup == UnfinishedRestoreStore::Lookup::None) {
         return false;
@@ -897,13 +949,8 @@ bool StickBackupController::askIfHalfRestored()
     if (found.lookup == UnfinishedRestoreStore::Lookup::Unknown) {
         info[QStringLiteral("unknown")] = true;
     } else {
-        const QFileInfo restoredFrom(found.restore.archivePath);
-        const QFileInfo updating(m_archivePath);
         info[QStringLiteral("backupName")] = found.restore.backupName;
-        info[QStringLiteral("sameBackup")] =
-            restoredFrom.absoluteFilePath() == updating.absoluteFilePath()
-            || (restoredFrom.exists() && updating.exists()
-                && restoredFrom.canonicalFilePath() == updating.canonicalFilePath());
+        info[QStringLiteral("sameBackup")] = sameArchiveFile(found.restore.archivePath, m_archivePath);
     }
     emit halfRestoredStick(info);
     return true;
@@ -914,7 +961,7 @@ void StickBackupController::backUpAnyway()
     if (busy() || m_pending || m_stickIdAtRead.isEmpty()) {
         return;
     }
-    m_halfRestoredConfirmedFor = m_stickIdAtRead;
+    m_halfRestoredConfirmedArchive = m_archivePath;
     backUp();
 }
 
@@ -932,7 +979,9 @@ void StickBackupController::backUpToNewFile()
             m_archivePath = candidate;
             forgetArchiveState();
             emit configuredChanged();
-            backUpAnyway();
+            m_newArchiveOnly = candidate;
+            m_halfRestoredConfirmedArchive = candidate;
+            backUp();
             return;
         }
     }
@@ -1429,6 +1478,11 @@ void StickBackupController::onRunFinished()
         return;
     }
     if (!result->refusal.isEmpty()) {
+        if (!result->otherArchive.isEmpty() && result->otherArchive != m_archivePath) {
+            m_archivePath = result->otherArchive;
+            forgetArchiveState();
+            emit configuredChanged();
+        }
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true);
         refreshPreview(true);

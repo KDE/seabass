@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -34,6 +35,10 @@ struct UnfinishedRestore
     // Empty while the restore runs, or when it was cut off with no word
     // (a crash, a power cut).
     QString stoppedUtc;
+    // The restore ran to its end, but files could not be put back
+    // (filesMissed of them; 0 when the count is not known).
+    bool endedWithProblems = false;
+    qint64 filesMissed = 0;
 
     bool operator==(const UnfinishedRestore &) const = default;
 };
@@ -43,9 +48,11 @@ struct UnfinishedRestore
 // Without it, the usual next step after a cut-off restore, Update Backup,
 // writes the half-restored stick over the very backup it came from.
 //
-// One JSON file, rewritten whole and atomically. A file that cannot be
-// read is not overwritten: it is set aside under another name, logged,
-// and the lookup that met it answers Unknown.
+// One JSON file, rewritten whole and atomically, each change under a
+// lock file so two Seabass runs do not lose one another's record. A file
+// that cannot be read is not overwritten: it is set aside under another
+// name, logged, and every lookup of a stick it may name answers Unknown
+// while the set-aside file is there.
 class UnfinishedRestoreStore
 {
 public:
@@ -84,11 +91,31 @@ public:
     static void setChangeListener(std::function<void()> listener);
 
 private:
-    // Every record, or nothing when the file exists and cannot be read
-    // (then set aside).
-    std::optional<std::vector<UnfinishedRestore>> readAll() const;
-    bool writeAll(const std::vector<UnfinishedRestore> &all) const;
-    bool writeFile(const std::vector<UnfinishedRestore> &all) const;
+    // What the file holds. After a file that could not be read was set
+    // aside, the new one names it (setAside), and lists the sticks known
+    // since (known: their record was written or removed after it): any
+    // other stick may be named in the set-aside file, so it is Unknown,
+    // for every reader and after a restart, while that file is there.
+    struct State
+    {
+        std::vector<UnfinishedRestore> restores;
+        QString setAside;
+        QStringList known;
+    };
+    // The file as it is, or nothing when it exists and cannot be read
+    // (set aside when it opened but did not parse; left in place when it
+    // did not open, as it may be whole). Called with the lock held.
+    std::optional<State> readState() const;
+    bool writeState(const State &state) const;
+    // Tells the change listener, once the lock is let go, of a write.
+    void tellIfWritten() const;
+    Result findLocked(const QString &strongId) const;
+    bool putLocked(const UnfinishedRestore &restore) const;
+    bool markStoppedLocked(const QString &strongId, const QString &stoppedUtc) const;
+    bool removeLocked(const QString &strongId) const;
+    bool writeFile(const State &state) const;
+    // A stick's record was written or removed: it is known again.
+    static void noteKnown(State &state, const QString &strongId);
 
     QString m_path;
     mutable QString m_setAside;

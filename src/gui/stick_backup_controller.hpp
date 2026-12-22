@@ -342,9 +342,13 @@ private:
     // be told for certain (strongStickIdentityAt). A backup of another one
     // is refused, and the page then starts over with the one that is there.
     QString m_stickIdAtRead;
-    // The stick whose half-restored state the user chose to back up
-    // anyway; asked again for another stick (#232).
-    QString m_halfRestoredConfirmedFor;
+    // The backup the user chose to update from a half-restored stick
+    // anyway (#232). Good for the next run only, and only for that file:
+    // the run checks the file it finally writes against it.
+    QString m_halfRestoredConfirmedArchive;
+    // New Backup on a half-restored stick: the next run creates this file,
+    // or writes nothing. It never moves to another backup.
+    QString m_newArchiveOnly;
     bool askIfHalfRestored();
     QString m_stickIdentifier;
     QString m_legacyStickIdentifier;

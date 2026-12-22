@@ -59,6 +59,8 @@ public:
              const QString &rekordboxPath, const QString &enginePath, const QStringList &mustStillBeThere = {});
     void disarm();
     bool armed() const { return m_armed; }
+    // The stick waited for, while armed().
+    QString mountPoint() const { return m_mountPoint; }
     bool checking() const { return m_checking; }
 
     // The library id at a mount point now, in the form of the one given to

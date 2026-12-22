@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -79,6 +80,13 @@ struct LibraryCheckMessage : std::runtime_error
 
 using RestoredLibraryCheck = std::function<std::optional<std::vector<std::string>>(const std::filesystem::path &targetRoot)>;
 
+// What a file on the target looked like: enough to tell it was changed.
+struct RestoreExtraStamp {
+    std::uint64_t size = 0;
+    std::int64_t mtimeUnix = 0;
+    bool operator==(const RestoreExtraStamp &) const = default;
+};
+
 struct RestoreOptions
 {
     std::filesystem::path archivePath;
@@ -116,6 +124,11 @@ struct RestoreOptions
     // kept and listed in RestoreSummary::keptAddedAfterStop. Unset: every
     // extra goes, as Exact says.
     std::optional<std::set<std::string>> removableExtras;
+    // Exact, with removableExtras: the size and time each of those files
+    // had when the earlier run stopped (RestoreSummary::extraStamps). One
+    // that differs now was changed since, by a player or a computer, and
+    // is kept and named in RestoreSummary::keptChangedAfterStop.
+    std::map<std::string, RestoreExtraStamp> removableExtraStamps;
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
     // The label the target stick carries. A Denon player mounts a stick
@@ -265,8 +278,9 @@ struct RestoreSummary
     // one of them is set.
     bool archiveReadFailed = false;
     bool targetWriteFailed = false;
-    // Stopped in the compare phase, before the restore touched the
-    // stick's library: no file written, none removed, no folder made
+    // Ended before the restore touched the stick's library (refused,
+    // locked, no room, cancelled or stopped while comparing): no file
+    // written, none removed, no folder made
     // (the archive's own lock and journal, when it is kept on the stick,
     // may have been written before). Only then is the library known to
     // be as it was (#342); filesWritten == 0 is not that (a pull during
@@ -315,6 +329,12 @@ struct RestoreSummary
     // holds a kept file is named by that file, not by itself. Not a
     // warning: keeping them is what the person would want.
     std::vector<std::string> keptAddedAfterStop;
+    // Exact: size and time of each regular file in extrasFound, keyed as
+    // extrasFound names it, for a later Carry On to see what changed.
+    std::map<std::string, RestoreExtraStamp> extraStamps;
+    // Exact with removableExtraStamps: files that were there when the
+    // earlier run stopped but have changed since. Kept, never removed.
+    std::vector<std::string> keptChangedAfterStop;
     std::uint64_t bytesWritten = 0;
     std::vector<std::pair<std::string, std::string>> rejected;
     std::vector<std::string> writeErrors;

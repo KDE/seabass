@@ -1481,6 +1481,21 @@ namespace {
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
 {
     RestoreSummary summary;
+    // Every way out before the first write (#232): the stick is as this
+    // run found it, which the page says, and the record of an earlier
+    // restore stays as it was. A stick already partly restored is not
+    // "unchanged" in the sense the user reads.
+    const auto untouched = [&summary, &options](std::string reason, const char *after = "") {
+        summary.stickUntouched = true;
+        summary.stillPartlyRestored = options.targetPartlyRestored;
+        summary.message = std::move(reason)
+                          + (options.targetPartlyRestored
+                                 ? "; nothing more was written, and the stick is still only partly restored from the "
+                                   "restore that stopped earlier"
+                                 : "; nothing was changed")
+                          + after;
+        return summary;
+    };
     // Held for the whole call, before the recovering open below: recovery
     // truncates an in-flight archive, so this must exclude a concurrent
     // BackupStick/CompactStickBackup/another restore on the same archive,
@@ -1491,8 +1506,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         lock = std::make_unique<infrastructure::backup::StickWriteLock>(
             journal::lockPathFor(options.archivePath));
     } catch (const infrastructure::backup::StickBusyError &e) {
-        summary.message = e.what();
-        return summary;
+        return untouched(e.what());
     } catch (const std::exception &e) {
         // Only a folder nobody can write to (a read-only share, a
         // write-protected folder) may do without the lock: nothing can be
@@ -1500,15 +1514,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // disk, a lock file another account owns -- is reported, not
         // quietly run unlocked beside a backup that may hold the lock.
         if (folderIsWritable(options.archivePath.parent_path())) {
-            summary.message = std::string("could not lock the backup: ") + e.what();
-            return summary;
+            return untouched(std::string("could not lock the backup: ") + e.what());
         }
         opened.canWrite = false;
     }
     opened.ioFailed = failures.archiveRead;
     if (!opened.open(options.archivePath, Opened::Journal::Recover)) {
-        summary.message = opened.error;
-        return summary;
+        return untouched(opened.error);
     }
     // Half is a deliberately blunt line. A handful of unreadable entries
     // among thousands is already handled per-file below (one line in
@@ -1520,14 +1532,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // "Restored 9 files, but with problems" as the first hint of the
     // real scale of it -- past the point of taking the target stick back.
     if (const std::size_t total = opened.reader->entries().size(); total > 0 && opened.unreadableEntries * 2 > total) {
-        summary.message = std::to_string(opened.unreadableEntries) + " of " + std::to_string(total)
-                          + " entries in this backup have no readable data: the archive appears to be damaged; nothing was restored";
-        return summary;
+        return untouched(std::to_string(opened.unreadableEntries) + " of " + std::to_string(total)
+                         + " entries in this backup have no readable data: the archive appears to be damaged");
     }
     std::error_code ec;
     if (!fs::is_directory(options.targetRoot, ec)) {
-        summary.message = "the restore target is not a directory: " + seabass::pathToUtf8(options.targetRoot);
-        return summary;
+        return untouched("the restore target is not a directory: " + seabass::pathToUtf8(options.targetRoot));
     }
     // The background prefetches reading the target stop, and nothing is
     // replaced until they have let go of its files (#229): Windows refuses
@@ -1548,30 +1558,25 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     switch (reads.entered()) {
     case PrefetchRegistry::Entered::Cancelled:
     case PrefetchRegistry::Entered::Quitting:
-        summary.message = "cancelled; nothing was changed";
-        return summary;
+        return untouched("cancelled");
     case PrefetchRegistry::Entered::StickGone:
-        summary.message = "the stick was removed, and what came back could not be verified as the same stick; nothing was changed";
-        return summary;
+        return untouched("the stick was removed, and what came back could not be verified as the same stick");
     case PrefetchRegistry::Entered::StickElsewhere:
-        summary.message = "the stick was removed and came back at another place; nothing was changed";
-        return summary;
+        return untouched("the stick was removed and came back at another place");
     case PrefetchRegistry::Entered::LibraryClosed:
-        summary.message = "the target folder was closed; nothing was changed";
-        return summary;
+        return untouched("the target folder was closed");
     case PrefetchRegistry::Entered::Clear:
         break;
     }
     if (reads.stickCameBack()
         && !infrastructure::stickCatalogsChangedSince(catalogsBefore, targetPioneer, targetEngine).empty()) {
-        summary.message = "the stick was changed elsewhere while Seabass waited for it to come back; nothing was changed";
-        return summary;
+        return untouched("the stick was changed elsewhere while Seabass waited for it to come back");
     }
     // A backup kept on the target itself was open on the filesystem that
     // went away: nothing more can be read from it.
     if (reads.stickCameBack() && pathIsAtOrUnder(seabass::pathToUtf8(options.archivePath), targetRoot)) {
-        summary.message = "the stick was removed while the restore waited, and the backup on it with it; nothing was changed. Start the restore again";
-        return summary;
+        return untouched("the stick was removed while the restore waited, and the backup on it with it",
+                         ". Start the restore again");
     }
 
     RestoreProgress progress;
@@ -1670,13 +1675,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     };
     const std::optional<std::uint64_t> freeBytes = freeBytesAtTarget();
     if (!freeBytes) {
-        summary.message = "the free space on the target could not be measured";
-        return summary;
+        return untouched("the free space on the target could not be measured");
     }
     if (*freeBytes < plan.bytesToWrite + options.freeSpaceMarginBytes) {
-        summary.message = "not enough free space on the target: needs " + std::to_string(plan.bytesToWrite + options.freeSpaceMarginBytes)
-                          + " bytes, " + std::to_string(*freeBytes) + " available";
-        return summary;
+        return untouched("not enough free space on the target: needs "
+                         + std::to_string(plan.bytesToWrite + options.freeSpaceMarginBytes) + " bytes, "
+                         + std::to_string(*freeBytes) + " available");
     }
 
     // The folders of what is restored are made only while the target is there (execute() refused one that
@@ -1758,8 +1762,32 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                      extras.end());
     }
 
+    // The size and time of a regular file among the extras, or nothing.
+    const auto stampOf = [&](const std::string &extra) -> std::optional<RestoreExtraStamp> {
+        std::error_code ec;
+        const fs::path onStick = longPathSafe(options.targetRoot / seabass::pathFromUtf8(extra));
+        if (!fs::is_regular_file(fs::symlink_status(onStick, ec)) || ec) {
+            return std::nullopt;
+        }
+        RestoreExtraStamp stamp;
+        stamp.size = fs::file_size(onStick, ec);
+        if (ec) {
+            return std::nullopt;
+        }
+        const auto mtime = fs::last_write_time(onStick, ec);
+        if (ec) {
+            return std::nullopt;
+        }
+        stamp.mtimeUnix = toUnixSeconds(mtime);
+        return stamp;
+    };
     if (options.exact) {
         summary.extrasFound = extras;
+        for (const std::string &extra : extras) {
+            if (const auto stamp = stampOf(extra)) {
+                summary.extraStamps[extra] = *stamp;
+            }
+        }
     }
     if (options.exact && options.removableExtras) {
         // Only what was on the stick when the earlier run stopped goes;
@@ -1769,27 +1797,57 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         for (const std::string &path : *options.removableExtras) {
             removableKeys.insert(normalizedPathKey(path));
         }
+        // A file that was there at the stop but looks different now was
+        // changed since (a player wrote its library, a computer its
+        // music): it is kept as well, and named apart.
+        std::map<std::string, RestoreExtraStamp> stampAtStop;
+        for (const auto &[path, stamp] : options.removableExtraStamps) {
+            stampAtStop[normalizedPathKey(path)] = stamp;
+        }
         std::vector<std::string> kept;
+        std::set<std::string> changed;
         std::vector<std::string> removable;
         for (const std::string &extra : extras) {
-            (removableKeys.count(normalizedPathKey(extra)) != 0 ? removable : kept).push_back(extra);
+            const std::string key = normalizedPathKey(extra);
+            if (removableKeys.count(key) == 0) {
+                kept.push_back(extra);
+                continue;
+            }
+            const auto before = stampAtStop.find(key);
+            if (before != stampAtStop.end()) {
+                const auto now = stampOf(extra);
+                if (!now || !(*now == before->second)) {
+                    kept.push_back(extra);
+                    changed.insert(extra);
+                    continue;
+                }
+            }
+            removable.push_back(extra);
         }
-        std::vector<std::string> keptKeys;
+        // Every folder that holds a kept path, found by walking each kept
+        // path's parents once: a set lookup per folder afterwards.
+        std::set<std::string> foldersHoldingKept;
         for (const std::string &path : kept) {
-            keptKeys.push_back(normalizedPathKey(path));
+            std::string key = normalizedPathKey(path);
+            for (std::size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0;
+                 slash = key.rfind('/', slash - 1)) {
+                if (!foldersHoldingKept.insert(key.substr(0, slash)).second) {
+                    break;
+                }
+            }
         }
-        const auto holdsAKeptPath = [&keptKeys](const std::string &folder) {
-            const std::string prefix = normalizedPathKey(folder) + "/";
-            return std::any_of(keptKeys.begin(), keptKeys.end(),
-                               [&prefix](const std::string &key) { return key.compare(0, prefix.size(), prefix) == 0; });
+        const auto holdsAKeptPath = [&foldersHoldingKept](const std::string &folder) {
+            return foldersHoldingKept.count(normalizedPathKey(folder)) != 0;
         };
         removable.erase(std::remove_if(removable.begin(), removable.end(), holdsAKeptPath), removable.end());
         for (const std::string &path : kept) {
-            if (!holdsAKeptPath(path)) {
-                summary.keptAddedAfterStop.push_back(path);
+            if (holdsAKeptPath(path)) {
+                continue;
             }
+            (changed.count(path) != 0 ? summary.keptChangedAfterStop : summary.keptAddedAfterStop).push_back(path);
         }
         std::sort(summary.keptAddedAfterStop.begin(), summary.keptAddedAfterStop.end());
+        std::sort(summary.keptChangedAfterStop.begin(), summary.keptChangedAfterStop.end());
         extras = std::move(removable);
     }
 

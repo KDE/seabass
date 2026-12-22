@@ -41,7 +41,9 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -110,6 +112,7 @@ enum class Case
     ArchiveChangedWhileAway,
     AnotherBackupPickedWhileWaiting,
     LockedAtCarryOn,
+    BackupLockedAtCarryOn,
     PulledAgainWhileComparing,
     CancelledWhileComparing,
     PulledAgainBeforeThePlan,
@@ -142,6 +145,8 @@ std::string nameOf(Case c)
         return "another backup picked while waiting: ";
     case Case::LockedAtCarryOn:
         return "Exact, Carry On refused by a lock: ";
+    case Case::BackupLockedAtCarryOn:
+        return "Overlay, Carry On meets a locked backup: ";
     case Case::PulledAgainWhileComparing:
         return "pulled again while Carry On compares: ";
     case Case::CancelledWhileComparing:
@@ -173,6 +178,7 @@ struct Fixture
         if (withExtra) {
             // On the stick, not in the backup: Exact removes it.
             writeFile(target / "Contents" / "old-extra.mp3", std::string(1000, 'x'));
+            writeFile(target / "Contents" / "changed-extra.mp3", std::string(1000, 'y'));
         }
         writeFile(source / "Contents" / "a.mp3", std::string(400'000, 'a'));
         writeFile(source / "Contents" / "Sub" / "b.mp3", std::string(300'000, 'b'));
@@ -370,6 +376,9 @@ void aPulledRestoreOffersCarryOn(Case c)
         // not the restore's to remove, Exact or not.
         writeFile(f.target / "Contents" / "added-later.mp3", std::string(1000, 'n'));
         writeFile(f.target / "Contents" / "New Folder" / "c.mp3", std::string(1000, 'c'));
+        // There at the stop, but changed since (delta review SHOULD 1):
+        // kept as well, and named apart.
+        writeFile(f.target / "Contents" / "changed-extra.mp3", std::string(2000, 'Y'));
     }
     if (c == Case::PlayerChangedAFile) {
         // A player rewrote the library meanwhile: neither as before the
@@ -394,8 +403,39 @@ void aPulledRestoreOffersCarryOn(Case c)
         spinUntil([&] { return runs > 1 || page.canCarryOn(); }, 500);
         spinABit();
         expect(runs == 1 && page.canCarryOn(), what + "refused, nothing runs and Carry On is still offered");
+        // Saved there meanwhile: Remove Lock looks for changes again
+        // before it writes (delta review MUST 5).
+        writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
         other.release();
         page.retryLockedAction();
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; }, 1000);
+        expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 1 && page.canCarryOn(),
+               what + "after the lock, Carry On looks again, names the file and asks before writing",
+               playerChanged.join(QLatin1Char(',')).toStdString());
+        page.carryOnAnyway();
+    } else if (c == Case::BackupLockedAtCarryOn) {
+        // The backup is locked (a backup into it runs) when Carry On is
+        // pressed: the run starts and stops before its first write. The
+        // stick is as partly restored as before, so the offer stays
+        // (delta review SHOULD 2), and once the lock goes Carry On ends
+        // the restore.
+        {
+            seabass::infrastructure::backup::StickWriteLock held(
+                seabass::infrastructure::stick_backup::journal::lockPathFor(f.archive));
+            page.carryOn();
+            spinUntil([&] { return runs == 2 && !page.busy(); });
+            spinABit();
+        }
+        const QString said = page.errorMessage() + QLatin1Char('|') + page.statusMessage();
+        expect(runs == 2 && page.canCarryOn(), what + "locked, nothing is written and Carry On is still offered",
+               said.toStdString());
+        expect(said.contains(QStringLiteral("still only partly restored")) && !said.contains(QStringLiteral("nothing was changed")),
+               what + "the page says the stick is still partly restored", said.toStdString());
+        page.carryOn();
+        spinUntil([&] { return runs == 3 && !page.busy(); });
+        expect(runs == 3 && !outcomes.isEmpty() && outcomes.back() == QStringLiteral("done") && !page.canCarryOn(),
+               what + "after the lock, Carry On ends the restore", outcomes.join(QLatin1Char(',')).toStdString());
+        return;
     } else if (c == Case::PulledWhileAsked) {
         // Pulled out again while the player question is open (review
         // NIT): the offer goes, and the page says so instead of going
@@ -497,6 +537,8 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(said.contains(QStringLiteral("still only partly restored")) && !said.contains(QStringLiteral("nothing was changed"))
                    && !said.contains(QStringLiteral("before anything was written")),
                what + "the page says it is still partly restored", said.toStdString());
+        expect(!page.result().contains(QStringLiteral("leftPartly")) || page.result().value(QStringLiteral("leftPartly")).toBool(),
+               what + "a report, if any, is not headed finished");
         if (pull) {
             f.putBack();
             spinUntil([&] { return page.canCarryOn(); }, 500);
@@ -510,17 +552,25 @@ void aPulledRestoreOffersCarryOn(Case c)
     expect(runs == 2 && !outcomes.isEmpty() && outcomes.back() == QStringLiteral("done"),
            what + "Carry On restored again, to the end", outcomes.join(QLatin1Char(',')).toStdString());
     expect(restoredWhole(f), what + "the stick holds the backup's files");
+    expect(!page.result().value(QStringLiteral("leftPartly")).toBool(), what + "the report is headed finished");
     if (exact) {
         expect(!fs::exists(f.target / "Contents" / "old-extra.mp3"), what + "the extra from before the stop is removed");
         expect(fs::exists(f.target / "Contents" / "added-later.mp3")
                    && fs::exists(f.target / "Contents" / "New Folder" / "c.mp3"),
                what + "files added after the stop stay");
-        expect(page.statusMessage().contains(QStringLiteral("added after the restore stopped"))
+        expect(page.statusMessage().contains(QStringLiteral("not on the USB Stick when the restore began"))
                    && page.statusMessage().contains(QStringLiteral("Contents/added-later.mp3"))
                    && page.statusMessage().contains(QStringLiteral("Contents/New Folder/c.mp3")),
                what + "the page names them", page.statusMessage().toStdString());
         expect(page.result().value(QStringLiteral("keptAddedAfterStop")).toList().size() == 2,
                what + "the report lists them");
+        expect(fs::exists(f.target / "Contents" / "changed-extra.mp3")
+                   && fs::file_size(f.target / "Contents" / "changed-extra.mp3") == 2000,
+               what + "an extra changed after the stop stays");
+        expect(page.statusMessage().contains(QStringLiteral("changed after the restore stopped: Contents/changed-extra.mp3")),
+               what + "the page names the changed extra", page.statusMessage().toStdString());
+        expect(page.result().value(QStringLiteral("keptChangedAfterStop")).toList().size() == 1,
+               what + "the report lists the changed extra apart");
     }
     expect(!page.canCarryOn() && !page.rerunForTesting().waiting(), what + "nothing is offered any more");
 }
@@ -591,6 +641,17 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
     expect(page.rerunForTesting().waiting(), what + "the late pull is waited for");
     expect(page.statusMessage().contains(QStringLiteral("only partly restored")),
            what + "the page says the stick is only partly restored", page.statusMessage().toStdString());
+    // The waiting line names the stick that went (delta review SHOULD 5).
+    const QString waiting = page.waitingText();
+    if (archiveSide) {
+        expect(waiting.contains(QStringLiteral("holding the backup")) && waiting.contains(QDir::toNativeSeparators(gone))
+                   && waiting.contains(QStringLiteral("Plug the backup's stick back in"))
+                   && waiting.contains(QDir::toNativeSeparators(f.mount()) + QStringLiteral(" is only partly restored")),
+               what + "the waiting line names the backup's stick as the one to plug in", waiting.toStdString());
+    } else {
+        expect(waiting.startsWith(QStringLiteral("The USB Stick is only partly restored. Plug it back in")),
+               what + "the waiting line names the restored stick", waiting.toStdString());
+    }
 
     readsFail = false;
     if (archiveSide) {
@@ -608,6 +669,52 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
         expect(restoredWhole(f), what + "Carry On restored the backup's files");
     }
     restoreArchiveReadForTesting = {};
+}
+
+// A first run cut before it wrote anything (delta review SHOULD 5): the
+// stick waited for was not written to, and the waiting line says so
+// instead of calling it partly restored.
+void aFirstRunCutBeforeAnyWriteSaysSo()
+{
+    const std::string what = "first run cut before any write: ";
+    Fixture f(false);
+    RestoreStickBackupController page;
+    page.rerunForTesting().watchForTesting().setCheck(
+        [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+    int runs = 0;
+    bool wasBusy = false;
+    QObject::connect(&page, &RestoreStickBackupController::busyChanged, &page, [&] {
+        if (page.busy() && !wasBusy) {
+            ++runs;
+        }
+        wasBusy = page.busy();
+    });
+    const QString mount = f.mount();
+    const fs::path target = f.target;
+    const fs::path away = f.away;
+    std::atomic<bool> cut = false;
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(mount);
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    // Set only now: the look at the backup above reads it too.
+    restoreArchiveReadForTesting = [&cut, mount, target, away] {
+        if (cut.exchange(true)) {
+            return;
+        }
+        fs::rename(target, away);
+        QMetaObject::invokeMethod(
+            qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
+    };
+    runs = 0;
+    page.restore(mount, false);
+    spinUntil([&] { return runs == 1 && !page.busy(); });
+    restoreArchiveReadForTesting = {};
+    spinABit();
+    const QString waiting = page.waitingText();
+    expect(cut && page.rerunForTesting().waiting(), what + "the run was cut and the stick is waited for");
+    expect(waiting.contains(QStringLiteral("before anything was written")) && !waiting.contains(QStringLiteral("partly restored")),
+           what + "the waiting line says nothing was written", waiting.toStdString());
+    page.rerunForTesting().cancel();
 }
 
 // The record of a restore that did not finish (#232, review MUST 3):
@@ -695,8 +802,16 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
                what + "leaving the stick as it is forgets the record");
         return;
     }
-    // A backup of the half-restored stick asks first (review MUST 3).
+    // A backup of the half-restored stick asks first (review MUST 3). The
+    // stick reads as the one the backup came from, as it does when a stick
+    // is restored from its own backup: the run's search then finds that
+    // backup by its identifier (delta review MUST 1 and 2).
     {
+        seabass::gui::StickBackupController::setStickReaderForTesting([](const QString &) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = "uuid-S";
+            return info;
+        });
         seabass::gui::StickBackupController backup;
         QVariantMap asked;
         int askedTimes = 0;
@@ -705,32 +820,67 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
                              asked = info;
                              ++askedTimes;
                          });
-        const QString backups = pathToQString(f.archive.parent_path());
+        const fs::path backups = f.archive.parent_path();
+        const QString backupsQ = pathToQString(backups);
         const QString rekordbox = pathToQString(f.target / "PIONEER");
-        const auto archiveTime = fs::last_write_time(f.archive);
-        const auto archiveSize = fs::file_size(f.archive);
-        backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backups);
+        // Byte for byte, not by size and time: an update in place that
+        // kept both would still have replaced the good copy.
+        const std::string goodBytes = readFile(f.archive);
+        const auto goodUnchanged = [&] { return readFile(f.archive) == goodBytes; };
+        backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backupsQ);
         spinUntil([&] { return !backup.busy(); }, 500);
         backup.backUp();
         spinABit();
         expect(askedTimes == 1 && asked.value(QStringLiteral("sameBackup")).toBool()
                    && asked.value(QStringLiteral("backupName")).toString() == QStringLiteral("SOURCE") && !backup.busy()
-                   && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize,
+                   && goodUnchanged(),
                what + "backing up over the backup it came from asks first and writes nothing");
-        backup.configure(QStringLiteral("OTHER"), rekordbox, QString(), backups);
+        // New Backup: that new file, never the good one the search finds.
+        backup.backUpToNewFile();
+        spinUntil([&] { return !backup.busy(); }, 3000);
+        expect(askedTimes == 1 && fs::exists(backups / "SOURCE (2).zip") && goodUnchanged(),
+               what + "New Backup writes a new file and leaves the restored one as it was",
+               backup.errorMessage().toStdString());
+        const auto secondTime = fs::exists(backups / "SOURCE (2).zip")
+            ? fs::last_write_time(backups / "SOURCE (2).zip")
+            : fs::file_time_type();
+        // The answer is for one backup and one run: a typed name, Back It
+        // Up Anyway, then the old name again asks again.
+        backup.setBackupName(QStringLiteral("TEST"));
         spinUntil([&] { return !backup.busy(); }, 500);
         backup.backUp();
         spinABit();
-        expect(askedTimes == 2 && !asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
-                   && !fs::exists(f.archive.parent_path() / "OTHER.zip"),
+        expect(askedTimes == 2 && !asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy(),
                what + "a backup into another file asks too");
-        backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backups);
-        spinUntil([&] { return !backup.busy(); }, 500);
-        backup.backUpToNewFile();
+        backup.backUpAnyway();
         spinUntil([&] { return !backup.busy(); }, 3000);
-        expect(askedTimes == 2 && fs::exists(f.archive.parent_path() / "SOURCE (2).zip")
-                   && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize,
-               what + "New Backup writes a new file and leaves the restored one as it was");
+        expect(fs::exists(backups / "TEST.zip") && goodUnchanged(), what + "agreed, the typed name gets the backup",
+               backup.errorMessage().toStdString());
+        backup.setBackupName(QStringLiteral("SOURCE"));
+        spinUntil([&] { return !backup.busy(); }, 500);
+        backup.backUp();
+        spinABit();
+        expect(askedTimes == 3 && asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
+                   && goodUnchanged(),
+               what + "back on the restored backup's name, it asks again and writes nothing");
+        // The run's own search moves off the file agreed to: refused, and
+        // asked again for the one it found.
+        backup.configure(QStringLiteral("OTHER"), rekordbox, QString(), backupsQ);
+        backup.backUp();
+        expect(askedTimes == 4 && !asked.value(QStringLiteral("sameBackup")).toBool(),
+               what + "a backup to a free name asks");
+        backup.backUpAnyway();
+        spinUntil([&] { return !backup.busy(); }, 3000);
+        const bool secondUnchanged = !fs::exists(backups / "SOURCE (2).zip")
+            || fs::last_write_time(backups / "SOURCE (2).zip") == secondTime;
+        expect(goodUnchanged() && secondUnchanged && backup.errorMessage().contains(QStringLiteral("Nothing was written")),
+               what + "a run whose search finds this stick's backup does not update it unasked",
+               backup.errorMessage().toStdString());
+        spinABit();
+        backup.backUp();
+        spinABit();
+        expect(askedTimes == 5 && goodUnchanged(), what + "and asks for that backup");
+        seabass::gui::StickBackupController::setStickReaderForTesting({});
     }
     // So does a copy from it: its backup step would update that backup,
     // and the new stick would get the half library.
@@ -765,7 +915,206 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         spinUntil([&] { return runs == 2 && !page.busy(); });
         expect(store.find(id).lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None,
                what + "gone once the restore finished");
+        // The good backup, kept through every question above, restores
+        // the whole library.
+        expect(restoredWhole(f), what + "restored from the kept backup, the stick holds all of it");
     }
+}
+
+
+// How a restore's end settles its record (delta review MUST 3): one where
+// every file got there is complete, one that missed files keeps the record
+// and says so, one that wrote nothing leaves the record as it was.
+void recordEndingsFollowTheSummary()
+{
+    using Ending = RestoreStickBackupController::RecordEnding;
+    const auto kindOf = [](const RestoreSummary &s) { return RestoreStickBackupController::recordEndingFor(s); };
+    RestoreSummary s;
+    s.status = RestoreSummary::Status::Restored;
+    expect(kindOf(s).kind == Ending::Kind::Complete, "ending: restored is complete");
+
+    s.status = RestoreSummary::Status::RestoredWithProblems;
+    s.warnings = {"the library check found 2 tracks without a file"};
+    s.rejected = {{"../evil", "outside the stick"}};
+    s.partial.push_back({});
+    s.filesHeldBack = 1;
+    expect(kindOf(s).kind == Ending::Kind::Complete,
+           "ending: problems that restoring again would not change leave it complete");
+
+    s.writeErrors = {"Contents/a.mp3: no space", "Contents/b.mp3: input/output error"};
+    auto e = kindOf(s);
+    expect(e.kind == Ending::Kind::EndedWithProblems && e.filesMissed == 2,
+           "ending: files that could not be written keep the record and count them");
+
+    s.writeErrors.clear();
+    s.archiveReadFailed = true;
+    e = kindOf(s);
+    expect(e.kind == Ending::Kind::EndedWithProblems && e.filesMissed == 0,
+           "ending: a backup read that failed part way keeps the record, count unknown");
+
+    RestoreSummary untouched;
+    untouched.status = RestoreSummary::Status::Failed;
+    untouched.stickUntouched = true;
+    expect(kindOf(untouched).kind == Ending::Kind::NothingWritten, "ending: nothing written");
+    untouched.status = RestoreSummary::Status::Cancelled;
+    expect(kindOf(untouched).kind == Ending::Kind::NothingWritten, "ending: cancelled before a write");
+
+    RestoreSummary cut;
+    cut.status = RestoreSummary::Status::Cancelled;
+    expect(kindOf(cut).kind == Ending::Kind::Stopped, "ending: cancelled after writing is stopped");
+    cut.status = RestoreSummary::Status::Failed;
+    cut.driveRemoved = true;
+    expect(kindOf(cut).kind == Ending::Kind::Stopped, "ending: a pull is stopped");
+}
+
+// A restore that ends with files missed keeps the stick's record, marked
+// as ended with problems and with the count, and the page says so.
+void aRestoreWithMissedFilesKeepsItsRecord()
+{
+    const std::string what = "missed files: ";
+    Fixture f(false);
+    // A folder where the backup has a file: its write fails, the rest goes on.
+    writeFile(f.target / "Contents" / "Sub" / "b.mp3" / "inside", "x");
+    seabass::gui::UnfinishedRestoreStore store;
+    RestoreStickBackupController page;
+    const QString mount = f.mount();
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(mount);
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    page.restore(mount, false);
+    spinUntil([&] { return !page.busy(); });
+    spinABit();
+    const auto kept = store.find(QStringLiteral("uuid-T"));
+    expect(kept.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::Found && kept.restore.endedWithProblems
+               && kept.restore.filesMissed == 1 && !kept.restore.stoppedUtc.isEmpty(),
+           what + "the record stays, ended with problems, one file missed",
+           std::to_string(int(kept.lookup)) + " " + std::to_string(kept.restore.filesMissed));
+    const QVariantMap shown = page.unfinishedRestoreFor(mount);
+    expect(shown.value(QStringLiteral("endedWithProblems")).toBool()
+               && shown.value(QStringLiteral("filesMissed")).toLongLong() == 1,
+           what + "the page is told it ended with problems");
+    store.remove(QStringLiteral("uuid-T"));
+}
+
+// Exits before the first write say nothing was written and leave the
+// stick's record as it was (delta review MUST 4).
+enum class EarlyExit { Locked, Unreadable, NoRoom, Cancelled };
+
+std::string nameOf(EarlyExit e)
+{
+    switch (e) {
+    case EarlyExit::Locked:
+        return "locked";
+    case EarlyExit::Unreadable:
+        return "unreadable";
+    case EarlyExit::NoRoom:
+        return "no room";
+    case EarlyExit::Cancelled:
+        return "cancelled";
+    }
+    return {};
+}
+
+void anEarlyExitWritesNothing(EarlyExit how, bool partly)
+{
+    const std::string what = "early exit, " + nameOf(how) + (partly ? ", partly restored: " : ": ");
+    Fixture f(false);
+    const std::string aBefore = readFile(f.target / "Contents" / "a.mp3");
+    const std::string pdbBefore = readFile(f.target / "PIONEER" / "rekordbox" / "export.pdb");
+    RestoreOptions options;
+    options.archivePath = f.archive;
+    options.targetRoot = f.target;
+    options.targetPartlyRestored = partly;
+    std::unique_ptr<seabass::infrastructure::backup::StickWriteLock> held;
+    switch (how) {
+    case EarlyExit::Locked:
+        held = std::make_unique<seabass::infrastructure::backup::StickWriteLock>(
+            seabass::infrastructure::stick_backup::journal::lockPathFor(f.archive));
+        break;
+    case EarlyExit::Unreadable:
+        options.archivePath = f.root / "Backups" / "junk.zip";
+        writeFile(options.archivePath, std::string(5000, 'j'));
+        break;
+    case EarlyExit::NoRoom:
+        options.freeBytesForTesting = [](const fs::path &) { return std::uint64_t(1000); };
+        break;
+    case EarlyExit::Cancelled: {
+        CancellationToken token;
+        token.cancel();
+        options.cancel = token;
+        break;
+    }
+    }
+    const RestoreSummary s = RestoreStickBackup::execute(options);
+    const bool saysNothing = s.message.find("nothing was changed") != std::string::npos;
+    const bool saysPartly = s.message.find("still only partly restored") != std::string::npos;
+    expect(s.status != RestoreSummary::Status::Restored && s.stickUntouched, what + "ends untouched", s.message);
+    expect(s.stillPartlyRestored == partly && saysNothing == !partly && saysPartly == partly,
+           what + "says what the stick holds", s.message);
+    expect(readFile(f.target / "Contents" / "a.mp3") == aBefore
+               && readFile(f.target / "PIONEER" / "rekordbox" / "export.pdb") == pdbBefore
+               && !fs::exists(f.target / "Contents" / "Sub"),
+           what + "the stick is as it was");
+}
+
+// The page, with the backup locked by another Seabass: nothing is noted
+// for a stick that had no record, a record already there keeps its stop
+// time, and a stick with no identity is not called partly restored.
+void aLockedBackupLeavesTheRecordAlone(int variant)
+{
+    const bool priorRecord = variant == 1;
+    const bool withIdentity = variant != 2;
+    const std::string what = std::string("locked backup")
+                             + (priorRecord ? ", record before: " : withIdentity ? ": " : ", no identity: ");
+    Fixture f(false);
+    if (!withIdentity) {
+        f.targetId.clear();
+    }
+    seabass::gui::UnfinishedRestoreStore store;
+    const QString id = QStringLiteral("uuid-T");
+    seabass::gui::UnfinishedRestore before;
+    before.strongId = id;
+    before.stickLabel = QStringLiteral("TARGET");
+    before.archivePath = pathToQString(f.archive);
+    before.archiveSize = qint64(fs::file_size(f.archive));
+    before.backupName = QStringLiteral("SOURCE");
+    before.startedUtc = QStringLiteral("2026-12-01T10:00:00Z");
+    before.stoppedUtc = QStringLiteral("2026-12-01T10:05:00Z");
+    if (priorRecord) {
+        expect(store.put(before), what + "the record is put first");
+    }
+    RestoreStickBackupController page;
+    const QString mount = f.mount();
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(mount);
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    seabass::infrastructure::backup::StickWriteLock held(
+        seabass::infrastructure::stick_backup::journal::lockPathFor(f.archive));
+    int runs = 0;
+    bool wasBusy = false;
+    QObject::connect(&page, &RestoreStickBackupController::busyChanged, &page, [&] {
+        if (page.busy() && !wasBusy) {
+            ++runs;
+        }
+        wasBusy = page.busy();
+    });
+    page.restore(mount, false);
+    spinUntil([&] { return runs >= 1 && !page.busy(); });
+    spinABit();
+    const auto now = store.find(id);
+    if (priorRecord) {
+        expect(now.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::Found && now.restore == before,
+               what + "the record is as it was", now.restore.stoppedUtc.toStdString());
+    } else {
+        expect(now.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None, what + "nothing is noted");
+    }
+    const QString shown = page.statusMessage() + page.errorMessage();
+    expect(shown.contains(QStringLiteral("partly restored")) == priorRecord,
+           what + (priorRecord ? "still partly restored" : "not called partly restored"), shown.toStdString());
+    expect(!shown.contains(QStringLiteral("cannot recognise this USB Stick")),
+           what + "no word about remembering a restore that wrote nothing", shown.toStdString());
+    expect(readFile(f.target / "Contents" / "a.mp3") == std::string(400'000, 'o'), what + "the stick is as it was");
+    store.remove(id);
 }
 
 }  // namespace
@@ -784,16 +1133,26 @@ int main(int argc, char **argv)
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
                          Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
                          Case::ExactKeepsFilesAddedAfterTheStop, Case::ArchiveChangedWhileAway,
-                         Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn,
+                         Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn, Case::BackupLockedAtCarryOn,
                          Case::PulledAgainWhileComparing, Case::CancelledWhileComparing,
                          Case::PulledAgainBeforeThePlan, Case::SlowStickAtCarryOn, Case::PulledWhileAsked}) {
         aPulledRestoreOffersCarryOn(c);
     }
     aLatePullAfterFailedIoIsWaitedFor(true);
     aLatePullAfterFailedIoIsWaitedFor(false);
+    aFirstRunCutBeforeAnyWriteSaysSo();
     theRecordFollowsTheRestore(true, false);
     theRecordFollowsTheRestore(true, true);
     theRecordFollowsTheRestore(false, false);
+    recordEndingsFollowTheSummary();
+    aRestoreWithMissedFilesKeepsItsRecord();
+    for (const EarlyExit e : {EarlyExit::Locked, EarlyExit::Unreadable, EarlyExit::NoRoom, EarlyExit::Cancelled}) {
+        anEarlyExitWritesNothing(e, false);
+        anEarlyExitWritesNothing(e, true);
+    }
+    for (int variant = 0; variant < 3; ++variant) {
+        aLockedBackupLeavesTheRecordAlone(variant);
+    }
 
     fs::remove_all(sandbox, ec);
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;

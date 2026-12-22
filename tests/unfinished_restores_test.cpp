@@ -13,6 +13,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLockFile>
 
 #include <filesystem>
 #include <iostream>
@@ -102,7 +104,14 @@ int main(int argc, char **argv)
     check(store.find(QStringLiteral("hw:A")).lookup == Lookup::Unknown, "a damaged file: Unknown");
     const QString aside = store.setAsidePath();
     check(!aside.isEmpty() && QFile::exists(aside), "set aside under another name");
-    check(!QFile::exists(path), "not left in place");
+    {
+        // In its place a new list that says where the damaged one went.
+        QFile now(path);
+        now.open(QIODevice::ReadOnly);
+        const QByteArray bytes = now.readAll();
+        check(!bytes.startsWith("{\"restores\": [ {\"strongId\""), "not left in place");
+        check(bytes.contains(QFileInfo(aside).fileName().toUtf8()), "the new list names the set-aside file");
+    }
     {
         QFile kept(aside);
         kept.open(QIODevice::ReadOnly);
@@ -123,6 +132,50 @@ int main(int argc, char **argv)
     }
     check(store.find(QStringLiteral("hw:B")).lookup == Lookup::Unknown, "a file of the wrong shape: Unknown");
     check(store.setAsidePath() != aside && QFile::exists(store.setAsidePath()), "set aside as well");
+
+    // Once set aside, every reader, a new one too, does not know the
+    // sticks the set-aside file may name (delta review SHOULD 3); a stick
+    // written or removed since is known; with the set-aside file gone,
+    // nothing is left that could name a stick.
+    {
+        const UnfinishedRestoreStore fresh(path);
+        check(fresh.find(QStringLiteral("hw:A")).lookup == Lookup::Unknown, "set aside: a new reader is not told None");
+        check(fresh.find(QStringLiteral("hw:B")).lookup == Lookup::Unknown,
+              "set aside again: a stick written before it is not known either");
+        check(fresh.put(b) && fresh.find(QStringLiteral("hw:B")).lookup == Lookup::Found, "written since: Found");
+        check(fresh.remove(QStringLiteral("hw:B")) && fresh.find(QStringLiteral("hw:B")).lookup == Lookup::None,
+              "removed since: None");
+        check(QFile::exists(path), "the file stays while it names a set-aside one");
+        check(UnfinishedRestoreStore(path).find(QStringLiteral("hw:A")).lookup == Lookup::Unknown,
+              "still Unknown for the next reader");
+        for (const QString &kept : QDir(QFileInfo(path).absolutePath())
+                                       .entryList({QFileInfo(path).fileName() + QStringLiteral(".unreadable-*")})) {
+            QFile::remove(QFileInfo(path).absolutePath() + QLatin1Char('/') + kept);
+        }
+        check(fresh.find(QStringLiteral("hw:A")).lookup == Lookup::None, "set-aside files gone: None");
+        check(fresh.remove(QStringLiteral("hw:A")), "and it tidies up");
+    }
+
+    // A file that does not open may be whole: Unknown, and left where it is.
+    {
+        QFile::remove(path);
+        QDir().mkpath(path + QStringLiteral("/in-the-way"));
+        check(store.find(QStringLiteral("hw:A")).lookup == Lookup::Unknown, "does not open: Unknown");
+        check(!store.put(b), "does not open: not written over");
+        check(QFileInfo(path).isDir() && QFileInfo::exists(path + QStringLiteral("/in-the-way")), "left in place");
+        QDir(path).removeRecursively();
+    }
+
+    // Another Seabass holding the list: a write waits, then gives up
+    // rather than writing over it (SHOULD 4).
+    {
+        QLockFile other(path + QStringLiteral(".lock"));
+        check(other.tryLock(0), "the other holds the lock");
+        check(!store.put(b), "held: not written");
+        other.unlock();
+        check(store.put(b) && store.find(QStringLiteral("hw:B")).lookup == Lookup::Found, "let go: written");
+        check(store.remove(QStringLiteral("hw:B")), "tidied");
+    }
 
     // The stick cards' view, over the default file in the sandboxed home.
     {

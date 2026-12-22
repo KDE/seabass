@@ -82,6 +82,7 @@ class RestoreStickBackupController : public QObject
     // The restore stopped when its stick was pulled, and Seabass waits
     // for that stick to come back to offer Carry On.
     Q_PROPERTY(bool waitingForStick READ waitingForStick NOTIFY carryOnChanged)
+    Q_PROPERTY(QString waitingText READ waitingText NOTIFY carryOnChanged)
     // Bumped whenever the record of unfinished restores changes, so a
     // binding on unfinishedRestoreFor() reads it again.
     Q_PROPERTY(int unfinishedRevision READ unfinishedRevision NOTIFY unfinishedRestoresChanged)
@@ -95,6 +96,19 @@ public:
     // restore() takes a copy when it starts.
     using RestoreProgressHook = std::function<void(const application::RestoreProgress &, application::CancellationToken &)>;
     static void setRestoreProgressHookForTesting(RestoreProgressHook hook);
+
+    // What a run that ended does to the stick's unfinished-restore record
+    // (#232): removed when every file of the backup got there, put back as
+    // it was when nothing was written, kept as ended with problems when the
+    // run went to its end without placing every file, otherwise kept with
+    // its stop time.
+    struct RecordEnding
+    {
+        enum class Kind { Complete, NothingWritten, EndedWithProblems, Stopped };
+        Kind kind = Kind::Stopped;
+        qint64 filesMissed = 0;
+    };
+    static RecordEnding recordEndingFor(const application::RestoreSummary &summary);
     // Tests: run on the worker before Carry On looks for a player's
     // changes, as a slow stick would hold it; and the time that look gets.
     static void setPlayerCheckHookForTesting(std::function<void()> hook);
@@ -180,6 +194,10 @@ public:
     QString carryOnSubject() const;
     bool canCarryOn() const { return m_rerun.carryOnOffered() && !busy() && !m_checkingPlayerChanges; }
     bool waitingForStick() const { return m_rerun.waiting() && !m_rerun.carryOnOffered() && !busy(); }
+    // What the page says while it waits: which stick went (the target or
+    // the backup's), and whether the target is partly restored or was not
+    // written to at all (delta review SHOULD 5).
+    QString waitingText() const;
     // For StickJobs: a closed page offers nothing (as StickBackupController).
     bool rerunPending() const { return m_rerun.pending(); }
     bool rerunHeardAPull() const { return m_rerun.waiting() || m_rerun.carryOnOffered(); }
@@ -345,7 +363,7 @@ private:
     void noteRestoreBegins(const QString &targetRoot, bool carryOnRun);
     // After the run: removed when it ended complete, put back as it was
     // when it wrote nothing, otherwise kept with its stop time.
-    void settleRestoreRecord(bool complete, bool nothingWritten);
+    void settleRestoreRecord(RecordEnding ending);
     // The archive the restore that stopped read ("path|size|mtime"), taken
     // when it began, before a pull could stop it (review MUST 5): another
     // or a changed archive takes the offer away. Carry On writes this
@@ -365,11 +383,17 @@ private:
     bool m_carryOnAsked = false;
     // The run going now is a Carry On.
     bool m_runIsCarryOn = false;
+    // The last run left the target partly restored: it wrote, or carried
+    // on from a run that had. Not known (a throw) counts as written.
+    bool m_targetLeftPartly = true;
     // Exact: what was on the stick and not in the backup when the restore
     // that stopped began (review MUST 2). Every Carry On of it removes no
     // more than these, however often it is pulled again; unset when that
     // run stopped before it looked, and then a Carry On removes nothing.
     std::optional<std::vector<std::string>> m_extrasAtStop;
+    // Size and time of those of them that were files, from the same run: a
+    // Carry On keeps one that changed since (delta review SHOULD 1).
+    std::map<std::string, application::RestoreExtraStamp> m_extraStampsAtStop;
 
     // The archive (and drive) being analyzed, under docs/async-requests.md:
     // another archive or drive supersedes it, choosing another archive
