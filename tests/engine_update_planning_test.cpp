@@ -4534,6 +4534,21 @@ int main()
         apply(ownAfter, q);
         assert(plan(ownAfter, ownBase).empty());
         std::cout << "rekordbox's 0:00 pad over Engine DJ's cue: Engine DJ's goes back OK\n";
+
+        // Engine's default colour for the pad is nobody's choice: the cue
+        // goes back over the 0:00 one without it.
+        World plain = cuePair({hot(1, 10000), hot(3, 67751)}, {hot(1, 10000), hot(3, 67751)});
+        const auto plainBase = baselineOf(plain);
+        plain.engine[0].cues[1].color = "#AA55C4";
+        plain.rekordbox[0].cues = {hot(1, 10000), hot(3, 0)};
+        const auto d = plan(plain, plainBase);
+        assert(d.cuesToRekordbox.size() == 1);
+        const auto &applied = d.cuesToRekordbox[0].plan.cuesToApply;
+        assert(sameCueList(applied, {hot(1, 10000), hot(3, 67751)}));
+        for (const CuePoint &c : applied) {
+            assert(c.color.empty() && "Engine's default is not carried back");
+        }
+        std::cout << "Engine DJ's default pad colour is not carried back OK\n";
     }
 
     // Where Engine holds no cue on the pad, the 0:00 cue stays ignored: not
