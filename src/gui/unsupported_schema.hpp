@@ -9,6 +9,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/download_page.hpp"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -287,6 +288,40 @@ inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite
         return unsupportedSchemaMessage(*version, site, button);
     }
     return what;
+}
+
+// #232 S7c: the pages that only read the stick say a pull as one. Once
+// the path the read was given (the stick, or a catalog on it) is gone,
+// any error says the stick was pulled out: what a pulled stick throws
+// depends on the reader and the moment ("unable to open database file",
+// "malformed", a short read), not only the device errors above. With the
+// path still there it is a drive that stopped answering, or the error
+// keeps its own words; a schema refusal is always said as one.
+// Whether a path on the stick is gone: the one place the read-only pages
+// and Compact ask it (#232 S7c), so the shared check that tells a missing
+// path from one that cannot be checked replaces only this.
+inline bool stickPathGone(const QString &path)
+{
+    return !QFileInfo::exists(path);
+}
+
+inline QString stickPulledMessage()
+{
+    return QStringLiteral(
+        "The USB Stick was pulled out while Seabass was reading it, so this could not finish. "
+        "Plug it in again and start again.");
+}
+
+inline QString stickReadError(const QString &what, const QString &pathOnStick, ReadSite site = ReadSite::Stick)
+{
+    const QString shown = userFacingReadError(what, site);
+    if (shown != what || pathOnStick.isEmpty()) {
+        return shown;
+    }
+    if (stickPathGone(pathOnStick)) {
+        return stickPulledMessage();
+    }
+    return looksLikeDeviceError(what) ? failingDriveMessage() : what;
 }
 
 // A read error behind a prefix ("Could not read the backup: "): the

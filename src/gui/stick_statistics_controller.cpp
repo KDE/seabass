@@ -359,7 +359,9 @@ StickStatisticsScanResult runScanTask(QString stickLabel, QString rekordboxPath,
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
+        // A pull says so (#232 S7c).
+        result.errorMessage =
+            stickReadError(QString::fromStdString(e.what()), rekordboxPath.isEmpty() ? enginePath : rekordboxPath);
     }
     return result;
 }

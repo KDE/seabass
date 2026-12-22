@@ -6,6 +6,7 @@
 // the dialog then says. Only libdjinterop's own refusal counts; a damaged
 // or unreadable library keeps the reader's words.
 
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <djinterop/engine/engine_schema.hpp>
@@ -190,6 +191,29 @@ private slots:
         QCOMPARE(readFailureMessage(QStringLiteral("database disk image is malformed"), true),
                  QStringLiteral("database disk image is malformed"));
         QCOMPARE(userFacingReadError(raw), raw);
+    }
+
+    // #232 S7c: a read-only page whose stick was pulled says so, whatever
+    // the reader threw; with the stick there, a device error is a failing
+    // drive and any other error keeps its words.
+    void aReadOnlyPageSaysThePull()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString there = dir.path();
+        const QString gone = dir.path() + QStringLiteral("/no-such-stick/PIONEER/rekordbox/export.pdb");
+        const QString malformed = QStringLiteral("database disk image is malformed");
+        const QString device = QStringLiteral("last_write_time: No such device");
+        QCOMPARE(stickReadError(malformed, gone), stickPulledMessage());
+        QCOMPARE(stickReadError(device, gone), stickPulledMessage());
+        QCOMPARE(stickReadError(device, there), failingDriveMessage());
+        QCOMPARE(stickReadError(malformed, there), malformed);
+        QCOMPARE(stickReadError(malformed, QString()), malformed);
+        QCOMPARE(stickReadError(QStringLiteral("Unsupported schema: 3.0.4"), gone),
+                 unsupportedSchemaMessage(QStringLiteral("3.0.4"), ReadSite::Stick));
+        QVERIFY(stickPulledMessage().contains(QStringLiteral("pulled out")));
+        QVERIFY(!stickPulledMessage().contains(QStringLiteral("--")));
+        QVERIFY(!stickPulledMessage().contains(QChar(0x2014)));
     }
 
     // Each site says what it can honestly claim: a read leaves things as

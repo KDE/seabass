@@ -1070,6 +1070,24 @@ void archiveStickPulledDuringTheWrite()
     }
 }
 
+// #232 S7c: Compact that failed with the backup's drive gone says the
+// pull and that the backup is whole; with the folder there, the
+// compactor's own words stay.
+void compactWithTheDrivePulledSaysSo()
+{
+    const fs::path folder = seabass::testing::scratchRoot() / "stick_backup_swapped_test_compact";
+    fs::create_directories(folder);
+    const QString archive = QString::fromStdString(seabass::pathToUtf8(folder / "STICK.zip"));
+    expect(!StickBackupController::compactionPulled(archive), "compact, the backup's folder there: no pull");
+    fs::remove_all(folder);
+    expect(StickBackupController::compactionPulled(archive), "compact, the backup's folder gone: pulled");
+    expect(!StickBackupController::compactionPulled(QString()), "compact, no backup named: no pull");
+    const QString said = StickBackupController::compactionPulledMessage();
+    expect(said.contains(QStringLiteral("pulled out")) && said.contains(QStringLiteral("still whole"))
+               && !said.contains(QStringLiteral("--")) && !said.contains(QChar(0x2014)),
+           "compact, the pull and the whole backup are said plainly");
+}
+
 void backupPullHeardLateCountsOnlyWhenItBrokeOff()
 {
     using Backup = seabass::application::BackupOutcomeStatus;
@@ -1109,6 +1127,7 @@ int main(int argc, char **argv)
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
     pulledBackupRunsAgainWhenTheStickIsBack();
     backupPullHeardLateCountsOnlyWhenItBrokeOff();
+    compactWithTheDrivePulledSaysSo();
     pulledBackupComesBackToABusyPage();
     archiveStickPulledDuringTheWrite();
 

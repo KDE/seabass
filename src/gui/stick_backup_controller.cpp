@@ -36,6 +36,7 @@
 #include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "gui/stick_events.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/entry_holds_bytes.hpp"
@@ -178,6 +179,9 @@ struct StickBackupController::RunResult
     std::shared_ptr<BackupStickOutcome> backup;
     VerifyOutcome verify;
     CompactionOutcome compaction;
+    // The backup Compact rewrote, as the run began: the page may point at
+    // another one by the time it ends.
+    QString compactedArchive;
     QString refusal;
     // Refused because the backup the run would update is not the one the
     // user agreed to: the page points at it, and asks for it (#232).
@@ -1194,9 +1198,10 @@ void StickBackupController::compact()
     };
     // Awake while the archive is rewritten: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Compacting a stick backup"));
-    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options]() {
+    m_runWatcher.setFuture(QtConcurrent::run([keepAwake, options, archive = m_archivePath]() {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("compact");
+        result->compactedArchive = archive;
         result->compaction = CompactStickBackup::execute(options);
         return result;
     }));
@@ -1564,13 +1569,30 @@ void StickBackupController::onRunFinished()
         case CompactionOutcome::Status::Refused:
         case CompactionOutcome::Status::NotEnoughSpace:
         case CompactionOutcome::Status::Failed:
-            setErrorMessage(QString::fromStdString(c.message));
+            // The drive with the backup pulled out (#232 S7c): its folder
+            // is gone. The copy is put in place by one rename only once it
+            // verified, so the drive holds the old backup or the new one,
+            // whole either way; a leftover copy goes at the next run.
+            setErrorMessage(compactionPulled(result->compactedArchive) ? compactionPulledMessage()
+                                                                       : QString::fromStdString(c.message));
             emit actionFeedback(m_errorMessage, true);
             break;
         }
     }
     refreshPreview(true);
     said(kind);
+}
+
+bool StickBackupController::compactionPulled(const QString &archive)
+{
+    return !archive.isEmpty() && stickPathGone(QFileInfo(archive).absolutePath());
+}
+
+QString StickBackupController::compactionPulledMessage()
+{
+    return QStringLiteral("The drive with the backup was pulled out while the backup was compacted. The backup on it "
+                          "is still whole: compacting puts its copy in place only once the copy is complete. Plug "
+                          "the drive in again and compact again.");
 }
 
 bool StickBackupController::endedByAPull(BackupOutcomeStatus status)

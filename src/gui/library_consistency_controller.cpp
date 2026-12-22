@@ -1138,7 +1138,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
-        result.errorMessage = userFacingReadError(QString::fromStdString(e.what()));
+        // A pull says so (#232 S7c).
+        result.errorMessage = stickReadError(QString::fromStdString(e.what()), path);
     }
     return result;
 }

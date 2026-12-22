@@ -112,6 +112,10 @@ public:
     // broke off the way a stick that went makes it (#232).
     // KeptPartial and Failed: how a run whose stick went ends.
     static bool endedByAPull(application::BackupOutcomeStatus status);
+    // Compact that failed because the drive with the backup went (#232
+    // S7c): the backup's folder is gone. And what the page then says.
+    static bool compactionPulled(const QString &archive);
+    static QString compactionPulledMessage();
     // Something could still run again or be offered (StickJobs: a page
     // closed meanwhile drops it and says so).
     bool rerunPending() const { return m_rerun.pending(); }
