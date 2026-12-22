@@ -24,6 +24,10 @@ struct EngineLibraryCreationTaskResult
     int cuesCopied = 0;
     int tracksTotal = 0;
     bool cancelled = false;  // nothing was created on the stick
+    // The copy of the new library onto the stick began, so the stick may
+    // have changed even when the run then failed. False for every end
+    // before it, which leaves the stick as it was (#232).
+    bool stickWritten = false;
     QString errorMessage;  // empty on success
     // The library was made from a rekordbox export but could not be told
     // so (issue #42): a player may offer to import over it on first insert.

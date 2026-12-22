@@ -8,8 +8,10 @@
 #include <QObject>
 
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include <QQmlEngine>
 
+#include <functional>
 #include <memory>
 
 #include "application/ports/cancellation_token.hpp"
@@ -80,6 +82,14 @@ public:
     // Stops the build before the next track; nothing is left on the stick.
     Q_INVOKABLE void cancelWrite();
 
+    // Runs again by itself when the stick was pulled before the copy onto
+    // it began and that very stick is back (#232).
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
+    // Stands in for runEngineLibraryCreation() on the worker thread; an
+    // empty function puts the real one back.
+    using RunForTesting = std::function<EngineLibraryCreationTaskResult(const QString &rekordboxPath)>;
+    static void setRunForTesting(RunForTesting run);
+
 signals:
     void busyChanged();
     void cancellableChanged();
@@ -122,6 +132,10 @@ private:
     QString m_readPath;
     QString m_strongIdAtRead;
     application::CancellationToken m_cancel;
+    // What create() was last asked, for a run again (#232).
+    int m_lastSchema = 0;
+    QString m_lastLabel;
+    PulledTaskRerun m_rerun;
     int m_scanCurrent = 0;
     int m_scanTotal = 0;
     // Scan, then create, then copy-to-stick share one continuous bar

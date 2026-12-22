@@ -185,6 +185,7 @@ int main()
         assert(result.tracksCreated == 2);
         assert(result.tracksSkipped == 0);
         assert(result.cuesCopied == 4);
+        assert(result.copyBegan && "the library went onto the target");
 
         LibdjinteropEngineReader reader(pathToUtf8(enginePath));
         auto readBack = seabass::application::ScanLibrary(reader).execute();
@@ -218,6 +219,7 @@ int main()
         auto result = EngineLibraryCreator::create(pathToUtf8(enginePath), tracks, EngineSchemaGeneration::V2, {});
         assert(!result.errorMessage.empty());
         assert(result.tracksCreated == 0);
+        assert(!result.copyBegan && "refused before anything went onto the target (#232)");
         std::cout << "case 2 (refuses to overwrite an existing library) OK\n";
     }
 
@@ -1396,6 +1398,7 @@ int main()
         const auto result = EngineLibraryCreator::create(pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {});
         assert(!result.errorMessage.empty() && "part of the database is not copied as the whole");
         assert(result.errorMessage.find("could be read") != std::string::npos);
+        assert(result.copyBegan && "a failure in the copy counts as written (#232)");
         assert(nothingLeft(target) && "a copy that stopped takes back what it had put on the target");
         std::cout << "case (#296: a read that stops in the copy fails it, nothing on the target) OK\n";
     }

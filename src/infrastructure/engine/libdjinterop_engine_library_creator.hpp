@@ -112,6 +112,12 @@ std::string describeCoversNotReadWhole(const std::vector<std::string> &covers);
 
 struct EngineLibraryCreationResult
 {
+    // The copy onto `directory` began: from here on the target may have
+    // been changed, even when the copy failed and took back what it made
+    // (a stick pulled mid-copy may keep part of it). False for every end
+    // before it (a refusal, a failure or a cancel while building in
+    // scratch), which leaves `directory` as it was (#232).
+    bool copyBegan = false;
     int tracksCreated = 0;
     int tracksSkipped = 0;  // e.g. no resolved local file to reference
     int cuesCopied = 0;

@@ -33,6 +33,20 @@ namespace seabass::gui
 
 namespace fs = std::filesystem;
 
+namespace
+{
+EngineLibraryCreatorController::RunForTesting &runForTesting()
+{
+    static EngineLibraryCreatorController::RunForTesting run;
+    return run;
+}
+}  // namespace
+
+void EngineLibraryCreatorController::setRunForTesting(RunForTesting run)
+{
+    runForTesting() = std::move(run);
+}
+
 EngineLibraryCreatorController::~EngineLibraryCreatorController()
 {
     // A write still running is not abandoned and not waited for: it runs
@@ -57,6 +71,13 @@ EngineLibraryCreatorController::EngineLibraryCreatorController(QObject *parent) 
 {
     connect(&m_watcher, &QFutureWatcher<EngineLibraryCreationTaskResult>::finished, this,
             &EngineLibraryCreatorController::onCreateFinished);
+    // The same stick is back after a pull that stopped a creation before
+    // its copy began: the stick is as it was, so it runs again (#232).
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
+        if (!m_busy) {
+            create(m_rekordboxPath, m_lastSchema, m_lastLabel);
+        }
+    });
 }
 
 std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter()
@@ -104,6 +125,10 @@ void EngineLibraryCreatorController::cancelWrite()
 
 void EngineLibraryCreatorController::readStick(const QString &rekordboxPath)
 {
+    // Another stick now: what waited for the old one to come back is off.
+    if (!m_readPath.isEmpty() && !application::samePath(m_readPath.toStdString(), rekordboxPath.toStdString())) {
+        m_rerun.cancel();
+    }
     m_readPath = rekordboxPath;
     m_strongIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(
         EditSessionRegistry::instance()->mountPointForPath(rekordboxPath));
@@ -122,6 +147,8 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
     // A direct write on the stick's library: the new folder joins it.
     m_libraryId = EditSessionRegistry::instance()->libraryIdForPath(rekordboxPath);
     m_rekordboxPath = rekordboxPath;
+    m_lastSchema = schemaGeneration;
+    m_lastLabel = stickLabel;
     if (auto refusal = m_writeHold.acquire({m_libraryId}, stickLabel, {}, {rekordboxPath}, {m_strongIdAtRead})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder);
@@ -130,6 +157,10 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
         }
         return;
     }
+    m_rerun.begin(stickLabel.isEmpty()
+                      ? QStringLiteral("Creating the Engine library")
+                      : QStringLiteral("Creating the Engine library on USB Stick %1").arg(stickLabel),
+                  {{EditSessionRegistry::instance()->mountPointForPath(rekordboxPath), rekordboxPath, {}}});
     setErrorMessage({});
     setStatusMessage({});
     setScanProgress(0, 0);
@@ -147,7 +178,11 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
     analysis.grids = application::SyncAnalysisPolicy::copyBeatGrids();
     analysis.waveforms = application::SyncAnalysisPolicy::copyWaveforms();
     m_watcher.setFuture(QtConcurrent::run(
-        [keepAwake, rekordboxPath, schemaGeneration, analysis, reporter = makeReporter(), cancel = m_cancel]() {
+        [keepAwake, rekordboxPath, schemaGeneration, analysis, reporter = makeReporter(), cancel = m_cancel,
+         run = runForTesting()]() {
+            if (run) {
+                return run(rekordboxPath);
+            }
             return runEngineLibraryCreation(rekordboxPath, schemaGeneration, analysis, *reporter, cancel);
         }));
 }
@@ -160,6 +195,11 @@ void EngineLibraryCreatorController::onCreateFinished()
         result.errorMessage = thrown;
     }
     m_writeHold.release(result.errorMessage.isEmpty() && !result.cancelled);
+    // Runs again only when it failed before the copy onto the stick began
+    // (then it built in scratch alone), and not when the user stopped it.
+    // A throw is taken as before the copy: it says nothing of the stick
+    // only when nothing reached it, and the copy reports its own errors.
+    m_rerun.end(!result.errorMessage.isEmpty() && !result.cancelled && !result.stickWritten);
     setBusy(false);
     emit cancellableChanged();
     if (!result.errorMessage.isEmpty()) {

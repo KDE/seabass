@@ -1720,6 +1720,7 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
         // One pass of large sequential writes onto the real target, instead
         // of the many small fsync'd writes the per-track loop above would
         // otherwise have done directly against it.
+        result.copyBegan = true;
         copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter, cancel);
         reporter.finish();
     } catch (const application::OperationCancelled &) {

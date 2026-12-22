@@ -7,18 +7,27 @@
 // Create is refused, on the page, with nothing written and the stick's
 // lock left free. A scratch folder stands in for the stick; the stick's
 // identity is the registry's test probe.
+//
+// A create cut short by a pulled stick before its copy onto the stick
+// began runs again by itself once that very stick is back (#232).
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/engine_library_creator_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/stick_events.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -43,6 +52,127 @@ void setStick(const char *id)
     const QString strongId = QString::fromLatin1(id);
     EditSessionRegistry::setStickIdentityProbeForTesting(
         [strongId](const QString &) { return EditSessionRegistry::ProbedIdentity{strongId, true}; });
+}
+
+bool waitUntil(const std::function<bool()> &done, int ms = 5000)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!done() && clock.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return done();
+}
+
+void processFor(int ms)
+{
+    waitUntil([] { return false; }, ms);
+}
+
+// The stick goes during the first run of each case: the run hears it
+// while it works and ends as `ending` says. The run again, if any, ends
+// well. `back` is the strong identity of the stick put back.
+void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
+{
+    using seabass::gui::EngineLibraryCreationTaskResult;
+    const QString root = seabass::gui::pathToQString(stick);
+    QStringList toasts;
+    QObject listening;
+    QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &listening,
+                     [&toasts](const QString &message) { toasts << message; });
+
+    enum class Ending { FailedBeforeCopy, FailedInCopy, Cancelled };
+    struct Way {
+        const char *what;
+        Ending ending;
+        const char *back;
+        bool runsAgain;
+    };
+    for (const Way way : {Way{"pulled before the copy, the same stick back: ", Ending::FailedBeforeCopy, "one", true},
+                          Way{"pulled before the copy, another stick back: ", Ending::FailedBeforeCopy, "two", false},
+                          Way{"pulled in the copy, the same stick back: ", Ending::FailedInCopy, "one", false},
+                          Way{"cancelled, the same stick back: ", Ending::Cancelled, "one", false}}) {
+        const std::string what = way.what;
+        toasts.clear();
+        std::atomic<int> runs{0};
+        const Ending ending = way.ending;
+        EngineLibraryCreatorController::setRunForTesting([&runs, ending, root](const QString &) {
+            EngineLibraryCreationTaskResult result;
+            if (++runs > 1) {
+                result.tracksCreated = 1;
+                result.tracksTotal = 1;
+                result.stickWritten = true;
+                return result;
+            }
+            QMetaObject::invokeMethod(
+                qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                Qt::QueuedConnection);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            switch (ending) {
+            case Ending::FailedBeforeCopy:
+                result.errorMessage = QStringLiteral("could not read the track");
+                break;
+            case Ending::FailedInCopy:
+                result.errorMessage = QStringLiteral("could not write the database");
+                result.stickWritten = true;
+                break;
+            case Ending::Cancelled:
+                result.cancelled = true;
+                break;
+            }
+            return result;
+        });
+        setStick("one");
+        EngineLibraryCreatorController controller;
+        controller.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.readStick(rekordbox);
+        controller.create(rekordbox, 2, QStringLiteral("T"));
+        check(waitUntil([&] { return runs == 1 && !controller.busy(); }), what + "the first run ends");
+        processFor(100);
+        const bool waits = controller.rerunForTesting().waiting();
+        check(waits == (ending == Ending::FailedBeforeCopy),
+              what + (ending == Ending::FailedBeforeCopy ? "it waits for the stick" : "nothing waits"));
+        setStick(way.back);
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"),
+                                                                QString::fromLatin1(way.back));
+        waitUntil([&] { return runs > 1 && !controller.busy(); }, way.runsAgain ? 3000 : 600);
+        processFor(100);
+        if (way.runsAgain) {
+            check(runs == 2 && controller.errorMessage().isEmpty(), what + "it ran again and ended well");
+            check(toasts.size() == 1 && toasts.front().contains(QStringLiteral("Creating the Engine library"))
+                      && toasts.front().contains(QStringLiteral("runs again")),
+                  what + "one toast: \"" + toasts.join(QStringLiteral(" | ")).toStdString() + "\"");
+            check(!controller.rerunForTesting().waiting(), what + "nothing waits after it");
+        } else {
+            check(runs == 1 && toasts.isEmpty(), what + "nothing runs again, no toast");
+        }
+        DirectWriteHold after;
+        const QString id = EditSessionRegistry::instance()->libraryIdForPath(rekordbox);
+        check(!after.acquire({id}, QStringLiteral("T")).has_value(), what + "the stick's lock is left free");
+        after.release();
+    }
+    EngineLibraryCreatorController::setRunForTesting({});
+
+    // The real run on a stick with nothing to read fails before its copy:
+    // it waits for the stick, as for a pull.
+    {
+        setStick("one");
+        EngineLibraryCreatorController controller;
+        controller.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.readStick(rekordbox);
+        controller.create(rekordbox, 2, QStringLiteral("T"));
+        seabass::gui::StickEvents::instance().announceStickGone(root);
+        check(waitUntil([&] { return !controller.busy(); }, 60000), "real run on an empty stick ends");
+        processFor(100);
+        check(!controller.errorMessage().isEmpty() && controller.rerunForTesting().waiting()
+                  && !fs::exists(stick / "Engine Library"),
+              "real run failed before its copy, pulled: it waits for the stick (\""
+                  + controller.errorMessage().toStdString() + "\")");
+        controller.rerunForTesting().cancel();
+    }
 }
 
 } // namespace
@@ -75,6 +205,8 @@ int main(int argc, char **argv)
     DirectWriteHold after;
     check(!after.acquire({id}, QStringLiteral("T")).has_value(), "the stick's lock is left free");
     after.release();
+
+    pulledCreateRunsAgain(stick, rekordbox);
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 
     fs::remove_all(scratch);

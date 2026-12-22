@@ -235,6 +235,9 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
             rates.save();
             throw;
         }
+        // Before anything else here can throw: a throw from now on must
+        // not hide that the stick was written.
+        result.stickWritten = creation.copyBegan;
         rates.save();
 
         result.tracksCreated = creation.tracksCreated;

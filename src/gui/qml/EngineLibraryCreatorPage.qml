@@ -107,6 +107,13 @@ Page {
     Connections {
         target: controller
         function onLockRefused(holder) { lockedDialog.openFor(controller.libraryId, holder); }
+        // A run starts (the user's, or the one that runs again once a
+        // pulled stick is back, #232): the last run's summary is stale.
+        function onBusyChanged() {
+            if (controller.busy) {
+                summaryDialog.close();
+            }
+        }
         function onWriteFinished(summary) {
             // What a stick HAS is a snapshot taken by detect(), and the
             // only thing that re-takes it by itself is a udev hotplug

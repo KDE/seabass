@@ -181,6 +181,28 @@ TestCase {
                "a failed run may have left a partial library on the stick");
     }
 
+    // A run that starts closes the last run's summary: the run again
+    // after a pulled stick is back (#232) must not leave its stale error
+    // on top of the page while it works.
+    function test_aNewRunClosesTheLastSummary() {
+        const stick = stickFixture.rekordboxOnlyStickCopy(fixture());
+        verify(stick.length > 0, "the fixture copy must be made");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER",
+            mediaController: {calls: [], detect: function() { this.calls.push("detect"); }},
+        });
+        const dialog = findChild(page, "summaryDialog");
+        page.controller.writeFinished({written: 0, total: 12, unit: "tracks", verb: "created", cancelled: false,
+                                       headline: "", guidance: "", error: "The USB Stick was pulled out."});
+        tryVerify(() => dialog.opened, 2000, "the failed run's summary is up");
+        page.controller.create(page.rekordboxPath, 2, "TESTSTICK");
+        verify(page.controller.busy, "the new run started");
+        verify(!dialog.opened, "the stale summary closed as the run started");
+        tryVerify(() => dialog.opened, 60000, "the new run's own summary opens when it ends");
+        compare(page.controller.errorMessage, "");
+        dialog.close();
+    }
+
     // What the page says the library will hold is what the creator writes:
     // cover art and playlists are in, and nothing is called "not included".
     function test_theIncludedTextSaysWhatIsWritten() {

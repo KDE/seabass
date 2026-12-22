@@ -24,10 +24,12 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/keep_recording.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 
 namespace seabass::gui
 {
@@ -297,6 +299,8 @@ public:
     // For a test only: the parts each job is done with from now on;
     // {} for the real ones.
     static void setPartsForTesting(std::function<KeepRecordingParts()> make);
+    // What runs a job again once its pulled stick is back (#232).
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
     // For a test only: told, by the destructor, of each wait for a worker
     // ("cover" or "job") whether it ended because the worker had ended
     // (`workerEnded`, the deadline not reached) or because the deadline
@@ -350,6 +354,8 @@ private:
     // A refusal in words, for the form or a row.
     static QString refusalText(const DirectWriteHold::Refusal &refusal, const QString &stickRoot);
     void onJobFinished();
+    // The jobs whose stick was pulled run again: it is back (#232).
+    void rerunPulledJobs();
     void onCoverPrepared();
     void setError(const QString &message);
     void bumpRevision();
@@ -369,6 +375,12 @@ private:
     std::optional<Job> m_running;
     // The running job's stick.
     DirectWriteHold m_stickHold;
+    // A job whose stick was pulled before it was kept runs again once
+    // that very stick is back (#232): m_rerunJobs, all of one stick, are
+    // the jobs that run again; jobs that waited behind it and found the
+    // stick gone are among them.
+    PulledTaskRerun m_rerun;
+    std::vector<Job> m_rerunJobs;
     // Asks startNext() again while jobs wait for a busy stick.
     QTimer m_retry;
     QFutureWatcher<application::KeepRecordingResult> m_watcher;
