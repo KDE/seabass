@@ -61,6 +61,14 @@ TestCase {
 
     Component { id: addCueComponent; AddCueController {} }
     Component {
+        id: stackComponent
+        StackView {
+            width: 1080
+            height: 800
+            initialItem: Item {}
+        }
+    }
+    Component {
         id: pageComponent
         BeatGridsWaveformsPage {
             width: 1080
@@ -1131,6 +1139,74 @@ TestCase {
         compare(page.controller.stagedCount, 0, "Browse's cue is not the page's");
         compare(page.controller.tickedCount, 0);
         EditSessionRegistry.sessionFor(libraryId).discard();
+    }
+
+    // Another page's batch on this stick keeps the modal save here.
+    function test_anotherPagesBatchStaysModal() {
+        const stick = t73();
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const addCue = createTemporaryObject(addCueComponent, testCase);
+        addCue.addCue("rekordbox", stick + "/PIONEER", b01, 1000, "hot", 2, "", "", false, 0, "A track");
+        compare(addCue.errorMessage, "", "precondition: a cue staged as Browse stages it");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        verify(session.pendingCount > 0 && session.editorOwner !== "beat-grids", session.editorOwner);
+        compare(page.ownBatchStaged, false);
+        compare(findChild(page, "saveOverlay").backgroundTag, "", "not tagged as this page's");
+        const save = findChild(page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000);
+        const saved = finished(session, () => mouseClick(save), "the save");
+        compare(saved.passive, false, "the save ran in the modal dialog");
+        compare(saved.backgroundTag, "");
+        compare(EditSessionRegistry.backgroundResults.find(r => r.libraryId === libraryId) || null, null,
+                "no line on the bar");
+    }
+
+    // Leaving the page while its save runs: the page goes at once, the
+    // save goes on and ends on the bar.
+    function test_leaveDuringOwnSave() {
+        const stick = t73();
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const view = createTemporaryObject(stackComponent, testCase);
+        const page = view.push(pageComponent, {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
+                               StackView.Immediate);
+        tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+        clickPlaylistBox(page, "");
+        waitSettled(page.controller);
+        clickOn(findChild(page, "stageButton"));
+        compare(page.controller.stagedCount, 11);
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        const save = findChild(page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000);
+        verify(stickFixture.holdTheSaveAtItsStart(stick), "the save waits before it writes");
+        let depthAtEnd = -1;
+        const atEnd = () => {
+            depthAtEnd = view.depth;
+            session.saveFinished.disconnect(atEnd);
+        };
+        session.saveFinished.connect(atEnd);
+        try {
+            mouseClick(save);
+            verify(session.writing, "precondition: the save runs");
+            mouseClick(findChild(page, "backButton"));
+            compare(view.depth, 1, "the page goes at once, the save still running");
+            verify(session.writing, "and the save goes on without it");
+        } finally {
+            stickFixture.letTheSaveStart(stick);
+        }
+        const lineFor = () => EditSessionRegistry.backgroundResults.find(r => r.libraryId === libraryId) || null;
+        tryVerify(() => lineFor() !== null, 300000, "the save ends, said on the bar");
+        compare(depthAtEnd, 1, "it ended after the page had gone");
+        compare(lineFor().kind, "whole", lineFor().text);
+        EditSessionRegistry.dismissBackgroundResult(lineFor().id);
     }
 
     // The preview is not worked out while a save writes the page's stick:
