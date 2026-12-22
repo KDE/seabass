@@ -299,6 +299,36 @@ void pulledWriteTestRunsAgain(const fs::path &stick)
         check(limitRuns == 1, "pulled write test, back too late: nothing runs again");
     }
 
+    // The same stick back, but its check finds problems: nothing runs
+    // again, and the write test's own error line says what was found.
+    {
+        std::atomic<int> problemRuns = 0;
+        StickPerformanceController::setWriteTaskForTesting(
+            [root, &problemRuns](const std::string &, seabass::application::CancellationToken) {
+                ++problemRuns;
+                QMetaObject::invokeMethod(
+                    qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                    Qt::QueuedConnection);
+                seabass::gui::StickWriteResult result;
+                result.errorMessage = QStringLiteral("The stick went away.");
+                return result;
+            });
+        StickPerformanceController controller;
+        controller.writeRerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{"the Engine database is damaged."}; });
+        controller.measureWrites({}, {}, root);
+        check(waitUntil([&]() { return !controller.anyBusy() && controller.writeRerunForTesting().waiting(); }),
+              "pulled write test, back with problems: it waits at first");
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
+        check(waitUntil([&]() { return controller.writeErrorMessage().contains(QStringLiteral("Check and Repair")); }, 3000),
+              "pulled write test, back with problems: the error line says so: "
+                  + controller.writeErrorMessage().toStdString());
+        check(controller.writeErrorMessage().contains(QStringLiteral("the Engine database is damaged. Run")),
+              "pulled write test, back with problems: and names the finding, with one full stop");
+        check(problemRuns == 1 && !controller.writeRerunForTesting().waiting(),
+              "pulled write test, back with problems: nothing runs again, nothing waits");
+    }
+
     // A failure that does not fit a stick that went (lateCounts false):
     // a pull heard just after it does not arm.
     {

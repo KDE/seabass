@@ -703,8 +703,11 @@ void RecordingsController::onRunFinished()
         for (const auto &o : result.report.outcomes) {
             pullShaped = pullShaped || o.status == S::Vanished || o.status == S::DeleteFailed;
         }
-        // Something deleted offers "Carry on" once the stick is back.
-        m_rerun.end(result.report.deleted == 0, pullShaped, !result.error.isEmpty() || result.report.cancelled);
+        // Something deleted offers "Carry on" once the stick is back;
+        // everything asked for deleted leaves nothing to carry on with.
+        const bool allDone = result.report.deleted == result.report.requested && !pullShaped;
+        m_rerun.end(result.report.deleted == 0, pullShaped,
+                    !result.error.isEmpty() || result.report.cancelled || allDone);
     }
     m_working = false;
     if (m_keep) {

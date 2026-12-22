@@ -829,6 +829,8 @@ StickPerformanceController::StickPerformanceController(QObject *parent) : QObjec
             &StickPerformanceController::onWriteFinished);
     connect(&m_writeRerun, &PulledTaskRerun::rerunNow, this,
             [this] { measureWrites(m_writeRekordboxPath, m_writeEnginePath, m_writeMountPoint); });
+    connect(&m_writeRerun, &PulledTaskRerun::backWithProblems, this,
+            &StickPerformanceController::setWriteErrorMessage);
     connect(&m_wearWatcher, &QFutureWatcher<StickWearResult>::finished, this,
             &StickPerformanceController::onWearFinished);
 }

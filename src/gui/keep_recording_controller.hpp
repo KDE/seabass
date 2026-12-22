@@ -370,6 +370,7 @@ private:
     void rerunPulledJobs();
     void onCoverPrepared();
     void setError(const QString &message);
+    void sayPulledBackWithProblems(const QString &message);
     void bumpRevision();
     // Drops the jobs that wait for which `drop` holds, each with an
     // outcome of its own; true when any was.

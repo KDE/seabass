@@ -1607,6 +1607,53 @@ void pulledJobsRunAgain(const QString &scratch)
             check(entries(folder).empty(), round + "nothing is kept");
         }
     }
+    // The same stick back, but its check finds problems: nothing runs
+    // again, and the failed row says what was found.
+    {
+        const std::string round = "the same stick back with problems: ";
+        const QString base = scratch + QStringLiteral("/problems");
+        const QString stick = makeStick(base);
+        const QString folder = base + QStringLiteral("/kept");
+        atStick = QStringLiteral("one");
+        toasts.clear();
+        std::atomic<int> encodes{0};
+        KeepRecordingController::setPartsForTesting([&encodes, stick]() {
+            KeepRecordingParts parts;
+            parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
+            parts.encoder = std::make_unique<EncoderLosesTheStickOnce>(&encodes, stick);
+            parts.covers = std::make_unique<seabass::infrastructure::audio::QtCoverArtPreparer>();
+            parts.tags = std::make_unique<seabass::infrastructure::audio::TagLibRecordingTagWriter>();
+            return parts;
+        });
+        KeepRecordingController controller;
+        controller.rerunForTesting().watchForTesting().setCheck([](const std::string &, const std::string &) {
+            return std::vector<std::string>{"the Engine database is damaged"};
+        });
+        controller.setStickRoot(stick);
+        const std::string first = writeWav(base, QStringLiteral("first.wav"), 0.5);
+        QSignalSpy finished(&controller, &KeepRecordingController::finished);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
+        check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), round + "it ends");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000), round + "and waits");
+        seabass::gui::StickEvents::instance().announceStickBack(stick, QStringLiteral("hardware"), atStick);
+        const auto rowMessage = [&]() {
+            for (const QVariant &job : controller.finishedJobs()) {
+                const QVariantMap row = job.toMap();
+                if (row.value("wavPath").toString() == QString::fromStdString(first)) {
+                    return row.value("message").toString();
+                }
+            }
+            return QString();
+        };
+        check(waitUntil([&]() { return rowMessage().contains(QStringLiteral("Check and Repair")); }, 3000),
+              round + "the failed row says so: \"" + rowMessage().toStdString() + "\"");
+        check(rowMessage().contains(QStringLiteral("the Engine database is damaged")), round + "and names the finding");
+        check(controller.outcomeFor(stick, QString::fromStdString(first)).value("message").toString() == rowMessage(),
+              round + "its outcome says the same");
+        waitUntil([] { return false; }, 300);
+        check(encodes == 1 && toasts.isEmpty() && !controller.rerunForTesting().waiting(),
+              round + "nothing runs again, nothing waits");
+    }
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 }
 

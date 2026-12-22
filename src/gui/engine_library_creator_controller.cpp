@@ -79,6 +79,13 @@ EngineLibraryCreatorController::EngineLibraryCreatorController(QObject *parent) 
         }
     });
     connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &EngineLibraryCreatorController::setErrorMessage);
+    // No "Carry on" here yet: an offer made after a written run is let go
+    // at once, so none is left lying about for later.
+    connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, [this] {
+        if (m_rerun.carryOnOffered()) {
+            m_rerun.cancel();
+        }
+    });
 }
 
 std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter()

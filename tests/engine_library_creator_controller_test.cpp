@@ -143,7 +143,17 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
         setStick(way.back);
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"),
                                                                 QString::fromLatin1(way.back));
-        waitUntil([&] { return runs > 1 && !controller.busy(); }, way.runsAgain ? 3000 : 600);
+        // Wait for what should happen, not for a fixed time: a loaded
+        // machine is slow. Only "nothing happens" gets a fixed time.
+        if (way.runsAgain) {
+            waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000);
+        } else if (way.problems) {
+            waitUntil([&] { return controller.errorMessage().contains(QStringLiteral("Check and Repair")); }, 3000);
+        } else if (waits && std::string(way.back) == "one") {
+            waitUntil([&] { return !controller.rerunForTesting().waiting(); }, 3000);
+        } else {
+            processFor(600);
+        }
         processFor(100);
         if (way.runsAgain) {
             check(runs == 2 && controller.errorMessage().isEmpty(), what + "it ran again and ended well");

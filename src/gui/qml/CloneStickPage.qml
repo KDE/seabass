@@ -231,7 +231,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: root.targetName + " is back and checked. Carry on plans the copy again from what is on "
+                    text: "The USB Stick is back and checked. Carry on plans the copy again from what is on "
                         + "the sticks now; nothing is copied until you start it."
                 }
                 Button {

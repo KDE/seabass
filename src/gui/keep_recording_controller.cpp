@@ -310,6 +310,7 @@ KeepRecordingController::KeepRecordingController(QObject *parent) : QObject(pare
     m_retry.setSingleShot(true);
     connect(&m_retry, &QTimer::timeout, this, &KeepRecordingController::startNext);
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, &KeepRecordingController::rerunPulledJobs);
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &KeepRecordingController::sayPulledBackWithProblems);
     // A write let go of its stick, perhaps. From the event loop, not here:
     // the task that let go may take the stick again at once.
     connect(EditSessionRegistry::instance(), &EditSessionRegistry::stateChanged, this, [this]() {
@@ -1091,6 +1092,37 @@ void KeepRecordingController::onJobFinished()
     // A list of the stick's recordings elsewhere reads them again.
     RecordingsChanges::instance().announce(job.stickRoot);
     startNext();
+}
+
+// The stick is back but its check found problems: nothing runs again,
+// and the failed rows of the jobs that waited say what was found.
+void KeepRecordingController::sayPulledBackWithProblems(const QString &message)
+{
+    const std::vector<Job> jobs = std::move(m_rerunJobs);
+    m_rerunJobs.clear();
+    bool changed = false;
+    for (const Job &job : jobs) {
+        QVariantMap outcome = m_outcomes.value(job.wavKey);
+        if (outcome.value("state").toString() != job.rerunIfState) {
+            continue;
+        }
+        outcome.insert("message", message);
+        m_outcomes.insert(job.wavKey, outcome);
+        for (qsizetype i = m_finishedJobs.size() - 1; i >= 0; --i) {
+            QVariantMap row = m_finishedJobs.at(i).toMap();
+            if (row.value("state").toString() == job.rerunIfState
+                && row.value("stickRoot").toString() == job.stickRoot && row.value("wavPath").toString() == job.wavPath) {
+                row.insert("message", message);
+                m_finishedJobs[i] = row;
+                break;
+            }
+        }
+        changed = true;
+    }
+    if (changed) {
+        emit finishedJobsChanged();
+        bumpRevision();
+    }
 }
 
 void KeepRecordingController::rerunPulledJobs()

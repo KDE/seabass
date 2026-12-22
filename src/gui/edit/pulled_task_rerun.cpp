@@ -239,8 +239,17 @@ void PulledTaskRerun::onCameBackWithProblems(const QStringList &problems)
 {
     const QString what = m_what;
     cancel();
+    // Findings come as sentences or as phrases: no full stop inside the
+    // one sentence they are joined into.
+    QStringList findings;
+    for (QString finding : problems) {
+        while (finding.endsWith(QLatin1Char('.'))) {
+            finding.chop(1);
+        }
+        findings << finding.trimmed();
+    }
     emit backWithProblems(what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, but ")
-                          + problems.join(QStringLiteral("; "))
+                          + findings.join(QStringLiteral("; "))
                           + QStringLiteral(". Run Check and Repair on the stick, or restore it from a backup."));
 }
 
