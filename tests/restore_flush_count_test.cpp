@@ -437,6 +437,8 @@ int main()
         const fs::path held = f.target / "PIONEER" / "Artwork" / "00001" / "a1.jpg";
         const fs::path keptTemp = held.parent_path() / (seabass::pathToUtf8(held.filename()) + std::string(seabass::infrastructure::stick_backup::RestoreTempSuffix));
         const std::string backupBytes = readFile(f.stick / "PIONEER" / "Artwork" / "00001" / "a1.jpg");
+        // Another size and time than the backup's: a file that looks unchanged is not read, let alone replaced (#407).
+        writeFile(held, pseudoRandom(backupBytes.size() + 100, 4243), 1'700'000'950);
         HANDLE handle = CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         assert(handle != INVALID_HANDLE_VALUE);
         const RestoreSummary summary = RestoreStickBackup::execute(f.restore);  // overlay: not exact
