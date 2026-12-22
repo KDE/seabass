@@ -208,6 +208,12 @@ class CueAlignmentController : public QObject
     // the MP3 offset), which the page lists but will not move.
     Q_PROPERTY(int alignableSongCount READ alignableSongCount NOTIFY listChanged)
     Q_PROPERTY(int heldSongCount READ heldSongCount NOTIFY listChanged)
+    // What the last Align save did, said on the page (#394) even when it
+    // landed clean: the cue points and tracks it wrote (from the session's
+    // applied changes, not the ticks), the ones it skipped, and what stays
+    // listed and why. "" before a save, and again from the next tick,
+    // placement, tolerance or playlist chosen.
+    Q_PROPERTY(QString saveReport READ saveReport NOTIFY listChanged)
 
 public:
     explicit CueAlignmentController(QObject *parent = nullptr);
@@ -245,6 +251,7 @@ public:
     int stagedCount() const;
     int alignableSongCount() const;
     int heldSongCount() const;
+    QString saveReport() const;
 
     // rekordboxPath is the stick's PIONEER folder and enginePath its
     // Engine Library folder; either may be empty.
@@ -300,6 +307,8 @@ private:
     // The session to stage in, attached; null (errorMessage says why)
     // when there is none or a save is running.
     LibraryEditSession *sessionToStageIn();
+    // Takes the last save's report away, saying so when there was one.
+    void clearSaveReport();
 
     QString m_rekordboxPath;
     QString m_enginePath;
@@ -323,6 +332,13 @@ private:
     QVariantMap m_playlistTrackCounts;
     QPointer<LibraryEditSession> m_session;
     bool m_rescanAfterSave = false;
+    // What the save under way has applied so far, and the last save's
+    // report (-1 tracks: none to give).
+    int m_savingTracks = 0;
+    int m_savingCues = 0;
+    int m_savedTracks = -1;
+    int m_savedCues = 0;
+    int m_savedSkipped = 0;
     AsyncRequest<std::shared_ptr<const CueAlignmentScan>> m_scan{this, [this] { emit busyChanged(); }};
 };
 

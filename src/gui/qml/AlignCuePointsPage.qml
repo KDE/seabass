@@ -289,6 +289,17 @@ Page {
             }
         }
 
+        // What the last Align save did (#394), clean or not: gone with the
+        // next tick, tolerance or playlist chosen.
+        Label {
+            objectName: "alignSaveReport"
+            Layout.fillWidth: true
+            visible: root.controller.checked && text.length > 0
+            wrapMode: Text.WordWrap
+            color: Theme.good
+            text: root.controller.saveReport ?? ""
+        }
+
         // Select All and Select None: every track, shown or not, that can
         // be ticked. Alike, and greyed, with alignNothingTickable below
         // saying why, while no row shown can be ticked.

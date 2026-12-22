@@ -1238,6 +1238,51 @@ TestCase {
         compare(byKey(o.c)["rekordbox:102"], undefined);
     }
 
+    // #394: a clean Align save still says what it did, under the summary,
+    // from what the save wrote: the cue points and tracks aligned, and what
+    // stays listed and why. True after the read that follows the save,
+    // and gone with the next tick or tolerance.
+    function test_aSaveSaysWhatItAligned_data() {
+        return [{tag: "with held rows", tolerance: 100,
+                 text: "Aligned 3 cue points in 3 tracks. Left as they were: 3 cue points off by the MP3's offset."},
+                {tag: "nothing held", tolerance: 20, text: "Aligned 2 cue points in 2 tracks."}];
+    }
+    function test_aSaveSaysWhatItAligned(data) {
+        const o = openInShell(freshStick());
+        o.c.toleranceMs = data.tolerance;
+        const report = findChild(o.page, "alignSaveReport");
+        verify(report !== null);
+        compare(report.visible, false, "nothing saved yet");
+        mouseClick(findChild(o.page, "selectAllButton"));
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        let summary = null;
+        let atOnce = "";
+        const done = (result) => { summary = result; atOnce = report.text; };
+        session.saveFinished.connect(done);
+        mouseClick(findChild(findChild(o.page, "saveOverlay"), "saveButton"));
+        tryVerify(() => summary !== null, 120000, "a click on Align writes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(atOnce, data.text, "said as the save ends");
+        tryVerify(() => !o.c.busy, 120000, "read again");
+        verify(waitForPolish(testCase.Window.window));
+        compare(report.text, data.text, "still true after the read");
+        compare(report.visible, true);
+        compare(report.color, Theme.good);
+        verify(report.text.indexOf("\u2014") < 0 && report.text.indexOf("--") < 0);
+        if (data.tolerance === 100) {
+            if (typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+                grabImage(o.shell).save(screenshotDir + "/AlignCuePointsPage-after-save.png");
+            }
+            o.c.toleranceMs = 90;
+            compare(report.visible, false, "a new tolerance takes it away");
+        } else {
+            o.c.toleranceMs = 100;
+            compare(report.text, "", "a new tolerance takes it away");
+        }
+        closeShell(o);
+    }
+
     // The picker offers the controller's playlists, hands it the one picked
     // (which tracks that lists: cue_alignment_placement_playlist_test), and
     // says how many ticked tracks are not shown.

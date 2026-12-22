@@ -596,6 +596,7 @@ void CueAlignmentController::setToleranceMs(int ms)
         return;
     }
     m_toleranceMs = ms;
+    m_savedTracks = -1;
     QSettings settings = openSeabassSettings();
     settings.setValue(QLatin1String(ToleranceKey), ms);
     emit toleranceChanged();
@@ -607,6 +608,7 @@ void CueAlignmentController::setPlaylistName(const QString &name)
     if (name == m_playlistName) {
         return;
     }
+    m_savedTracks = -1;
     m_playlistName = name;
     relist();
 }
@@ -735,6 +737,58 @@ int CueAlignmentController::heldSongCount() const
     return count;
 }
 
+void CueAlignmentController::clearSaveReport()
+{
+    if (m_savedTracks >= 0) {
+        m_savedTracks = -1;
+        emit listChanged();
+    }
+}
+
+QString CueAlignmentController::saveReport() const
+{
+    if (m_savedTracks < 0) {
+        return {};
+    }
+    const auto count = [](int n, const char *one, const char *many) {
+        return QStringLiteral("%1 %2").arg(n).arg(QLatin1String(n == 1 ? one : many));
+    };
+    QStringList parts;
+    parts << (m_savedTracks == 0 ? QStringLiteral("No track was aligned.")
+                                 : QStringLiteral("Aligned %1 in %2.")
+                                       .arg(count(m_savedCues, "cue point", "cue points"),
+                                            count(m_savedTracks, "track", "tracks")));
+    if (m_savedSkipped > 0) {
+        parts << (m_savedSkipped == 1 ? QStringLiteral("1 track was skipped.")
+                                      : QStringLiteral("%1 tracks were skipped.").arg(m_savedSkipped));
+    }
+    // What stays listed and cannot be moved, over every playlist, as it
+    // stands now: after the read that follows the save too.
+    int byLibraryOffset = 0;
+    int byShiftedGrid = 0;
+    for (const auto *rows : {&m_model.rows(), &m_hidden}) {
+        for (const auto &row : *rows) {
+            const MeasuredTrack &measured = m_model.trackOf(row);
+            if (measured.offByLibraryOffset) {
+                byLibraryOffset += row.offCount;
+            } else if (measured.held()) {
+                byShiftedGrid += row.offCount;
+            }
+        }
+    }
+    QStringList held;
+    if (byLibraryOffset > 0) {
+        held << count(byLibraryOffset, "cue point", "cue points") + QStringLiteral(" off by the MP3's offset");
+    }
+    if (byShiftedGrid > 0) {
+        held << count(byShiftedGrid, "cue point", "cue points") + QStringLiteral(" on a beat grid that looks shifted");
+    }
+    if (!held.isEmpty()) {
+        parts << QStringLiteral("Left as they were: %1.").arg(held.join(QStringLiteral(", ")));
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
 int CueAlignmentController::tickedCount() const
 {
     return hiddenTickedCount()
@@ -853,6 +907,7 @@ void CueAlignmentController::setTicked(int row, bool ticked)
     if (measured.held() || r.staged == ticked || !sessionToStageIn()) {
         return;
     }
+    clearSaveReport();
     if (ticked) {
         m_alignAll.insert(measured.key);
         if (!stageRow(row)) {
@@ -874,6 +929,7 @@ void CueAlignmentController::tickAll(bool ticked)
     if (!m_result || !sessionToStageIn()) {
         return;
     }
+    clearSaveReport();
     // False when the session would not take it; it said why (another
     // page's edits are staged).
     const auto tick = [this](const CueAlignmentListModel::Row &row, const auto &stage) {
@@ -932,7 +988,18 @@ void CueAlignmentController::attachSession()
     connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
         const QString prefix = QStringLiteral("align-cues:");
         const QString key = changeId.startsWith(prefix) ? changeId.mid(prefix.size()) : QString();
-        if (!key.isEmpty() && m_staged.remove(key)) {
+        if (!key.isEmpty() && m_staged.contains(key)) {
+            // The cue points its change moved: every listed one when its
+            // tick staged it, else the ones placed by hand.
+            for (const auto *rows : {&m_model.rows(), &std::as_const(m_hidden)}) {
+                for (const auto &row : *rows) {
+                    if (m_model.trackOf(row).key == key) {
+                        m_savingCues += static_cast<int>(row.alignAll ? row.listed.size() : row.placed.size());
+                    }
+                }
+            }
+            ++m_savingTracks;
+            m_staged.remove(key);
             m_placed.remove(key);
             m_alignAll.remove(key);
             m_rescanAfterSave = true;
@@ -940,6 +1007,7 @@ void CueAlignmentController::attachSession()
         }
         // A save undone puts the cue points back where they were.
         if (changeId == QStringLiteral("undo:last-save")) {
+            m_savedTracks = -1;
             m_written.clear();
             m_rescanAfterSave = true;
         }
@@ -951,11 +1019,21 @@ void CueAlignmentController::attachSession()
         // or fail, and the old places are not where the cues are now.
         // A track the save left alone is where it was.
         const QString prefix = QStringLiteral("align-cues:");
+        int skipped = 0;
         for (const QString &id : m_session->lastSkippedIds()) {
             if (id.startsWith(prefix)) {
                 m_written.remove(id.mid(prefix.size()));
+                ++skipped;
             }
         }
+        // Only a save that took up this page's changes has news for it.
+        if (m_savingTracks > 0 || skipped > 0) {
+            m_savedTracks = m_savingTracks;
+            m_savedCues = m_savingCues;
+            m_savedSkipped = skipped;
+        }
+        m_savingTracks = 0;
+        m_savingCues = 0;
         relist();
         if (m_rescanAfterSave) {
             m_rescanAfterSave = false;
@@ -1009,6 +1087,7 @@ bool CueAlignmentController::stageTrack(const CueAlignmentListModel::Row &r)
 
 void CueAlignmentController::unstage()
 {
+    m_savedTracks = -1;
     if (m_session) {
         for (const QString &key : m_staged) {
             m_session->unstage(QStringLiteral("align-cues:") + key);
@@ -1035,6 +1114,7 @@ bool CueAlignmentController::placeCue(int row, int point, int beatsFromItsOwn)
     if (!sessionToStageIn()) {
         return false;
     }
+    clearSaveReport();
     const QString key = measured.key;
     const std::map<int, int> before = m_placed.value(key);
     m_placed[key][point] = beatsFromItsOwn;
@@ -1061,6 +1141,7 @@ void CueAlignmentController::unplaceCue(int row, int point)
     if (placed == m_placed.end() || placed->erase(point) == 0) {
         return;
     }
+    clearSaveReport();
     if (placed->empty()) {
         m_placed.erase(placed);
     }
