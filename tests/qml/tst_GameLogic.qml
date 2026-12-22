@@ -363,4 +363,78 @@ TestCase {
             verify(s.air >= 1 && s.air <= 9);
         }
     }
+
+    // What a pickup says, drawn by the view where it happened.
+    function pickPowerup(difficulty, type, air) {
+        const s = Logic.newState(0, 0, air, difficulty);
+        clearField(s);
+        s.powerups = [{ type: type, x: s.fish.x + 15, y: s.fish.y + 8, got: false }];
+        Logic.step(s, idle);
+        return s;
+    }
+
+    function test_pearlPopupSaysPlusTen() {
+        const s = fresh();
+        clearField(s);
+        s.items = [{ x: s.fish.x + 10, y: s.fish.y + 4, got: false }];
+        Logic.step(s, idle);
+        compare(s.popups.length, 1);
+        compare(s.popups[0].text, "+10");
+        compare(s.popups[0].age, 0);
+        verify(Math.abs(s.popups[0].x - (s.fish.x + 10)) < 3);
+    }
+
+    function test_airPopup_data() {
+        return [
+            { tag: "easy", mode: "easy", air: 3, text: "Air +3" },
+            { tag: "normal", mode: "normal", air: 3, text: "Air +2" },
+            { tag: "hard", mode: "hard", air: 3, text: "Air +1" },
+            { tag: "capped", mode: "normal", air: 9, text: "Air full" },
+            { tag: "partly", mode: "normal", air: 8, text: "Air +1" }
+        ];
+    }
+
+    function test_airPopup(data) {
+        const s = pickPowerup(data.mode, "air", data.air);
+        compare(s.popups.length, 1);
+        compare(s.popups[0].text, data.text);
+    }
+
+    function test_powerupPopups_data() {
+        return [
+            { tag: "shield", type: "shield", text: "Shield" },
+            { tag: "fin", type: "fin", text: "Speed up" },
+            { tag: "magnet", type: "magnet", text: "Magnet" },
+            { tag: "rapid", type: "rapid", text: "Rapid fire" }
+        ];
+    }
+
+    function test_powerupPopups(data) {
+        const s = pickPowerup("normal", data.type, 5);
+        compare(s.popups.length, 1);
+        compare(s.popups[0].text, data.text);
+    }
+
+    function test_popupAgesAndExpires() {
+        const s = pickPowerup("normal", "shield", 5);
+        for (let i = 0; i < 10; i++) {
+            Logic.step(s, idle);
+        }
+        compare(s.popups[0].age, 10);
+        for (let i = 0; i < 20; i++) {
+            Logic.step(s, idle);
+        }
+        compare(s.popups.length, 0);
+    }
+
+    function test_fewPopupsAtOnce() {
+        const s = fresh();
+        clearField(s);
+        for (let i = 0; i < 8; i++) {
+            s.items.push({ x: s.fish.x + 10, y: s.fish.y + 4, got: false });
+        }
+        Logic.step(s, idle);
+        compare(s.pearls, 8);
+        verify(s.popups.length <= 4, "too many popups: " + s.popups.length);
+    }
 }

@@ -70,6 +70,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         fireCooldown: 0,
         timers: { shield: 0, fin: 0, magnet: 0, rapid: 0 },
         shots: [],
+        popups: [],           // what a pickup did: {text, x, y, age in ticks}
         items: level.pearls.map(p => ({ x: p[0], y: p[1], got: false })),
         powerups: level.powerups.map(p => ({ type: p.type, x: p.x, y: p.y, got: false })),
         enemies: level.enemies.map((e, i) => makeEnemy(e, i, mode))
@@ -149,14 +150,39 @@ function updateEnemy(state, e) {
     }
 }
 
+// A pickup shows what it did for popupTicks ticks (0.8 s), at most
+// maxPopups at a time; the view lifts the text popupRise pixels meanwhile.
+const popupTicks = 24
+const popupRise = 12
+const maxPopups = 4
+
+function addPopup(state, text, x, y) {
+    state.popups.push({ text: text, x: x, y: y, age: 0 })
+    while (state.popups.length > maxPopups) {
+        state.popups.shift()
+    }
+}
+
+function powerupText(type, gained) {
+    if (type === "air") {
+        return gained > 0 ? "Air +" + gained : "Air full"
+    }
+    return { shield: "Shield", fin: "Speed up",
+             magnet: "Magnet", rapid: "Rapid fire" }[type]
+}
+
 function collectPowerup(state, p, events) {
     p.got = true
+    let gained = 0
     if (p.type === "air") {
         const mode = difficulties[normalizeDifficulty(state.difficulty)]
+        const before = state.air
         state.air = Math.min(mode.maxAir, state.air + mode.airPickup)
+        gained = state.air - before
     } else {
         state.timers[p.type] = powerupTicksFor(state.difficulty, p.type)
     }
+    addPopup(state, powerupText(p.type, gained), p.x, p.y)
     events.push("powerup")
 }
 
@@ -196,6 +222,11 @@ function step(state, input) {
     if (state.status === "levelend") {
         return events
     }
+
+    for (const q of state.popups) {
+        q.age += 1
+    }
+    state.popups = state.popups.filter(q => q.age < popupTicks)
 
     for (const k of ["shield", "fin", "magnet", "rapid"]) {
         if (state.timers[k] > 0) {
@@ -292,6 +323,7 @@ function step(state, input) {
             state.pearls += 1
             state.score += 10
             events.push("pearl")
+            addPopup(state, "+10", p.x, p.y)
             if (state.pearls % mode.pearlRefill === 0 && state.air < mode.maxAir) {
                 state.air += 1
             }

@@ -451,6 +451,22 @@ FocusScope {
                 ctx.strokeStyle = "rgba(111,211,255," + (g.timers.shield < 60 && (t >> 2) & 1 ? 0.2 : 0.8) + ")"
                 ctx.strokeRect(Math.round(g.fish.x - cam) - 1.5, Math.round(g.fish.y) - 1.5, 33, 19)
             }
+            // What a pickup did, drifting up and fading out.
+            ctx.font = "bold 8px monospace"
+            ctx.textAlign = "center"
+            for (const q of g.popups) {
+                const px = Math.round(q.x - cam)
+                const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
+                ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                ctx.fillStyle = "#04121e"
+                for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+                    ctx.fillText(q.text, px + d[0], py + d[1])
+                }
+                ctx.fillStyle = "#ffd84a"
+                ctx.fillText(q.text, px, py)
+            }
+            ctx.globalAlpha = 1
+            ctx.textAlign = "left"
             // Bubbles from the fish.
             if (t % 14 === 0 && g.status === "playing") {
                 root.ambient[t % root.ambient.length].y = g.fish.y + 4
