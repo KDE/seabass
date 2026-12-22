@@ -468,7 +468,12 @@ ApplicationWindow {
             if (quitDialog.saveHeld) {
                 return;
             }
-            window.quitResults = ({});
+            // Asked again while Save on quit still waits (a Save owed):
+            // the results already in stay, and the Save owed is not run
+            // twice (its handler only notes it again).
+            if (!EditSessionRegistry.quitAfterSave) {
+                window.quitResults = ({});
+            }
             EditSessionRegistry.quitAfterSave = true;
             window.quitSavesStarting = true;
             EditSessionRegistry.saveAll(quitDialog.carryOnFirst);
@@ -478,6 +483,15 @@ ApplicationWindow {
         onDiscardRequested: {
             EditSessionRegistry.discardAll();
             window.quitNow();
+        }
+        // Stay replaces an earlier Save on quit: Seabass stays open, and a
+        // Save still owed runs as an ordinary save, said where it was
+        // pressed (the import's panel).
+        onRejected: {
+            if (EditSessionRegistry.quitAfterSave) {
+                EditSessionRegistry.quitAfterSave = false;
+                window.quitResults = ({});
+            }
         }
     }
 
@@ -597,7 +611,11 @@ ApplicationWindow {
             // is being written), so it goes, and the window says why.
             if (quitDialog.opened && EditSessionRegistry.anyWriting) {
                 quitDialog.close();
-                windowToast.show("A save started, so Seabass stays open. Close the window again once it is done.");
+                // What then happens: Save on quit, asked for before, still
+                // closes Seabass once it is done; otherwise it stays open.
+                windowToast.show(EditSessionRegistry.quitAfterSave
+                                 ? "A save has started. Seabass closes once it is done."
+                                 : "A save started, so Seabass stays open. Close the window again once it is done.");
             }
         }
         function onSaveFinished(libraryId, summary) {

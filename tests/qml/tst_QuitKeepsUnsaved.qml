@@ -535,9 +535,77 @@ TestCase {
         stickFixture.runHeldSave(a);
         tryVerify(() => sessionOf(a).writing, 5000, "the owed save writes");
         tryVerify(() => !question.opened, 5000, "the question goes");
-        verify(!w.quitting, "Seabass stays open");
+        compare(findChild(w, "windowToast").text, "A save has started. Seabass closes once it is done.",
+                "and the window says what happens");
+        verify(!w.quitting, "not while it writes");
         stickFixture.letQuitChangesGo(true);
         tryVerify(() => !sessionOf(a).writing, 30000, "the save ends");
+        tryVerify(() => w.quitting, 5000, "then Seabass closes, as the toast said");
+    }
+
+    // The second question's answer replaces the first. Stay: Save on quit
+    // is over, and the owed save, when it runs, does not close Seabass.
+    function test_stayWhileASaveIsOwed() {
+        const a = stick("STICKA", "ok");
+        verify(stickFixture.holdSavesForQuit(a));
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        wait(100);
+        w.show();
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks again");
+        question.reject();
+        compare(EditSessionRegistry.quitAfterSave, false, "Stay ends Save on quit");
+        stickFixture.runHeldSave(a);
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.anySaveOwed, 30000, "the owed save runs");
+        wait(200);
+        verify(!sessionOf(a).dirty, "it saved, as an ordinary save");
+        verify(!w.quitting && w.visible, "and Seabass stays open, as answered");
+    }
+
+    // Save in the second question: it waits on for the owed save, keeps
+    // the result already in, and runs the owed save once.
+    function test_saveAgainWhileASaveIsOwed() {
+        stick("STICKA", "skip");
+        const b = stick("STICKB", "ok");
+        verify(stickFixture.holdSavesForQuit(b));
+        const w = openWindow();
+        const ends = createTemporaryObject(signalSpyComponent, testCase, {target: sessionOf(b), signalName: "saveFinished"});
+        findChild(w, "quitDialog").saveRequested();
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "A's save ends");
+        verify(EditSessionRegistry.anySaveOwed, "B's is owed");
+        w.show();
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks again");
+        question.accept();
+        wait(100);
+        stickFixture.runHeldSave(b);
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.anySaveOwed, 30000, "B's save runs");
+        compare(ends.count, 1, "once");
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "A's result, already in before, is shown");
+        verify(summary.headline.indexOf("USB Stick STICKA: ") === 0, summary.headline);
+        summary.accept();
+        tryVerify(() => w.quitting, 5000, "then Seabass closes");
+    }
+
+    // Save clicked in the open question, as a person does: the toast for
+    // a save starting behind the question is not shown on the way.
+    function test_saveClickedInTheQuestion() {
+        stick("STICKA", "ok");
+        const w = openWindow();
+        w.show();
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks");
+        const save = findChild(question, "saveButton");
+        verify(save !== null && save.visible);
+        mouseClick(save);
+        tryVerify(() => w.quitting, 30000, "saved: Seabass closes by itself");
+        verify(findChild(w, "windowToast").text.indexOf("A save") !== 0,
+               "no toast about a save behind the question: " + findChild(w, "windowToast").text);
     }
 
     // A reason that says to discard keeps "try again" from its own stick
