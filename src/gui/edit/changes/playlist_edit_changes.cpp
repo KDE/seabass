@@ -1036,6 +1036,10 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
     const QString list = QString::fromStdString(child.enginePath);
     const QString name = QString::fromStdString(child.childName);
     const QString given = QString::fromStdString(domain::playlistTracksChildName(child.folderName));
+    const QString folder = QString::fromStdString(child.folderPath);
+    // Engine's playlist where it is now.
+    const bool engineMoved = !child.engineNow.empty() && child.engineNow != child.enginePath;
+    const QString engineList = engineMoved ? QString::fromStdString(child.engineNow) : list;
     QString why;
     switch (child.why) {
     case domain::TracksChildUnsure::ForeignTracks:
@@ -1048,21 +1052,38 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
         why = QStringLiteral("\"%1\" is gone from %2, so there is nothing to compare it with.").arg(list, engine);
         break;
     case domain::TracksChildUnsure::Moved:
-        why = QStringLiteral("the folder, or \"%1\" in %2, was renamed or moved since.").arg(list, engine);
+        why = !engineMoved ? QStringLiteral("the folder was \"%1\" then.").arg(list)
+              : folder == list
+                  ? QStringLiteral("\"%1\" in %2 is \"%3\" now.").arg(list, engine, engineList)
+                  : QStringLiteral("the folder was \"%1\" then, and \"%1\" in %2 is \"%3\" now.").arg(list, engine, engineList);
         break;
     }
-    const QString next = child.why == domain::TracksChildUnsure::EngineGone
-                             ? QStringLiteral("If you want \"%1\" back in %2, rename \"%3\" to \"%4\" in Browse. If it is "
-                                              "a playlist of your own, move it out of the folder in Browse. If you want "
-                                              "neither, delete it in Browse.")
-                                   .arg(list, engine, name, given)
-                             : QStringLiteral("If it is still that playlist, rename it to \"%1\" in Browse. If it is a "
-                                              "playlist of your own, move it out of the folder in Browse.")
-                                   .arg(given);
-    return QStringLiteral("In %1 the folder \"%2\" holds \"%3\", the playlist Seabass made for the tracks of \"%4\", "
-                          "under another name. Seabass cannot tell it is still that playlist: %5 So %6. %7 Then check "
-                          "the library again.")
-        .arg(libraries, QString::fromStdString(child.folderPath), name, list, why, outcome, next);
+    const QString own = QStringLiteral("If it is a playlist of your own, move it out of the folder in Browse.");
+    QString next;
+    if (child.why == domain::TracksChildUnsure::EngineGone) {
+        next = QStringLiteral("If you want \"%1\" back in %2, rename \"%3\" to \"%4\" in Browse. %5 If you want neither, "
+                              "delete it in Browse.")
+                   .arg(list, engine, name, given, own);
+    } else if (child.why == domain::TracksChildUnsure::Moved && engineList != folder) {
+        // Under two names the child's own name is not enough: following
+        // the folder would make a second playlist beside Engine's.
+        next = QStringLiteral("In Browse, first give the folder \"%1\" and \"%2\" in %3 the same name and place. Then, if "
+                              "\"%4\" is still that playlist, give it the folder's name with \" tracks\" after it. %5")
+                   .arg(folder, engineList, engine, name, own);
+    } else {
+        next = QStringLiteral("If it is still that playlist, rename it to \"%1\" in Browse. %2").arg(given, own);
+    }
+    // The folder alone renamed: the child has the name it was given.
+    const std::string suffix = domain::playlistTracksChildName({});
+    const QString renamed = child.childName.ends_with(suffix)
+                                    && domain::pairedUnderName(child.enginePath,
+                                                               child.childName.substr(0, child.childName.size() - suffix.size()))
+                                ? QString()
+                                : QStringLiteral(", under another name");
+    return QStringLiteral("In %1 the folder \"%2\" holds \"%3\", the playlist Seabass made for the tracks of "
+                          "\"%4\"%5. Seabass cannot tell it is still that playlist: %6 So %7. %8 Then check the library "
+                          "again.")
+        .arg(libraries, folder, name, list, renamed, why, outcome, next);
 }
 
 QString pioneerLibraryName(const std::string &format)
@@ -1096,8 +1117,13 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
             conflicts.push_back({child.enginePath, {child.enginePath}, {}});
             conflict = std::prev(conflicts.end());
         }
-        conflict->covers.insert({child.folderPath, child.childPath});
-        if (!child.engineNow.empty()) {
+        // Only what the text names, and of Engine's playlists only the one
+        // paired: another's difference stays in its own row.
+        conflict->covers.insert(child.childPath);
+        if (!child.anotherAtFolder) {
+            conflict->covers.insert(child.folderPath);
+        }
+        if (child.why == domain::TracksChildUnsure::Moved && !child.engineNow.empty()) {
             conflict->covers.insert(child.engineNow);
         }
         conflict->text += (conflict->text.isEmpty() ? QString() : QStringLiteral("\n\n"))
@@ -1143,36 +1169,26 @@ RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pione
         FormatWriteSession *session = existingFormatWriteSession(ctx, "engine", engine);
         const std::string root = session ? session->writeRoot() : engine;
         const auto readFor = session ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading;
-        domain::RenamedTracksChild renamed;
-        renamed.folderAtEnginePath = folder->second == pair->enginePath;
-        std::set<std::int64_t> atPath;
-        std::set<std::int64_t> either;
-        const auto membersOf = [&](std::int64_t id, std::set<std::int64_t> &into) {
-            const auto members = infrastructure::engine::engineTrackIdsInPlaylistById(root, id, readFor);
-            into.insert(members.begin(), members.end());
-        };
+        std::vector<domain::EngineListAt> lists;
         for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
-            if (list.path == pair->enginePath) {  // path-ok: the pairing records Engine's path
-                renamed.engineAtPath = true;
-                membersOf(list.id, atPath);
-            }
-            if (list.id == pair->engineId) {
-                renamed.engineNow = list.path;
-                renamed.engineAtFolder = list.path == folder->second;
-                membersOf(list.id, either);
-            }
+            lists.push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
         }
-        either.insert(atPath.begin(), atPath.end());
         infrastructure::engine::EngineTrackFileIndex index(root, engine, readFor);
+        std::vector<std::vector<std::int64_t>> files;
         for (const std::string &file : filesOf(node.id)) {
-            const auto ids = file.empty() ? std::vector<std::int64_t>{} : index.idsForFile(file);
-            const auto in = [&ids](const std::set<std::int64_t> &list) {
-                return std::any_of(ids.begin(), ids.end(), [&](std::int64_t id) { return list.contains(id); });
-            };
-            ++renamed.tracks;
-            renamed.inEngineAtPath += in(atPath) ? 1 : 0;
-            renamed.sharesTracks = renamed.sharesTracks || in(either);
+            files.push_back(file.empty() ? std::vector<std::int64_t>{} : index.idsForFile(file));
         }
+        std::map<std::int64_t, std::set<std::int64_t>> members;
+        const domain::RenamedTracksChild renamed = domain::renamedTracksChildIn(
+            *pair, folder->second, lists, files.size(), [&](std::int64_t list, std::size_t track) {
+                auto in = members.find(list);
+                if (in == members.end()) {
+                    const auto ids = infrastructure::engine::engineTrackIdsInPlaylistById(root, list, readFor);
+                    in = members.emplace(list, std::set<std::int64_t>(ids.begin(), ids.end())).first;
+                }
+                return std::any_of(files[track].begin(), files[track].end(),
+                                   [&](std::int64_t id) { return in->second.contains(id); });
+            });
         const domain::TracksChildVerdict verdict = domain::judgeRenamedTracksChild(renamed);
         if (verdict.is == domain::TracksChildIs::Own) {
             return {true, {}};
@@ -1181,7 +1197,7 @@ RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pione
             return {false, unsureTracksChildConflictText(
                                pioneerLibraryName(format),
                                {format, folder->second, folderName, path, childName, pair->enginePath, verdict.why,
-                                renamed.engineNow},
+                                renamed.engineNow, renamed.anotherAtFolder},
                                QStringLiteral("nothing was changed"))};
         }
     }
@@ -1908,36 +1924,28 @@ int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::stri
     if (!unsure || !engineTracks || enginePath.empty()) {
         return domain::foldTracksChildMemberships(tracks, format, *pairs, tree, inEngine);
     }
-    // #411. Engine's playlists, read only when a renamed child asks; its
-    // files by the paired id, for a playlist no longer at its path.
-    std::optional<std::vector<domain::EnginePlaylistInfo>> lists;
+    // #411. Engine's playlists and their files, read only when a renamed
+    // child asks.
+    std::optional<std::vector<domain::EngineListAt>> lists;
     std::map<std::int64_t, std::set<std::string>> filesById;
-    for (const auto &pair : *pairs) {
-        filesById[pair.engineId];
-    }
-    for (const auto &track : *engineTracks) {
-        for (const auto &membership : track.playlists) {
-            if (const auto files = filesById.find(membership.playlistId); files != filesById.end()) {
-                files->second.insert(application::normalizedPathKey(track.filePath));
-            }
-        }
-    }
     domain::UnsureTracksChildren look;
-    look.shares = [&](const domain::PlaylistTracksChild &pair, const domain::Track &track) {
-        return inEngine(pair, track) || filesById[pair.engineId].contains(application::normalizedPathKey(track.filePath));
-    };
     look.askEngine = [&](const domain::PlaylistTracksChild &pair, const std::string &folderPath,
-                         domain::RenamedTracksChild &renamed) {
+                         const std::vector<const domain::Track *> &held) {
         if (!lists) {
-            lists = infrastructure::engine::listEnginePlaylists(enginePath);
-        }
-        for (const auto &list : *lists) {
-            renamed.engineAtPath = renamed.engineAtPath || list.path == pair.enginePath;  // path-ok: the pairing records Engine's path
-            if (list.id == pair.engineId) {
-                renamed.engineNow = list.path;
-                renamed.engineAtFolder = list.path == folderPath;
+            lists.emplace();
+            for (const auto &list : infrastructure::engine::listEnginePlaylists(enginePath)) {
+                lists->push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
+            }
+            for (const auto &track : *engineTracks) {
+                for (const auto &membership : track.playlists) {
+                    filesById[membership.playlistId].insert(application::normalizedPathKey(track.filePath));
+                }
             }
         }
+        return domain::renamedTracksChildIn(pair, folderPath, *lists, held.size(), [&](std::int64_t list, std::size_t track) {
+            const auto files = filesById.find(list);
+            return files != filesById.end() && files->second.contains(application::normalizedPathKey(held[track]->filePath));
+        });
     };
     const int moved = domain::foldTracksChildMemberships(tracks, format, *pairs, tree, inEngine, &look);
     unsure->insert(unsure->end(), look.found.begin(), look.found.end());

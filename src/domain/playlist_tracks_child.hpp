@@ -93,11 +93,76 @@ struct RenamedTracksChild
     bool folderAtEnginePath = false;  // at the pairing's enginePath
     bool engineAtPath = false;        // Engine has a playlist there
     bool engineAtFolder = false;      // the paired one, by its id, where the folder is now
-    std::string engineNow;            // the path of the paired one, by its id; empty when it is gone
+    // The path of the paired one, by its id, while something else says it
+    // is that one (renamedTracksChildIn()); empty when it is gone.
+    std::string engineNow;
     std::size_t tracks = 0;
     std::size_t inEngineAtPath = 0;  // of them, in Engine's playlist at enginePath
-    bool sharesTracks = false;       // any in that playlist or in the paired one
+    bool sharesHalf = false;         // at least half of them in that playlist, or in the paired one
+    // Engine has a playlist where the folder is now, and nothing says it
+    // is the paired one: it is compared as a playlist of its own.
+    bool anotherAtFolder = false;
 };
+
+// Whether Engine's playlist was named `name` when it was paired. The path
+// is never cut into names (one may hold a "/"), only asked for this one.
+inline bool pairedUnderName(const std::string &enginePath, const std::string &name)
+{
+    return enginePath == name || enginePath.ends_with("/" + name);
+}
+
+// A playlist or folder of Engine's, for the facts above.
+struct EngineListAt
+{
+    std::int64_t id = 0;
+    std::string path;
+    std::string name;
+};
+
+// The facts for `pair`, its folder now at `folderPath`: `holds` says
+// whether Engine's playlist of that id has the child's track with that
+// number, 0 to tracks - 1. An id alone does not say that Engine's playlist
+// is the paired one, since a new Engine library gives the same ids to
+// other playlists: its path or its name must be the pairing's, or its
+// place the folder's, or at least half of the child's tracks in it.
+template<typename Holds>
+RenamedTracksChild renamedTracksChildIn(const PlaylistTracksChild &pair, const std::string &folderPath,
+                                        const std::vector<EngineListAt> &lists, std::size_t tracks, const Holds &holds)
+{
+    RenamedTracksChild child;
+    child.folderAtEnginePath = folderPath == pair.enginePath;
+    child.tracks = tracks;
+    // Of the child's tracks, how many are in any playlist `which` picks
+    // (more than one may be spelled the same).
+    const auto shared = [&](const auto &which) {
+        std::size_t in = 0;
+        for (std::size_t i = 0; i < tracks; ++i) {
+            in += std::any_of(lists.begin(), lists.end(), [&](const EngineListAt &l) { return which(l) && holds(l.id, i); }) ? 1 : 0;
+        }
+        return in;
+    };
+    const auto half = [tracks](std::size_t in) { return tracks > 0 && in * 2 >= tracks; };
+    const auto atPath = [&](const EngineListAt &l) { return l.path == pair.enginePath; };
+    child.engineAtPath = std::any_of(lists.begin(), lists.end(), atPath);
+    child.inEngineAtPath = child.engineAtPath ? shared(atPath) : 0;
+    child.sharesHalf = half(child.inEngineAtPath);
+    for (const EngineListAt &list : lists) {
+        const bool paired = list.id == pair.engineId;
+        const bool atFolder = list.path == folderPath;
+        if (!paired && (!atFolder || child.folderAtEnginePath)) {
+            continue;
+        }
+        const bool sharing = half(shared([&](const EngineListAt &l) { return l.id == list.id; }));
+        if (paired) {
+            child.sharesHalf = child.sharesHalf || sharing;
+            child.engineAtFolder = atFolder;
+            child.engineNow = sharing || atFolder || atPath(list) || pairedUnderName(pair.enginePath, list.name) ? list.path : std::string();
+        } else if (!sharing) {
+            child.anotherAtFolder = true;
+        }
+    }
+    return child;
+}
 
 struct TracksChildVerdict
 {
@@ -106,12 +171,13 @@ struct TracksChildVerdict
 };
 
 // Asked only with Engine's playlists read. A folder elsewhere whose child
-// has nothing in common with Engine's playlist is a reused id: ids are
-// given anew by a re-export, and that playlist is the user's.
+// has less than half of its tracks in Engine's playlist is a reused id: ids
+// are given anew by a re-export, and that playlist is the user's. One track
+// in common says nothing: a popular one is in many playlists.
 inline TracksChildVerdict judgeRenamedTracksChild(const RenamedTracksChild &child)
 {
     if (!child.folderAtEnginePath) {
-        return child.engineAtFolder || child.sharesTracks
+        return child.engineAtFolder || child.sharesHalf
                    ? TracksChildVerdict{TracksChildIs::Unsure, TracksChildUnsure::Moved}
                    : TracksChildVerdict{};
     }
@@ -137,17 +203,17 @@ struct UnsureTracksChild
     std::string enginePath;
     TracksChildUnsure why = TracksChildUnsure::ForeignTracks;
     std::string engineNow;  // where the paired Engine playlist is now; empty when it is gone
+    bool anotherAtFolder = false;  // Engine has another playlist at folderPath
 };
 
 // What the fold asks of Engine to find those, and where it lists them.
 struct UnsureTracksChildren
 {
-    // Fills engineAtPath, engineAtFolder and engineNow for the pair's
-    // folder, now at the path given.
-    std::function<void(const PlaylistTracksChild &, const std::string &folderPath, RenamedTracksChild &)> askEngine;
-    // Whether the track is in the pair's Engine playlist, at its path or
-    // by its id.
-    std::function<bool(const PlaylistTracksChild &, const Track &)> shares;
+    // renamedTracksChildIn() for the pair's folder, now at the path given,
+    // and the tracks in the child.
+    std::function<RenamedTracksChild(const PlaylistTracksChild &, const std::string &folderPath,
+                                     const std::vector<const Track *> &)>
+        askEngine;
     std::vector<UnsureTracksChild> found;
 };
 
@@ -199,24 +265,27 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
                    && membership.name == child->path;  // path-ok: beside the id
         };
         if (child->titles.back() != playlistTracksChildName(folder->titles.back())) {
-            RenamedTracksChild renamed;
-            renamed.folderAtEnginePath = folder->path == pair.enginePath;
+            std::vector<const Track *> held;
             for (const auto &track : tracks) {
                 if (std::any_of(track.playlists.begin(), track.playlists.end(), inChild)) {
-                    ++renamed.tracks;
-                    renamed.inEngineAtPath += inEngine && inEngine(pair, track) ? 1 : 0;
-                    renamed.sharesTracks = renamed.sharesTracks || (unsure && unsure->shares(pair, track));
+                    held.push_back(&track);
                 }
             }
-            // Tracks in it are in a playlist that is there.
-            renamed.engineAtPath = renamed.inEngineAtPath > 0;
+            RenamedTracksChild renamed;
             if (unsure) {
-                unsure->askEngine(pair, folder->path, renamed);
+                renamed = unsure->askEngine(pair, folder->path, held);
+            } else {
+                renamed.folderAtEnginePath = folder->path == pair.enginePath;
+                renamed.tracks = held.size();
+                renamed.inEngineAtPath = static_cast<std::size_t>(std::count_if(
+                    held.begin(), held.end(), [&](const Track *track) { return inEngine && inEngine(pair, *track); }));
+                // Tracks in it are in a playlist that is there.
+                renamed.engineAtPath = renamed.inEngineAtPath > 0;
             }
             const TracksChildVerdict verdict = judgeRenamedTracksChild(renamed);
             if (unsure && verdict.is == TracksChildIs::Unsure) {
                 unsure->found.push_back({format, folder->path, folder->titles.back(), child->path, child->titles.back(),
-                                         pair.enginePath, verdict.why, renamed.engineNow});
+                                         pair.enginePath, verdict.why, renamed.engineNow, renamed.anotherAtFolder});
             }
             if (verdict.is != TracksChildIs::Own) {
                 continue;

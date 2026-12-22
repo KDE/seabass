@@ -113,11 +113,13 @@ HealthCheckPage {
             ? "Every playlist holds the same tracks in every library on this stick."
             : (root.differences.length === 1 ? "One playlist does" : root.differences.length + " playlists do")
               + " not hold the same tracks in every library on this stick. A Pioneer player reads the "
-              + "rekordbox side and a Denon player the Engine side, so the set changes with the player. Pick "
-              + "which library each playlist should follow; Seabass makes the others match. Only tracks every "
-              + "library lists are compared, and order is not. A track added to a playlist goes at its end. "
-              + "A playlist only some libraries have can be created in the others from the one that has it, "
-              + "or deleted everywhere."
+              + "rekordbox side and a Denon player the Engine side, so the set changes with the player. "
+              + (root.differences.every((d) => (d.conflict ?? "").length > 0)
+                 ? "Seabass cannot make them match by itself: each says why, and what you can do."
+                 : "Pick which library each playlist should follow; Seabass makes the others match. Only tracks "
+                   + "every library lists are compared, and order is not. A track added to a playlist goes at its "
+                   + "end. A playlist only some libraries have can be created in the others from the one that has "
+                   + "it, or deleted everywhere.")
     }
 
     RowLayout {

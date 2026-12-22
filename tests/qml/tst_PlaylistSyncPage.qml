@@ -185,6 +185,12 @@ TestCase {
         }
         verify(!findChild(rows.itemAt(1), "playlistConflict").visible, "another row has none");
         verify(findChild(rows.itemAt(1), "deletePlaylistButton").visible, "and keeps its buttons");
+        // Nothing but a conflict: nothing to pick.
+        const summary = findChild(page, "playlistsSummary");
+        verify(summary.text.indexOf("Pick which library") > 0, summary.text);
+        controller.playlistDifferences = [controller.playlistDifferences[0]];
+        verify(summary.text.indexOf("Pick which library") < 0, summary.text);
+        verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
     }
 
     // Following Engine for a playlist that holds playlists there fills a
