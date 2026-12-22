@@ -4471,6 +4471,24 @@ public:
         return true;
     }
     Q_INVOKABLE void releaseStickJob(const QString &root) { m_stickJobs.erase(root); }
+    // A hold on the stick at `root` that is no backup or restore (#371),
+    // as a clone, a speed test or a recording being kept takes it:
+    // `activity` (DirectWriteHold::setActivity), shared when `shared` (a
+    // recording being kept), with the stick's root as the write path.
+    // Until releaseStickJob(root). False when refused.
+    Q_INVOKABLE bool holdStickFor(const QString &root, const QString &activity, bool shared)
+    {
+        auto hold = std::make_unique<seabass::gui::DirectWriteHold>();
+        hold->setActivity(activity);
+        const QString id = QStringLiteral("stick-hold-") + activity + QStringLiteral("-") + root;
+        const auto kind = shared ? seabass::gui::DirectWriteHold::Kind::Shared
+                                 : seabass::gui::DirectWriteHold::Kind::Exclusive;
+        if (hold->acquire({id}, QStringLiteral("HOLDSTICK"), {}, {root}, {QString()}, kind)) {
+            return false;
+        }
+        m_stickJobs[root] = std::move(hold);
+        return true;
+    }
     // The mark an import's copy holds on the stick at `root` while it has
     // the stick's .write.lock (#342), without an import: for a backup or a
     // restore that must not start meanwhile. Until unmarkImportOn(root).

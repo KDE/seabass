@@ -2750,6 +2750,108 @@ int main(int argc, char **argv)
         std::cout << "case 33 (#342: a restore is a write only on its own stick, a save on its own) OK\n";
     }
 
+    // Case 34 (#371): every hold on a stick keeps Eject out, not only a
+    // backup or a restore: a clone, a speed test, a recording being kept,
+    // a format, a repair, a new Engine library. Pulled from under them, the
+    // copy is cut short, the stick half formatted or half repaired. The
+    // refusal names what runs and says what to do next, in the wording a
+    // backup's has, and is gone with the hold.
+    {
+        using Hold = seabass::gui::DirectWriteHold;
+        const fs::path stick = scratch / "stick-held-eject";
+        const fs::path other = scratch / "stick-held-eject-other";
+        fs::remove_all(stick);
+        fs::remove_all(other);
+        fs::create_directories(stick / "PIONEER");
+        fs::create_directories(other / "PIONEER");
+        const QString root = seabass::gui::pathToQString(stick);
+        const QString otherRoot = seabass::gui::pathToQString(other);
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString id = QStringLiteral("lib-held-eject");
+        const QString otherId = QStringLiteral("lib-held-eject-other");
+        const auto expectEject = [&](const QString &mount, const QString &want, const char *what) {
+            const QString got = registry->ejectRefusal(mount);
+            if (got != want) {
+                std::cerr << what << ": eject said \"" << got.toStdString() << "\", wanted \"" << want.toStdString()
+                          << "\"\n";
+            }
+            assert(got == want);
+        };
+        assert(registry->ejectRefusal(root).isEmpty() && "nothing has the stick yet");
+
+        // Each as its controller takes it: the activity, the hold kind and
+        // the stick's root (or a library path on it) as the write path.
+        struct Case
+        {
+            const char *activity;
+            Hold::Kind kind;
+            QString writePath;
+            QString want;
+        };
+        const std::vector<Case> cases = {
+            {"speedTest", Hold::Kind::Exclusive, root,
+             QStringLiteral("Seabass is measuring the speed of HE right now. Eject it when the measurement is done, "
+                            "or cancel it first.")},
+            {"repair", Hold::Kind::Exclusive, root,
+             QStringLiteral("Seabass is checking and repairing HE right now. Eject it when the repair is done.")},
+            {"format", Hold::Kind::Exclusive, root,
+             QStringLiteral("Seabass is formatting HE right now. Eject it when the format is done.")},
+            {"engineLibrary", Hold::Kind::Exclusive, root + QStringLiteral("/PIONEER"),
+             QStringLiteral("Seabass is creating a new library on HE right now. Eject it when that is done.")},
+            {"recordings", Hold::Kind::Exclusive, root,
+             QStringLiteral("Seabass is deleting recordings on HE right now. Eject it when that is done.")},
+            {"matching", Hold::Kind::ExclusiveOfWrites, root,
+             QStringLiteral("Seabass is listening to tracks on HE for Matching right now. Eject it when it is done, "
+                            "or cancel listening first.")},
+            {"keepRecording", Hold::Kind::Shared, root,
+             QStringLiteral("Seabass is keeping a recording from HE right now. Eject it when that is done, or cancel "
+                            "it first.")},
+            {"", Hold::Kind::Exclusive, root,
+             QStringLiteral("Seabass is writing to HE right now. Eject it when that is done, or cancel it first.")},
+        };
+        for (const Case &c : cases) {
+            {
+                Hold hold;
+                hold.setActivity(QString::fromLatin1(c.activity));
+                assert(!hold.acquire({id}, QStringLiteral("HE"), {}, {c.writePath}, {QString()}, c.kind).has_value());
+                expectEject(root, c.want, c.activity);
+                assert(registry->ejectRefusal(otherRoot).isEmpty() && "another stick may go");
+            }
+            assert(registry->ejectRefusal(root).isEmpty() && "the stick may go once the hold is let go of");
+        }
+
+        // A clone holds both sticks: the target is written, the source read.
+        {
+            Hold clone;
+            clone.setActivity(QStringLiteral("clone"));
+            assert(!clone.acquire({otherId, id}, QStringLiteral("SRC"), {}, {otherRoot, root}, {QString(), QString()},
+                                  Hold::Kind::Exclusive, {otherId})
+                        .has_value());
+            expectEject(otherRoot,
+                        QStringLiteral("Seabass is copying SRC to another stick right now. Eject it when the copy is "
+                                       "done, or cancel the copy first."),
+                        "clone source");
+            expectEject(root,
+                        QStringLiteral("Seabass is copying a library onto SRC right now. Eject it when the copy is "
+                                       "done, or cancel the copy first."),
+                        "clone target");
+        }
+        assert(registry->ejectRefusal(root).isEmpty() && registry->ejectRefusal(otherRoot).isEmpty());
+
+        // A hold handed over (a write that outlives its page) keeps the stick.
+        {
+            Hold page;
+            page.setActivity(QStringLiteral("speedTest"));
+            assert(!page.acquire({id}, QStringLiteral("HE"), {}, {root}, {QString()}).has_value());
+            std::unique_ptr<Hold> handed = page.handOver();
+            page.release();
+            assert(!registry->ejectRefusal(root).isEmpty() && "the handed-over hold still has the stick");
+            handed->release(true);
+        }
+        assert(registry->ejectRefusal(root).isEmpty());
+        std::cout << "case 34 (#371: every hold on a stick keeps Eject out, naming what runs) OK\n";
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

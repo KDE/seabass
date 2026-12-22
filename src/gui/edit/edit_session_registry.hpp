@@ -55,6 +55,11 @@ class EditSessionRegistry : public QObject
     // Read only; the window asks it to tell a listen pass running alone
     // from one running beside another write.
     Q_PROPERTY(int writesRunning READ writesRunning NOTIFY stateChanged)
+    // How many libraries a DirectWriteHold has now, shared holds (a
+    // recording being kept) included. Read only: a binding that asks
+    // ejectRefusal() reads it to be asked again when a hold comes or goes
+    // (#371), which writesRunning alone does not say for a shared hold.
+    Q_PROPERTY(int heldLibraries READ heldLibraries NOTIFY holdsChanged)
     // Where writes run now, for a reader that only reads one stick's
     // library (the player's waveforms and queue, Beat Grids' rows): each
     // entry is the root of a stick, or of a library on the computer, that
@@ -158,9 +163,22 @@ public:
     QObject *mediaController() const;
     void setMediaController(QObject *controller);
     // Why the stick at mountPoint may not be ejected now: a save writes
-    // to it, or a backup or a restore has it. Empty when nothing does. The media controller asks it
-    // before every eject (MediaController::setEjectGuard).
-    QString ejectRefusal(const QString &mountPoint) const;
+    // to it, a backup or a restore has it, or any other DirectWriteHold
+    // holds a library on it (a clone, a speed test, a recording being
+    // kept, a format, a repair, #371). What runs, and what to do next.
+    // Empty when nothing does. The media controller asks it before every
+    // eject (MediaController::setEjectGuard), and the stick's row says it
+    // on the Eject button (StickHeaderRow).
+    Q_INVOKABLE QString ejectRefusal(const QString &mountPoint) const;
+    // The sentence ejectRefusal() says for a hold of `activity`
+    // (DirectWriteHold::setActivity) on the stick named `name`.
+    static QString holdEjectSentence(const QString &activity, const QString &name);
+    int heldLibraries() const;
+    // What a DirectWriteHold that holds `libraryId` is doing, and where
+    // (a path on the stick, or empty), for ejectRefusal() (#371). Kept
+    // until the library's last hold goes.
+    void noteHoldActivity(const QString &libraryId, const QString &activity, const QString &place,
+                          const QString &stickLabel);
     // What the window says when it is closed while an import copies its
     // tracks in the background (LibraryEditSession::saveInBackground), or
     // empty when no such copy runs.
@@ -473,6 +491,8 @@ public:
 
 signals:
     void stateChanged();
+    // A DirectWriteHold came or went, a shared one included (heldLibraries).
+    void holdsChanged();
     void locksChanged();
     void sessionsChanged();
     void mediaControllerChanged();
@@ -552,7 +572,18 @@ private:
         // does, the stick it reads its backup from only when the backup
         // is on its own library's stick (writePlaces).
         bool jobWritesStick = false;
+        // What the holds do and where, for Eject (noteHoldActivity, #371).
+        // Cleared when the library's last hold goes.
+        QString activity;
+        QString place;
+        QString activityLabel;
         bool any() const { return writes > 0 || readers > 0; }
+        void forgetActivity()
+        {
+            activity.clear();
+            place.clear();
+            activityLabel.clear();
+        }
     };
     std::map<QString, DirectHolds> m_directHolds;
     // library id -> "direct" while a direct write has the library or has just ended, see writeWhenPulled().

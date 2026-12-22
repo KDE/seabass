@@ -99,11 +99,21 @@ public:
         next->m_markAdded = std::move(m_markAdded);
         next->m_job = std::move(m_job);
         next->m_sourceJob = std::move(m_sourceJob);
+        next->m_activity = m_activity;
         m_held.clear();
         m_readOnly.clear();
         m_markAdded.clear();
         return next;
     }
+
+    // What the hold is for, so that Eject of its stick says what runs and
+    // what to do next (EditSessionRegistry::holdEjectSentence, #371):
+    // "clone" (the first library is the source, the others the target),
+    // "speedTest", "keepRecording", "matching", "format", "repair",
+    // "engineLibrary", "recordings"; empty says only that Seabass writes.
+    // A backup's or a restore's `purpose` says it for them. Set before
+    // acquire(); kept for the next one.
+    void setActivity(const QString &activity) { m_activity = activity; }
 
     // The library id the last acquire() was refused on.
     QString refusedLibraryId() const { return m_refusedLibraryId; }
@@ -120,6 +130,7 @@ private:
     QStringList m_markAdded;  // of m_held: this hold latched a mark that was not there
     Kind m_kind = Kind::Exclusive;  // of every lock in m_held
     QString m_refusedLibraryId;
+    QString m_activity;  // see setActivity()
     std::function<void()> m_retry;
     infrastructure::StickJobGate::Scope m_job;
     infrastructure::StickJobGate::Scope m_sourceJob;  // the stick the job reads from, see acquire()

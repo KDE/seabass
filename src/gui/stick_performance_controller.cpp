@@ -1085,6 +1085,7 @@ bool StickPerformanceController::holdStick(const std::string &stickRoot, const Q
                                            std::function<void()> retry, QString *problem)
 {
     const QString root = qtPathFromUtf8(stickRoot);
+    m_stickHold.setActivity(QStringLiteral("speedTest"));
     const auto refusal = m_stickHold.acquire({EditSessionRegistry::instance()->libraryIdForPath(root)}, stickLabel,
                                              std::move(retry), {root},
                                              {stickRoot == m_readRoot ? m_strongIdAtRead : QString()});

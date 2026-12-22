@@ -765,6 +765,7 @@ std::optional<DirectWriteHold::Refusal> KeepRecordingController::holdStick(Direc
                                                                            const QString &stickRoot,
                                                                            const QString &strongId)
 {
+    hold.setActivity(QStringLiteral("keepRecording"));
     return hold.acquire({libraryId}, QString(), {}, {stickRoot}, {strongId}, DirectWriteHold::Kind::Shared);
 }
 

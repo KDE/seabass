@@ -47,8 +47,22 @@ Rectangle {
         const holds = reg.writesRunning + (reg.stickJobRunning ? 1 : 0);
         return holds >= 0 ? reg.stickJobKind(String(root.row.libraryId || ""), root.mountPoint) : "";
     }
-    readonly property string ejectRefusal: root.stickJob.length > 0
-        ? root.editRegistry.jobRefusal(String(root.row.libraryId || ""), "eject", root.mountPoint) : ""
+    // Any other hold on the stick waits too (#371): a clone, a speed test,
+    // a recording being kept, a format, a repair, a save. The sentence the
+    // eject itself is refused with (EditSessionRegistry.ejectRefusal).
+    readonly property string ejectRefusal: {
+        const reg = root.editRegistry;
+        if (root.stickJob.length > 0) {
+            return reg.jobRefusal(String(root.row.libraryId || ""), "eject", root.mountPoint);
+        }
+        if (!root.hasRow || reg === null || reg === undefined || typeof reg.ejectRefusal !== "function"
+                || root.mountPoint.length === 0) {
+            return "";
+        }
+        // Read again whenever a hold or a write comes or goes.
+        const holds = (reg.heldLibraries || 0) + (reg.writesRunning || 0);
+        return holds > 0 ? reg.ejectRefusal(root.mountPoint) : "";
+    }
     readonly property bool ejectWaits: root.mounted && root.ejectRefusal.length > 0
     // What the eject button says on hover.
     readonly property string ejectToolTip: root.mounted && root.ejectRefusal.length > 0 ? root.ejectRefusal

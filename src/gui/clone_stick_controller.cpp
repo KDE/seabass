@@ -405,6 +405,7 @@ void CloneStickController::start(bool exact)
     const QString archiveDir = QFileInfo(m_archivePath).absolutePath();
     m_archiveOnSource = archiveDirIsOnStick(archiveDir, m_sourceRoot);
     m_archiveOnTarget = archiveDirIsOnStick(archiveDir, m_targetRoot);
+    m_writeHold.setActivity(QStringLiteral("clone"));
     if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel, [this, exact] { start(exact); },
                                           {m_sourceRoot, m_targetRoot}, {m_sourceIdAtRead, m_targetIdAtRead},
                                           DirectWriteHold::Kind::Exclusive,

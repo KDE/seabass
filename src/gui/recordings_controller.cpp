@@ -619,6 +619,7 @@ void RecordingsController::startDelete(bool again)
     // take: another instance editing this stick's library holds it off.
     const QString libraryId =
         EditSessionRegistry::instance()->libraryIdForPath(!m_enginePath.isEmpty() ? m_enginePath : m_rekordboxPath);
+    m_writeHold.setActivity(QStringLiteral("recordings"));
     if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, {},
                                            {!m_enginePath.isEmpty() ? m_enginePath : m_rekordboxPath}, {m_strongIdAtRead})) {
         if (refusal->showsLockedDialog()) {

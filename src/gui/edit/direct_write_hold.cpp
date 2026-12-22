@@ -92,6 +92,17 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             return refusal;
         }
         m_held.push_back(id);
+        // What runs and where, for Eject of the stick (#371): the place the
+        // write goes on this library's stick, or the job's root.
+        {
+            QString activity = m_activity;
+            if (activity == QLatin1String("clone") && index == 0 && ids.size() > 1) {
+                activity = QStringLiteral("clone-source");
+            }
+            const QString place = index < writePaths.size() && !writePaths[index].isEmpty() ? writePaths[index]
+                                                                                           : rootHere;
+            registry->noteHoldActivity(id, activity, place, stickLabel);
+        }
         if (readOnly) {
             m_readOnly.push_back(id);
         } else if (!hadMark && kind != Kind::Shared) {

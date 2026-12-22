@@ -258,6 +258,7 @@ void EngineLibraryCreatorController::startCreate(const QString &rekordboxPath, i
     m_rekordboxPath = rekordboxPath;
     m_lastSchema = schemaGeneration;
     m_lastLabel = stickLabel;
+    m_writeHold.setActivity(QStringLiteral("engineLibrary"));
     if (auto refusal = m_writeHold.acquire({m_libraryId}, stickLabel, {}, {rekordboxPath}, {m_strongIdAtRead})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder);

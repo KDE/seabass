@@ -734,6 +734,7 @@ void MixFitController::listen()
     }
     // The stick at the place is the one scanned, or the scan's ids and
     // grids would be read from another one's library.
+    m_hold.setActivity(QStringLiteral("matching"));
     const auto refusal = m_holdAcquireForTesting
                              ? m_holdAcquireForTesting()
                              : m_hold.acquire({m_library.libraryId}, QString(), {},

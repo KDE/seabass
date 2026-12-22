@@ -409,7 +409,97 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
                               "or cancel the save first.")
             .arg(name);
     }
+    // Every other hold on a library of this stick (#371): a clone, a speed
+    // test, a recording being kept, a format, a repair. Found by where the
+    // hold writes or reads, or else by the library the stick list has at
+    // this mount point.
+    const QString mountedId = m_mediaController ? m_mediaController->libraryIdForMountPoint(mountPoint) : QString();
+    for (const auto &[id, holds] : m_directHolds) {
+        if (!holds.any()) {
+            continue;
+        }
+        const bool here = (!holds.place.isEmpty() && application::pathIsAtOrUnder(holds.place.toStdString(), mount))
+            || (!mountedId.isEmpty() && id == mountedId);
+        if (!here) {
+            continue;
+        }
+        const QString name = stickNameFor(id, holds.activityLabel.isEmpty() ? holds.jobLabel : holds.activityLabel);
+        const QString shown = name.isEmpty() ? QStringLiteral("this stick") : name;
+        if (!holds.purpose.isEmpty()) {
+            return jobRefusalSentence(holds.purpose, shown, QStringLiteral("eject"));
+        }
+        return holdEjectSentence(holds.activity, shown);
+    }
     return {};
+}
+
+QString EditSessionRegistry::holdEjectSentence(const QString &activity, const QString &name)
+{
+    if (activity == QLatin1String("clone-source")) {
+        return QStringLiteral("Seabass is copying %1 to another stick right now. Eject it when the copy is done, or "
+                              "cancel the copy first.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("clone")) {
+        return QStringLiteral("Seabass is copying a library onto %1 right now. Eject it when the copy is done, or "
+                              "cancel the copy first.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("speedTest")) {
+        return QStringLiteral("Seabass is measuring the speed of %1 right now. Eject it when the measurement is done, "
+                              "or cancel it first.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("keepRecording")) {
+        return QStringLiteral("Seabass is keeping a recording from %1 right now. Eject it when that is done, or cancel "
+                              "it first.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("matching")) {
+        return QStringLiteral("Seabass is listening to tracks on %1 for Matching right now. Eject it when it is done, "
+                              "or cancel listening first.")
+            .arg(name);
+    }
+    // A format, a repair, a new library and deleting recordings cannot be
+    // stopped halfway: only when to eject.
+    if (activity == QLatin1String("format")) {
+        return QStringLiteral("Seabass is formatting %1 right now. Eject it when the format is done.").arg(name);
+    }
+    if (activity == QLatin1String("repair")) {
+        return QStringLiteral("Seabass is checking and repairing %1 right now. Eject it when the repair is done.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("engineLibrary")) {
+        return QStringLiteral("Seabass is creating a new library on %1 right now. Eject it when that is done.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("recordings")) {
+        return QStringLiteral("Seabass is deleting recordings on %1 right now. Eject it when that is done.").arg(name);
+    }
+    return QStringLiteral("Seabass is writing to %1 right now. Eject it when that is done, or cancel it first.")
+        .arg(name);
+}
+
+int EditSessionRegistry::heldLibraries() const
+{
+    int held = 0;
+    for (const auto &[id, holds] : m_directHolds) {
+        held += holds.any() ? 1 : 0;
+    }
+    return held;
+}
+
+void EditSessionRegistry::noteHoldActivity(const QString &libraryId, const QString &activity, const QString &place,
+                                           const QString &stickLabel)
+{
+    const auto it = m_directHolds.find(libraryId);
+    if (libraryId.isEmpty() || it == m_directHolds.end() || !it->second.any()) {
+        return;
+    }
+    it->second.activity = activity;
+    it->second.place = place;
+    it->second.activityLabel = stickLabel;
+    emit holdsChanged();
 }
 
 QVariantList EditSessionRegistry::backgroundSaves() const
@@ -1304,6 +1394,9 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         holds.jobLabel = stickLabel;
         holds.jobWritesStick = writesStick;
     }
+    if (holds.writes == 1 && holds.readers == 0) {
+        holds.forgetActivity();  // what a hold now gone left, if anything did
+    }
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the
     // stick list notices (and the page's dialog is up before that too).
@@ -1313,6 +1406,7 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         m_pulledWrites[libraryId] = QStringLiteral("direct");
     }
     emit stateChanged();
+    emit holdsChanged();
     return std::nullopt;
 }
 
@@ -1333,7 +1427,11 @@ void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryI
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();
         it->second.jobWritesStick = false;
+        if (!it->second.any()) {
+            it->second.forgetActivity();
+        }
         releaseCookieIfUnneeded(libraryId);
+        emit holdsChanged();
         if (m_pulledWrites.count(libraryId) > 0) {
             // A mark from an earlier write stays, and goes when the stick
             // has stayed there (as leaveDirectWrite does).
@@ -1364,7 +1462,11 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();
         it->second.jobWritesStick = false;
+        if (!it->second.any()) {
+            it->second.forgetActivity();
+        }
         releaseCookieIfUnneeded(libraryId);
+        emit holdsChanged();
         if (succeeded && !it->second.anyFailed && libraryPresent(libraryId)) {
             // Done and said so, and no write beside it failed: a pull
             // right after ("Done, pull the stick") has nothing to warn
@@ -1411,8 +1513,9 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterSharedHold
         }
     }
     // No stateChanged(): nothing that asks the registry's state counts a
-    // read.
+    // read. Eject does (heldLibraries, #371).
     ++holds.readers;
+    emit holdsChanged();
     return std::nullopt;
 }
 
@@ -1423,7 +1526,11 @@ void EditSessionRegistry::leaveSharedHold(const QString &libraryId)
         return;
     }
     --it->second.readers;
+    if (!it->second.any()) {
+        it->second.forgetActivity();
+    }
     releaseCookieIfUnneeded(libraryId);
+    emit holdsChanged();
 }
 
 void EditSessionRegistry::releaseCookieIfUnneeded(const QString &libraryId)

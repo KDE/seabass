@@ -705,4 +705,49 @@ TestCase {
         compare(named(row, "ejectButton").opacity, 1, "Eject on again");
         verify(Qt.colorEqual(named(row, "ejectButton").iconColor, Theme.text), "its normal icon");
     }
+    // Every other hold on the stick (#371), held as its controller holds
+    // it: Eject waits with the same greyed look, saying what runs and what
+    // to do next, and no badge is shown (the badge is for a backup or a
+    // restore). Another stick's row ejects.
+    function test_zz_anyHoldMakesEjectWait_data() {
+        return [
+            {tag: "clone", activity: "clone", shared: false,
+             reason: "Seabass is copying a library onto HOLDSTICK right now. Eject it when the copy is done, or cancel the copy first."},
+            {tag: "speed test", activity: "speedTest", shared: false,
+             reason: "Seabass is measuring the speed of HOLDSTICK right now. Eject it when the measurement is done, or cancel it first."},
+            {tag: "keep recording", activity: "keepRecording", shared: true,
+             reason: "Seabass is keeping a recording from HOLDSTICK right now. Eject it when that is done, or cancel it first."},
+            {tag: "repair", activity: "repair", shared: false,
+             reason: "Seabass is checking and repairing HOLDSTICK right now. Eject it when the repair is done."},
+        ];
+    }
+    function test_zz_anyHoldMakesEjectWait(data) {
+        const root = controllerFixture.jobStick("ROWHOLD");
+        const row = makeRow(makeStick({label: "ROWHOLD", mountPoint: root, libraryId: "lib-rowhold"}),
+                            {editRegistry: EditSessionRegistry});
+        const other = makeRow(makeStick({label: "ROWOPEN", mountPoint: controllerFixture.jobStick("ROWOPEN"),
+                                         libraryId: "lib-rowopen", devicePath: "/dev/sdc1"}),
+                              {editRegistry: EditSessionRegistry});
+        const eject = named(row, "ejectButton");
+        compare(row.ejectRefusal, "", "nothing holds the stick yet");
+        verify(controllerFixture.holdStickFor(root, data.activity, data.shared), "the hold is taken");
+        try {
+            tryCompare(row, "ejectRefusal", data.reason, 5000);
+            compare(row.ejectToolTip, data.reason, "said on hover");
+            compare(named(row, "stickJobBadge").visible, false, "no backup or restore badge");
+            compare(eject.opacity, 0.4, "Eject reads as off");
+            verify(Qt.colorEqual(eject.iconColor, Qt.darker(Theme.textMuted, 1.6)), "its icon darkened: " + eject.iconColor);
+            eject.clicked();
+            compare(JSON.stringify(row.mediaController.calls), "[]", "nothing is ejected");
+            compare(other.ejectRefusal, "", "another stick is free");
+            named(other, "ejectButton").clicked();
+            compare(JSON.stringify(other.mediaController.calls), JSON.stringify(["unmount:/dev/sdc1"]),
+                    "another stick ejects");
+        } finally {
+            controllerFixture.releaseStickJob(root);
+        }
+        tryCompare(row, "ejectRefusal", "", 5000, "gone with the hold");
+        compare(row.ejectToolTip, "Eject ROWHOLD");
+        compare(eject.opacity, 1, "Eject on again");
+    }
 }

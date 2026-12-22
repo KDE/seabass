@@ -2315,6 +2315,7 @@ void LibraryConsistencyController::repairStickFilesystem()
     // scan read: another stick mounted at the same path since then is
     // refused, not repaired (#290).
     const QString stickRootPath = pathToQString(pathFromUtf8(stickRoot));
+    m_filesystemRepairHold.setActivity(QStringLiteral("repair"));
     if (auto refusal = m_filesystemRepairHold.acquire({libraryId}, QString(), [this] { repairStickFilesystem(); },
                                                       {stickRootPath}, {m_stickStrongIdAtScan},
                                                       DirectWriteHold::Kind::Exclusive)) {
