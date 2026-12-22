@@ -15,25 +15,10 @@ struct PadColour {
     std::uint8_t r, g, b;
 };
 
-// Engine's own colour for a pad, for a cue or loop that brings none.
-// Measured on WHALESHARK2 (2026-10-02) from the cues Engine OS itself
-// labelled "Cue N" / "Loop N": pad 1 yellow, 2 orange, 3 purple, 4 red.
-// No sample for pads 5 to 8 on that stick, so those repeat the four:
-// visible is what matters here, not which shade.
-inline PadColour engineDefaultPadColour(int pad)
-{
-    static constexpr PadColour palette[4] = {
-        {0xF4, 0xD3, 0x38},
-        {0xEF, 0x81, 0x30},
-        {0xAA, 0x55, 0xC4},
-        {0xCE, 0x32, 0x39},
-    };
-    return palette[((pad - 1) % 4 + 4) % 4];
-}
-
 // The player's own default for each pad, from the Cue N / Loop N cues it
-// wrote with all eight in one library.
-inline PadColour enginePlayerPadColour(int pad)
+// wrote with all eight in one library. The writer gives it to a cue or loop
+// that brings no colour.
+inline PadColour engineDefaultPadColour(int pad)
 {
     static constexpr PadColour palette[8] = {
         {0xF4, 0xD3, 0x38}, {0xEF, 0x81, 0x30}, {0xAA, 0x55, 0xC4}, {0xCE, 0x32, 0x39},
@@ -43,7 +28,8 @@ inline PadColour enginePlayerPadColour(int pad)
 }
 
 // Whether `hex`, spelled as the Engine reader spells a colour, is a default
-// for the pad: the player's, or what engineDefaultPadColour() writes.
+// for the pad. Pads 1 to 4 over again on 5 to 8 count too: Seabass used to
+// write those, and they are on sticks.
 inline bool isEngineDefaultPadColourHex(int pad, const std::string &hex)
 {
     const auto spelled = [](const PadColour &c) {
@@ -51,7 +37,8 @@ inline bool isEngineDefaultPadColourHex(int pad, const std::string &hex)
         std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", c.r, c.g, c.b);
         return std::string(buf);
     };
-    return hex == spelled(enginePlayerPadColour(pad)) || hex == spelled(engineDefaultPadColour(pad));
+    return hex == spelled(engineDefaultPadColour(pad))
+        || hex == spelled(engineDefaultPadColour(((pad - 1) % 4 + 4) % 4 + 1));
 }
 
 }  // namespace seabass::domain

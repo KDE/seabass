@@ -454,10 +454,10 @@ void plainSyncCase(const fs::path &fixture)
         const CuePoint pad8 = padOf(after[i], 8);
         assert(std::abs(pad7.positionMs - pad7At) < 1.5 && std::abs(pad8.positionMs - pad8At) < 1.5);
         // A pad that is new takes the colour Engine gave it, pad 7's purple.
-        assert(pad7.color == "#AA55C4");
+        assert(pad7.color == "#00A8A9");
         // Pad 8 had a cue without a colour, and Engine's red is nobody's choice.
         const bool engine = i == 2;
-        if (engine ? pad8.color != "#CE3239" : !(pad8.color.empty() || pad8.color == "#000000")) {
+        if (engine ? pad8.color != "#1571E2" : !(pad8.color.empty() || pad8.color == "#000000")) {
             std::cerr << at << ": pad 8 is '" << pad8.color << "'\n" << cuesOf(after[i]);
             assert(false);
         }

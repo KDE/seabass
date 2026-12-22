@@ -188,6 +188,40 @@ int main()
         std::cout << "case 3 (memory cue with isLoop set doesn't throw, position still written) OK\n";
     }
 
+    // Case 4: a cue or loop that brings no colour gets the player's own
+    // default for its pad, all eight different.
+    {
+        fs::path root = freshRoot("case4");
+        auto created = EngineLibraryCreator::create(seabass::pathToUtf8(root), oneTrackTemplate(root), EngineSchemaGeneration::V2, {});
+        assert(created.errorMessage.empty());
+        LibdjinteropEngineReader reader(seabass::pathToUtf8(root));
+        auto tracks = seabass::application::ScanLibrary(reader).execute();
+        const Track *track = findByTitle(tracks, "Loop Song");
+        assert(track != nullptr);
+
+        std::vector<CuePoint> cues;
+        for (int pad = 1; pad <= 8; ++pad) {
+            CuePoint c{CuePoint::Kind::Hot, pad, pad * 5000.0, pad == 8 ? "#000000" : "", ""};
+            c.isLoop = pad == 3 || pad == 7;
+            c.loopEndMs = c.isLoop ? c.positionMs + 2000.0 : 0.0;
+            cues.push_back(c);
+        }
+        LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(root));
+        writer.writeHotCues(track->sourceId, cues);
+
+        LibdjinteropEngineReader readerAfter(seabass::pathToUtf8(root));
+        auto tracksAfter = seabass::application::ScanLibrary(readerAfter).execute();
+        const Track *after = findByTitle(tracksAfter, "Loop Song");
+        assert(after != nullptr);
+        const char *const players[] = {"#F4D338", "#EF8130", "#AA55C4", "#CE3239",
+                                       "#86C64B", "#20C670", "#00A8A9", "#1571E2"};
+        for (int pad = 1; pad <= 8; ++pad) {
+            const CuePoint *c = findBySlot(after->cues, pad);
+            assert(c != nullptr && c->color == players[pad - 1]);
+        }
+        std::cout << "case 4 (the player's default colour on each of the eight pads) OK\n";
+    }
+
     std::cout << "All libdjinterop_engine_loop_cue_test cases passed.\n";
     return 0;
 }
