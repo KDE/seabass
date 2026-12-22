@@ -19,6 +19,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::gui
@@ -81,6 +82,9 @@ class StickBackupController : public QObject
     Q_PROPERTY(bool pendingCancelDecision READ pendingCancelDecision NOTIFY pendingCancelDecisionChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    // A backup that had written its archive onto a stick when that stick
+    // went, and the very stick is back and checked clean (#232, class B).
+    Q_PROPERTY(bool canCarryOn READ canCarryOn NOTIFY carryOnChanged)
 
 public:
     explicit StickBackupController(QObject *parent = nullptr);
@@ -97,6 +101,10 @@ public:
     // so setting or clearing it during a run changes only later runs.
     using BackupProgressHook = std::function<void(const application::BackupProgress &, application::CancellationToken &)>;
     static void setBackupProgressHookForTesting(BackupProgressHook hook);
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
+    // A pull heard only just after the run ended still counts when the run
+    // broke off the way a stick that went makes it (#232).
+    static bool pullHeardLateCounts(application::BackupOutcomeStatus status);
     // Tests: ends a backup run of `activity` ("backup", "keep" or
     // "discard") with `outcome`, as onRunFinished does, without running one:
     // the same messages and the same outcome().
@@ -163,8 +171,13 @@ public:
     Q_INVOKABLE QVariantMap compactionPreflight();
     Q_INVOKABLE void compact();
     Q_INVOKABLE void openArchiveFolder();
+    // The user pressed "Carry On": the page reads the stick again and
+    // shows what the next backup does; nothing is written until Back Up.
+    Q_INVOKABLE void carryOn();
+    bool canCarryOn() const { return m_rerun.carryOnOffered(); }
 
 signals:
+    void carryOnChanged();
     void configuredChanged();
     void backupNameChanged();
     void busyChanged();
@@ -286,6 +299,15 @@ private:
     // told apart from a page that simply loaded.
     QString m_savedBackupName;
     DirectWriteHold m_writeHold;
+    // A backup cut off by a pull runs again, or offers Carry On, once the
+    // very stick is back (#232).
+    PulledTaskRerun m_rerun;
+    // The rerun was asked while the page ran something else (a verify the
+    // user started): backUp() once that has finished.
+    bool m_rerunWhenIdle = false;
+    // The run's archive is written onto a stick (this one or another):
+    // a pull leaves it half written, so the run offers Carry On.
+    bool m_archiveOnAStick = false;
     // Which stick was there when the page was opened on it, when that can
     // be told for certain (strongStickIdentityAt). A backup of another one
     // is refused, and the page then starts over with the one that is there.

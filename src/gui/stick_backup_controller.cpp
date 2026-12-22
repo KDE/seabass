@@ -27,6 +27,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 
 #include "gui/edit/archive_location.hpp"
 #include "application/path_key.hpp"
@@ -166,6 +167,22 @@ StickBackupController::StickBackupController(QObject *parent) : QObject(parent)
             refreshPreview(true);
         }
     });
+    // A backup cut off by a pull runs again once the very stick is back,
+    // or offers Carry On when it had written its archive onto a stick
+    // (#232). backUp() reads the stick and takes its hold again, so a stick
+    // swapped meanwhile is still refused there.
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
+        if (busy()) {
+            m_rerunWhenIdle = true;
+            return;
+        }
+        backUp();
+    });
+    connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &StickBackupController::carryOnChanged);
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, [this](const QString &message) {
+        setErrorMessage(message);
+        emit actionFeedback(message, true);
+    });
 }
 
 StickBackupController::~StickBackupController()
@@ -189,6 +206,11 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
                                       const QString &backupDirectory)
 {
     QString anyPath = enginePath.isEmpty() ? rekordboxPath : enginePath;
+    // Another stick on the page: nothing of the last one runs again.
+    if (pathToQString(pathFromQString(anyPath).parent_path()) != m_stickRoot) {
+        m_rerun.cancel();
+        m_rerunWhenIdle = false;
+    }
     m_stickLabel = stickLabel;
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
@@ -719,6 +741,17 @@ void StickBackupController::backUp()
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
         }
         return;
+    }
+    {
+        // The sticks it works on: this one, and the one the archive is
+        // written to when that is another (#232).
+        std::vector<PulledTaskRerun::Stick> sticks{{m_stickRoot, m_rekordboxPath, m_enginePath}};
+        if (!archiveRoot.isEmpty()) {
+            sticks.push_back({archiveRoot, {}, {}});
+        }
+        m_rerunWhenIdle = false;
+        m_archiveOnAStick = archiveOnStick() || !archiveRoot.isEmpty();
+        m_rerun.begin(tr("The backup of USB Stick %1").arg(m_stickLabel), sticks);
     }
     setErrorMessage({});
     setStatusMessage({});
@@ -1262,7 +1295,22 @@ void StickBackupController::onRunFinished()
             || result->compaction.status == CompactionOutcome::Status::NothingToReclaim;
     }
     m_writeHold.release(clean);
+    if (m_activity == QStringLiteral("backup")) {
+        // Nothing on a stick is written while the archive is on this
+        // computer: a pull reruns the backup by itself. An archive on a
+        // stick (this one or another) may be half written: Carry On, after
+        // the check. A run that ended for its own reasons waits for nothing.
+        const auto st = result && result->backup ? std::optional<BackupOutcomeStatus>(result->backup->status)
+                                                 : std::nullopt;
+        const bool ownEnd = !thrown.isEmpty() || !result || !result->refusal.isEmpty() || !st
+                            || !pullHeardLateCounts(*st);
+        m_rerun.end(!m_archiveOnAStick, st && pullHeardLateCounts(*st), ownEnd);
+    }
     setActivity({});
+    if (m_rerunWhenIdle) {
+        m_rerunWhenIdle = false;
+        QMetaObject::invokeMethod(this, [this] { backUp(); }, Qt::QueuedConnection);
+    }
     m_lastFeedback.clear();
     // Said once whatever follows has said its line (see outcome()).
     const auto said = [this](const QString &kind) {
@@ -1367,6 +1415,23 @@ void StickBackupController::onRunFinished()
     }
     refreshPreview(true);
     said(kind);
+}
+
+bool StickBackupController::pullHeardLateCounts(BackupOutcomeStatus status)
+{
+    // KeptPartial and Failed are how a run ends whose stick went; every
+    // other status is a run that finished, was stopped or refused itself.
+    return status == BackupOutcomeStatus::KeptPartial || status == BackupOutcomeStatus::Failed;
+}
+
+void StickBackupController::carryOn()
+{
+    // Reads the stick again and shows what the next backup does; nothing
+    // is written until the user presses Back Up.
+    if (m_rerun.takeCarryOn()) {
+        setErrorMessage({});
+        refreshPreview(true);
+    }
 }
 
 QString StickBackupController::outcomeKind(const QString &activity, const BackupStickOutcome &outcome)

@@ -22,7 +22,7 @@ must be confirmed against the code in the slice that wires that task.
 | Task (use case) | Writes to the stick | Class | State |
 | --- | --- | --- | --- |
 | Save staged edits (`LibraryEditSession`) | yes | A while waiting for a read (#229 carries on); B once a change has written | A done in #229. Dialog self-close: slice 1. B (S5): offered only for a save this session saw cut off with its rollback failed, on a stick known by a strong id (`m_cutOff`); a pull is not required, so a write error or a full stick counts the same, and the cause may still hold (then the restore or the re-save fails and says so). Every Save asks first: the Save button, Ctrl+S, the unsaved-changes dialog and the banner's Carry On through the page's question, the quit dialog through `saveAll(true)` with the question's text. A save nobody asked (`saveInBackground` outside that question, the rekordbox export sync baseline, a background import) is refused and writes nothing. Carry On first compares: the interrupted-save note must still name exactly that save's records (plus those this session kept), and every file the save touched must match the stamp (size, time, first bytes) Seabass took when it last wrote it; otherwise nothing is written and the message names the files. Then it puts back that save's part only (files it created are removed), checks the stick (`stickProblemsBeforeCarryingOn`) and saves what is staged. The check is integrity, not agreement between the formats: agreement comes from the restore putting every touched file back byte for byte (tested), so the formats are as they were before the save. Limits: a file Seabass had no stamp for is listed in the question; a stamp cannot see a same-size rewrite in the same second that leaves the first bytes alone; the stick locks are not held between the restore and the re-save. Any step that does not go leaves the changes staged and says why |
-| Backup stick (`backup_stick`) | no, writes the archive | R for the stick; the archive write is B on the backup side | provisional |
+| Backup stick (`backup_stick`) | no, writes the archive | A while the archive is on this computer; B while it is on a stick (the backed-up one or another) | Done (S6). A: once the very stick is back and checked, the backup runs again by itself, with a toast; it reads the stick again and takes its hold again, so a swapped stick is still refused. Asked while the page runs something else, it starts when that ends. B: "Carry On" reads the stick again and shows what the next backup does; nothing is written until Back Up Now. A half written archive is the backup's own journal's to roll back or keep, as after any break. Only a run that broke off (KeptPartial, Failed) waits; one the user stopped, one refused or one that finished does not. Another stick on the page drops it |
 | Restore stick backup (`restore_stick_backup`) | yes, bulk | A before the first file is written, B after | provisional |
 | Format USB stick (`format_usb_stick`) | yes | B always once started; never auto-continue a format | provisional |
 | Clone stick (`clone_stick`) | yes, target | A before first write, B after (the archive on either stick counts as written) | A done. B done (S4): "Carry On" plans the copy again; nothing is copied until the user starts it |
@@ -34,13 +34,19 @@ must be confirmed against the code in the slice that wires that task.
 | Scan library, find unreferenced files, unreferenced tracks, measure duplicate cue shifts, plan/summarize engine update, real file sizes, export rekordbox XML | no | R | provisional |
 | Mix fit, analysis files, library consistency, damaged audio view, original analysis | no (caches only) | R; they already note `stickGone` | provisional |
 
-## Consistency check before anything carries on (later slice)
+## Consistency check before anything carries on
 
-Bounded and quick: filesystem dirty flag, SQLite `quick_check` on the
-databases the task writes, `export.pdb` and the ANLZ files it touches parse,
-leftover Seabass temp files noticed. Clean: carry on. Anything off: say what
-was found and offer Check and Repair or the backup. #229 already does this for
-the save waiting on a background read and is the one to reuse.
+`stickProblemsBeforeCarryingOn` (`src/gui/edit/carry_on_check.hpp`), the
+check #229 made for the save waiting on a background read, runs before any
+task runs again or offers Carry On: the filesystem mounted read-only (how the
+system marks one it found damaged), a Seabass temporary
+(`.tmp-seabass-write`) or a database `-journal` beside the catalogs,
+`export.pdb` read through, and SQLite `quick_check` on `m.db` and
+`exportLibrary.db`. Clean: carry on. Anything off: say what was found and
+offer Check and Repair or the backup. The analysis files are checked change
+by change by the write that touches them, which reads each first and refuses
+one that does not parse. The filesystem's own dirty bit is not read: the
+read-only mount is the sign the system acts on (decided for #232).
 
 ## Carry On (S4)
 

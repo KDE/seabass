@@ -593,6 +593,148 @@ void pullHeardLateCountsOnlyWhenTheBackupBrokeOff()
         }
     }
 }
+
+// #232 S6: a backup cut off by a pull runs again by itself once the very
+// stick is back, while its archive is on this computer; with the archive on
+// the stick it offers Carry On instead, after the same check.
+void pulledBackupRunsAgainWhenTheStickIsBack()
+{
+    enum class Case { OtherStickBack, SameStickBack, BackWithProblems, ArchiveOnTheStick, StoppedByTheUser };
+    for (const Case c :
+         {Case::OtherStickBack, Case::SameStickBack, Case::BackWithProblems, Case::ArchiveOnTheStick, Case::StoppedByTheUser}) {
+        const std::string what = c == Case::OtherStickBack      ? "pulled backup, another stick back: "
+                                 : c == Case::SameStickBack     ? "pulled backup, the same stick back: "
+                                 : c == Case::BackWithProblems  ? "pulled backup, back with problems: "
+                                 : c == Case::ArchiveOnTheStick ? "pulled backup, archive on the stick: "
+                                                                : "pulled backup, stopped by the user: ";
+        Fixture f;
+        f.certain = true;
+        const bool onStick = c == Case::ArchiveOnTheStick;
+        const fs::path backups = onStick ? f.mount / "Backups" : f.backups;
+        const fs::path archive = backups / "MYSTICK.zip";
+        f.backUpA(archive);
+        writeFile(f.mount / "Contents" / "new.mp3", std::string(5'000, 'n'));
+        const QString mount = pathToQString(f.mount);
+        f.page = std::make_unique<StickBackupController>();
+        QObject::connect(f.page.get(), &StickBackupController::previewChanged, [&f] { ++f.previews; });
+        f.page->configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(backups));
+        f.settle();
+        StickBackupController &page = *f.page;
+        page.rerunForTesting().watchForTesting().setCheck([c](const std::string &, const std::string &) {
+            return c == Case::BackWithProblems ? std::vector<std::string>{"export.pdb could not be read"}
+                                               : std::vector<std::string>{};
+        });
+        QStringList toasts;
+        QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &page,
+                         [&toasts](const QString &message) { toasts << message; });
+        int runs = 0;
+        bool wasBackingUp = false;
+        QObject::connect(&page, &StickBackupController::busyChanged, &page, [&page, &runs, &wasBackingUp] {
+            if (page.backingUp() && !wasBackingUp) {
+                ++runs;
+            }
+            wasBackingUp = page.backingUp();
+        });
+        // Pulled at the run's second read of the stick (after the walk).
+        std::atomic<int> reads = 0;
+        std::atomic<bool> pulled = false;
+        const auto pullNow = [&f, mount, &pulled] {
+            if (!pulled.exchange(true)) {
+                f.pull();
+                QMetaObject::invokeMethod(
+                    qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
+                    Qt::QueuedConnection);
+            }
+        };
+        if (c == Case::StoppedByTheUser) {
+            StickBackupController::setBackupProgressHookForTesting(
+                [pullNow](const BackupProgress &, seabass::application::CancellationToken &cancel) {
+                    cancel.cancel();
+                    pullNow();
+                });
+        } else {
+            f.afterRead = [&reads, pullNow] {
+                if (++reads == 2) {
+                    pullNow();
+                }
+            };
+        }
+        const std::string before = readFile(archive);
+        f.backUp();
+        StickBackupController::setBackupProgressHookForTesting({});
+        f.afterRead = {};
+        expect(pulled && runs == 1, what + "the first run ran and its stick went");
+        if (c == Case::StoppedByTheUser) {
+            expect(!page.rerunForTesting().waiting() && !page.canCarryOn(), what + "nothing waits for the stick");
+        } else if (onStick) {
+            expect(page.rerunForTesting().waiting() && !page.canCarryOn(),
+                   what + "the archive was being written: it waits, Carry On not offered yet");
+        } else {
+            expect(page.rerunForTesting().waiting(), what + "it waits for the stick that went");
+        }
+
+        fs::rename(f.root / "A", f.mount);
+        seabass::gui::StickEvents::instance().announceStickBack(
+            mount, QStringLiteral("hardware"), c == Case::OtherStickBack ? QStringLiteral("uuid-B") : QStringLiteral("uuid-A"));
+        for (int i = 0; i < 300 && runs < 2; ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            QThread::msleep(10);
+        }
+        for (int i = 0; i < 3000 && (page.busy() || page.previewing()); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            QThread::msleep(10);
+        }
+        if (c == Case::SameStickBack) {
+            expect(runs == 2 && readFile(archive) != before
+                       // The fixture's catalogs are not real, so every run in this file
+                       // finishes with the catalog warning; what counts is a finished run.
+                       && (page.statusMessage().startsWith(QStringLiteral("Backup complete"))
+                           || page.statusMessage().startsWith(QStringLiteral("Backup finished")))
+                       && page.errorMessage().isEmpty(),
+                   what + "it ran again and backed up (runs " + std::to_string(runs) + ", archive changed "
+                       + std::to_string(readFile(archive) != before) + ", status '" + page.statusMessage().toStdString()
+                       + "', error '" + page.errorMessage().toStdString() + "')");
+            expect(toasts.size() == 1 && toasts.front().contains(QStringLiteral("The backup of USB Stick MYSTICK"))
+                       && toasts.front().contains(QStringLiteral("runs again")),
+                   what + "a toast says what runs again and why");
+        } else if (c == Case::ArchiveOnTheStick) {
+            expect(runs == 1 && toasts.isEmpty() && page.canCarryOn() && !page.rerunForTesting().waiting(),
+                   what + "back and clean: nothing runs by itself, Carry On is offered");
+            const int previews = f.previews;
+            page.carryOn();
+            for (int i = 0; i < 3000 && (f.previews == previews || page.previewing()); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            expect(f.previews > previews && runs == 1 && !page.canCarryOn(),
+                   what + "Carry On reads the stick again and writes nothing until pressed");
+        } else if (c == Case::BackWithProblems) {
+            expect(runs == 1 && toasts.isEmpty() && !page.canCarryOn() && !page.rerunForTesting().waiting(),
+                   what + "nothing runs, nothing offered");
+            expect(page.errorMessage().contains(QStringLiteral("export.pdb could not be read"))
+                       && page.errorMessage().contains(QStringLiteral("Check and Repair")),
+                   what + "the page says what the check found and offers Check and Repair");
+        } else {
+            expect(runs == 1 && toasts.isEmpty(), what + "nothing runs again");
+            if (c == Case::OtherStickBack) {
+                expect(page.rerunForTesting().waiting(), what + "it still waits for its own");
+            }
+        }
+    }
+}
+
+void backupPullHeardLateCountsOnlyWhenItBrokeOff()
+{
+    using Backup = seabass::application::BackupOutcomeStatus;
+    for (const Backup backup : {Backup::Complete, Backup::NothingToDo, Backup::Cancelled, Backup::KeptPartial,
+                                Backup::Discarded, Backup::ConflictAborted, Backup::DbTooLarge, Backup::DbUnstable,
+                                Backup::Failed}) {
+        const bool expected = backup == Backup::KeptPartial || backup == Backup::Failed;
+        expect(StickBackupController::pullHeardLateCounts(backup) == expected,
+               "backup, a pull heard late counts only when the run broke off (status "
+                   + std::to_string(static_cast<int>(backup)) + ")");
+    }
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -618,6 +760,8 @@ int main(int argc, char **argv)
     pulledDuringAClone();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
+    pulledBackupRunsAgainWhenTheStickIsBack();
+    backupPullHeardLateCountsOnlyWhenItBrokeOff();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);

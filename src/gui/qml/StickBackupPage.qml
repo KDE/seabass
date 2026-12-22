@@ -531,6 +531,23 @@ Page {
                 color: Theme.danger
                 text: root.controller.errorMessage
             }
+            RowLayout {
+                objectName: "carryOnRow"
+                Layout.fillWidth: true
+                visible: root.controller.canCarryOn === true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "The USB Stick is back and checked. Carry on reads it again and shows what the next "
+                        + "backup does; nothing is written until you press Back Up Now."
+                }
+                Button {
+                    objectName: "carryOnButton"
+                    text: "Carry On"
+                    onClicked: root.controller.carryOn()
+                }
+            }
 
             // ---- Status ----
             PageSection {
