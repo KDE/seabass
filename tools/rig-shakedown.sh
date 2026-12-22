@@ -41,6 +41,7 @@ root="$(cd "$here/.." && pwd)"
 . "$here/rig-platform.sh"
 . "$here/rig-parts.sh"
 . "$here/rig-human-gated.sh"
+. "$here/rig-small-stick.sh"
 # The commit this round tests, read once: a pass is recorded for it and
 # for no other, should the checkout move while the round runs.
 RIG_HUMAN_ROUND_COMMIT="$(rig_human_gated_head || true)"
@@ -179,10 +180,11 @@ if rig_is_windows; then
 fi
 
 mkdir -p "$out" "$out/shots"
-# F4 writes gigabytes to stick A. An interrupt between the fill and its
-# removal would leave the stick full for every later check and for the
-# next round; this costs nothing when there is no filler.
-trap 'rm -f "$A"/RIG-FILLER-*.bin "$B"/RIG-FILLER-*.bin 2>/dev/null; rm -rf "${rig_lock_dir:-}" 2>/dev/null' EXIT
+# In a release's round F4 writes gigabytes to stick A. An interrupt between
+# the fill and its removal would leave the stick full for every later check
+# and for the next round; this costs nothing when there is no filler. The
+# small virtual stick goes the same way.
+trap 'rm -f "$A"/RIG-FILLER-*.bin "$B"/RIG-FILLER-*.bin 2>/dev/null; small_stick_remove "$out/small-stick" 2>/dev/null; rm -rf "${rig_lock_dir:-}" 2>/dev/null' EXIT
 # For S3: what the everyday profile looks like before the run.
 # The everyday profile, listed so that a file APPEARING counts as a change
 # too: the run creating ~/.config/seabass/seabass.conf is the damage this
@@ -439,7 +441,21 @@ references_unchanged() {
 # side of the line means one thing: S1-suite is "everything else
 # passed", S1-corpus is "the long one passed", and neither can be red
 # because of the other.
+# RIG_GATE_GREEN=<full commit id> says a gate ran the whole suite green on
+# that commit. On Linux, with exactly that checked out, S1 then runs only
+# the tests that read a stick, which no gate has. Not in a release's round.
+suite_was_gated() {
+    [ "$(uname -s)" = Linux ] && [ "${RIG_HUMAN_CHECKS:-due}" != all ] || return 1
+    [ -n "${RIG_GATE_GREEN:-}" ] && [ "$RIG_GATE_GREEN" = "$(rig_human_gated_head)" ] || return 1
+    [ -z "$(git -C "$(rig_human_gated_repo)" status --porcelain --untracked-files=no 2>&1)" ]
+}
+
 suite() {
+    local only=()
+    if suite_was_gated; then
+        echo "a gate was green for $RIG_GATE_GREEN: running only the tests that read a stick"
+        only=(--no-tests=error -R 'stick_performance_live_test|tst_Metadata(Backup|Restore)Page')
+    fi
     # A stick, so the two screenshot cases that want one photograph real
     # data instead of the anonymized fixture they use without it.
     # They and stick_performance_live_test (which reads the stick's
@@ -461,7 +477,7 @@ suite() {
     # scan but shows no real stick: these two are the only pages whose
     # screenshots show real stick data.
     # Strict: a round started over SSH must still get its real inhibitor.
-    SEABASS_SLEEP_INHIBITOR_STRICT=1 SEABASS_LIVE_STICK="$B" ctest --test-dir "$build" -j6 --timeout 900 --output-on-failure -E '^corpus_test$'
+    SEABASS_SLEEP_INHIBITOR_STRICT=1 SEABASS_LIVE_STICK="$B" ctest --test-dir "$build" -j6 --timeout 900 --output-on-failure -E '^corpus_test$' ${only[@]+"${only[@]}"}
 }
 
 corpus() {
@@ -681,13 +697,38 @@ quit_with_changes() {
 
 # F4: fill the stick to within a few MB, try to save, then put the space
 # back whatever happened -- the filler is removed even on a failure.
+#
+# The stick is a disk image of a few hundred MB holding the fixture's
+# libraries (tools/rig-small-stick.sh), made afresh for each check. A
+# release's round (RIG_HUMAN_CHECKS=all) fills stick A itself, and so does
+# Windows, which cannot attach an image.
+f4_real_stick() { [ "${RIG_HUMAN_CHECKS:-due}" = all ] || ! small_stick_supported; }
+
+# Puts the stick to fill in F4_STICK.
+f4_stick() {
+    if f4_real_stick; then
+        F4_STICK="$A"
+        return 0
+    fi
+    export SEABASS_ACCEPT_DISK_IMAGES=1
+    small_stick_remove "$out/small-stick" || return 1
+    if ! small_stick_make "$out/small-stick" "$root/tests/fixtures/anonymized_library"; then
+        echo "the small virtual stick could not be made"
+        return 1
+    fi
+    F4_STICK="$small_stick_mount"
+    catalogs "$F4_STICK" > "$out/catalog-baseline-small.txt"
+    catalog_digests "$F4_STICK" > "$out/catalog-digest-baseline-small.txt" 2>/dev/null || true
+    echo "virtual stick at $F4_STICK"
+}
+
 free_kb_of() { /bin/df -kP "$1" | awk 'NR==2 {print $4}'; }
 
 # The filler is a set of pieces, not one file: FAT32 holds nothing over
 # 4 GiB, and a single filler stopped there with "File too large" -- the
 # stick kept 13 GB free and F4 proved nothing (macOS round 2). exFAT would
 # take one file, but one path for both beats two.
-filler_pieces() { ls -1 "$A"/RIG-FILLER-*.bin 2>/dev/null | sort; }
+filler_pieces() { ls -1 "$F4_STICK"/RIG-FILLER-*.bin 2>/dev/null | sort; }
 filler_newest() { filler_pieces | tail -1; }
 
 # Writes <KB>, in pieces of at most 3 GiB, continuing the numbering.
@@ -698,7 +739,7 @@ filler_grow() {  # <KB>
     while [ "$todo_kb" -gt 0 ]; do
         local now_kb=$todo_kb
         [ "$now_kb" -gt "$chunk_kb" ] && now_kb=$chunk_kb
-        dd if=/dev/zero of="$(printf '%s/RIG-FILLER-%02d.bin' "$A" "$piece")" \
+        dd if=/dev/zero of="$(printf '%s/RIG-FILLER-%02d.bin' "$F4_STICK" "$piece")" \
             bs=1M count=$((now_kb / 1024)) status=none || true
         todo_kb=$((todo_kb - now_kb))
         piece=$((piece + 1))
@@ -725,13 +766,19 @@ filler_shrink() {  # <KB>
 
 fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep the filler for the next pass: 0|1>
     local leave_kb="$1" test="$2" records_may_appear="$3" keep_filler="$4" mode="${5:-fixed}"
-    # Stick A, deliberately: exFAT has no fallocate, so the filler is
-    # written for real, and A's spare gigabytes cost minutes where B's cost
+    # A real stick is A, deliberately: exFAT has no fallocate, so the filler
+    # is written for real, and A's spare gigabytes cost minutes where B's cost
     # the better part of an hour for exactly the same proof.
+    f4_stick || return 1
+    local rig_catalog_baseline="$rig_catalog_baseline" rig_catalog_digest_baseline="$rig_catalog_digest_baseline"
+    if ! f4_real_stick; then
+        rig_catalog_baseline="$out/catalog-baseline-small.txt"
+        rig_catalog_digest_baseline="$out/catalog-digest-baseline-small.txt"
+    fi
     # The newest piece, for the "records left behind" check below.
     local filler; filler=$(filler_newest)
     sync
-    local free_kb; free_kb=$(free_kb_of "$A")
+    local free_kb; free_kb=$(free_kb_of "$F4_STICK")
     # Under a quarter megabyte, and measured rather than assumed: the
     # backup this save writes is about 460 KB (the analysis file plus
     # exportLibrary.db), so a megabyte of slack let the save succeed and
@@ -761,7 +808,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             echo "shrinking the filler from the pass before: $free_kb KB free -> leaving about $leave_kb KB"
             filler_shrink $((leave_kb - free_kb))
         else
-            echo "$A is already at $free_kb KB free, at or under the $leave_kb KB this check wants; no fill needed"
+            echo "$F4_STICK is already at $free_kb KB free, at or under the $leave_kb KB this check wants; no fill needed"
         fi
         sync
     elif [ "$size_kb" -lt 1024 ]; then
@@ -770,9 +817,9 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
         # whenever the gap was smaller than the margin, but the pass before
         # hands its filler over within a cluster of the target, not at it.
         # macOS round 8 got 288 KB for a 256 KB margin and lost F4 to 32 KB.
-        echo "$A has $free_kb KB free, $size_kb KB over the $leave_kb KB target; topping up"
+        echo "$F4_STICK has $free_kb KB free, $size_kb KB over the $leave_kb KB target; topping up"
     else
-        echo "filling $A: $free_kb KB free -> leaving about $leave_kb KB"
+        echo "filling $F4_STICK: $free_kb KB free -> leaving about $leave_kb KB"
         # Growing: a filler kept from a pass whose margin was larger gains
         # pieces rather than being cut to nothing and written again.
         filler_grow "$size_kb"
@@ -791,24 +838,24 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     local left_kb tries=0 top=0
     while :; do
         sync
-        left_kb=$(free_kb_of "$A")
+        left_kb=$(free_kb_of "$F4_STICK")
         [ "$left_kb" -gt $((leave_kb + 32)) ] && [ "$tries" -lt 8 ] || break
         # Its own small piece: appending to the newest one could take it
         # over the 4 GiB a FAT32 file may hold. A new name each time, since
         # dd onto a piece the pass before kept would shrink it first.
-        while [ -e "$A/RIG-FILLER-top$top.bin" ]; do top=$((top + 1)); done
-        dd if=/dev/zero of="$A/RIG-FILLER-top$top.bin" bs=32K count=$(((left_kb - leave_kb) / 32)) status=none || true
+        while [ -e "$F4_STICK/RIG-FILLER-top$top.bin" ]; do top=$((top + 1)); done
+        dd if=/dev/zero of="$F4_STICK/RIG-FILLER-top$top.bin" bs=32K count=$(((left_kb - leave_kb) / 32)) status=none || true
         tries=$((tries + 1))
     done
     filler=$(filler_newest)
-    /bin/df -hP "$A" | tail -1
-    echo "left on $A after the fill: $left_kb KB (target $leave_kb KB)"
+    /bin/df -hP "$F4_STICK" | tail -1
+    echo "left on $F4_STICK after the fill: $left_kb KB (target $leave_kb KB)"
     if [ "$left_kb" -gt $((leave_kb + 32)) ]; then
         # The fill did not take, so a save that fits proves nothing about a
         # full stick. Said out loud rather than passed over: dd's own error
         # is swallowed so the filler is always removed.
         echo "the stick still has $left_kb KB free: the fill failed, F4 cannot be proven"
-        rm -f "$A"/RIG-FILLER-*.bin
+        rm -f "$F4_STICK"/RIG-FILLER-*.bin
         sync
         return 1
     fi
@@ -816,8 +863,8 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     # the one it started, a truncated backup.zip with no manifest, used
     # to stay, and Manage Backups listed it as an empty entry. Records are
     # directories; the save's .write.lock beside them is a file and stays.
-    local records_before; records_before=$(find "$A/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-    SEABASS_RIG_FULL_STICK=1 live_test "$A" "$test" || rc=1
+    local records_before; records_before=$(find "$F4_STICK/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    SEABASS_RIG_FULL_STICK=1 live_test "$F4_STICK" "$test" || rc=1
     if [ "$mode" = search ]; then
         # Hand a cluster back at a time until the save gets PAST its
         # backup, which is the refusal this check is named for. See
@@ -831,7 +878,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             tries=$((tries + 1))
             if [ "$tries" -gt "$max_tries" ]; then
                 echo "gave up after $max_tries steps of ${step_kb} KB: the save was still refused for its backup"
-                echo "  at $(free_kb_of "$A") KB free. The backup on this stick is larger than the search"
+                echo "  at $(free_kb_of "$F4_STICK") KB free. The backup on this stick is larger than the search"
                 echo "  reaches; raise max_tries or start the fill higher."
                 rc=1
                 gave_up=1
@@ -839,17 +886,17 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             fi
             filler_shrink "$step_kb"
             sync
-            echo "  step $tries: the backup did not fit; $(free_kb_of "$A") KB free now, trying again"
+            echo "  step $tries: the backup did not fit; $(free_kb_of "$F4_STICK") KB free now, trying again"
             rc=0
-            SEABASS_RIG_FULL_STICK=1 live_test "$A" "$test" || rc=1
+            SEABASS_RIG_FULL_STICK=1 live_test "$F4_STICK" "$test" || rc=1
         done
         if grep -q "the save FITTED" "$out"/live-*FullStick*.txt 2>/dev/null; then
-            echo "the search stepped past the window: at $(free_kb_of "$A") KB free the whole save fits."
+            echo "the search stepped past the window: at $(free_kb_of "$F4_STICK") KB free the whole save fits."
             echo "  The gap between \"the backup does not fit\" and \"everything fits\" is under ${step_kb} KB"
             echo "  on this stick, so this check cannot be made to land on it in ${step_kb} KB steps."
             rc=1
         elif [ "$gave_up" -eq 0 ] && [ "$tries" -gt 0 ]; then
-            echo "found it after $tries step(s): $(free_kb_of "$A") KB free is enough for the backup and not"
+            echo "found it after $tries step(s): $(free_kb_of "$F4_STICK") KB free is enough for the backup and not"
             echo "  for the writes after it, so the save is refused where discardBackupsTakenThisSave() runs."
         fi
     fi
@@ -888,12 +935,12 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     # behind" -- only the second is a bug, and the round should say which
     # it found rather than make the reader guess.
     sync
-    local records_after; records_after=$(find "$A/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    local records_after; records_after=$(find "$F4_STICK/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
     local records_settled; records_settled=$records_after
     if [ "$records_after" -ne "$records_before" ]; then
         sleep 2
         sync
-        records_settled=$(find "$A/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+        records_settled=$(find "$F4_STICK/Seabass/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
     fi
     # A save that FITTED keeps its record, and should: that record IS the
     # undo the user has just been offered. Saying "the refused save left a
@@ -906,7 +953,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     grep -q "the save FITTED" "$out"/live-*FullStick*.txt 2>/dev/null && save_fitted=1
     if [ "$records_may_appear" -eq 0 ] && [ "$save_fitted" -eq 0 ] \
        && [ "$records_settled" -ne "$records_before" ]; then
-        echo "the refused save left a backup record behind: $records_before -> $records_settled entries in $A/Seabass/backups"
+        echo "the refused save left a backup record behind: $records_before -> $records_settled entries in $F4_STICK/Seabass/backups"
         # The record this save made, not the folder's oldest eight: a
         # stick that already holds backups would have filled the listing
         # with those and hidden the one the message is about. What is in
@@ -917,7 +964,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             [ -n "$record" ] || continue
             echo "  $record"
             find "$record" -maxdepth 1 -mindepth 1 2>/dev/null | sed 's/^/    /'
-        done < <(find "$A/Seabass/backups" -mindepth 1 -maxdepth 1 -type d -newer "$filler" 2>/dev/null)
+        done < <(find "$F4_STICK/Seabass/backups" -mindepth 1 -maxdepth 1 -type d -newer "$filler" 2>/dev/null)
         rc=1
     elif [ "$records_after" -ne "$records_before" ] && [ "$records_settled" -eq "$records_before" ]; then
         # Only when it really did go: F4-undo's own record is allowed to
@@ -927,13 +974,13 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
              "the removal lands after the process exits, so this is the rig looking too early, not a leftover"
     fi
     if [ "$keep_filler" -eq 1 ]; then
-        echo "filler kept for the next pass; $(/bin/df -hP "$A" | awk 'NR==2 {print $4}') free"
+        echo "filler kept for the next pass; $(/bin/df -hP "$F4_STICK" | awk 'NR==2 {print $4}') free"
     else
-        rm -f "$A"/RIG-FILLER-*.bin
+        rm -f "$F4_STICK"/RIG-FILLER-*.bin
         sync
-        echo "filler removed; $(/bin/df -hP "$A" | awk 'NR==2 {print $4}') free again"
+        echo "filler removed; $(/bin/df -hP "$F4_STICK" | awk 'NR==2 {print $4}') free again"
     fi
-    unchanged_catalogs "$A" || rc=1
+    unchanged_catalogs "$F4_STICK" || rc=1
     return $rc
 }
 
@@ -942,7 +989,7 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
 # that on purpose, see fill_and_run).
 full_stick() {
     local keep=0
-    rig_wants F4-undo-on-a-nearly-full-stick && keep=1
+    f4_real_stick && rig_wants F4-undo-on-a-nearly-full-stick && keep=1
     fill_and_run 256 LiveFullStick::test_saveOnAFullStickFailsCleanly 0 "$keep"
 }
 
@@ -1008,8 +1055,13 @@ full_stick_undo() {
     # over USB 2 afterwards costs twenty minutes for a state that is
     # already on the stick. C6 removes it.
     local keep=0
-    rig_wants C6-target-too-small && keep=1
-    fill_and_run 1600 LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
+    f4_real_stick && rig_wants C6-target-too-small && keep=1
+    # On the image a save takes about 0.8 MB and its undo needs 1.6 MB
+    # free: the real stick's margin leaves too little, and a refused undo
+    # fails the catalog comparison.
+    local leave_kb=1600
+    f4_real_stick || leave_kb=4096
+    fill_and_run "$leave_kb" LiveFullStick::test_undoOnANearlyFullStick 1 "$keep"
 }
 
 cli_sync_dry_run() {
@@ -1312,28 +1364,33 @@ check F4-undo-on-a-nearly-full-stick full_stick_undo
 # C6 wants a target that B's library does not fit on, and it has to be
 # built rather than hoped for: with a 1.2 GiB fixture and a 29 GiB stick
 # the check reported "BIG ENOUGH -- this target cannot check C6" and
-# failed, having proven nothing. F4's filler is still on A at this point,
-# which is the cheapest full stick there will ever be -- filling it again
-# after the restores costs twenty minutes over USB 2 for the same state.
-# So C6 runs here, and the filler goes immediately afterwards, before the
-# restores that would otherwise meet a full stick.
+# failed, having proven nothing. The small virtual stick is too small by
+# construction. In a release's round it is stick A, still full from F4-undo's
+# filler -- filling it again after the restores costs twenty minutes over
+# USB 2 for the same state -- so C6 runs here, and the filler goes
+# immediately afterwards, before the restores that would otherwise meet a
+# full stick.
 mkdir -p "$out/backups-c6"
-# The precondition, asserted rather than assumed: C6 is only a check
-# while stick A is still full from F4-undo's filler. Run on its own
-# through RIG_ONLY, or after a fill that gave up, A has its whole 29 GiB
-# and rig_clone reports "BIG ENOUGH -- this target cannot check C6",
-# which is a verdict about the hardware dressed as a result. Say so
-# instead, and fail: a check that cannot run has not passed.
+# The precondition, asserted rather than assumed: a target with room
+# reports "BIG ENOUGH -- this target cannot check C6", which is a verdict
+# about the hardware dressed as a result. Say so instead, and fail: a check
+# that cannot run has not passed.
 c6_needs_a_full_stick() {
-    local free_kb; free_kb=$(free_kb_of "$A")
+    local target="$A"
+    if ! f4_real_stick; then
+        f4_stick || return 1
+        target="$F4_STICK"
+    fi
+    local free_kb; free_kb=$(free_kb_of "$target")
     if [ "$free_kb" -gt 1048576 ]; then
-        echo "$A has $free_kb KB free, so no 1.2 GiB library can fail to fit: C6 needs the filler F4-undo leaves"
+        echo "$target has $free_kb KB free, so no 1.2 GiB library can fail to fit: C6 needs the filler F4-undo leaves"
         echo "behind, and RIG_ONLY must name F4-undo-on-a-nearly-full-stick alongside this check."
         return 1
     fi
-    "$build/rig_clone" "$B" "$A" "$out/backups-c6" --expect-too-small
+    "$build/rig_clone" "$B" "$target" "$out/backups-c6" --expect-too-small
 }
 check C6-target-too-small c6_needs_a_full_stick
+small_stick_remove "$out/small-stick" || echo "the small virtual stick could not be removed: $small_stick_device"
 rm -f "$A"/RIG-FILLER-*.bin
 sync
 echo "filler removed before the restores; $(/bin/df -hP "$A" | awk 'NR==2 {print $4}') free on $A"

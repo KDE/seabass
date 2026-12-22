@@ -920,6 +920,12 @@ SEABASS_BUILD_DIR=~/builds/seabass RIG_STICK_A=/media/you/TEST1 RIG_STICK_B=/med
     tools/rig-shakedown.sh ~/rig-out
 ```
 
+When a gate has already run the whole suite green on the commit under
+test, start a Linux round with `RIG_GATE_GREEN=<full commit id>`: S1-suite
+then runs only the three tests that read a stick. It runs everything if
+the id is not the one checked out, if tracked files have changed, or in a
+release's round.
+
 Build the rig's own tools before a round, and rebuild them after every
 pull. A `rig_*` binary older than the archive format it reads does not say
 it is stale: it says the data is wrong. A Windows round in September 2026
@@ -1155,9 +1161,13 @@ runner exit 0 without running anything):
   must leave the catalogs alone; Save must write everything staged and
   only then leave. The saved change is undone again.
 - `tst_LiveFullStick.qml`, with `SEABASS_RIG_FULL_STICK`: a save on a
-  stick with a few MB left. `rig-shakedown.sh` fills the stick with a
-  filler file first and deletes it afterwards whatever happened, so no
-  second, smaller stick is needed.
+  stick with a few MB left, and an undo on a nearly full one.
+  `rig-shakedown.sh` runs these (and C6's too-small target) on a 400 MB
+  exFAT disk image holding the anonymized fixture
+  (`tools/rig-small-stick.sh`). A release's round
+  (`RIG_HUMAN_CHECKS=all`) runs them on stick A, as does Windows, or a
+  machine without the tools to make the image. Either way it fills the
+  stick with a filler file first and deletes it afterwards.
 - `tst_LiveEditMode.qml`'s `test_13`, with `SEABASS_RIG_DELETE_ORPHANS`:
   Free Up Space, cancelled part-way and then finished. It plants
   its own list by saving a Clean Up and not undoing it, and deletes audio
