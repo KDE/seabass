@@ -373,7 +373,9 @@ ApplicationWindow {
         switch (result.tag) {
         case "sync": return stackView.push(syncPageComponent, props);
         case "rekordbox-export-sync": return stackView.push(rekordboxExportSyncPageComponent, props);
-        case "beat-grids": return stackView.push(beatGridsWaveformsPageComponent, props);
+        case "beat-grids":
+        case "beat-grids-restore":
+        case "beat-grids-reanalyse": return stackView.push(beatGridsWaveformsPageComponent, props);
         default: return null;
         }
     }

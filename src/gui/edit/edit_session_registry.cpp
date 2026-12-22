@@ -667,6 +667,12 @@ QString backgroundSaveNoun(const QString &tag)
     if (tag == QLatin1String("beat-grids")) {
         return QStringLiteral("the copy of beat grids and waveforms");
     }
+    if (tag == QLatin1String("beat-grids-restore")) {
+        return QStringLiteral("the restore of Engine's analysis");
+    }
+    if (tag == QLatin1String("beat-grids-reanalyse")) {
+        return QStringLiteral("the change for the player to analyse again");
+    }
     if (tag == QLatin1String("dedup")) {
         return QStringLiteral("the clean-up");
     }
@@ -706,7 +712,10 @@ QString EditSessionRegistry::backgroundSavePage(const QString &tag) const
     if (tag == QLatin1String("rekordbox-export-sync")) {
         return QStringLiteral("Sync after rekordbox Export");
     }
-    if (tag == QLatin1String("beat-grids")) {
+    // The page's three actions: a copy, Restore Engine's Analysis and Let
+    // the Player Analyse Again.
+    if (tag == QLatin1String("beat-grids") || tag == QLatin1String("beat-grids-restore")
+        || tag == QLatin1String("beat-grids-reanalyse")) {
         return QStringLiteral("Beat Grids & Waveforms");
     }
     if (tag == QLatin1String("dedup")) {
@@ -738,7 +747,8 @@ QVariantList EditSessionRegistry::longBackgroundSaves() const
 bool EditSessionRegistry::barReportsSave(const QString &tag)
 {
     return tag == QLatin1String("sync") || tag == QLatin1String("rekordbox-export-sync")
-        || tag == QLatin1String("beat-grids");
+        || tag == QLatin1String("beat-grids") || tag == QLatin1String("beat-grids-restore")
+        || tag == QLatin1String("beat-grids-reanalyse");
 }
 
 QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled,
@@ -1453,6 +1463,12 @@ QString EditSessionRegistry::backgroundSaveDoing(const QString &tag)
     }
     if (tag == QLatin1String("beat-grids")) {
         return QStringLiteral("copying beat grids and waveforms on");
+    }
+    if (tag == QLatin1String("beat-grids-restore")) {
+        return QStringLiteral("restoring Engine's analysis on");
+    }
+    if (tag == QLatin1String("beat-grids-reanalyse")) {
+        return QStringLiteral("leaving tracks for the player to analyse again on");
     }
     return {};
 }

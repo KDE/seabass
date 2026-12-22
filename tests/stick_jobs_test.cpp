@@ -1847,6 +1847,59 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
            QStringLiteral("3 cue points already there on USB Stick BLUE, nothing synced."));
 }
 
+// Beat Grids & Waveforms saves three kinds of batch in the background
+// (#371 review 8): a copy, Restore Engine's Analysis and Let the Player
+// Analyse Again. Each is said as what it does, on the row, in the close
+// question, in its lines and refusals, and opens the same page again.
+void eachBeatGridActionIsSaidAsWhatItDoes()
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString blue = QStringLiteral("USB Stick BLUE");
+    const QString restore = QStringLiteral("beat-grids-restore");
+    const QString reanalyse = QStringLiteral("beat-grids-reanalyse");
+    for (const QString &tag : {restore, reanalyse}) {
+        expect(EditSessionRegistry::barReportsSave(tag), "the bar reports " + tag.toStdString());
+        expect(registry->backgroundSavePage(tag) == QStringLiteral("Beat Grids & Waveforms"),
+               "its page is Beat Grids & Waveforms", registry->backgroundSavePage(tag).toStdString());
+    }
+    const auto same = [](const QString &got, const QString &want, const std::string &what) {
+        expect(got == want, what, got.toStdString());
+    };
+    same(registry->backgroundSaveSummary(restore, blue),
+         QStringLiteral("Restoring Engine's analysis on USB Stick BLUE. Do not remove the stick."), "the restore's row");
+    same(registry->backgroundSaveSummary(reanalyse, blue),
+         QStringLiteral("Leaving tracks for the player to analyse again on USB Stick BLUE. Do not remove the stick."),
+         "the row of Let the Player Analyse Again");
+    same(registry->backgroundSaveCloseQuestion(restore, blue),
+         QStringLiteral("Seabass is restoring Engine's analysis on USB Stick BLUE. Close the window when the restore "
+                        "of Engine's analysis is done, or stop it now?"),
+         "the restore's close question");
+    same(registry->backgroundSaveCloseQuestion(reanalyse, blue),
+         QStringLiteral("Seabass is leaving tracks for the player to analyse again on USB Stick BLUE. Close the "
+                        "window when the change for the player to analyse again is done, or stop it now?"),
+         "the close question of Let the Player Analyse Again");
+    const auto line = [&](const QString &tag, const QString &verb) {
+        const QVariantMap summary{{"unit", QStringLiteral("tracks")}, {"verb", verb}, {"backgroundTag", tag},
+                                  {"written", 40}, {"total", 200}, {"cancelled", true}};
+        return EditSessionRegistry::backgroundSaveResult(summary, blue, false, true, false).value("text").toString();
+    };
+    same(line(restore, QStringLiteral("given back Engine's analysis")),
+         QStringLiteral("The restore of Engine's analysis on USB Stick BLUE was cancelled. 40 tracks given back "
+                        "Engine's analysis before it stopped, and the rest is still staged. Open Beat Grids & "
+                        "Waveforms to save it, or discard the rest."),
+         "the restore's cancelled line");
+    same(line(reanalyse, QStringLiteral("left for the player to analyse")),
+         QStringLiteral("The change for the player to analyse again on USB Stick BLUE was cancelled. 40 tracks left "
+                        "for the player to analyse before it stopped, and the rest is still staged. Open Beat Grids & "
+                        "Waveforms to save it, or discard the rest."),
+         "the cancelled line of Let the Player Analyse Again");
+    same(EditSessionRegistry::backgroundSaveDoing(restore), QStringLiteral("restoring Engine's analysis on"),
+         "the restore in refusals");
+    same(EditSessionRegistry::backgroundSaveDoing(reanalyse),
+         QStringLiteral("leaving tracks for the player to analyse again on"),
+         "Let the Player Analyse Again in refusals");
+}
+
 // A long save in the background leaves how it ended on the bar (#371),
 // with or without its page: kept until Close. A cancelled one leaves the
 // rest staged, which the bar can discard. A pulled stick is said on the
@@ -2499,6 +2552,7 @@ int main(int argc, char **argv)
     aRestoreWaitsForASaveCopyingFromIt();
     aFailedSaveCopyingFromALetsARestoreStart();
     aTagIsForOnePressOnly();
+    eachBeatGridActionIsSaidAsWhatItDoes();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

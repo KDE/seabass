@@ -88,6 +88,15 @@ Page {
     // Save and the Save in the unsaved-changes dialog.
     readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
         && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
+    // The bar's name for a save of what is staged: each action is said as
+    // what it does (EditSessionRegistry::backgroundSaveDoing).
+    function tagFor(action) {
+        switch (action) {
+        case "restore": return "beat-grids-restore";
+        case "letPlayerAnalyse": return "beat-grids-reanalyse";
+        default: return "beat-grids";
+        }
+    }
     // The save running now is said on the bar: the toast below then says
     // nothing, the bar's line says how it ended.
     property bool saveOnBar: false
@@ -95,7 +104,7 @@ Page {
     EditSessionHost {
         id: editHost
         savesInBackground: root.ownBatchStaged
-        backgroundTag: root.ownBatchStaged ? "beat-grids" : ""
+        backgroundTag: root.ownBatchStaged ? root.tagFor(root.controller.stagedAction) : ""
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         // A save that landed whole is said with the toast below, in this
         // page's words; anything short of that gets the summary dialog.

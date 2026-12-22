@@ -1010,6 +1010,34 @@ TestCase {
         }
     }
 
+    // Restore Engine's Analysis and Let the Player Analyse Again save on
+    // the bar too, each said as what it does, not as a copy (#371 review 8).
+    function test_theEngineActionsSaveOnBarInTheirWords_data() {
+        return [{tag: "restore", button: "restoreButton", action: "restore", backgroundTag: "beat-grids-restore",
+                 text: "3 tracks given back Engine's analysis on USB Stick TESTSHARK."},
+                {tag: "let the player analyse", button: "letPlayerAnalyseButton", action: "letPlayerAnalyse",
+                 backgroundTag: "beat-grids-reanalyse",
+                 text: "3 tracks left for the player to analyse on USB Stick TESTSHARK."}];
+    }
+    function test_theEngineActionsSaveOnBarInTheirWords(data) {
+        const stick = t73();
+        const o = openOn(stick);
+        const session = copyT73New(o);
+        clickOn(findChild(o.page, data.button));
+        compare(o.c.stagedAction, data.action);
+        compare(findChild(o.page, "saveOverlay").backgroundTag, data.backgroundTag, "tagged as what is staged");
+        const save = findChild(o.page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
+        const saved = finished(session, () => mouseClick(save), "the save");
+        compare(saved.passive, true, JSON.stringify(saved));
+        compare(saved.backgroundTag, data.backgroundTag);
+        const line = EditSessionRegistry.backgroundResults.find(r => r.libraryId === o.libraryId) || null;
+        verify(line !== null, "its line is on the bar");
+        compare(line.text, data.text);
+        compare(line.page, "Beat Grids & Waveforms");
+        EditSessionRegistry.dismissBackgroundResult(line.id);
+    }
+
     // Copies T73 New's three rows (all analysed by a player), so their
     // analysis is kept, and leaves them ticked.
     function copyT73New(o) {
