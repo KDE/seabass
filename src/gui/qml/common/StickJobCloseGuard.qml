@@ -33,7 +33,10 @@ Item {
     // .longBackgroundSaves); a test hands in its own.
     property var saves: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry.longBackgroundSaves : []
     property var registry: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry : null
-    readonly property var savesNow: (guard.saves || []).filter(s => s !== null && s.writing === true)
+    // Not one that only waits to put the stick back (#271): nothing is left
+    // to stop, and the window may close (Main.qml).
+    readonly property var savesNow: (guard.saves || []).filter(s => s !== null && s.writing === true
+        && s.waitingToPutBack !== true)
     readonly property bool savesRunning: guard.savesNow.length > 0
     readonly property bool stickJobsRunning: guard.jobs !== null && guard.jobs.running === true
     // The saves Stop and close stopped: what they did not write goes once
@@ -47,6 +50,35 @@ Item {
     readonly property string kind: guard.stickJobsRunning ? (guard.jobs.runningKind || "")
         : guard.firstSave !== null ? (guard.firstSave.backgroundSaveTag || "save") : ""
     readonly property bool saving: !guard.stickJobsRunning && guard.firstSave !== null
+    // The saves the headline does not name: every save beside a backup or
+    // restore, every save after the first. Named in the details, with what
+    // Stop and close does to them.
+    readonly property var otherSaves: guard.stickJobsRunning ? guard.savesNow : guard.savesNow.slice(1)
+    // What Stop and close does to the job the headline names.
+    readonly property string baseDetail: guard.saving
+        ? "Stop and close stops after the item in hand. What was saved is kept; the changes not written yet are "
+          + "dropped."
+        : guard.restoring
+        ? "Stop and close stops after the file in hand. The files already restored are complete; restore "
+          + "again later to finish."
+        : guard.kind === "pending"
+        ? "Close when done and Stop and close both keep what was copied so far, and the next backup goes on "
+          + "from there."
+        : guard.kind === "decide"
+        ? "The keep or discard that was chosen finishes first, either way; then the window can close."
+        : "Stop and close keeps what was copied so far, and the next backup goes on from there."
+    readonly property string alsoText: {
+        const others = guard.otherSaves;
+        if (others.length === 0 || guard.registry === null) {
+            return "";
+        }
+        const one = others.length === 1;
+        return others.map(s => "Seabass is also " + guard.registry.backgroundSaveDoingText(s.backgroundSaveTag || "")
+                          + " " + ((s.stickLabel || "").length > 0 ? "USB Stick " + s.stickLabel : "the stick") + ".")
+            .join(" ")
+            + " Stop and close stops " + (one ? "that save" : "those saves") + " too, after the item in hand; what "
+            + (one ? "it" : "they") + " did not write is dropped.";
+    }
     // What ran when Stop and close was pressed, for the line while it stops.
     property string stoppedKind: ""
     readonly property string name: guard.saving
@@ -105,18 +137,7 @@ Item {
             : guard.restoring ? "A restore is running"
             : guard.kind === "pending" ? "A backup waits for an answer" : "A backup is running"
         headline: guard.headlineText()
-        detailText: guard.saving
-            ? "Stop and close stops after the item in hand. What was saved is kept; the changes not written yet are "
-              + "dropped."
-            : guard.restoring
-            ? "Stop and close stops after the file in hand. The files already restored are complete; restore "
-              + "again later to finish."
-            : guard.kind === "pending"
-            ? "Close when done and Stop and close both keep what was copied so far, and the next backup goes on "
-              + "from there."
-            : guard.kind === "decide"
-            ? "The keep or discard that was chosen finishes first, either way; then the window can close."
-            : "Stop and close keeps what was copied so far, and the next backup goes on from there."
+        detailText: [guard.baseDetail, guard.alsoText].filter(t => t.length > 0).join(" ")
         acceptText: "Close when done"
         acceptObjectName: "closeWhenDoneButton"
         alternateText: "Stop and close"
@@ -221,6 +242,13 @@ Item {
             noticeTimer.stop();
             stoppingDialog.close();
         }
-        guard.closeIfEnded();
+        // Not inside the end of a save itself (setWriting(false) tells
+        // this before the save has said how it ended and let go of the
+        // stick): one turn later. A backup or restore alone, at once.
+        if (guard.stoppedSaves.length > 0 || (guard.saves || []).length > 0) {
+            Qt.callLater(guard.closeIfEnded);
+        } else {
+            guard.closeIfEnded();
+        }
     }
 }

@@ -445,6 +445,7 @@ TestCase {
             property bool writing: true
             property bool dirty: true
             property bool cancelRequested: false
+            property bool waitingToPutBack: false
             property int discards: 0
             function cancelWrite() { cancelRequested = true; }
             function discard() { dirty = false; ++discards; }
@@ -470,6 +471,7 @@ TestCase {
         compare(g.closes.count, 0, "not while it saves");
         save.dirty = false;
         save.writing = false;
+        compare(g.closes.count, 0, "not inside the save's own end, before it has told everyone");
         tryCompare(g.closes, "count", 1, 5000);
         compare(save.discards, 0, "a whole save leaves nothing to drop");
     }
@@ -502,6 +504,48 @@ TestCase {
         wait(200);
         compare(g.closes.count, 0, "the window stays");
         compare(save.discards, 0, "and the rest stays staged");
+    }
+
+    // A backup and a Sync of another stick at once (#371 review): the
+    // question names both, and what Stop and close drops; both stop.
+    function test_q_aBackupAndASaveAreBothNamed() {
+        const save = createTemporaryObject(fakeSaveComponent, testCase);
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {runningKind: "backup", runningName: "STICKA"});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs, saves: [save]});
+        const closes = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        verify(guard.ask());
+        tryCompare(dialog, "opened", true, 5000);
+        verify(dialog.headline.indexOf("backing up STICKA") >= 0, dialog.headline);
+        verify(dialog.detailText.indexOf("Seabass is also syncing cue points on USB Stick BLUE.") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("what it did not write is dropped") >= 0, dialog.detailText);
+        findChild(dialog, "stopAndCloseButton").clicked();
+        compare(jobs.stopCalls, 1, "the backup stops");
+        compare(save.cancelRequested, true, "and the Sync it named");
+        jobs.running = false;
+        save.writing = false;
+        tryCompare(closes, "count", 1, 5000);
+        compare(save.discards, 1);
+    }
+    // Two saves: the headline names one, the details the other.
+    function test_q_twoSavesAreBothNamed() {
+        const a = createTemporaryObject(fakeSaveComponent, testCase);
+        const b = createTemporaryObject(fakeSaveComponent, testCase, {backgroundSaveTag: "beat-grids", stickLabel: "RED"});
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {running: false, runningKind: ""});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs, saves: [a, b]});
+        const dialog = findChild(guard, "stickJobCloseDialog");
+        verify(guard.ask());
+        tryCompare(dialog, "opened", true, 5000);
+        verify(dialog.headline.indexOf("syncing cue points on USB Stick BLUE") >= 0, dialog.headline);
+        verify(dialog.detailText.indexOf("Seabass is also copying beat grids and waveforms on USB Stick RED.") >= 0,
+               dialog.detailText);
+    }
+    // A save that only waits to put the stick back (#271) does not hold
+    // the window: nothing is left to stop.
+    function test_q_aSaveWaitingToPutBackDoesNotHoldTheWindow() {
+        const save = createTemporaryObject(fakeSaveComponent, testCase, {waitingToPutBack: true});
+        const g = syncGuard(save);
+        compare(g.guard.ask(), false, "the window may close");
     }
 
     function test_g_aRestoreIsAskedAboutInItsOwnWords() {

@@ -210,6 +210,8 @@ public:
     // (StickJobCloseGuard): "Seabass is syncing cue points on USB Stick X.
     // Close the window when the sync is done, or stop it now?"
     Q_INVOKABLE QString backgroundSaveCloseQuestion(const QString &tag, const QString &name) const;
+    // backgroundSaveDoing(), for QML: "syncing cue points on".
+    Q_INVOKABLE QString backgroundSaveDoingText(const QString &tag) const { return backgroundSaveDoing(tag); }
     // The sessions running one of those long saves now (barReportsSave),
     // for the window's close question.
     Q_PROPERTY(QVariantList longBackgroundSaves READ longBackgroundSaves NOTIFY stateChanged)
