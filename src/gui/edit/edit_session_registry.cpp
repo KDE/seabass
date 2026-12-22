@@ -143,6 +143,11 @@ bool countsAsWrite(const QString &purpose)
 
 }  // namespace
 
+bool EditSessionRegistry::anySaveOwed() const
+{
+    return std::any_of(m_sessions.begin(), m_sessions.end(), [](const auto &entry) { return entry.second->saveOwed(); });
+}
+
 bool EditSessionRegistry::anyWriting() const
 {
     for (const auto &[id, session] : m_sessions) {
@@ -347,7 +352,9 @@ QVariantList EditSessionRegistry::dirtySessions() const
     QVariantList out;
     for (const auto &[id, session] : m_sessions) {
         if (session->dirty()) {
-            out.append(QVariantMap{{QStringLiteral("libraryId"), id}, {QStringLiteral("stickLabel"), session->stickLabel()}});
+            out.append(QVariantMap{{QStringLiteral("libraryId"), id},
+                                   {QStringLiteral("stickLabel"), session->stickLabel()},
+                                   {QStringLiteral("owedSaveDropped"), session->owedSaveDropped()}});
         }
     }
     return out;

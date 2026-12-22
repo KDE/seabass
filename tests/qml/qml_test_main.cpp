@@ -665,13 +665,16 @@ public:
     QStringList formatsTouched() const override { return {}; }
     seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
     {
-        if (m_mode == QLatin1String("held")) {
+        if (m_mode.startsWith(QLatin1String("held"))) {
             while (!quitChangesGo.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         }
         if (m_mode == QLatin1String("fail")) {
             return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the test change"));
+        }
+        if (m_mode.endsWith(QLatin1String("skip"))) {
+            return seabass::gui::ChangeOutcome::skip();
         }
         return seabass::gui::ChangeOutcome::success();
     }
@@ -877,6 +880,37 @@ public:
         return session && session->stage(std::make_unique<QuitChange>(mode));
     }
     Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
+    // As an import that copies its tracks ahead (TrackImportController::
+    // holdSaves): a Save of this stick's session is taken and runs later,
+    // with runHeldSave(), or not at all, with dropHeldSave(why).
+    Q_INVOKABLE bool holdSavesForQuit(const QString &stickRoot)
+    {
+        auto *session = quitSession(stickRoot);
+        if (!session) {
+            return false;
+        }
+        session->setSaveHandledBy([] {});
+        return true;
+    }
+    Q_INVOKABLE void runHeldSave(const QString &stickRoot)
+    {
+        if (auto *session = quitSession(stickRoot)) {
+            session->setSaveHandledBy({});
+            session->saveInBackground();
+        }
+    }
+    Q_INVOKABLE void dropHeldSave(const QString &stickRoot, const QString &why)
+    {
+        if (auto *session = quitSession(stickRoot)) {
+            session->setSaveHandledBy({});
+            session->setSaveOwed(false, why);
+        }
+    }
+    seabass::gui::LibraryEditSession *quitSession(const QString &stickRoot)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        return registry->sessionFor(registry->libraryIdForPath(stickRoot + QStringLiteral("/PIONEER")));
+    }
 
     // A background save on this stick that stays running until
     // releaseBackgroundSave(): what the stick's pages see while a save

@@ -191,11 +191,15 @@ SeabassDialog {
     // the only thing left to say is that it worked. A detail line is
     // something to read (what a backup did not keep, what a created
     // library left out), so it keeps the dialog.
-    readonly property bool cleanResult: dialog.error.length === 0 && dialog.warning.length === 0
-        && !dialog.cancelled && !dialog.rolledBack && dialog.skipped === 0
-        && dialog.notes.length === 0 && dialog.guidance.length === 0
-        && dialog.detail.length === 0
-        && dialog.written === dialog.total
+    readonly property bool cleanResult: dialog.isClean(dialog.summary)
+    // The same for any summary, this dialog's or not: whether it has
+    // something to read (Save on quit shows each one that has).
+    function isClean(s) {
+        const text = key => (s[key] ?? "").length === 0;
+        return text("error") && text("warning") && s.cancelled !== true && s.rolledBack !== true
+            && (s.skipped ?? 0) === 0 && text("notes") && text("guidance") && text("detail")
+            && (s.written ?? 0) === (s.total ?? 0);
+    }
     // What the toast says: the headline when there is one, else what every
     // page's toast says for a whole save (SaveSummary.wholeSaveText), with
     // the informational sentences after it. The two are two sentences, so

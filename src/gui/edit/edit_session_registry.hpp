@@ -48,6 +48,8 @@ class EditSessionRegistry : public QObject
     // go on as usual meanwhile. A restore counts. What must still notice
     // a backup asks stickJobRunning.
     Q_PROPERTY(bool anyWriting READ anyWriting NOTIFY stateChanged)
+    // A Save was pressed that runs later (LibraryEditSession::saveOwed).
+    Q_PROPERTY(bool anySaveOwed READ anySaveOwed NOTIFY stateChanged)
     // How many writes run: each session saving, and each direct write held
     // (a hold nested on one library counted as often as it was taken). A
     // shared hold (HoldKind::Shared) is a read: it counts neither here nor
@@ -160,6 +162,7 @@ public:
     // Every session with changes not saved: {libraryId, stickLabel}, for
     // the window to name after Save on quit.
     Q_INVOKABLE QVariantList dirtySessions() const;
+    bool anySaveOwed() const;
     bool carryOnBeforeSave() const;
     QStringList carryOnUnknownFiles() const;
     QStringList lockedByOther() const { return m_lockedByOther; }

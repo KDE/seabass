@@ -847,12 +847,16 @@ void LibraryEditSession::save()
         return;
     }
     if (m_saveHandledBy) {
+        // Owed until the handler's caller saves or says it will not.
+        setSaveOwed(true);
         // A copy of it: the handler may unset itself.
         const std::function<void()> handler = m_saveHandledBy;
         handler();
         return;
     }
     const auto refuse = [this, undoing](const QString &error) {
+        m_saveOwed = false;
+        m_owedSaveDropped.clear();
         // Same shape as the summary a real save produces: units, and the
         // change's own verb. Without the verb OperationSummaryDialog
         // falls back to "written", which is the wording this file's
@@ -1963,6 +1967,11 @@ void LibraryEditSession::onSaveFinished()
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished";
+    if (m_discardAfterWrite) {
+        // Discard Changes was chosen while it waited: said with its end,
+        // since the changes go only after it.
+        m_lastSummary.insert(QStringLiteral("discarded"), true);
+    }
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false) || dedupLeftOut > 0) {
         // Discard Changes while the save waited for its stick (#229); the
@@ -2251,6 +2260,9 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
     m_registry->sessionStateChanged();
     m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished (the changes after an interrupted save were not saved)";
+    if (m_discardAfterWrite) {
+        m_lastSummary.insert(QStringLiteral("discarded"), true);
+    }
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false)) {
         discard();
@@ -2345,6 +2357,17 @@ void LibraryEditSession::addTreeEditsNotTriedNote(QVariantMap &summary, TreeEdit
                              "after them, or discard them.");
     const QString notes = summary.value(QStringLiteral("notes")).toString();
     summary[QStringLiteral("notes")] = notes.isEmpty() ? note : notes + QLatin1Char('\n') + note;
+}
+
+void LibraryEditSession::setSaveOwed(bool owed, const QString &droppedBecause)
+{
+    if (m_saveOwed == owed && (owed || m_owedSaveDropped == droppedBecause)) {
+        return;
+    }
+    m_saveOwed = owed;
+    m_owedSaveDropped = owed ? QString() : droppedBecause;
+    emit stateChanged();
+    m_registry->sessionStateChanged();
 }
 
 void LibraryEditSession::discard()
@@ -2509,6 +2532,10 @@ void LibraryEditSession::setWriting(bool writing)
     m_writing = writing;
     if (!writing) {
         m_libraryReads.reset();
+    } else {
+        // The save that was owed runs: its saveFinished ends it.
+        m_saveOwed = false;
+        m_owedSaveDropped.clear();
     }
     emit stateChanged();
     m_registry->sessionStateChanged();

@@ -168,9 +168,23 @@ libraries as they were, and Undo Last Save puts them back alike.
 
 Closing the window with unsaved changes asks "Discard Changes" or
 "Save". Discard drops every session and quits. Save runs every dirty
-session; the summary shows once all are done (or the user cancelled),
-and the app quits on OK. While a write is running the window does not
-close at all.
+session and decides once all have ended, a Save that an import still
+owes (copy ahead) and any other write included:
+
+- Every save went through and nothing is left staged: each result with
+  something to read (a warning, skipped changes, a note) is shown, one
+  stick after the other, and then the window closes. A clean result is
+  a toast.
+- A save failed, was refused or was cancelled: the window stays open,
+  the changes stay staged, and one message names each stick not saved,
+  why, and what next (close the window and choose Save to try again, or
+  Discard Changes to close without them). Changes discarded in the
+  stick-removed dialog meanwhile are said as discarded. The results of
+  the sticks that did save follow. A later save does not close the
+  window.
+
+Nothing is discarded except by "Discard Changes". While a write is
+running the window does not close at all.
 
 ## Staged playlist edits survive a crash
 

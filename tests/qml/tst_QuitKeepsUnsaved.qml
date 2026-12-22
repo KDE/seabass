@@ -97,9 +97,195 @@ TestCase {
         for (const label of saved) {
             verify(dialog.detailText.indexOf("USB Stick " + label) < 0, "not the stick that saved: " + dialog.detailText);
         }
-        verify(dialog.detailText.indexOf("They are still staged. To try again, close the window and choose Save. "
-                                         + "To close Seabass without them, close the window and choose Discard Changes.") >= 0,
+        verify(/still staged/.test(dialog.detailText)
+               && dialog.detailText.indexOf("To close Seabass without them, close the window and choose Discard Changes.") >= 0,
                dialog.detailText);
+        // Its OK throws nothing away (the old summary's OK discarded all).
+        pressOk(w);
+        for (const label of notSaved) {
+            verify(testCase.sticks.some(root => sessionOf(root) && sessionOf(root).stickLabel === label && sessionOf(root).dirty),
+                   label + "'s changes are still there after OK");
+        }
+        verify(!w.quitting && !EditSessionRegistry.quitting, "OK does not close Seabass");
+    }
+
+    // OK on whatever the window shows after Save on quit, one after the
+    // other, as a person would.
+    function pressOk(w) {
+        for (let i = 0; i < 10; ++i) {
+            const shown = ["quitNotSavedDialog", "quitSummaryDialog"].map(name => findChild(w, name)).filter(d => d && d.opened);
+            if (shown.length === 0) {
+                break;
+            }
+            shown[0].accept();
+            wait(50);
+        }
+    }
+
+    // Save in the quit question, and press OK on what follows: with
+    // master's window the summary's OK discarded every change.
+    function test_okKeepsWhatWasNotSaved_data() {
+        return [{tag: "one stick fails", two: false}, {tag: "one of two fails", two: true}];
+    }
+    function test_okKeepsWhatWasNotSaved(data) {
+        const a = stick("STICKA", "fail");
+        if (data.two) {
+            stick("STICKB", "ok");
+        }
+        const w = openWindow();
+        saveOnQuit(w);
+        wait(100);
+        pressOk(w);
+        verify(sessionOf(a).dirty, "STICKA's change is still staged after OK");
+        verify(!w.quitting && !EditSessionRegistry.quitting, "and Seabass is still open");
+    }
+
+    // A page of the stick is open: the window says it, the page does not
+    // say it too.
+    Component {
+        id: hostPageComponent
+        Page {
+            property alias host: pageHost
+            property alias libraryId: pageHost.libraryId
+            property alias stickLabel: pageHost.stickLabel
+            property alias rekordboxPath: pageHost.rekordboxPath
+            EditSessionHost {
+                id: pageHost
+                anchors.fill: parent
+                libraryId: ""
+            }
+        }
+    }
+    function test_anOpenPageShowsNoSecondMessage() {
+        const a = stick("STICKA", "fail");
+        const w = openWindow();
+        const page = findChild(w, "stackView").push(hostPageComponent, {
+            libraryId: EditSessionRegistry.libraryIdForPath(a + "/PIONEER"), stickLabel: "STICKA",
+            rekordboxPath: a + "/PIONEER"});
+        verify(page !== null && page.host.session === sessionOf(a), "the page has the stick's session");
+        tryVerify(() => findChild(w, "stackView").busy === false, 5000);
+        saveOnQuit(w);
+        tryVerify(() => findChild(w, "quitNotSavedDialog").opened, 5000, "the window says it");
+        wait(300);
+        const own = findChild(page, "summaryDialog");
+        verify(!own.opened && !own.visible, "the page does not show its own summary as well");
+        findChild(w, "quitNotSavedDialog").close();
+    }
+
+    // Two sticks, one save skipping its change: what it skipped is said,
+    // named, before Seabass closes, whichever save ends last.
+    function test_aSkippedChangeIsSaidBeforeQuitting_data() {
+        return [{tag: "the skipping save ends first", skip: "skip", other: "held"},
+                {tag: "the skipping save ends last", skip: "heldskip", other: "ok"}];
+    }
+    function test_aSkippedChangeIsSaidBeforeQuitting(data) {
+        stick("STICKA", data.skip);
+        stick("STICKB", data.other);
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        wait(100);
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the saves end");
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "a result is shown");
+        verify(!w.quitting, "not closed before it is read");
+        verify(summary.headline.indexOf("USB Stick STICKA: ") === 0 && summary.skipped === 1,
+               "the skipping stick's result, named: " + summary.headline);
+        summary.accept();
+        tryVerify(() => w.quitting, 5000, "then Seabass closes");
+    }
+
+    // An import copying ahead takes the Save and runs it later: the
+    // window waits for that save's end, whichever it is.
+    function test_aSaveAnImportStillOwes_data() {
+        return [{tag: "it saves", end: "save", mode: "ok"},
+                {tag: "it fails", end: "save", mode: "fail"},
+                {tag: "it is refused", end: "refused", mode: "ok"},
+                {tag: "the copy is dropped without a save", end: "drop", mode: "ok"}];
+    }
+    function test_aSaveAnImportStillOwes(data) {
+        const a = stick("STICKA", data.mode);
+        verify(stickFixture.holdSavesForQuit(a));
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        wait(200);
+        verify(EditSessionRegistry.anySaveOwed, "the Save is owed");
+        verify(!findChild(w, "quitNotSavedDialog").opened && !w.quitting, "nothing decided while it is owed");
+        compare(EditSessionRegistry.quitAfterSave, true, "Save on quit still waits");
+        if (data.end === "drop") {
+            stickFixture.dropHeldSave(a, "the copy ahead was cancelled");
+        } else {
+            if (data.end === "refused") {
+                verify(controllerFixture.holdStickJob(a, "backup"), "a backup holds the stick");
+            }
+            stickFixture.runHeldSave(a);
+        }
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.anySaveOwed, 30000, "the save ends");
+        if (data.end === "save" && data.mode === "ok") {
+            tryVerify(() => w.quitting, 5000, "saved: Seabass closes by itself");
+            return;
+        }
+        verify(sessionOf(a).dirty, "still staged");
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says it");
+        if (data.end === "drop") {
+            verify(dialog.detailText.indexOf("USB Stick STICKA: it was not saved: the copy ahead was cancelled.") >= 0,
+                   dialog.detailText);
+        } else if (data.mode === "fail") {
+            verify(dialog.detailText.indexOf("could not write the test change") >= 0, dialog.detailText);
+        }
+        staysOpen(w, ["STICKA"], []);
+    }
+
+    // A write that is no session's save still runs when the last save
+    // ends: decided once it is over, not never.
+    function test_anotherWriteStillRunning() {
+        const a = stick("STICKA", "held");
+        const b = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.sticks.push(b);
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        verify(sessionOf(a).writing, "A saves");
+        verify(controllerFixture.holdStickJob(b, "restore"), "a restore writes another stick");
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !sessionOf(a).writing, 30000, "A's save ends");
+        wait(200);
+        verify(EditSessionRegistry.anyWriting, "the restore still counts as a write");
+        verify(!w.quitting, "not while the other write runs");
+        controllerFixture.releaseStickJob(b);
+        tryVerify(() => w.quitting, 5000, "once it is over, Seabass closes");
+    }
+
+    // Discard Changes in the stick-removed dialog while the save waited:
+    // said as discarded, not as still staged.
+    function test_discardedWhileTheSaveWaited() {
+        const a = stick("STICKA", "ok");
+        const id = EditSessionRegistry.libraryIdForPath(a + "/PIONEER");
+        const w = openWindow();
+        EditSessionRegistry.quitAfterSave = true;
+        // As the session's end says it (prefetch_yield_test case 8): the
+        // changes go only after it.
+        sessionOf(a).discard();
+        EditSessionRegistry.saveFinished(id, {written: 0, total: 1, cancelled: true, discarded: true, error: ""});
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says it");
+        compare(dialog.headline, "Seabass is still open: the changes to USB Stick STICKA were discarded.");
+        verify(dialog.detailText.indexOf("USB Stick STICKA: its changes were discarded, as you chose while the save "
+                                         + "waited for the stick. Nothing of them was saved.") >= 0, dialog.detailText);
+        verify(!/still staged/.test(dialog.detailText), "not called still staged: " + dialog.detailText);
+        verify(!w.quitting);
+        dialog.close();
+    }
+
+    // A stick without a label is "The stick" at the start of its line.
+    function test_aStickWithoutALabel() {
+        stick("", "fail");
+        const w = openWindow();
+        saveOnQuit(w);
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000);
+        verify(dialog.detailText.indexOf("The stick: could not write the test change.") === 0, dialog.detailText);
+        compare(dialog.headline, "Seabass is still open: the changes to the stick were not saved.");
         dialog.close();
     }
 

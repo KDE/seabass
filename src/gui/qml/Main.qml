@@ -9,6 +9,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import SeabassGui
 import "common/StackLeave.js" as StackLeave
+import "common/SaveSummary.js" as SaveSummary
 
 ApplicationWindow {
     id: window
@@ -114,8 +115,9 @@ ApplicationWindow {
     // ---- Edit mode, window-level pieces (see docs/edit-mode-and-cancel.md) ----
 
     // Quitting with staged changes: save them or throw them away first.
-    // While a save runs the window never closes; a cancelled save shows
-    // what landed and then quits (the rest is dropped on purpose).
+    // While a save runs the window never closes. A save that fails, is
+    // refused or cancelled keeps the window open with its changes staged
+    // (decideQuitSaves): only Discard Changes throws changes away.
     property bool quitting: false
     onClosing: (close) => {
         if (window.quitting) {
@@ -211,58 +213,136 @@ ApplicationWindow {
 
     // Save on quit: how each session's save ended, by library id, while
     // the saves the quit question started run. The window closes only when
-    // every one of them saved and nothing is left unsaved; otherwise it
-    // stays open and says which stick was not saved, why, and what next.
-    // Nothing is discarded unless Discard Changes is chosen.
+    // every one of them saved and nothing is left unsaved, after showing
+    // each result with something to read; otherwise it stays open and says
+    // which stick was not saved, why, and what next. Nothing is discarded
+    // unless Discard Changes is chosen.
     property var quitResults: ({})
     // Set while saveAll() starts the saves: a save refused at once ends
     // before the others have begun, and is no reason to decide yet.
     property bool quitSavesStarting: false
+    // Results still to show, one after the other, and whether the window
+    // closes once they are shown.
+    property var quitSummaryQueue: []
+    property bool quitAfterSummaries: false
+    // Decided once the event that ended a save is over: a page's own
+    // handler of that end still sees Save on quit (and leaves the result
+    // to the window), a session that discards after its end has done so,
+    // and a save started meanwhile is waited for.
     function quitSavesEnded() {
-        if (!EditSessionRegistry.quitAfterSave || window.quitSavesStarting || EditSessionRegistry.anyWriting) {
+        Qt.callLater(window.decideQuitSaves);
+    }
+    function quitStickName(label, capital) {
+        return label.length > 0 ? "USB Stick " + label : (capital ? "The stick" : "the stick");
+    }
+    function decideQuitSaves() {
+        if (!EditSessionRegistry.quitAfterSave || window.quitSavesStarting || EditSessionRegistry.anyWriting
+                || EditSessionRegistry.anySaveOwed) {
             return;
         }
         const results = window.quitResults;
         window.quitResults = ({});
+        const unsaved = EditSessionRegistry.dirtySessions();
+        const unsavedIds = unsaved.map(one => one.libraryId);
         let last = null;
         let cancelled = false;
+        const discarded = [];
+        const toRead = [];
         for (const id in results) {
-            last = results[id];
-            cancelled = cancelled || results[id].cancelled === true;
-        }
-        const unsaved = EditSessionRegistry.dirtySessions();
-        if (unsaved.length === 0 && !cancelled) {
-            if (last !== null) {
-                quitSummaryDialog.show(last);
-            } else {
-                window.quitNow();  // nothing was left to save
+            const summary = results[id];
+            last = summary;
+            const session = EditSessionRegistry.sessionFor(id);
+            const label = session ? session.stickLabel : "";
+            if (summary.discarded === true) {
+                discarded.push(label);
+                continue;
             }
+            cancelled = cancelled || summary.cancelled === true;
+            // What a stick's save has to say, named: skipped changes leave
+            // the pending list, so only their summary tells of them.
+            if (unsavedIds.indexOf(id) < 0 && !quitSummaryDialog.isClean(summary)) {
+                const named = Object.assign({}, summary);
+                named.headline = window.quitStickName(label, true) + ": "
+                    + ((summary.headline ?? "").length > 0 ? summary.headline : SaveSummary.wholeSaveText(summary));
+                toRead.push(named);
+            }
+        }
+        if (unsaved.length === 0 && !cancelled && discarded.length === 0) {
+            window.quitAfterSummaries = true;
+            if (toRead.length === 0 && last !== null) {
+                toRead.push(last);  // said as a toast when clean
+            }
+            window.quitSummaryQueue = toRead;
+            window.showNextQuitSummary();
             return;
         }
         // Stays open: a later save of a page must not close it.
         EditSessionRegistry.quitAfterSave = false;
-        if (unsaved.length === 0) {
-            return;  // cancelled, and nothing left to save: asked to stay
+        window.quitAfterSummaries = false;
+        window.quitSummaryQueue = toRead;
+        if (unsaved.length === 0 && discarded.length === 0) {
+            // Cancelled, and nothing left to save: its result says what
+            // landed, and the window stays.
+            window.showNextQuitSummary();
+            return;
         }
         const lines = [];
+        let asksToDiscard = false;
+        let saysStaged = false;
         for (const one of unsaved) {
-            const name = one.stickLabel.length > 0 ? "USB Stick " + one.stickLabel : "the stick";
             const summary = results[one.libraryId];
             let why = "it was not saved";
             if (summary !== undefined && (summary.error ?? "").length > 0) {
-                why = summary.error.replace(/[.\s]+$/, "");
+                why = summary.error.trim();
             } else if (summary !== undefined && summary.cancelled === true) {
                 why = "the save was cancelled";
+            } else if ((one.owedSaveDropped ?? "").length > 0) {
+                why = "it was not saved: " + one.owedSaveDropped;
             }
-            lines.push(name + ": " + why + ".");
+            asksToDiscard = asksToDiscard || /\bdiscard/i.test(why);
+            saysStaged = saysStaged || /still staged/i.test(why);
+            lines.push(window.quitStickName(one.stickLabel, true) + ": " + why + (/[.!?]$/.test(why) ? "" : "."));
         }
-        quitNotSavedDialog.headline = unsaved.length === 1
-            ? "Seabass is still open: the changes to "
-              + (unsaved[0].stickLabel.length > 0 ? "USB Stick " + unsaved[0].stickLabel : "the stick") + " were not saved."
-            : "Seabass is still open: the changes to " + unsaved.length + " sticks were not saved.";
-        quitNotSavedDialog.detailText = lines.join("\n") + "\n\nThey are still staged. To try again, close the "
-            + "window and choose Save. To close Seabass without them, close the window and choose Discard Changes.";
+        for (const label of discarded) {
+            lines.push(window.quitStickName(label, true) + ": its changes were discarded, as you chose while the save "
+                       + "waited for the stick. Nothing of them was saved.");
+        }
+        const named = unsaved.length === 1 ? window.quitStickName(unsaved[0].stickLabel, false)
+                                           : unsaved.length + " sticks";
+        let next;
+        if (unsaved.length === 0) {
+            quitNotSavedDialog.headline = "Seabass is still open: the changes to "
+                + (discarded.length === 1 ? window.quitStickName(discarded[0], false) : discarded.length + " sticks")
+                + " were discarded.";
+            next = "To close Seabass, close the window again.";
+        } else {
+            quitNotSavedDialog.headline = "Seabass is still open: the changes to " + named + " were not saved.";
+            next = (saysStaged ? "" : (unsaved.length === 1 ? "They are still staged. " : "They are all still staged. "))
+                + (asksToDiscard ? "" : "To try again, close the window and choose Save. ")
+                + "To close Seabass without them, close the window and choose Discard Changes.";
+        }
+        quitNotSavedDialog.detailText = lines.join("\n") + "\n\n" + next;
         quitNotSavedDialog.open();
+    }
+    // The next result to show, or, once all are shown, the close that
+    // Save on quit was for. Through the window's own close: anything
+    // staged since is asked about, nothing is thrown away here.
+    function showNextQuitSummary() {
+        if (window.quitSummaryQueue.length > 0) {
+            const next = window.quitSummaryQueue[0];
+            window.quitSummaryQueue = window.quitSummaryQueue.slice(1);
+            quitSummaryDialog.show(next);
+            return;
+        }
+        if (window.quitAfterSummaries) {
+            window.quitAfterSummaries = false;
+            EditSessionRegistry.quitAfterSave = false;
+            if (EditSessionRegistry.anyDirty) {
+                window.close();
+            } else {
+                window.quitNow();
+            }
+        }
     }
 
     function quitNow() {
@@ -447,16 +527,14 @@ ApplicationWindow {
         title: "Not everything was saved"
         showReject: false
         acceptText: "OK"
+        // Then what the sticks that did save have to say.
+        onAccepted: window.showNextQuitSummary()
     }
 
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
-        onAccepted: {
-            EditSessionRegistry.quitAfterSave = false;
-            EditSessionRegistry.discardAll();
-            window.quitNow();
-        }
+        onAccepted: window.showNextQuitSummary()
     }
 
     // A direct writer (backup, clone, restore, format, ...) was refused,
@@ -466,6 +544,13 @@ ApplicationWindow {
     DirectWriteRefusedDialog {}
     Connections {
         target: EditSessionRegistry
+        // A write that is no session's save (a stick job, a direct write)
+        // may still run when the last save ends: decided once it is over.
+        function onStateChanged() {
+            if (EditSessionRegistry.quitAfterSave && !window.quitSavesStarting) {
+                window.quitSavesEnded();
+            }
+        }
         function onSaveFinished(libraryId, summary) {
             // The save may have rewritten the stick's analysis ledger: the
             // damaged-audio patches on the rows open now are asked again.

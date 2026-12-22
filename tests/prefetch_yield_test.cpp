@@ -601,6 +601,9 @@ int main(int argc, char **argv)
         assert(finished.count() == 1);
         assert(stand.events.count("replace") == 0);
         assert(session->pendingCount() == 0 && "discarded once the save stopped");
+        // Its end says so: the changes go only after it (Save on quit
+        // must not call them still staged).
+        assert(finished.takeFirst().at(0).toMap().value("discarded").toBool() && "the save's end says they were discarded");
         stand.release();
         plugBack(QStringLiteral("hardware"));
         std::cout << "case 8 (Discard Changes while the save waits for its stick: nothing written, changes gone) OK\n";

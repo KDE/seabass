@@ -153,6 +153,9 @@ TrackImportController::~TrackImportController()
     m_cancel.cancel();
     if (m_session) {
         m_session->setSaveHandledBy({});
+        if (m_session->saveOwed()) {
+            m_session->setSaveOwed(false, tr("the import closed before its save ran"));
+        }
     }
     if (m_ahead) {
         // A copy ahead goes on its own: its files are taken off, and its
@@ -695,6 +698,9 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
     if (session != m_session) {
         if (m_session) {
             disconnect(m_session, nullptr, this, nullptr);
+            if (m_session->saveOwed()) {
+                m_session->setSaveOwed(false, tr("the import moved on to another stick before its save ran"));
+            }
         }
         const bool landed = !m_landed.isEmpty();
         m_landed.clear();
@@ -805,6 +811,9 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                         || !m_session || m_session->pendingCount() == 0) {
                         m_aheadSaveOwed = false;
                     } else {
+                        // Still to run: whoever waits for this Save's end
+                        // waits on.
+                        m_session->setSaveOwed(true);
                         QMetaObject::invokeMethod(this, &TrackImportController::runOwedSave, Qt::QueuedConnection);
                     }
                 }
@@ -830,6 +839,9 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
                 // Nothing is left for a Save owed to save.
                 m_aheadSaveOwed = false;
+                if (m_session && m_session->saveOwed()) {
+                    m_session->setSaveOwed(false, tr("its changes were discarded before it ran"));
+                }
                 const bool landed = !m_landed.isEmpty();
                 m_landed.clear();
                 forgetStaged();
@@ -2389,6 +2401,9 @@ void TrackImportController::saveAhead()
     m_session->saveInBackground();
     if (m_aheadSaving && m_session && !m_session->writing()) {
         m_aheadSaving = false;
+        if (m_session->saveOwed()) {
+            m_session->setSaveOwed(false, tr("its save could not start"));
+        }
         dropAhead(tr("The save could not start, so the tracks copied ahead to %1 "
                      "were taken off again. The import "
                      "waits for Save: press Save to try again.")
@@ -2462,7 +2477,12 @@ void TrackImportController::dropAhead(const QString &why)
     holdSaves(false);
     // A Save pressed while the lock was held runs once it is let go;
     // not after a failure, whose words say what to do.
-    const bool saveAsked = std::exchange(m_aheadSaveAsked, false) && why.isEmpty();
+    const bool askedBefore = std::exchange(m_aheadSaveAsked, false);
+    const bool saveAsked = askedBefore && why.isEmpty();
+    if (askedBefore && !saveAsked && m_session && m_session->saveOwed() && !m_aheadSaveOwed) {
+        // That Save does not run: said where it waits.
+        m_session->setSaveOwed(false, why);
+    }
     // What waits for Save copies from the computer again: these files go,
     // or, without the stick, are no longer held, and any import into
     // their folder sweeps them. Not while a save runs: it reads these
@@ -2524,6 +2544,7 @@ void TrackImportController::runOwedSave()
     m_aheadSaveOwed = false;
     // Nothing waits: no save, not even its aboutToSave.
     if (m_session->pendingCount() == 0) {
+        m_session->setSaveOwed(false);
         return;
     }
     // A copy started since holds the stick: this is a Save pressed to it.

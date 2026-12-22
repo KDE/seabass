@@ -338,6 +338,14 @@ public:
     {
         m_saveHandledBy = std::move(handler);
     }
+    // A Save that the handler above took and that has not run yet: the
+    // window's Save on quit waits for it. Set by save() when the handler
+    // takes it; ends when a save of this session starts writing or is
+    // refused, or when the handler's caller says it will not save
+    // (setSaveOwed(false, why), why saying so on screen).
+    bool saveOwed() const { return m_saveOwed; }
+    QString owedSaveDropped() const { return m_owedSaveDropped; }
+    void setSaveOwed(bool owed, const QString &droppedBecause = QString());
     Q_INVOKABLE void discard();
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
@@ -514,6 +522,8 @@ private:
     QString m_savingStrongId;
     HeldStickLocks m_heldStickLocks;
     std::function<void()> m_saveHandledBy;
+    bool m_saveOwed = false;
+    QString m_owedSaveDropped;
     bool m_lockHeld = false;
     bool m_stickPresent = true;
     QString m_stickIdentityStrength;
