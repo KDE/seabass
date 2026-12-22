@@ -108,8 +108,10 @@ Item {
         + "that nothing else changed the stick since, puts back what that save had written, from the backup it made, "
         + "checks the stick, and then saves your changes."
         + (host.carryOnUnknownFiles.length > 0
-           ? " Seabass cannot tell whether something else changed " + host.carryOnUnknownFiles.join(", ")
-             + " since then; those are put back as they were before that save too."
+           ? " Seabass cannot tell whether something else changed " + host.carryOnUnknownFiles.join(", ") + " since then. "
+             + (host.carryOnUnknownFiles.length === 1 ? "It is put back as it was before that save too: changes a player made to it "
+                : "They are put back as they were before that save too: changes a player made to them ")
+             + "since then are lost."
            : "")
     readonly property bool asksBeforeSave: (host.saveConfirmText.length > 0 || host.saveFinishesInterruptedFirst)
         && host.ownsStagedChanges

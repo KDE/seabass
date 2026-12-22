@@ -317,6 +317,8 @@ TestCase {
         compare(stickFixture.cutOffSaveLines(stick), "1 0", "the cut-off save wrote the first file only");
         verify(dialog.message.indexOf("The last save to the stick did not finish: Save first puts back what it had "
                                       + "written, checks the stick, and then saves your changes.") >= 0, dialog.message);
+        verify(dialog.message.indexOf("It is put back as it was before that save too: changes a player made to it "
+                                      + "since then are lost.") >= 0, dialog.message);
         verify(dialog.message.indexOf("Seabass cannot tell whether something else changed cut.db since then") >= 0,
                dialog.message);
         verify(dialog.message.indexOf("cut-stand-in") < 0, "the file it saw is not named: " + dialog.message);

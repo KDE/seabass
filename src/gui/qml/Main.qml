@@ -277,8 +277,10 @@ ApplicationWindow {
                     ? " The last save to the stick did not finish: Save first puts back what it had written, "
                       + "checks the stick, and then saves your changes." : "")
                  + (quitDialog.carryOnFirst && quitDialog.carryOnUnknown.length > 0
-                    ? " Seabass cannot tell whether something else changed " + quitDialog.carryOnUnknown.join(", ")
-                      + " since then; those are put back as they were before that save too." : "")
+                    ? " Seabass cannot tell whether something else changed " + quitDialog.carryOnUnknown.join(", ") + " since then. "
+                      + (quitDialog.carryOnUnknown.length === 1 ? "It is put back as it was before that save too: changes a player made to it "
+                         : "They are put back as they were before that save too: changes a player made to them ")
+                      + "since then are lost." : "")
         saveText: "Save"
         discardText: "Discard Changes"
         goOnText: "Close Seabass"
