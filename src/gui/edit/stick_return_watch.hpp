@@ -73,6 +73,10 @@ public:
     using Check = std::function<std::vector<std::string>(const std::string &rekordboxPath,
                                                          const std::string &enginePath)>;
     void setCheck(Check check) { m_check = std::move(check); }
+    // Tests: whether the stick at a mount point is mounted read-only
+    // (infrastructure::media::isMountedReadOnly when unset).
+    using ReadOnlyAt = std::function<bool(const std::string &mountPoint)>;
+    void setReadOnlyAt(ReadOnlyAt readOnlyAt) { m_readOnlyAt = std::move(readOnlyAt); }
     void setTimeLimit(int milliseconds) { m_timer.setInterval(milliseconds); }
 
     // The answer to the stick that came back. Called from the slot that
@@ -102,6 +106,7 @@ private:
     QStringList m_mustStillBeThere;
     LibraryIdAt m_libraryIdAt;
     Check m_check;
+    ReadOnlyAt m_readOnlyAt;
     QTimer m_timer;
     // Bumped on every arm, disarm and answer: a check that ends after its
     // run was dropped finds another number and says nothing.

@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "gui/async_request.hpp"
+#include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/stick_return_watch.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -308,6 +309,26 @@ int main(int argc, char **argv)
         assert(backAndHear(realClean, place, QStringLiteral("hw-1"), 5000)
                && "the real check, nothing to read on a writable folder: clean");
         std::cout << "case 5 (a catalog gone is a problem; nothing to read: read-only, then the check) OK\n";
+    }
+
+    // Case 6 (#232 S6b review): a catalog gone does not hide a stick that
+    // is now mounted read-only. Carry On refuses a read-only stick, so the
+    // answer must name it next to the missing catalog.
+    {
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        fs::remove(pdb);
+        StickReturnWatch watch;
+        watch.setCheck([](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        watch.setReadOnlyAt([](const std::string &) { return true; });
+        QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
+
+        watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
+        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        const QStringList found = problems.last().first().toStringList();
+        assert(found.contains(QString::fromUtf8(seabass::gui::StickMountedReadOnly))
+               && "read-only is named even with a catalog missing");
+        assert(found.contains(QStringLiteral("export.pdb is no longer on the USB Stick")));
+        std::cout << "case 6 (a catalog gone and a read-only stick: both named) OK\n";
     }
 
     fs::remove_all(scratch);

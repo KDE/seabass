@@ -36,7 +36,8 @@ const char *const MountedReadOnly = StickMountedReadOnly;
 }  // namespace
 
 StickReturnWatch::StickReturnWatch(QObject *parent)
-    : QObject(parent), m_check(&stickProblemsBeforeCarryingOn)
+    : QObject(parent), m_check(&stickProblemsBeforeCarryingOn),
+      m_readOnlyAt(&infrastructure::media::isMountedReadOnly)
 {
     m_timer.setSingleShot(true);
     m_timer.setInterval(DefaultTimeLimitMs);
@@ -120,7 +121,7 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
     // The library id is read here too, not on the GUI thread: finding it
     // may read the stick, and a stick that hangs must meet the time limit.
     // It is asked of the armed place: the stick came back at the same one.
-    runRead([check = m_check, libraryIdAt = m_libraryIdAt, mountPoint = m_mountPoint,
+    runRead([check = m_check, readOnlyAt = m_readOnlyAt, libraryIdAt = m_libraryIdAt, mountPoint = m_mountPoint,
              libraryId = m_libraryId, rekordbox, engine, mustStillBeThere, clearWhenGone, running] {
         // Done as soon as it returns, not only once its thread lets go of
         // it: a return right after a check that just ended is checked, not
@@ -153,10 +154,14 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
             }
         }
         if (!missing.empty()) {
+            // A catalog gone and the stick read-only: Carry On could not
+            // put it back either, so say both (review SHOULD).
+            if (readOnlyAt(mountPoint.toStdString())) {
+                missing.insert(missing.begin(), MountedReadOnly);
+            }
             return missing;
         }
-        if (rekordbox.empty() && engine.empty()
-            && infrastructure::media::isMountedReadOnly(mountPoint.toStdString())) {
+        if (rekordbox.empty() && engine.empty() && readOnlyAt(mountPoint.toStdString())) {
             // Nothing to read on it: what can be checked is that it is
             // still writable. The check itself is still asked otherwise
             // (the real one finds nothing to read; a stand-in answers).
