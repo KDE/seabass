@@ -384,13 +384,25 @@ public:
     Q_INVOKABLE QString stickJobKind(const QString &libraryId, const QString &mountPoint = QString()) const;
     static QString jobRefusalSentence(const QString &purpose, const QString &name, const QString &action);
     // Why the stick at `mountPoint` may not be formatted now: a backup or
-    // a restore has it (StickJobGate). Empty when none does.
+    // a restore has it (StickJobGate), or a backup writes its archive to it
+    // (placeJobAt, #371). Empty when none does.
     QString formatRefusal(const QString &mountPoint) const;
     // The job on a stick and the stick's name, for jobRefusal().
     std::pair<QString, QString> stickJobFor(const QString &libraryId, const QString &mountPoint) const;
     // The root of the stick in the stick list `folder` is on, or empty when
-    // it is on none (the computer's own disk).
+    // it is on none (the computer's own disk). A folder not made yet is
+    // looked up by the nearest folder above it that is there.
     QString listedStickRootHolding(const QString &folder) const;
+    // The same for any listed drive, one with no library on it included (a
+    // blank stick or a plain USB disk chosen as the backup folder, #371).
+    QString listedDriveRootHolding(const QString &folder) const;
+    // Where the listed drive at `root` is: its mount point and its whole
+    // disk ("/dev/sdc"), for a hold noted by its places alone (#371).
+    QStringList drivePlaces(const QString &root) const;
+    // A job noted by its places alone that covers `place` (the drive a
+    // backup writes its archive to, noted as "backup-archive", #371): its
+    // purpose and the drive's name, or empty when none does.
+    std::pair<QString, QString> placeJobAt(const QString &place) const;
     // Tests: the root of the listed stick `folder` is on, empty for the
     // computer's own disk, in place of the drive the folder is really on
     // and the stick list (listedStickRootHolding, libraryIdOfDriveHolding).

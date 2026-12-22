@@ -164,6 +164,29 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             m_retry = nullptr;
             return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
         }
+        // A drive a backup writes its archive to, noted by its places
+        // (#371): it may have no library whose lock would refuse this.
+        for (const QString &place : places) {
+            const auto [purposeOf, name] = registry->placeJobAt(place);
+            if (purposeOf.isEmpty()) {
+                continue;
+            }
+            const QString sentence = EditSessionRegistry::jobRefusalSentence(purposeOf, name, QStringLiteral("write"));
+            const QString id = libraryIds.isEmpty() ? QString() : libraryIds.front();
+            emit registry->directWriteRefused(id, sentence, QStringLiteral("held"));
+            releaseNothingWritten();
+            m_refusedLibraryId = id;
+            m_retry = nullptr;
+            m_jobPlaces.clear();
+            return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+        }
+    }
+    if (!m_jobPlaces.isEmpty()) {
+        if (const quint64 token = registry->noteHoldActivity(QString(), m_jobPlacesPurpose, m_jobPlaces,
+                                                             m_jobPlacesLabel)) {
+            m_notes.emplace_back(QString(), token);
+        }
+        m_jobPlaces.clear();
     }
     if (!purpose.isEmpty() && !jobRoot.isEmpty()) {
         m_job = infrastructure::holdStickForJob(pathFromQString(jobRoot), purpose.toStdString());

@@ -7,6 +7,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
 
+#include <QDir>
 #include <QStorageInfo>
 #include <QThread>
 #include <QTimer>
@@ -481,6 +482,11 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
 
 QString EditSessionRegistry::holdEjectSentence(const QString &activity, const QString &name)
 {
+    // A backup writing its archive to a drive noted by its places (#371):
+    // as the backup's own refusal says it.
+    if (activity == QLatin1String("backup-archive")) {
+        return jobRefusalSentence(activity, name, QStringLiteral("eject"));
+    }
     if (activity == QLatin1String("clone-source")) {
         return QStringLiteral("Seabass is copying %1 to another stick right now. Eject it when the copy is done, or "
                               "cancel the copy first.")
@@ -1259,10 +1265,38 @@ QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
     }
     const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint));
     if (!job) {
+        // A backup writing its archive to this drive (#371), a drive with no
+        // library on it too.
+        if (const auto [purpose, name] = placeJobAt(mountPoint); !purpose.isEmpty()) {
+            return jobRefusalSentence(purpose, name, QStringLiteral("format"));
+        }
         return {};
     }
     // The one wording (#342): what the Format card says while it is closed.
     return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint), QStringLiteral("format"));
+}
+
+std::pair<QString, QString> EditSessionRegistry::placeJobAt(const QString &place) const
+{
+    if (place.isEmpty()) {
+        return {};
+    }
+    const std::string here = place.toStdString();
+    for (const auto &note : m_looseNotes) {
+        if (note.activity != QLatin1String("backup-archive")) {
+            continue;
+        }
+        for (const QString &noted : note.places) {
+            if (noted.isEmpty()) {
+                continue;
+            }
+            const std::string there = noted.toStdString();
+            if (application::pathIsAtOrUnder(here, there) || application::pathIsAtOrUnder(there, here)) {
+                return {note.activity, note.label.isEmpty() ? jobStickName(noted) : note.label};
+            }
+        }
+    }
+    return {};
 }
 
 void EditSessionRegistry::setStickRootOfFolderForTesting(StickRootOfFolder lookup)
@@ -1414,7 +1448,32 @@ QString EditSessionRegistry::copyRunningRefusal(const QString &libraryId, const 
     return jobRefusalSentence(QStringLiteral("copy"), name, action);
 }
 
+namespace
+{
+// `folder`, or the nearest folder above it that is there: a backup folder
+// is made only once the backup runs (#371).
+QString nearestExistingFolder(const QString &folder)
+{
+    QDir dir(folder);
+    for (int up = 0; up < 64 && !dir.exists(); ++up) {
+        if (!dir.cdUp()) {
+            break;
+        }
+    }
+    return dir.exists() ? dir.absolutePath() : QString();
+}
+}  // namespace
+
 QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const
+{
+    if (const auto &lookup = stickRootOfFolder(); lookup && !folder.isEmpty()) {
+        return lookup(folder);
+    }
+    const QString root = listedDriveRootHolding(folder);
+    return root.isEmpty() || m_mediaController->libraryIdForMountPoint(root).isEmpty() ? QString() : root;
+}
+
+QString EditSessionRegistry::listedDriveRootHolding(const QString &folder) const
 {
     if (const auto &lookup = stickRootOfFolder(); lookup && !folder.isEmpty()) {
         return lookup(folder);
@@ -1422,12 +1481,37 @@ QString EditSessionRegistry::listedStickRootHolding(const QString &folder) const
     if (folder.isEmpty() || !m_mediaController) {
         return {};
     }
-    const QStorageInfo storage(folder);
+    const QString there = nearestExistingFolder(folder);
+    if (there.isEmpty()) {
+        return {};
+    }
+    const QStorageInfo storage(there);
     if (!storage.isValid() || !storage.isReady()) {
         return {};
     }
     const QString root = storage.rootPath();
-    return m_mediaController->libraryIdForMountPoint(root).isEmpty() ? QString() : root;
+    for (const application::DetectedStick &stick : m_mediaController->sticksModel()->sticks()) {
+        if (!stick.mountPoint.empty() && application::samePath(stick.mountPoint, root.toStdString())) {
+            return root;
+        }
+    }
+    return {};
+}
+
+QStringList EditSessionRegistry::drivePlaces(const QString &root) const
+{
+    QStringList places{root};
+    if (m_mediaController && !root.isEmpty()) {
+        for (const application::DetectedStick &stick : m_mediaController->sticksModel()->sticks()) {
+            if (!stick.mountPoint.empty() && application::samePath(stick.mountPoint, root.toStdString())) {
+                if (!stick.wholeDiskPath.empty()) {
+                    places << QString::fromStdString(stick.wholeDiskPath);
+                }
+                break;
+            }
+        }
+    }
+    return places;
 }
 
 QString EditSessionRegistry::nothingWrittenSentence(const QString &libraryId) const

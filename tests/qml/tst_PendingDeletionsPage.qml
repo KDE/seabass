@@ -603,4 +603,29 @@ TestCase {
         verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3"), "nothing deleted");
         verify(button.enabled, "Save is offered again");
     }
+
+    // A backup of another stick that writes its archive onto this one
+    // (#371, "backup-archive"): Save waits for the backup, and says so,
+    // not for a restore.
+    function test_z_aBackupWritingHereLocksSaveAsABackup() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 1, 10000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page.cleanupController, "pendingDeletionsIncludedCount", 1, 5000);
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000, "Save is offered");
+        const icon = findChild(page, "saveLockedIcon");
+        verify(controllerFixture.holdStickJob(stick, "backup-archive"), "a backup writes onto the stick");
+        try {
+            tryCompare(icon, "visible", true, 5000, "a padlock on Save");
+            compare(findChild(page, "saveLockedLabel").text, "Waits for the backup");
+            verify(button.ToolTip.text.indexOf("writing a backup to") >= 0, button.ToolTip.text);
+        } finally {
+            controllerFixture.releaseStickJob(stick);
+        }
+        tryCompare(icon, "visible", false, 5000, "the padlock goes with the backup");
+    }
 }

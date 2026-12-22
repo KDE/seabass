@@ -131,6 +131,19 @@ public:
         m_activityLabels = labels;
     }
 
+    // A drive the job also writes to, held by its places alone (#371): a
+    // backup's archive drive, which may have no library to lock (a blank
+    // stick, a plain USB disk) or share its id with the stick backed up (a
+    // twin after an exact clone). Noted as `purpose` at `places` (mount
+    // point and whole disk) under `label`, so Eject, Format and a write
+    // there wait until this hold goes. For the next acquire() only.
+    void setJobPlaces(const QString &purpose, const QStringList &places, const QString &label)
+    {
+        m_jobPlacesPurpose = purpose;
+        m_jobPlaces = places;
+        m_jobPlacesLabel = label;
+    }
+
     // The library id the last acquire() was refused on.
     QString refusedLibraryId() const { return m_refusedLibraryId; }
 
@@ -149,6 +162,9 @@ private:
     QString m_activity;  // see setActivity()
     QStringList m_activityPlaces;
     QStringList m_activityLabels;
+    QString m_jobPlacesPurpose;  // see setJobPlaces()
+    QStringList m_jobPlaces;
+    QString m_jobPlacesLabel;
     // The notes this hold made, library id and token (noteHoldActivity).
     std::vector<std::pair<QString, quint64>> m_notes;
     std::function<void()> m_retry;

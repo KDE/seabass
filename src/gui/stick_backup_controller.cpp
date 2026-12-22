@@ -634,6 +634,23 @@ std::pair<QString, QString> StickBackupController::archiveStick() const
     return id.isEmpty() ? std::pair<QString, QString>{} : std::pair<QString, QString>{root, id};
 }
 
+void StickBackupController::holdArchiveDrive()
+{
+    QString root;
+    if (!archiveOnStick()) {
+        root = EditSessionRegistry::instance()->listedDriveRootHolding(QFileInfo(m_archivePath).absolutePath());
+        if (!root.isEmpty() && application::samePath(root.toStdString(), m_stickRoot.toStdString())) {
+            root.clear();
+        }
+    }
+    if (root.isEmpty()) {
+        m_writeHold.setJobPlaces({}, {}, {});
+        return;
+    }
+    m_writeHold.setJobPlaces(QStringLiteral("backup-archive"), EditSessionRegistry::instance()->drivePlaces(root),
+                             pathToQString(pathFromQString(root).filename()));
+}
+
 bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
@@ -646,6 +663,9 @@ bool StickBackupController::enterDirectWrite(std::function<void()> retry, Direct
         ids << archiveId;
         places = QStringList{QString(), archiveRoot};
     }
+    // The drive itself, by its places: it may have no library, or share
+    // this one's id (#371).
+    holdArchiveDrive();
     // Latches a pulled write only when the archive is on this stick.
     if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, std::move(retry), places, {}, kind,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId})) {
@@ -681,6 +701,10 @@ void StickBackupController::backUp()
         places << archiveRoot;
         strongIds << QString();
     }
+    // The drive itself, by its places, so it is not ejected or formatted
+    // meanwhile also when it has no library (a blank stick, a plain USB
+    // disk) or shares this stick's id (a twin after an exact clone).
+    holdArchiveDrive();
     if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, [this] { backUp(); }, places,
                                           strongIds, DirectWriteHold::Kind::ExclusiveOfWrites,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId},

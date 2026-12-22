@@ -208,6 +208,9 @@ private:
     // (#371). Held with this stick, so that stick does not save and is not
     // ejected while the backup writes to it.
     std::pair<QString, QString> archiveStick() const;
+    // Notes the listed drive the archive goes to, if another one, by its
+    // places for the next acquire() (DirectWriteHold::setJobPlaces, #371).
+    void holdArchiveDrive();
 
     struct PreviewResult;
     struct RunResult;

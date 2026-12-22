@@ -1517,6 +1517,168 @@ void aBackupKeepsTheStickItWritesToFromSaving()
     EditSessionRegistry::setStickRootOfFolderForTesting({});
 }
 
+bool rekordboxRuns(const std::string &name);
+
+// A backup of stick A onto the drive at `archiveDrive` (its "Seabass
+// Backups" folder), configured and started as its page does, held at its
+// first read.
+StickBackupController *startABackupOnto(Fixture &f, const fs::path &archiveDrive)
+{
+    StickJobs *jobs = StickJobs::instance();
+    auto *backup = qobject_cast<StickBackupController *>(jobs->openBackup(f.pioneer(f.stickA), {}));
+    int previews = 0;
+    const auto connection = QObject::connect(backup, &StickBackupController::previewChanged, [&previews] { ++previews; });
+    backup->configure(QStringLiteral("STICKA"), f.pioneer(f.stickA), QString(),
+                      pathToQString(archiveDrive / "Seabass Backups"));
+    spinUntil([&] { return previews > 0 && !backup->previewing(); });
+    QObject::disconnect(connection);
+    backup->backUp();
+    return backup;
+}
+
+void closeTheBackup(StickBackupController *backup)
+{
+    StickJobs *jobs = StickJobs::instance();
+    spinUntil([&] { return !backup->busy() && !jobs->running(); });
+    jobs->takeUnseen(backup);
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+}
+
+// The drive a backup writes to is held by where it is (#371), not only by
+// its library: a twin of the stick backed up (an exact clone shares its
+// id) is neither ejected nor formatted until the backup is done, and the
+// drive is free again after it.
+void theDriveABackupWritesToIsHeldByWhereItIs()
+{
+    Fixture f;
+    const fs::path twin = f.root / "twin" / "STICKA";
+    makeStick(twin);
+    std::error_code ec;
+    fs::create_directories(twin / "Seabass Backups", ec);
+    expect(libraryIdOf(twin) == libraryIdOf(f.stickA), "the twin shares stick A's library id",
+           libraryIdOf(twin).toStdString());
+    listTheSticks({f.stickA, f.stickB, twin});
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickBackupController *backup = startABackupOnto(f, twin);
+    expect(spinUntil([] { return held.load(); }), "the backup of stick A onto its twin runs");
+    const QString eject = registry->ejectRefusal(pathToQString(twin));
+    expect(eject
+               == QStringLiteral("Seabass is writing a backup to STICKA right now. Eject it when the backup is done, "
+                                 "or cancel the backup."),
+           "the twin it writes to is not ejected", eject.toStdString());
+    const QString format = registry->formatRefusal(pathToQString(twin));
+    expect(format
+               == QStringLiteral("Seabass is writing a backup to STICKA right now. Format it when the backup is done, "
+                                 "or cancel the backup."),
+           "nor formatted", format.toStdString());
+    expect(registry->ejectRefusal(pathToQString(f.stickB)).isEmpty(), "stick B, untouched, may go");
+    letGo = true;
+    closeTheBackup(backup);
+    expect(registry->ejectRefusal(pathToQString(twin)).isEmpty(), "the backup done, the twin may go",
+           registry->ejectRefusal(pathToQString(twin)).toStdString());
+    expect(registry->formatRefusal(pathToQString(twin)).isEmpty(), "and be formatted");
+    closeSessions({&f.stickA, &f.stickB, &twin});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+
+// The stick a backup writes to (#371): not formatted, and no write of any
+// task (a clone onto it) lands there while the backup runs. Free again,
+// to save to, eject and format, after a cancelled backup and after a
+// failed one, not only after one that finished.
+void theDriveABackupWritesToIsFreeAfterACancelAndAFailure()
+{
+    Fixture f;
+    const fs::path stickC = f.root / "STICKC";
+    makeStick(stickC);
+    std::error_code ec;
+    fs::create_directories(stickC / "Seabass Backups", ec);
+    listTheSticks({f.stickA, f.stickB, stickC});
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString formatSentence = QStringLiteral("Seabass is writing a backup to STICKC right now. Format it when the "
+                                                  "backup is done, or cancel the backup.");
+    const auto free = [&](const char *after) {
+        expect(registry->ejectRefusal(pathToQString(stickC)).isEmpty(), std::string("stick C may go ") + after,
+               registry->ejectRefusal(pathToQString(stickC)).toStdString());
+        expect(registry->formatRefusal(pathToQString(stickC)).isEmpty(), std::string("and be formatted ") + after);
+        closeSessions({&stickC});
+        const auto [error, written] = stageAndSave(stickC, "STICKC", QStringLiteral("test:save-c-after"));
+        expect(error.isEmpty() && written == 1, std::string("and saves ") + after, error.toStdString());
+        closeSessions({&stickC});
+    };
+    {
+        StickBackupController *backup = startABackupOnto(f, stickC);
+        expect(spinUntil([] { return held.load(); }), "the backup of stick A onto stick C runs");
+        const QString format = registry->formatRefusal(pathToQString(stickC));
+        expect(format == formatSentence, "stick C is not formatted", format.toStdString());
+        seabass::gui::DirectWriteHold clone;
+        clone.setActivity(QStringLiteral("clone"));
+        const auto refused = clone.acquire({QStringLiteral("clone-onto-c")}, QStringLiteral("STICKC"), {},
+                                           {pathToQString(stickC)});
+        expect(refused.has_value(), "nor is a library copied onto it");
+        clone.releaseNothingWritten();
+        backup->cancel();
+        spinUntil([&] { return !backup->busy(); });
+        if (backup->pendingCancelDecision()) {
+            backup->discardPartial();
+        }
+        closeTheBackup(backup);
+        free("after a cancelled backup");
+    }
+    {
+        // rekordbox is found running once the backup has the sticks: it
+        // fails without reading anything.
+        letGo = true;
+        seabass::infrastructure::system::setProcessScanForTesting(&rekordboxRuns);
+        StickBackupController *backup = startABackupOnto(f, stickC);
+        spinUntil([&] { return !backup->busy(); });
+        seabass::tests::assumeNothingElseRunning();
+        expect(!backup->errorMessage().isEmpty(), "the backup failed", backup->errorMessage().toStdString());
+        closeTheBackup(backup);
+        free("after a failed backup");
+    }
+    closeSessions({&f.stickA, &f.stickB, &stickC});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+
+// A backup of stick A whose archive goes onto stick C waits while C saves
+// in the background (#371), saying so; and once a backup there is done, a
+// check of that archive (which holds both sticks) runs once and lets go.
+void aBackupWaitsForTheSaveOfTheStickItWritesTo()
+{
+    Fixture f;
+    const fs::path stickC = f.root / "STICKC";
+    makeStick(stickC);
+    std::error_code ec;
+    fs::create_directories(stickC / "Seabass Backups", ec);
+    listTheSticks({f.stickA, f.stickB, stickC});
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *save = startHeldBackgroundSave(stickC, "STICKC", QStringLiteral("sync"));
+    expect(save != nullptr, "stick C syncs in the background");
+    QString said;
+    const auto connection = QObject::connect(registry, &EditSessionRegistry::directWriteRefused,
+                                             [&said](const QString &, const QString &message) { said = message; });
+    StickBackupController *backup = startABackupOnto(f, stickC);
+    QObject::disconnect(connection);
+    expect(!backup->busy(), "the backup onto stick C does not start");
+    expect(said.contains(QStringLiteral("syncing cue points on")), "and says what runs there", said.toStdString());
+    letHeldSaveGo = true;
+    spinUntil([&] { return !save->writing(); });
+    closeSessions({&stickC});
+    letGo = true;
+    backup->backUp();
+    spinUntil([&] { return !backup->busy() && !StickJobs::instance()->running(); });
+    expect(backup->errorMessage().isEmpty(), "the backup runs once C is done", backup->errorMessage().toStdString());
+    backup->verify();
+    spinUntil([&] { return !backup->busy(); });
+    expect(backup->errorMessage().isEmpty(), "the check of the archive on C runs", backup->errorMessage().toStdString());
+    expect(registry->ejectRefusal(pathToQString(stickC)).isEmpty(), "and lets C go");
+    expect(registry->heldLibraries() == 0, "nothing is held after it");
+    closeTheBackup(backup);
+    closeSessions({&f.stickA, &f.stickB, &stickC});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+
 // Per stick, not one job for the whole window (#371): a save of stick B in
 // the background goes through while stick A is backed up, and while a
 // backup of stick A is refused by a Sync saving A, a backup of stick B
@@ -1850,6 +2012,9 @@ int main(int argc, char **argv)
     aBackupKeepsOnlyItsStickFromSaving();
     aBackupKeepsTheStickItWritesToFromSaving();
     aBackgroundSaveWaitsOnlyForItsOwnStick();
+    theDriveABackupWritesToIsHeldByWhereItIs();
+    theDriveABackupWritesToIsFreeAfterACancelAndAFailure();
+    aBackupWaitsForTheSaveOfTheStickItWritesTo();
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
