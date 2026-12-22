@@ -14,7 +14,7 @@
 #include <QCoreApplication>
 #include <QSignalSpy>
 
-#include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -92,13 +92,12 @@ Track rowIn(const std::vector<Track> &rows, const std::string &file)
 }
 
 // The track's three rows: DeviceLibrary, OneLibrary, Engine (its cues on
-// rekordbox's timeline, or on Engine's own).
-std::vector<Track> rowsOf(const Stick &stick, const std::string &file, bool engineOwnTimeline = false)
+// rekordbox's timeline).
+std::vector<Track> rowsOf(const Stick &stick, const std::string &file)
 {
     infrastructure::rekordbox::KaitaiRekordboxReader device(pathToUtf8(stick.pioneer()));
     infrastructure::onelibrary::OneLibraryReader one(pathToUtf8(stick.pioneer()), infrastructure::ReadFor::Writing);
     infrastructure::engine::LibdjinteropEngineReader engine(pathToUtf8(stick.engine()));
-    engine.setCorrectMp3CueTiming(!engineOwnTimeline);
     return {rowIn(device.readAll(), file), rowIn(one.readAll(), file), rowIn(engine.readAll(), file)};
 }
 
@@ -221,7 +220,6 @@ void save(LibraryEditSession *session)
     assert(error.empty());
 }
 
-// Analyse again of every dressed track, staged, its cues to move with the grid.
 std::string bytesOf(const fs::path &file)
 {
     return testing::fileBytes(file);
