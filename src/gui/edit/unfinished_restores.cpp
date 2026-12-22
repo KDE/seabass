@@ -14,6 +14,8 @@
 #include <QLoggingCategory>
 #include <QSaveFile>
 
+#include <mutex>
+
 #include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -50,6 +52,20 @@ UnfinishedRestore fromJson(const QJsonObject &o)
     r.startedUtc = o.value(QStringLiteral("startedUtc")).toString();
     r.stoppedUtc = o.value(QStringLiteral("stoppedUtc")).toString();
     return r;
+}
+}  // namespace
+
+namespace
+{
+std::mutex &changeListenerMutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::function<void()> &changeListener()
+{
+    static std::function<void()> f;
+    return f;
 }
 }  // namespace
 
@@ -105,6 +121,26 @@ std::optional<std::vector<UnfinishedRestore>> UnfinishedRestoreStore::readAll() 
 }
 
 bool UnfinishedRestoreStore::writeAll(const std::vector<UnfinishedRestore> &all) const
+{
+    const bool written = writeFile(all);
+    std::function<void()> listener;
+    {
+        std::lock_guard lock(changeListenerMutex());
+        listener = changeListener();
+    }
+    if (listener) {
+        listener();
+    }
+    return written;
+}
+
+void UnfinishedRestoreStore::setChangeListener(std::function<void()> listener)
+{
+    std::lock_guard lock(changeListenerMutex());
+    changeListener() = std::move(listener);
+}
+
+bool UnfinishedRestoreStore::writeFile(const std::vector<UnfinishedRestore> &all) const
 {
     if (all.empty()) {
         return !QFile::exists(m_path) || QFile::remove(m_path);

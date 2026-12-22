@@ -6,6 +6,7 @@
 
 #include <QString>
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -77,11 +78,17 @@ public:
     // was met; empty when none was.
     QString setAsidePath() const { return m_setAside; }
 
+    // Called after every write of the file, from the writing thread. The
+    // edit-session registry installs one so a stick's card can say when its
+    // restore did not finish; nothing is called when none is installed.
+    static void setChangeListener(std::function<void()> listener);
+
 private:
     // Every record, or nothing when the file exists and cannot be read
     // (then set aside).
     std::optional<std::vector<UnfinishedRestore>> readAll() const;
     bool writeAll(const std::vector<UnfinishedRestore> &all) const;
+    bool writeFile(const std::vector<UnfinishedRestore> &all) const;
 
     QString m_path;
     mutable QString m_setAside;

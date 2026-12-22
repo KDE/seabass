@@ -6,14 +6,18 @@
 // record written, found by the stick's strong identity and by no other,
 // replaced, stopped and removed; a file that cannot be read set aside
 // under another name and answered as Unknown, never overwritten; and no
-// record for a stick without a strong identity.
+// record for a stick without a strong identity. And what the stick cards
+// read: EditSessionRegistry answers for a stick by its mount point, and
+// its revision moves with every write.
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 
 #include <filesystem>
 #include <iostream>
 
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -50,10 +54,12 @@ UnfinishedRestore record(const QString &id, const QString &archive)
 }
 }  // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    QCoreApplication app(argc, argv);
     const fs::path scratch = seabass::testing::scratchRoot() / "unfinished-restores";
     fs::remove_all(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
     const QString path = QString::fromStdString(seabass::pathToGenericUtf8(scratch / "sub" / "unfinished-restores.json"));
     const UnfinishedRestoreStore store(path);
 
@@ -117,6 +123,33 @@ int main()
     }
     check(store.find(QStringLiteral("hw:B")).lookup == Lookup::Unknown, "a file of the wrong shape: Unknown");
     check(store.setAsidePath() != aside && QFile::exists(store.setAsidePath()), "set aside as well");
+
+    // The stick cards' view, over the default file in the sandboxed home.
+    {
+        using seabass::gui::EditSessionRegistry;
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        EditSessionRegistry::setStickIdentityProbeForTesting([](const QString &root) {
+            return root == QStringLiteral("/media/HALF")
+                ? EditSessionRegistry::ProbedIdentity{QStringLiteral("hw:HALF"), true}
+                : EditSessionRegistry::ProbedIdentity{QStringLiteral("lib:weak"), false};
+        });
+        check(registry->unfinishedRestoreAt(QStringLiteral("/media/HALF")).isEmpty(), "registry: no record, empty");
+        const int before = registry->unfinishedRestoresRevision();
+        const UnfinishedRestoreStore home;
+        check(home.put(record(QStringLiteral("hw:HALF"), QStringLiteral("/b/half.zip"))), "a record in the home");
+        check(registry->unfinishedRestoresRevision() > before, "registry: the revision moves with a write");
+        const QVariantMap found = registry->unfinishedRestoreAt(QStringLiteral("/media/HALF"));
+        check(found.value(QStringLiteral("found")).toBool()
+                  && found.value(QStringLiteral("backupName")).toString() == QStringLiteral("SHAKEDOWN8 before the gig"),
+              "registry: found, with the backup's name");
+        check(registry->unfinishedRestoreAt(QStringLiteral("/media/OTHER")).isEmpty(),
+              "registry: a stick without a strong identity, empty");
+        const int afterPut = registry->unfinishedRestoresRevision();
+        check(home.remove(QStringLiteral("hw:HALF")), "removed from the home");
+        check(registry->unfinishedRestoresRevision() > afterPut, "registry: and the revision moves again");
+        check(registry->unfinishedRestoreAt(QStringLiteral("/media/HALF")).isEmpty(), "registry: gone");
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
 
     fs::remove_all(scratch);
     if (failures) {

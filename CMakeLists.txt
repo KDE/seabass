@@ -4789,7 +4789,7 @@ if(TARGET seabass_edit)
     # The record of restores that did not end complete (#232).
     add_executable(unfinished_restores_test tests/unfinished_restores_test.cpp)
     target_include_directories(unfinished_restores_test PRIVATE src)
-    target_link_libraries(unfinished_restores_test PRIVATE seabass_edit Qt6::Core)
+    target_link_libraries(unfinished_restores_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core)
     add_test(NAME unfinished_restores_test COMMAND unfinished_restores_test)
 
     # The backup advisor's forget() against a step queued, running, or

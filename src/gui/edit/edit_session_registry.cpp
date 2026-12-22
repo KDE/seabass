@@ -4,6 +4,8 @@
 
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+
+#include "gui/edit/unfinished_restores.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
 
@@ -43,6 +45,12 @@ constexpr int HeartbeatIntervalMs = 15000;
 EditSessionRegistry *EditSessionRegistry::instance()
 {
     static EditSessionRegistry registry;
+    // The stick cards read unfinished restores again after every write.
+    static const bool listening = [] {
+        UnfinishedRestoreStore::setChangeListener([] { registry.noteUnfinishedRestoresChanged(); });
+        return true;
+    }();
+    (void)listening;
     return &registry;
 }
 
@@ -1301,6 +1309,32 @@ QString EditSessionRegistry::strongStickIdentityAt(const QString &stickRoot)
 {
     const ProbedIdentity probed = probeStickIdentity(stickRoot);
     return probed.strong ? probed.id : QString();
+}
+
+QVariantMap EditSessionRegistry::unfinishedRestoreAt(const QString &mountPoint)
+{
+    const QString id = strongStickIdentityAt(mountPoint);
+    if (id.isEmpty()) {
+        return {};
+    }
+    const UnfinishedRestoreStore::Result found = UnfinishedRestoreStore().find(id);
+    switch (found.lookup) {
+    case UnfinishedRestoreStore::Lookup::Unknown:
+        return {{QStringLiteral("unknown"), true}};
+    case UnfinishedRestoreStore::Lookup::None:
+        return {};
+    case UnfinishedRestoreStore::Lookup::Found:
+        break;
+    }
+    return {{QStringLiteral("found"), true}, {QStringLiteral("backupName"), found.restore.backupName}};
+}
+
+void EditSessionRegistry::noteUnfinishedRestoresChanged()
+{
+    ++m_unfinishedRestoresRevision;
+    // The signal is heard on the registry's own thread: a restore notes
+    // its record from its worker.
+    QMetaObject::invokeMethod(this, &EditSessionRegistry::unfinishedRestoresChanged, Qt::AutoConnection);
 }
 
 QString EditSessionRegistry::writeRefusalFor(const QString &lockId, const QString &path, const QString &expectedStrongId)

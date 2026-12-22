@@ -373,6 +373,17 @@ Item {
     // when to come back (EditSessionRegistry.jobRefusal, the sentence the
     // action itself is refused with). The job's own card stays open: it
     // shows the job. Other sticks' cards are not touched.
+    // A restore onto this stick that did not finish (#232): {found, backupName}, or an empty map.
+    // Read again whenever the record is written.
+    readonly property var unfinishedRestore: {
+        const reg = root.editRegistry;
+        if (!root.hasRow || !root.mounted || root.mountPoint.length === 0 || reg === null || reg === undefined
+                || typeof reg.unfinishedRestoreAt !== "function" || reg.unfinishedRestoresRevision < 0) {
+            return ({});
+        }
+        return reg.unfinishedRestoreAt(root.mountPoint) || ({});
+    }
+    readonly property bool restoreNotFinished: root.unfinishedRestore.found === true
     function jobReason(action) {
         const reg = root.editRegistry;
         if (!root.hasRow || reg === null || reg === undefined || typeof reg.jobRefusal !== "function") {
@@ -769,7 +780,9 @@ Item {
                 readOnlyReason: !root.hasKnownLibrary && root.stickNotWritable ? root.writeBlockNote : root.lockNote
                 readOnlyMarked: root.lockedByOther || root.stickReadOnly
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: root.hasKnownLibrary
+                cardSubtitle: root.restoreNotFinished
+                    ? "Restore not finished: restore " + root.unfinishedRestore.backupName + " again to finish it"
+                    : root.hasKnownLibrary
                     ? (root.currentArchivePath.length > 0
                         ? "Put this stick's full backup back onto it, or another one"
                         : "Put a full stick backup from this computer onto this stick")
@@ -779,6 +792,7 @@ Item {
                         : (root.restoreHasSource
                             ? "No known stick backups yet. Browse for a backup file to restore"
                             : "No full stick backups on this computer yet"))
+                cardSubtitleIcon: root.restoreNotFinished ? "dialog-warning" : ""
                 cardIcon: "document-revert"
                 visible: root.group === "backup" && root.showRestoreBackup
                 enabled: root.restoreHasSource && (root.hasKnownLibrary || !root.thisRowBusy)

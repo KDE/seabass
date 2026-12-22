@@ -7,6 +7,7 @@
 #include <QJSEngine>
 #include <QObject>
 
+#include <atomic>
 #include <functional>
 #include <QPointer>
 #include <QQmlEngine>
@@ -112,6 +113,9 @@ class EditSessionRegistry : public QObject
     // Set by the window as it quits, and never reset: nothing new starts
     // (the import queue).
     Q_PROPERTY(bool quitting READ quitting WRITE setQuitting NOTIFY quittingChanged)
+    // Bumped whenever the record of unfinished restores (#232) is written,
+    // so a binding on unfinishedRestoreAt() reads it again.
+    Q_PROPERTY(int unfinishedRestoresRevision READ unfinishedRestoresRevision NOTIFY unfinishedRestoresChanged)
 
 public:
     static EditSessionRegistry *instance();
@@ -258,6 +262,14 @@ public:
     bool quitAfterSave() const { return m_quitAfterSave; }
     void setQuitAfterSave(bool value);
     bool quitting() const { return m_quitting; }
+
+    // A restore onto the stick at `mountPoint` that did not finish (#232):
+    // {found, backupName}, {unknown} when the record cannot be read, or an
+    // empty map (no record, or a stick without a strong id).
+    Q_INVOKABLE QVariantMap unfinishedRestoreAt(const QString &mountPoint);
+    int unfinishedRestoresRevision() const { return m_unfinishedRestoresRevision.load(); }
+    // Called by UnfinishedRestoreStore after each write, from any thread.
+    void noteUnfinishedRestoresChanged();
     void setQuitting(bool value);
 
     // A page opens its session for its lifetime (refcounted); no lock is
@@ -611,6 +623,7 @@ signals:
     void taskRunsAgain(const QString &message);
     void quitAfterSaveChanged();
     void quittingChanged();
+    void unfinishedRestoresChanged();
     void queuedImportsChanged();
     // Forwarded from every session, for the window's quit flow.
     void saveFinished(const QString &libraryId, const QVariantMap &summary);
@@ -636,6 +649,7 @@ public:
     void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
 
 private:
+    std::atomic<int> m_unfinishedRestoresRevision{0};
     EditSessionRegistry();
     LibraryEditSession *findSession(const QString &libraryId) const;
     LibraryEditSession *ensureSession(const QString &libraryId, const QString &stickLabel);

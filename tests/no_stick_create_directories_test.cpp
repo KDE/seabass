@@ -52,6 +52,7 @@ const std::map<std::string, int> Listed = {
     {"src/gui/edit/format_write_session.cpp", 1},
     {"src/gui/edit/save_context.cpp", 1},
     {"src/gui/edit/staged_edits_store.cpp", 1},
+    {"src/gui/edit/unfinished_restores.cpp", 1},
     {"src/gui/stick_backup_controller.cpp", 1},
     {"src/gui/track_analysis_cache.cpp", 1},
     {"src/gui/track_import_controller.cpp", 1},

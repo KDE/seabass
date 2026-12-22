@@ -502,6 +502,31 @@ TestCase {
     // the card, and it carries the mount point the page measures at.
     // A group with a single card keeps that card at one column's width:
     // an only card stretched across the pane read as a different thing.
+    // A restore onto the stick that did not finish (#232): its Restore Backup card says so, names
+    // the backup, and drops the line again once the record is gone.
+    Component {
+        id: unfinishedRegistryComponent
+        QtObject {
+            property var lockedByOther: []
+            property int unfinishedRestoresRevision: 0
+            property var unfinished: ({})
+            function unfinishedRestoreAt(mountPoint) { return unfinished[mountPoint] || ({}); }
+        }
+    }
+    function test_restoreCardSaysARestoreDidNotFinish() {
+        const registry = createTemporaryObject(unfinishedRegistryComponent, testCase);
+        registry.unfinished = {"/media/MAIN": {found: true, backupName: "MAIN 2026-12-20"}};
+        const cards = makeCards(makeStick({}), "backup", {}, {editRegistry: registry});
+        const restore = card(cards, "Restore Backup");
+        verify(restore !== null && restore.visible);
+        compare(restore.cardSubtitle, "Restore not finished: restore MAIN 2026-12-20 again to finish it");
+        compare(restore.cardSubtitleIcon, "dialog-warning");
+        registry.unfinished = ({});
+        registry.unfinishedRestoresRevision += 1;
+        tryVerify(() => restore.cardSubtitle.indexOf("Restore not finished") < 0, 2000, restore.cardSubtitle);
+        compare(restore.cardSubtitleIcon, "");
+    }
+
     function test_aLoneCardKeepsItsColumnWidth() {
         const two = makeCards(makeStick({}), "explore", {});
         const columnWidth = shownCards(two)[0].width;
