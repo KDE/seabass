@@ -2780,13 +2780,16 @@ int main(int argc, char **argv)
         assert(registry->ejectRefusal(root).isEmpty() && "nothing has the stick yet");
 
         // Each as its controller takes it: the activity, the hold kind and
-        // the stick's root (or a library path on it) as the write path.
+        // the stick's root (or a library path on it) as the write path. A
+        // format names no write path, only its drive's mount points
+        // (FormatUsbController::format).
         struct Case
         {
             const char *activity;
             Hold::Kind kind;
             QString writePath;
             QString want;
+            QStringList places = {};
         };
         const std::vector<Case> cases = {
             {"speedTest", Hold::Kind::Exclusive, root,
@@ -2794,12 +2797,14 @@ int main(int argc, char **argv)
                             "or cancel it first.")},
             {"repair", Hold::Kind::Exclusive, root,
              QStringLiteral("Seabass is checking and repairing HE right now. Eject it when the repair is done.")},
-            {"format", Hold::Kind::Exclusive, root,
-             QStringLiteral("Seabass is formatting HE right now. Eject it when the format is done.")},
+            {"format", Hold::Kind::Exclusive, QString(),
+             QStringLiteral("Seabass is formatting HE right now. Eject it when the format is done."), {root}},
             {"engineLibrary", Hold::Kind::Exclusive, root + QStringLiteral("/PIONEER"),
-             QStringLiteral("Seabass is creating a new library on HE right now. Eject it when that is done.")},
+             QStringLiteral("Seabass is creating a new library on HE right now. Eject it when that is done, or cancel "
+                            "it first.")},
             {"recordings", Hold::Kind::Exclusive, root,
-             QStringLiteral("Seabass is deleting recordings on HE right now. Eject it when that is done.")},
+             QStringLiteral("Seabass is deleting recordings on HE right now. Eject it when that is done, or cancel it "
+                            "first.")},
             {"matching", Hold::Kind::ExclusiveOfWrites, root,
              QStringLiteral("Seabass is listening to tracks on HE for Matching right now. Eject it when it is done, "
                             "or cancel listening first.")},
@@ -2812,8 +2817,10 @@ int main(int argc, char **argv)
         for (const Case &c : cases) {
             {
                 Hold hold;
-                hold.setActivity(QString::fromLatin1(c.activity));
-                assert(!hold.acquire({id}, QStringLiteral("HE"), {}, {c.writePath}, {QString()}, c.kind).has_value());
+                hold.setActivity(QString::fromLatin1(c.activity), c.places);
+                const QStringList writePaths = c.writePath.isEmpty() ? QStringList() : QStringList{c.writePath};
+                const QStringList strongIds = c.writePath.isEmpty() ? QStringList() : QStringList{QString()};
+                assert(!hold.acquire({id}, QStringLiteral("HE"), {}, writePaths, strongIds, c.kind).has_value());
                 expectEject(root, c.want, c.activity);
                 assert(registry->ejectRefusal(otherRoot).isEmpty() && "another stick may go");
             }
@@ -2823,7 +2830,7 @@ int main(int argc, char **argv)
         // A clone holds both sticks: the target is written, the source read.
         {
             Hold clone;
-            clone.setActivity(QStringLiteral("clone"));
+            clone.setActivity(QStringLiteral("clone"), {}, {QStringLiteral("SRC"), QStringLiteral("TGT")});
             assert(!clone.acquire({otherId, id}, QStringLiteral("SRC"), {}, {otherRoot, root}, {QString(), QString()},
                                   Hold::Kind::Exclusive, {otherId})
                         .has_value());
@@ -2832,11 +2839,40 @@ int main(int argc, char **argv)
                                        "done, or cancel the copy first."),
                         "clone source");
             expectEject(root,
-                        QStringLiteral("Seabass is copying a library onto SRC right now. Eject it when the copy is "
+                        QStringLiteral("Seabass is copying a library onto TGT right now. Eject it when the copy is "
                                        "done, or cancel the copy first."),
                         "clone target");
         }
         assert(registry->ejectRefusal(root).isEmpty() && registry->ejectRefusal(otherRoot).isEmpty());
+
+        // Two holds side by side on one library (a recording being kept, then
+        // Matching listening): Eject names one that still runs, the older
+        // one first, and the one left once the other goes.
+        {
+            Hold keep;
+            keep.setActivity(QStringLiteral("keepRecording"));
+            assert(!keep.acquire({id}, QStringLiteral("HE"), {}, {root}, {QString()}, Hold::Kind::Shared).has_value());
+            const QString keeping = QStringLiteral("Seabass is keeping a recording from HE right now. Eject it when "
+                                                   "that is done, or cancel it first.");
+            const QString listening = QStringLiteral("Seabass is listening to tracks on HE for Matching right now. "
+                                                     "Eject it when it is done, or cancel listening first.");
+            {
+                Hold listen;
+                listen.setActivity(QStringLiteral("matching"));
+                assert(!listen.acquire({id}, QStringLiteral("HE"), {}, {root}, {QString()},
+                                       Hold::Kind::ExclusiveOfWrites)
+                            .has_value());
+                expectEject(root, keeping, "both, the older first");
+            }
+            expectEject(root, keeping, "the recording left");
+            Hold listen;
+            listen.setActivity(QStringLiteral("matching"));
+            assert(!listen.acquire({id}, QStringLiteral("HE"), {}, {root}, {QString()}, Hold::Kind::ExclusiveOfWrites)
+                        .has_value());
+            keep.release();
+            expectEject(root, listening, "Matching left");
+        }
+        assert(registry->ejectRefusal(root).isEmpty());
 
         // A hold handed over (a write that outlives its page) keeps the stick.
         {

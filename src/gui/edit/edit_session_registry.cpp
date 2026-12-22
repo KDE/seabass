@@ -411,24 +411,39 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     }
     // Every other hold on a library of this stick (#371): a clone, a speed
     // test, a recording being kept, a format, a repair. Found by where the
-    // hold writes or reads, or else by the library the stick list has at
-    // this mount point.
+    // hold writes or reads; a hold that named no place, by the library the
+    // stick list has at this mount point. A place that is not on this stick
+    // wins over the id: twin sticks after an exact clone share one id.
+    // Places are compared as written (pathIsAtOrUnder is lexical), which
+    // holds since every root comes from the same mount list.
     const QString mountedId = m_mediaController ? m_mediaController->libraryIdForMountPoint(mountPoint) : QString();
+    const auto onThisStick = [&](const QStringList &places, const QString &id) {
+        if (places.isEmpty()) {
+            return !mountedId.isEmpty() && id == mountedId;
+        }
+        return std::any_of(places.begin(), places.end(), [&](const QString &place) {
+            return !place.isEmpty() && application::pathIsAtOrUnder(place.toStdString(), mount);
+        });
+    };
     for (const auto &[id, holds] : m_directHolds) {
         if (!holds.any()) {
             continue;
         }
-        const bool here = (!holds.place.isEmpty() && application::pathIsAtOrUnder(holds.place.toStdString(), mount))
-            || (!mountedId.isEmpty() && id == mountedId);
-        if (!here) {
-            continue;
+        const auto say = [&](const QString &activity, const QString &label) {
+            const QString name = stickNameFor(id, label.isEmpty() ? holds.jobLabel : label);
+            const QString shown = name.isEmpty() ? QStringLiteral("this stick") : name;
+            return holds.purpose.isEmpty() ? holdEjectSentence(activity, shown)
+                                           : jobRefusalSentence(holds.purpose, shown, QStringLiteral("eject"));
+        };
+        // The oldest hold here first: each is still running.
+        for (const auto &note : holds.notes) {
+            if (onThisStick(note.places, id)) {
+                return say(note.activity, note.label);
+            }
         }
-        const QString name = stickNameFor(id, holds.activityLabel.isEmpty() ? holds.jobLabel : holds.activityLabel);
-        const QString shown = name.isEmpty() ? QStringLiteral("this stick") : name;
-        if (!holds.purpose.isEmpty()) {
-            return jobRefusalSentence(holds.purpose, shown, QStringLiteral("eject"));
+        if (holds.notes.empty() && onThisStick({}, id)) {
+            return say(QString(), QString());
         }
-        return holdEjectSentence(holds.activity, shown);
     }
     return {};
 }
@@ -460,21 +475,29 @@ QString EditSessionRegistry::holdEjectSentence(const QString &activity, const QS
                               "or cancel listening first.")
             .arg(name);
     }
-    // A format, a repair, a new library and deleting recordings cannot be
-    // stopped halfway: only when to eject.
+    // A new library stops before its next track (EngineLibraryCreator-
+    // Controller::cancelWrite), deleting recordings after the file in hand
+    // (RecordingsController::cancel).
+    if (activity == QLatin1String("engineLibrary")) {
+        return QStringLiteral("Seabass is creating a new library on %1 right now. Eject it when that is done, or "
+                              "cancel it first.")
+            .arg(name);
+    }
+    if (activity == QLatin1String("recordings")) {
+        return QStringLiteral("Seabass is deleting recordings on %1 right now. Eject it when that is done, or cancel "
+                              "it first.")
+            .arg(name);
+    }
+    // A format (one udisks Format call, FormatUsbController::format) and a
+    // filesystem repair (one fsck run with no cancellation,
+    // LibraryConsistencyController::repairStickFilesystem) cannot be
+    // stopped: only when to eject.
     if (activity == QLatin1String("format")) {
         return QStringLiteral("Seabass is formatting %1 right now. Eject it when the format is done.").arg(name);
     }
     if (activity == QLatin1String("repair")) {
         return QStringLiteral("Seabass is checking and repairing %1 right now. Eject it when the repair is done.")
             .arg(name);
-    }
-    if (activity == QLatin1String("engineLibrary")) {
-        return QStringLiteral("Seabass is creating a new library on %1 right now. Eject it when that is done.")
-            .arg(name);
-    }
-    if (activity == QLatin1String("recordings")) {
-        return QStringLiteral("Seabass is deleting recordings on %1 right now. Eject it when that is done.").arg(name);
     }
     return QStringLiteral("Seabass is writing to %1 right now. Eject it when that is done, or cancel it first.")
         .arg(name);
@@ -489,16 +512,28 @@ int EditSessionRegistry::heldLibraries() const
     return held;
 }
 
-void EditSessionRegistry::noteHoldActivity(const QString &libraryId, const QString &activity, const QString &place,
-                                           const QString &stickLabel)
+quint64 EditSessionRegistry::noteHoldActivity(const QString &libraryId, const QString &activity,
+                                              const QStringList &places, const QString &stickLabel)
 {
     const auto it = m_directHolds.find(libraryId);
     if (libraryId.isEmpty() || it == m_directHolds.end() || !it->second.any()) {
+        return 0;
+    }
+    const quint64 token = ++m_nextHoldNote;
+    it->second.notes.push_back({token, activity, places, stickLabel});
+    emit holdsChanged();
+    return token;
+}
+
+void EditSessionRegistry::forgetHoldActivity(const QString &libraryId, quint64 token)
+{
+    const auto it = m_directHolds.find(libraryId);
+    if (token == 0 || it == m_directHolds.end()) {
         return;
     }
-    it->second.activity = activity;
-    it->second.place = place;
-    it->second.activityLabel = stickLabel;
+    auto &notes = it->second.notes;
+    notes.erase(std::remove_if(notes.begin(), notes.end(), [token](const auto &note) { return note.token == token; }),
+                notes.end());
     emit holdsChanged();
 }
 
@@ -1393,9 +1428,6 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         holds.jobRoot = jobRoot;
         holds.jobLabel = stickLabel;
         holds.jobWritesStick = writesStick;
-    }
-    if (holds.writes == 1 && holds.readers == 0) {
-        holds.forgetActivity();  // what a hold now gone left, if anything did
     }
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the

@@ -175,10 +175,15 @@ public:
     static QString holdEjectSentence(const QString &activity, const QString &name);
     int heldLibraries() const;
     // What a DirectWriteHold that holds `libraryId` is doing, and where
-    // (a path on the stick, or empty), for ejectRefusal() (#371). Kept
-    // until the library's last hold goes.
-    void noteHoldActivity(const QString &libraryId, const QString &activity, const QString &place,
-                          const QString &stickLabel);
+    // (paths on the stick, or none), for ejectRefusal() (#371). One note
+    // per hold, so two holds side by side on one library are each named
+    // for as long as each lasts. The token for forgetHoldActivity(), or 0
+    // when the library is not held.
+    quint64 noteHoldActivity(const QString &libraryId, const QString &activity, const QStringList &places,
+                             const QString &stickLabel);
+    // The hold that noted `token` goes (DirectWriteHold, before it lets
+    // go of the library).
+    void forgetHoldActivity(const QString &libraryId, quint64 token);
     // What the window says when it is closed while an import copies its
     // tracks in the background (LibraryEditSession::saveInBackground), or
     // empty when no such copy runs.
@@ -572,18 +577,19 @@ private:
         // does, the stick it reads its backup from only when the backup
         // is on its own library's stick (writePlaces).
         bool jobWritesStick = false;
-        // What the holds do and where, for Eject (noteHoldActivity, #371).
-        // Cleared when the library's last hold goes.
-        QString activity;
-        QString place;
-        QString activityLabel;
-        bool any() const { return writes > 0 || readers > 0; }
-        void forgetActivity()
+        // What each hold does and where, oldest first, for Eject
+        // (noteHoldActivity, #371). Emptied when the library's last hold
+        // goes.
+        struct HoldNote
         {
-            activity.clear();
-            place.clear();
-            activityLabel.clear();
-        }
+            quint64 token = 0;
+            QString activity;
+            QStringList places;
+            QString label;
+        };
+        std::vector<HoldNote> notes;
+        bool any() const { return writes > 0 || readers > 0; }
+        void forgetActivity() { notes.clear(); }
     };
     std::map<QString, DirectHolds> m_directHolds;
     // library id -> "direct" while a direct write has the library or has just ended, see writeWhenPulled().
@@ -614,6 +620,7 @@ private:
     };
     std::map<int, SourceReads> m_saveReads;
     int m_nextSaveRead = 0;
+    quint64 m_nextHoldNote = 0;  // see noteHoldActivity()
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;

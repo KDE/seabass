@@ -93,15 +93,25 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         }
         m_held.push_back(id);
         // What runs and where, for Eject of the stick (#371): the place the
-        // write goes on this library's stick, or the job's root.
+        // write goes on this library's stick, or the job's root, and any
+        // place setActivity() named.
         {
             QString activity = m_activity;
             if (activity == QLatin1String("clone") && index == 0 && ids.size() > 1) {
                 activity = QStringLiteral("clone-source");
             }
+            QStringList places = m_activityPlaces;
             const QString place = index < writePaths.size() && !writePaths[index].isEmpty() ? writePaths[index]
                                                                                            : rootHere;
-            registry->noteHoldActivity(id, activity, place, stickLabel);
+            if (!place.isEmpty()) {
+                places.prepend(place);
+            }
+            const QString label = index < m_activityLabels.size() ? m_activityLabels[index]
+                : index == 0                                      ? stickLabel
+                                                                  : QString();
+            if (const quint64 token = registry->noteHoldActivity(id, activity, places, label)) {
+                m_notes.emplace_back(id, token);
+            }
         }
         if (readOnly) {
             m_readOnly.push_back(id);
@@ -173,6 +183,11 @@ void DirectWriteHold::releaseNothingWritten()
 
 void DirectWriteHold::releaseAs(bool succeeded, bool nothingWritten)
 {
+    // What this hold said it does goes before its locks (#371).
+    for (const auto &[id, token] : m_notes) {
+        EditSessionRegistry::instance()->forgetHoldActivity(id, token);
+    }
+    m_notes.clear();
     // First: the sticks are the job's no longer, whatever else is held.
     const bool hadJob = m_job.active();
     m_job.reset();

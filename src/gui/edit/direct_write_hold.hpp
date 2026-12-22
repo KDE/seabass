@@ -13,6 +13,8 @@
 #include <memory>
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace seabass::gui
 {
@@ -100,6 +102,10 @@ public:
         next->m_job = std::move(m_job);
         next->m_sourceJob = std::move(m_sourceJob);
         next->m_activity = m_activity;
+        next->m_activityPlaces = m_activityPlaces;
+        next->m_activityLabels = m_activityLabels;
+        next->m_notes = std::move(m_notes);
+        m_notes.clear();
         m_held.clear();
         m_readOnly.clear();
         m_markAdded.clear();
@@ -107,13 +113,23 @@ public:
     }
 
     // What the hold is for, so that Eject of its stick says what runs and
-    // what to do next (EditSessionRegistry::holdEjectSentence, #371):
-    // "clone" (the first library is the source, the others the target),
-    // "speedTest", "keepRecording", "matching", "format", "repair",
-    // "engineLibrary", "recordings"; empty says only that Seabass writes.
-    // A backup's or a restore's `purpose` says it for them. Set before
-    // acquire(); kept for the next one.
-    void setActivity(const QString &activity) { m_activity = activity; }
+    // what to do next (EditSessionRegistry::holdEjectSentence, #371).
+    // Cancellable, so Eject also says "cancel it first": "clone" (the first
+    // library is the source, the others the target), "speedTest",
+    // "keepRecording", "matching", "engineLibrary", "recordings". Not
+    // cancellable, so only when: "format", "repair". Empty says only that
+    // Seabass writes. A backup's or a restore's `purpose` says it for them.
+    // `places`: where on the stick the hold works, for a hold whose
+    // acquire() names no write path (a format names its mount points).
+    // `labels`, by library index: the name of each library's stick when
+    // the stick list has none (a clone's target is not its source). Set
+    // before acquire(); kept for the next one.
+    void setActivity(const QString &activity, const QStringList &places = {}, const QStringList &labels = {})
+    {
+        m_activity = activity;
+        m_activityPlaces = places;
+        m_activityLabels = labels;
+    }
 
     // The library id the last acquire() was refused on.
     QString refusedLibraryId() const { return m_refusedLibraryId; }
@@ -131,6 +147,10 @@ private:
     Kind m_kind = Kind::Exclusive;  // of every lock in m_held
     QString m_refusedLibraryId;
     QString m_activity;  // see setActivity()
+    QStringList m_activityPlaces;
+    QStringList m_activityLabels;
+    // The notes this hold made, library id and token (noteHoldActivity).
+    std::vector<std::pair<QString, quint64>> m_notes;
     std::function<void()> m_retry;
     infrastructure::StickJobGate::Scope m_job;
     infrastructure::StickJobGate::Scope m_sourceJob;  // the stick the job reads from, see acquire()
