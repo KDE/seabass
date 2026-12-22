@@ -2423,6 +2423,63 @@ void BeatGridsController::attachSession()
     connect(m_session, &LibraryEditSession::changeApplied, this,
             [this](const QString &id) { m_appliedThisSave << id; });
     connect(m_session, &LibraryEditSession::saveFinished, this, &BeatGridsController::onSaveFinished);
+    takeBackOwnRest();
+}
+
+void BeatGridsController::takeBackOwnRest()
+{
+    if (!m_session || !m_stagedIds.isEmpty()) {
+        return;
+    }
+    QStringList ids;
+    QString action;
+    std::shared_ptr<AnalysisSaveTally> tally;
+    QSet<QString> tracks;
+    for (const std::shared_ptr<PendingChange> &change : m_session->pendingChanges()) {
+        QString kind;
+        const application::BeatGridCopyItem *item = nullptr;
+        const std::shared_ptr<AnalysisSaveTally> *itsTally = nullptr;
+        if (const auto *copy = dynamic_cast<const CopyAnalysisChange *>(change.get())) {
+            kind = QStringLiteral("copy");
+            item = &copy->item();
+            itsTally = &copy->tally();
+        } else if (const auto *engine = dynamic_cast<const EngineAnalysisChange *>(change.get())) {
+            kind = engine->kind() == EngineAnalysisChange::Kind::Restore ? QStringLiteral("restore")
+                                                                          : QStringLiteral("letPlayerAnalyse");
+            item = &engine->item();
+            itsTally = &engine->tally();
+        } else {
+            continue;  // another page's change (Sync after Rekordbox Export copies analysis too)
+        }
+        if (change->owner() != QLatin1String("beat-grids")) {
+            continue;
+        }
+        // One batch is one action; a change of another kind is not taken.
+        if (!action.isEmpty() && kind != action) {
+            continue;
+        }
+        action = kind;
+        if (!tally) {
+            tally = *itsTally;
+        }
+        ids << change->id();
+        if (!item->rekordboxTrackId.empty()) {
+            tracks.insert(QString::fromStdString(item->rekordboxTrackId));
+        }
+    }
+    if (ids.isEmpty()) {
+        return;
+    }
+    m_stagedIds = ids;
+    m_stagedAction = action;
+    m_tally = tally;
+    if (!tracks.isEmpty() && !(m_ticked.contains(tracks) && tracks.contains(m_ticked))) {
+        m_ticked = tracks;
+        ++m_tickRevision;
+        emit ticksChanged();
+    }
+    emit stagedChanged();
+    emit summaryChanged();
 }
 
 void BeatGridsController::onSaveFinished(const QVariantMap &summary)

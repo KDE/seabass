@@ -59,6 +59,7 @@ TestCase {
         return stick;
     }
 
+    Component { id: addCueComponent; AddCueController {} }
     Component {
         id: pageComponent
         BeatGridsWaveformsPage {
@@ -1036,6 +1037,100 @@ TestCase {
         compare(line.text, data.text);
         compare(line.page, "Beat Grids & Waveforms");
         EditSessionRegistry.dismissBackgroundResult(line.id);
+    }
+
+    // The page's batch put on the bar, the page left, the save cancelled
+    // or failed: the page opened again takes its rest back (#371 review
+    // 8), its action, its ticks and Unstage, so nothing new mixes in.
+    function stageForReopen(o, action) {
+        if (action === "copy") {
+            clickPlaylistBox(o.page, "");
+            waitSettled(o.c);
+            clickOn(findChild(o.page, "stageButton"));
+            return 11;
+        }
+        copyT73New(o);
+        clickOn(findChild(o.page, action === "restore" ? "restoreButton" : "letPlayerAnalyseButton"));
+        return 3;
+    }
+    function test_aReopenedPageTakesBackItsRest_data() {
+        const rows = [];
+        for (const action of ["copy", "restore", "letPlayerAnalyse"]) {
+            for (const how of ["cancelled", "failed"]) {
+                rows.push({tag: action + ", " + how, action: action, how: how});
+            }
+        }
+        return rows;
+    }
+    function test_aReopenedPageTakesBackItsRest(data) {
+        const stick = t73();
+        const o = openOn(stick);
+        const staged = stageForReopen(o, data.action);
+        compare(o.c.stagedCount, staged);
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        const save = findChild(o.page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
+        const db = stick + "/Engine Library/Database2/m.db";
+        verify(stickFixture.holdTheSaveAtItsStart(stick), "the save waits before it writes");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        try {
+            mouseClick(save);
+            verify(session.writing && session.writingPassively, "on the bar");
+            if (data.how === "cancelled") {
+                session.cancelWrite();
+            } else {
+                verify(stickFixture.moveFile(db, db + ".away"), "m.db is not there for the save");
+            }
+        } finally {
+            stickFixture.letTheSaveStart(stick);
+        }
+        tryVerify(() => summary !== null, 300000, "the save ends");
+        session.saveFinished.disconnect(done);
+        if (data.how === "failed") {
+            verify(stickFixture.moveFile(db + ".away", db), "m.db back");
+            verify(summary.error.length > 0, JSON.stringify(summary));
+        } else {
+            verify(summary.cancelled, JSON.stringify(summary));
+        }
+        compare(session.pendingCount, staged, "the rest is still staged");
+        o.page.destroy();
+        wait(0);
+
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+        const c = page.controller;
+        compare(c.stagedCount, staged, "the page knows its rest");
+        compare(c.stagedAction, data.action);
+        compare(c.tickedCount, staged, "and its ticks");
+        compare(findChild(page, "stageButton").text, "Unstage");
+        clickOn(findChild(page, "stageButton"));
+        compare(session.pendingCount, 0, "Unstage takes it out");
+        compare(c.stagedCount, 0);
+        for (const l of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(l.id);
+        }
+    }
+
+    // What another page staged on the stick is never taken as this page's.
+    function test_aReopenedPageLeavesAnotherPagesChanges() {
+        const stick = t73();
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const addCue = createTemporaryObject(addCueComponent, testCase);
+        addCue.addCue("rekordbox", stick + "/PIONEER", b01, 1000, "hot", 2, "", "", false, 0, "A track");
+        compare(addCue.errorMessage, "", "precondition: a cue staged as Browse stages it");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+        compare(EditSessionRegistry.sessionFor(libraryId).pendingCount, 1);
+        compare(page.controller.stagedCount, 0, "Browse's cue is not the page's");
+        compare(page.controller.tickedCount, 0);
+        EditSessionRegistry.sessionFor(libraryId).discard();
     }
 
     // Copies T73 New's three rows (all analysed by a player), so their

@@ -681,6 +681,11 @@ private:
     void ticksMoved();
     void attachSession();
     void clearStaged();
+    // What this page staged on the session before it was opened again (its
+    // background save cancelled, failed or still running, #371): its ids,
+    // action, tally and ticks. Only this page's own changes, never another
+    // page's.
+    void takeBackOwnRest();
     void onSaveFinished(const QVariantMap &summary);
     void setErrorMessage(const QString &message);
     void setLoadProgress(int current, int total);

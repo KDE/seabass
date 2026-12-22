@@ -194,6 +194,11 @@ public:
         m_ledgerRiders = std::move(riders);
     }
 
+    // The track and the batch's tally: a page opened again takes its own
+    // staged rest back by them (BeatGridsController::takeBackOwnRest()).
+    const application::BeatGridCopyItem &item() const { return m_item; }
+    const std::shared_ptr<AnalysisSaveTally> &tally() const { return m_tally; }
+
     QString id() const override;
     QString description() const override;
     QString subject() const override;
@@ -411,6 +416,11 @@ public:
     EngineAnalysisChange(Kind kind, QString enginePath, std::string stickRoot, application::BeatGridCopyItem item,
                          std::string overviewFile, int itemCountHint, bool declaresFiles,
                          std::shared_ptr<AnalysisSaveTally> tally = {});
+
+    // As CopyAnalysisChange's: for a page that takes its staged rest back.
+    Kind kind() const { return m_kind; }
+    const application::BeatGridCopyItem &item() const { return m_item; }
+    const std::shared_ptr<AnalysisSaveTally> &tally() const { return m_tally; }
 
     QString id() const override;
     QString description() const override;
