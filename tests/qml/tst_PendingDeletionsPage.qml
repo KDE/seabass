@@ -30,6 +30,11 @@ TestCase {
     }
 
     Component {
+        id: signalSpyComponent
+        SignalSpy {}
+    }
+
+    Component {
         id: pageComponent
         PendingDeletionsPage {
             width: 980
@@ -294,6 +299,39 @@ TestCase {
         verify(/Save means: 1 file, .+, removed for good\./.test(dialog.message), dialog.message);
         sessionOf(page).discard();
         win.close();
+    }
+
+    // A save cut off by a pull, the stick back (#232): the quit question
+    // says its Save puts that save back first and names the file Seabass
+    // could not see, and its Save is the one that carries on, as asked.
+    function test_j_quitQuestionAfterACutOffSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        controllerFixture.setStickStrongIdAt(stick, "uuid-cut");
+        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+        compare(comp.status, Component.Ready, comp.errorString());
+        const win = createTemporaryObject(comp, null, {});
+        verify(win !== null);
+        const dialog = findChild(win, "quitDialog");
+        verify(dialog.message.indexOf("did not finish") < 0, "no cut-off save, none named: " + dialog.message);
+        verify(stickFixture.cutOffSave(stick), "the pull leaves a save to carry on with");
+        compare(stickFixture.cutOffSaveLines(stick), "1 0", "the cut-off save wrote the first file only");
+        verify(dialog.message.indexOf("The last save to the stick did not finish: Save first puts back what it had "
+                                      + "written, checks the stick, and then saves your changes.") >= 0, dialog.message);
+        verify(dialog.message.indexOf("Seabass cannot tell whether something else changed cut.db since then") >= 0,
+               dialog.message);
+        verify(dialog.message.indexOf("cut-stand-in") < 0, "the file it saw is not named: " + dialog.message);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        const finished = createTemporaryObject(signalSpyComponent, testCase, {target: session, signalName: "saveFinished"});
+        // Save without the question's yes is refused: this one carries on.
+        dialog.saveRequested();
+        tryCompare(finished, "count", 1, 30000);
+        const summary = finished.signalArguments[0][0];
+        compare(summary.error ?? "", "", "the question's Save carries on: " + JSON.stringify(summary));
+        compare(stickFixture.cutOffSaveLines(stick), "1 1", "each file carries the change once");
+        verify(!EditSessionRegistry.carryOnBeforeSave, "nothing left to carry on with");
+        EditSessionRegistry.quitAfterSave = false;
+        controllerFixture.restoreStickIdentityProbe();
+        EditSessionRegistry.closeSession(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
     }
 
     // #383: another stick at the same place between the read and Save:

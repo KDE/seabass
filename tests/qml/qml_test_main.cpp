@@ -23,6 +23,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <cerrno>
 #include <thread>
 #include <utility>
 #include "application/path_key.hpp"
@@ -649,6 +650,55 @@ public:
 private:
     std::atomic<bool> *m_release;
 };
+
+// While set, every durable write fails, as on a stick that is gone.
+std::atomic<bool> cutOffPulled{false};
+
+// Appends a line to each file in turn and is pulled after the first: the
+// stick goes, with the second file's folder, so nothing about that file
+// can be seen when the save ends (#232). Once: saved again, it writes all.
+class CutOffChange : public seabass::gui::PendingChange
+{
+public:
+    explicit CutOffChange(std::vector<std::filesystem::path> files) : m_files(std::move(files)) {}
+    QString id() const override { return QStringLiteral("test:cut-off-save"); }
+    QString description() const override { return QStringLiteral("cut off"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        std::vector<seabass::gui::BackupTarget> targets;
+        for (const auto &file : m_files) {
+            targets.push_back({seabass::pathToUtf8(file), "cut-off-test"});
+        }
+        return targets;
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        bool first = true;
+        for (const auto &file : m_files) {
+            if (!first && m_pull) {
+                m_pull = false;
+                cutOffPulled = true;
+                std::error_code ec;
+                std::filesystem::path away = file.parent_path();
+                away += ".away";
+                std::filesystem::rename(file.parent_path(), away, ec);
+            }
+            first = false;
+            std::ifstream in(file, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+            if (!seabass::infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(file), bytes + "the change\n")) {
+                return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the file"));
+            }
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    std::vector<std::filesystem::path> m_files;
+    bool m_pull = true;
+};
 }  // namespace
 
 class StickFixture : public QObject
@@ -819,6 +869,60 @@ public:
         held.session->setBackgroundTag({});
         seabass::gui::EditSessionRegistry::instance()->closeSession(held.id);
         m_held.erase(it);
+    }
+    // A save to this stick cut off by a pull after its first write, the
+    // stick then back (#232): its change stays staged, and Save puts back
+    // what it wrote first. The second file, cutdir/cut.db, went with the
+    // pull, so Seabass cannot tell about it. False when it did not end so.
+    Q_INVOKABLE bool cutOffSave(const QString &stickRoot)
+    {
+        namespace fs = std::filesystem;
+        const fs::path rekordbox = seabass::gui::pathFromQString(stickRoot) / "PIONEER" / "rekordbox";
+        const std::vector<fs::path> files{rekordbox / "cut-stand-in", rekordbox / "cutdir" / "cut.db"};
+        for (const auto &file : files) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "before\n";
+        }
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        const QString catalog = stickRoot + QStringLiteral("/PIONEER");
+        auto *session = registry->openSession(registry->libraryIdForPath(catalog), QStringLiteral("TESTSTICK"), catalog);
+        if (!session || !session->stage(std::make_unique<CutOffChange>(files))) {
+            return false;
+        }
+        cutOffPulled = false;
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [](const std::string &, seabass::infrastructure::DurableStep) { return cutOffPulled ? EIO : 0; });
+        session->save();
+        for (int i = 0; i < 2000 && session->writing(); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        cutOffPulled = false;
+        fs::path away = files[1].parent_path();
+        away += ".away";
+        std::error_code ec;
+        fs::rename(away, files[1].parent_path(), ec);
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        return !session->writing() && session->dirty() && session->saveFinishesInterruptedFirst();
+    }
+    // How many times each file of cutOffSave() carries the change's line.
+    Q_INVOKABLE QString cutOffSaveLines(const QString &stickRoot) const
+    {
+        namespace fs = std::filesystem;
+        const fs::path rekordbox = seabass::gui::pathFromQString(stickRoot) / "PIONEER" / "rekordbox";
+        QStringList counts;
+        for (const auto &file : {rekordbox / "cut-stand-in", rekordbox / "cutdir" / "cut.db"}) {
+            std::ifstream in(file, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), {});
+            int count = 0;
+            for (auto at = text.find("the change\n"); at != std::string::npos; at = text.find("the change\n", at + 1)) {
+                ++count;
+            }
+            counts << QString::number(count);
+        }
+        return counts.join(QLatin1Char(' '));
     }
     Q_INVOKABLE void releaseAllBackgroundSaves()
     {

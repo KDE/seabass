@@ -358,6 +358,21 @@ bool EditSessionRegistry::carryOnBeforeSave() const
     return false;
 }
 
+QStringList EditSessionRegistry::carryOnUnknownFiles() const
+{
+    QStringList files;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->dirty() && session->saveFinishesInterruptedFirst()) {
+            for (const QString &file : session->carryOnUnknownFiles()) {
+                if (!files.contains(file)) {
+                    files << file;
+                }
+            }
+        }
+    }
+    return files;
+}
+
 QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
 {
     const std::string mount = mountPoint.toStdString();

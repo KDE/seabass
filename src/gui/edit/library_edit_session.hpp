@@ -464,7 +464,6 @@ private:
         std::vector<UndoableBackup> backups;     // this save's, restored by Carry On
         std::set<std::string> ids;               // their record ids, all in the note
         std::set<std::string> allowedIds;        // what else the note may name
-        QString strongId;                        // the stick it was cut off on
         CarryOnStamps stamps;                    // its files, as it last saw them
     };
     std::optional<CutOffSave> m_cutOff;

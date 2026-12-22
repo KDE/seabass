@@ -260,6 +260,10 @@ ApplicationWindow {
     UnsavedChangesDialog {
         id: quitDialog
         objectName: "quitDialog"
+        // Save All puts back a cut-off save first (#232), and only when
+        // this dialog said so.
+        readonly property bool carryOnFirst: EditSessionRegistry.carryOnBeforeSave
+        readonly property var carryOnUnknown: EditSessionRegistry.carryOnUnknownFiles
         title: "Unsaved changes"
         message: "You have made changes to your library that are not saved to the USB stick yet."
                  + (EditSessionRegistry.queuedImports > 0 ? " " + window.queuedImportsText() : "")
@@ -269,9 +273,12 @@ ApplicationWindow {
                     ? " Save means: " + StackLeave.hostOf(stackView.currentItem).saveConfirmText : "")
                  // Save All puts back a cut-off save first (#232): said
                  // here, as this Save does not ask again.
-                 + (EditSessionRegistry.carryOnBeforeSave
+                 + (quitDialog.carryOnFirst
                     ? " The last save to the stick did not finish: Save first puts back what it had written, "
                       + "checks the stick, and then saves your changes." : "")
+                 + (quitDialog.carryOnFirst && quitDialog.carryOnUnknown.length > 0
+                    ? " Seabass cannot tell whether something else changed " + quitDialog.carryOnUnknown.join(", ")
+                      + " since then; those are put back as they were before that save too." : "")
         saveText: "Save"
         discardText: "Discard Changes"
         goOnText: "Close Seabass"
@@ -284,7 +291,7 @@ ApplicationWindow {
                 return;
             }
             EditSessionRegistry.quitAfterSave = true;
-            EditSessionRegistry.saveAll(EditSessionRegistry.carryOnBeforeSave);
+            EditSessionRegistry.saveAll(quitDialog.carryOnFirst);
         }
         onDiscardRequested: {
             EditSessionRegistry.discardAll();

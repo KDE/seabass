@@ -804,8 +804,10 @@ void LibraryEditSession::saveInBackground()
     // Set before save() so that the first stateChanged already says how
     // the save shows: the panel on the page, not the modal dialog. A save
     // refused before it starts never set writing, and leaves no flag. A
-    // save already writing stays the save it is.
+    // save already writing stays the save it is, and a yes to Carry On
+    // given meanwhile is used up here, as save() would (#232).
     if (m_writing) {
+        m_carryOnConfirmed = false;
         return;
     }
     m_writingPassively = true;
@@ -1617,7 +1619,7 @@ void LibraryEditSession::onSaveFinished()
                         && !m_stickIdentity.isEmpty();
     std::optional<CutOffSave> cutOffSave;
     if (cutOff) {
-        cutOffSave = CutOffSave{result.backups, {}, {}, m_stickIdentity, result.carryOnStamps};
+        cutOffSave = CutOffSave{result.backups, {}, {}, result.carryOnStamps};
         for (const UndoableBackup &backup : result.backups) {
             cutOffSave->ids.insert(backup.id.toStdString());
         }
@@ -1943,7 +1945,16 @@ QStringList LibraryEditSession::carryOnUnknownFiles() const
     QStringList files;
     if (m_cutOff) {
         for (const std::string &path : m_cutOff->stamps.unknown) {
-            files << pathToQString(pathFromUtf8(path).filename());
+            // A database's -wal and -journal are named as the database.
+            QString name = pathToQString(pathFromUtf8(path).filename());
+            for (const QLatin1String sidecar : {QLatin1String("-wal"), QLatin1String("-journal")}) {
+                if (name.endsWith(QLatin1String(".db") + sidecar)) {
+                    name.chop(sidecar.size());
+                }
+            }
+            if (!files.contains(name)) {
+                files << name;
+            }
         }
     }
     return files;

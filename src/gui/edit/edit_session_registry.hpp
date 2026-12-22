@@ -86,6 +86,9 @@ class EditSessionRegistry : public QObject
     // A dirty session whose last save was cut off (#232): Save All then
     // first puts back what that save wrote, and the quit dialog says so.
     Q_PROPERTY(bool carryOnBeforeSave READ carryOnBeforeSave NOTIFY stateChanged)
+    // The files those cut-off saves could not see when they ended, by name
+    // (#232): the quit dialog names them, as its Save does not ask again.
+    Q_PROPERTY(QStringList carryOnUnknownFiles READ carryOnUnknownFiles NOTIFY stateChanged)
     // Imports waiting their turn in an import queue (TrackImportController),
     // all pages together: closing the window drops them, so it asks first.
     Q_PROPERTY(int queuedImports READ queuedImports NOTIFY queuedImportsChanged)
@@ -150,6 +153,7 @@ public:
     QString holdingActivity() const;
     bool anyDirty() const;
     bool carryOnBeforeSave() const;
+    QStringList carryOnUnknownFiles() const;
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;
     void setMediaController(QObject *controller);

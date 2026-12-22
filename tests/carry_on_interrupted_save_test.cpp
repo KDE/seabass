@@ -39,6 +39,8 @@
 // - case 12: a check that does not answer in time ends the save.
 // - case 13: Save All from the quit dialog: refused unless asked, carried
 //   on when the dialog said so.
+// - case 14: a database file that could not be seen when the save ended is
+//   named as one Seabass cannot tell about; one it saw is not.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -106,6 +108,8 @@ const std::string Line = "the change\n";
 
 // While set, every durable write fails as on a stick that is gone.
 std::atomic<bool> pulled{false};
+// What else the pull does, as the stick goes (case 14).
+std::function<void()> onPull;
 
 // Appends a line to each stand-in in turn; the pull comes after the
 // first has landed. Files it creates come first, and are gone again
@@ -149,6 +153,9 @@ public:
                 // Once: saved again, the same change runs on a stick that is there.
                 pulled = true;
                 m_pullAfterFirst = false;
+                if (onPull) {
+                    onPull();
+                }
             }
             first = false;
             if (!infrastructure::writeFileDurablyAtomic(file, read(pathFromUtf8(file)) + m_line)) {
@@ -511,16 +518,34 @@ int main(int argc, char **argv)
             write(stick.standIns[i], bytes);
             before.push_back(bytes);
         }
-        const std::vector<fs::path> made{stick.pioneer / "rekordbox" / "made-pdb",
-                                         stick.pioneer / "rekordbox" / "made-onelibrary",
-                                         stick.engine / "Database2" / "made-engine"};
+        // Each made file in a folder of its own: the pull hides that folder
+        // (below), as a stick that is gone hides everything.
+        const std::vector<fs::path> made{stick.pioneer / "rekordbox" / "made-pdb" / "made",
+                                         stick.pioneer / "rekordbox" / "made-onelibrary" / "made",
+                                         stick.engine / "Database2" / "made-engine" / "made"};
         std::vector<std::string> madeUtf8;
         for (const auto &file : made) {
+            fs::create_directories(file.parent_path());
             madeUtf8.push_back(pathToUtf8(file));
         }
+        const auto away = [](const fs::path &file) {
+            fs::path folder = file.parent_path();
+            folder += ".away";
+            return folder;
+        };
         LibraryEditSession *session = open(QStringLiteral("lib-s5-ten"), stick);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         pulled = false;
+        // The test's pull refuses writes, not removals. So the pull takes
+        // the made files' folders with it, as a stick that is gone takes
+        // everything: the rollback finds nothing to remove, and the files
+        // stay for the restore below to remove.
+        onPull = [&made, &away] {
+            for (const auto &file : made) {
+                std::error_code ec;
+                fs::rename(file.parent_path(), away(file), ec);
+            }
+        };
         // One change makes the files, the next is cut off: what the first
         // made stays, as the rollback of a whole save cannot run either.
         check(session->stage(std::make_unique<LineChange>(std::vector<std::string>{}, false, Line,
@@ -530,22 +555,31 @@ int main(int argc, char **argv)
         session->save();
         const QVariantMap cut = finishOne(finished);
         session->setStickPresent(false, QStringLiteral("hardware"));
-        // The test's pull refuses writes, not removals: the rollback of
-        // the cut-off save removes what it made, as it would with the
-        // stick still in. The restore below must go over them all the same.
+        onPull = nullptr;
+        pulled = false;
+        // The stick back: its folders as they were.
+        for (const auto &file : made) {
+            if (fs::exists(away(file))) {
+                fs::rename(away(file), file.parent_path());
+            }
+        }
         check(!cut.value("error").toString().isEmpty() && read(stick.standIns[0]) != before[0],
               "case 10: the cut-off save wrote the first stand-in (lines " + said(stick.lines()) + ") "
                   + cut.value("error").toString().toStdString());
-        pulled = false;
+        for (const auto &file : made) {
+            check(fs::exists(file), "case 10: " + pathToUtf8(file.parent_path().filename())
+                                        + ", made by the cut-off save, is still on the stick");
+        }
         // Stops after the restore, so the stick shows what the restore left.
         LibraryEditSession::setCarryOnCheckForTesting(
             [](const std::string &, const std::string &) { return std::vector<std::string>{"stopped by the test"}; });
-        std::vector<std::string> looked;
-        infrastructure::backup::FilesystemBackupStore::setBeforeRemovalForTesting(
-            [&looked](const std::string &target) { looked.push_back(target); });
+        // Called only for a file that is there, just before it is removed.
+        std::vector<std::string> removing;
+        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(
+            [&removing](const std::string &target) { removing.push_back(target); });
         session->setStickPresent(true, QStringLiteral("hardware"));
         const std::string error = carryOn(session).value("error").toString().toStdString();
-        infrastructure::backup::FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
         LibraryEditSession::setCarryOnCheckForTesting(nullptr);
         check(error.find("stopped by the test") != std::string::npos, "case 10: the restore ran, then the check: " + error);
         for (std::size_t i = 0; i < stick.standIns.size(); ++i) {
@@ -553,9 +587,10 @@ int main(int argc, char **argv)
                   "case 10: " + pathToUtf8(stick.standIns[i].filename()) + " is byte for byte as before the save");
         }
         for (const auto &file : made) {
-            check(!fs::exists(file), "case 10: " + pathToUtf8(file.filename()) + ", made by the save, is gone");
-            check(std::find(looked.begin(), looked.end(), pathToUtf8(file)) != looked.end(),
-                  "case 10: the restore went over " + pathToUtf8(file.filename()) + " to remove it");
+            const std::string name = pathToUtf8(file.parent_path().filename());
+            check(std::find(removing.begin(), removing.end(), pathToUtf8(file)) != removing.end(),
+                  "case 10: the restore removed " + name + ", there when it began");
+            check(!fs::exists(file), "case 10: " + name + ", made by the save, is gone");
         }
         check(session->pendingCount() == 2, "case 10: the changes stay staged");
         std::cout << "case 10 (byte for byte in every format, made files gone) done\n";
@@ -640,6 +675,53 @@ int main(int argc, char **argv)
         check(stick.lines() == std::vector<int>{1, 1, 1}, "case 13: the line once in each (lines " + said(stick.lines()) + ")");
         check(!registry.carryOnBeforeSave(), "case 13: and nothing left to carry on with");
         std::cout << "case 13 (Save All from the quit dialog) done\n";
+    }
+
+    // ---- 14. a file that could not be seen is named --------------------------------------------------
+    {
+        registry.discardAll();
+        Stick stick(scratch / "fourteen");
+        const fs::path folder = stick.pioneer / "rekordbox" / "dbdir";
+        fs::path hidden = folder;
+        hidden += ".away";
+        write(folder / "x.db", Before);
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-fourteen"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        // The pull takes the database's folder with it: nothing about x.db
+        // can be seen when the save ends.
+        onPull = [&] {
+            std::error_code ec;
+            fs::rename(folder, hidden, ec);
+        };
+        check(session->stage(std::make_unique<LineChange>(
+                  std::vector<std::string>{pathToUtf8(stick.standIns[0]), pathToUtf8(folder / "x.db")}, true)),
+              "case 14: the change stages");
+        session->save();
+        const QVariantMap cut = finishOne(finished);
+        onPull = nullptr;
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        pulled = false;
+        if (fs::exists(hidden)) {
+            fs::rename(hidden, folder);
+        }
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        check(!cut.value("error").toString().isEmpty() && session->saveFinishesInterruptedFirst(),
+              "case 14: the pull leaves an interrupted save: " + cut.value("error").toString().toStdString());
+        const QStringList unknown = session->carryOnUnknownFiles();
+        check(unknown.contains(QStringLiteral("x.db")),
+              "case 14: x.db is named as unknown: " + unknown.join(QStringLiteral(", ")).toStdString());
+        check(unknown.count(QStringLiteral("x.db")) == 1 && !unknown.contains(QStringLiteral("x.db-wal"))
+                  && !unknown.contains(QStringLiteral("x.db-journal")),
+              "case 14: once, its -wal and -journal named as it: " + unknown.join(QStringLiteral(", ")).toStdString());
+        check(!unknown.contains(QStringLiteral("stand-in-pdb")),
+              "case 14: the stand-in it saw is not: " + unknown.join(QStringLiteral(", ")).toStdString());
+        check(registry.carryOnUnknownFiles().contains(QStringLiteral("x.db")),
+              "case 14: and so is the quit dialog: "
+                  + registry.carryOnUnknownFiles().join(QStringLiteral(", ")).toStdString());
+        session->discard();
+        check(registry.carryOnUnknownFiles().isEmpty(), "case 14: after Discard nothing is named");
+        std::cout << "case 14 (a file that could not be seen is named) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);
