@@ -113,7 +113,9 @@ TestCase {
         waitForRendering(page);
         const list = findChild(page, "proposalList");
         const progress = findChild(page, "progressReport");
-        tryVerify(() => list !== null && list.count > 0 && !progress.visible, 60000, "the stick must be read");
+        // The limit only ends a hang: right after a build, a Windows laptop took
+        // longer than 60 s once.
+        tryVerify(() => list !== null && list.count > 0 && !progress.visible, 180000, "the stick must be read");
         // Stage everything and save, through the page's own controls.
         const toolbar = findChild(page, "browseToolbar");
         verify(toolbar, "the toolbar");
