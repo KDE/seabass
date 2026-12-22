@@ -547,9 +547,42 @@ int main(int argc, char **argv)
                   + said(stick.lines(TreeLine)) + ")");
         pulled = false;
         session->setStickPresent(true, QStringLiteral("hardware"));
+        // The cut-off save's two records, the first half's first; and, as
+        // the put-back ends (before Carry On's own save makes its copies),
+        // which of them are still there.
+        std::vector<fs::path> halves;
+        {
+            std::error_code ec;
+            for (const auto &entry : fs::directory_iterator(stick.root / "Seabass" / "backups", ec)) {
+                if (entry.is_directory()) {
+                    halves.push_back(entry.path());
+                }
+            }
+            std::sort(halves.begin(), halves.end());
+        }
+        check(halves.size() == 2, c9 + ": a record for each half (" + std::to_string(halves.size()) + ")");
+        int putBackEnds = 0;
+        bool firstThere = false;
+        bool secondThere = false;
+        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+            if (point == LibraryEditSession::FollowUpPoint::SaveFinished && ++putBackEnds == 1 && halves.size() == 2) {
+                firstThere = fs::exists(halves[0]);
+                secondThere = fs::exists(halves[1]);
+            }
+        });
         const QVariantMap summary = carryOn(session);
+        LibraryEditSession::setFollowUpHookForTesting({});
         check(summary.value("error").toString().isEmpty(),
               c9 + ": the save ends well: " + summary.value("error").toString().toStdString());
+        // The cut-off half's record is the newest automatic one as the
+        // put-back ends, which the tidy-up keeps there in any case; it may
+        // go once Carry On's own save has made its record, the first
+        // half's never.
+        check(firstThere && secondThere, c9 + ": both records stay through the put-back");
+        check(fs::exists(halves[0]), c9 + ": the first half's record stays after Carry On");
+        check(fs::exists(halves[1]) != tight,
+              c9 + (tight ? ": short of room, the cut-off half's record has gone after Carry On"
+                          : ": with room, the cut-off half's record stays"));
         check(stick.lines() == std::vector<int>{1, 1, 1} && stick.lines(TreeLine) == std::vector<int>{1, 1, 1},
               c9 + ": the first half stays saved, the second is in once (lines " + said(stick.lines()) + "/ "
                   + said(stick.lines(TreeLine)) + ")");
@@ -974,26 +1007,30 @@ int main(int argc, char **argv)
             session->save();
             return finishOne(finished);
         };
-        // 15a. A record of the last save is gone: nothing is restored.
+        // 18a. A record of the last save is gone: nothing is restored.
         {
             Stick stick(scratch / "eighteen-a");
             LibraryEditSession *session = open(QStringLiteral("lib-s5-18a"), stick);
             const QVariantMap saved = plainSave(session, stick, QStringLiteral("test:18a"));
             check(saved.value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1}, "case 18a: saved");
-            for (const fs::path &record : recordsOf(stick)) {
+            const std::vector<fs::path> made = recordsOf(stick);
+            check(made.size() == 1, "case 18a: one record");
+            for (const fs::path &record : made) {
                 fs::remove_all(record);
             }
             const QVariantMap undone = undo(session);
             const QString error = undone.value("error").toString();
-            check(error.contains(QStringLiteral("are no longer on the stick as the last save made them"))
-                      && error.contains(QStringLiteral("Nothing was restored, and the stick stays as it is now. To put "
-                                                       "back files from an older backup, use Manage Backups.")),
-                  "case 18a: Undo says what, why and what next: " + error.toStdString());
+            const QString expected =
+                QStringLiteral("Undo Last Save needs 1 of its 1 backup(s), and they are no longer on the stick as the last "
+                               "save made them (%1). Nothing was restored, and the stick stays as it is now. If you have "
+                               "a full backup of this stick from before the save, you can restore it in Manage Backups.")
+                    .arg(made.empty() ? QString() : pathToQString(made.front().filename()));
+            check(error == expected, "case 18a: Undo says what, why and what next, as the user sees it: " + error.toStdString());
             check(stick.lines() == std::vector<int>{1, 1, 1}, "case 18a: and restores nothing");
             session->discard();
             std::cout << "case 18a (a record gone: nothing restored) done\n";
         }
-        // 15b. Another record took the name of the last save's record: it
+        // 18b. Another record took the name of the last save's record: it
         // is not taken for it.
         {
             Stick stick(scratch / "eighteen-b");
@@ -1016,7 +1053,7 @@ int main(int argc, char **argv)
             session->discard();
             std::cout << "case 18b (another record under the same name: refused) done\n";
         }
-        // 15c. A record name is never made twice by one Seabass, even in
+        // 18c. A record name is never made twice by one Seabass, even in
         // the same second once the first record is gone.
         {
             Stick stick(scratch / "eighteen-c");
@@ -1034,7 +1071,7 @@ int main(int argc, char **argv)
             check(sameSecond, "case 18c: two records were made within one second");
             std::cout << "case 18c (a record name is never made twice) done\n";
         }
-        // 15d. A record made before 1.1, with no identity, taken up from an
+        // 18d. A record made before 1.1, with no identity, taken up from an
         // interrupted save's note: undone by its name, as before.
         {
             Stick stick(scratch / "eighteen-d");
@@ -1057,6 +1094,145 @@ int main(int argc, char **argv)
                   "case 18d: and undoes it by name (lines " + said(stick.lines()) + ") "
                       + undone.value("error").toString().toStdString());
             std::cout << "case 18d (a record without identity: undone as before) done\n";
+        }
+        // 18e. The record is there, its identity file is empty (as one a
+        // pull left unread would be): refused, and not said to be another
+        // record, only that Seabass cannot recognise it.
+        {
+            Stick stick(scratch / "eighteen-e");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18e"), stick);
+            const QVariantMap saved = plainSave(session, stick, QStringLiteral("test:18e"));
+            check(saved.value("error").toString().isEmpty(), "case 18e: saved");
+            for (const fs::path &record : recordsOf(stick)) {
+                write(record / ".identity", "");
+            }
+            const QString error = undo(session).value("error").toString();
+            check(error.contains(QStringLiteral("Seabass cannot recognise it as the backup that save made"))
+                      && !error.contains(QStringLiteral("another backup")),
+                  "case 18e: Undo says it cannot recognise the record: " + error.toStdString());
+            check(stick.lines() == std::vector<int>{1, 1, 1}, "case 18e: and restores nothing");
+            session->discard();
+            std::cout << "case 18e (an empty identity: refused, not called another record) done\n";
+        }
+        // 18f. A save in two halves, the page left (its undo kept), the
+        // first half's record gone, the page opened again: Undo refuses
+        // rather than taking back the second half and calling it done.
+        {
+            const std::string TreeLine = "the tree edit\n";
+            Stick stick(scratch / "eighteen-f");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18f"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:18f-first")));
+            session->stage(
+                std::make_unique<LineChange>(stick.files(), false, TreeLine, QStringLiteral("test:18f-tree"), true));
+            session->save();
+            const QVariantMap saved = finishOne(finished);
+            const std::vector<fs::path> made = recordsOf(stick);
+            check(saved.value("error").toString().isEmpty() && made.size() == 2 && session->lastSaveBackups().size() == 2,
+                  "case 18f: saved in two halves, a record each (" + std::to_string(made.size()) + ")");
+            const QString firstId = session->lastSaveBackups().front().id;
+            registry.closeSession(QStringLiteral("lib-s5-18f"));
+            fs::remove_all(backupsOf(stick) / pathFromUtf8(firstId.toStdString()));
+            LibraryEditSession *again = open(QStringLiteral("lib-s5-18f"), stick);
+            check(again->canUndo(), "case 18f: the kept undo is offered again");
+            const QString error = undo(again).value("error").toString();
+            check(error.contains(QStringLiteral("Undo Last Save needs 1 of its 2 backup(s)")) && error.contains(firstId),
+                  "case 18f: Undo refuses, naming the record gone: " + error.toStdString());
+            check(stick.lines() == std::vector<int>{1, 1, 1} && stick.lines(TreeLine) == std::vector<int>{1, 1, 1},
+                  "case 18f: and takes back neither half (lines " + said(stick.lines()) + "/ " + said(stick.lines(TreeLine))
+                      + ")");
+            std::cout << "case 18f (a kept undo with one record gone: refused) done\n";
+        }
+        // 18g. Cut off in the second half, Carry On, and the stick pulled
+        // while it puts back: the note still names the first half's records
+        // too, so a session opened later takes back the whole click.
+        {
+            const std::string TreeLine = "the tree edit\n";
+            Stick stick(scratch / "eighteen-g");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18g"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:18g-first")));
+            session->stage(
+                std::make_unique<LineChange>(stick.files(), true, TreeLine, QStringLiteral("test:18g-tree"), true));
+            session->save();
+            const QVariantMap cut = finishOne(finished);
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            check(!cut.value("error").toString().isEmpty() && stick.lines(TreeLine) == std::vector<int>{1, 0, 0},
+                  "case 18g: the second half is cut off");
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            // The put-back's first write outside the records goes through,
+            // then the stick is gone: nothing after it is written, the note
+            // as the put-back left it among them.
+            const std::string backupsUtf8 = pathToUtf8(backupsOf(stick));
+            std::atomic<bool> wroteOne{false};
+            infrastructure::setDurableStepFailureForTests(
+                [&](const std::string &path, infrastructure::DurableStep) {
+                    if (pulled) {
+                        return EIO;
+                    }
+                    if (path.rfind(backupsUtf8, 0) != 0) {
+                        if (wroteOne) {
+                            pulled = true;
+                            return EIO;
+                        }
+                        wroteOne = true;
+                    }
+                    return 0;
+                });
+            const QVariantMap putBack = carryOn(session);
+            infrastructure::setDurableStepFailureForTests(
+                [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            check(!putBack.value("error").toString().isEmpty() && wroteOne,
+                  "case 18g: the put-back is cut off: " + putBack.value("error").toString().toStdString());
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            session->discard();
+            registry.closeSession(QStringLiteral("lib-s5-18g"));
+            pulled = false;
+            LibraryEditSession *later = open(QStringLiteral("lib-s5-18g-later"), stick);
+            later->setStickPresent(false, QStringLiteral("hardware"));
+            later->setStickPresent(true, QStringLiteral("hardware"));
+            check(later->canUndo(), "case 18g: a later session takes the cut-off put-back up");
+            const QVariantMap undone = undo(later);
+            check(undone.value("error").toString().isEmpty() && stick.asBefore(),
+                  "case 18g: and Undo takes the stick back to before the whole click (lines " + said(stick.lines()) + "/ "
+                      + said(stick.lines(TreeLine)) + ") " + undone.value("error").toString().toStdString());
+            std::cout << "case 18g (a put-back cut off: a later session undoes the whole click) done\n";
+        }
+        // 18h. Carry On, and a record of the cut-off save is gone: nothing
+        // is put back, and the words give one way on, which works.
+        {
+            const std::string TreeLine = "the tree edit\n";
+            Stick stick(scratch / "eighteen-h");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18h"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:18h-first")));
+            session->stage(
+                std::make_unique<LineChange>(stick.files(), true, TreeLine, QStringLiteral("test:18h-tree"), true));
+            session->save();
+            const QVariantMap cut = finishOne(finished);
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            const std::vector<fs::path> made = recordsOf(stick);
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(!cut.value("error").toString().isEmpty() && made.size() == 2, "case 18h: cut off in the second half");
+            fs::remove_all(made.back());
+            const QString error = carryOn(session).value("error").toString();
+            const QString expected = QStringLiteral(
+                "The backup of the save that did not finish is no longer on the stick as Seabass left it, so Seabass "
+                "cannot put back what that save wrote. Save again to save your changes over it, or discard them. Your "
+                "changes were not saved and are still staged.");
+            check(error == expected, "case 18h: the words as the user sees them: " + error.toStdString());
+            check(stick.lines(TreeLine) == std::vector<int>{1, 0, 0}, "case 18h: nothing put back");
+            QSignalSpy again(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QVariantMap saved = finishOne(again);
+            check(saved.value("error").toString().isEmpty() && session->pendingCount() == 0,
+                  "case 18h: Save again saves over it: " + saved.value("error").toString().toStdString());
+            std::cout << "case 18h (Carry On with a record gone: one way on, and it works) done\n";
         }
     }
 

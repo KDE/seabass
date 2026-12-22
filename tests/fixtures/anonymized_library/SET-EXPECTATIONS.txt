@@ -42,23 +42,30 @@
 # is still written durably (temp file, fsync, rename, folder sync), once,
 # with the same lines. Sync, Copy Cues, Merge Cues, the repair and Clean
 # Up each went 1 lower, the +1 #192 gave them for that entry.
+# Changed 2026-12-22, deliberately: every new backup record holds an
+# identity (.identity, a random token), written durably before its
+# manifest, so Undo Last Save restores only the records its own save made
+# and never a later record that took the name of one gone. One more
+# durable write per record made: every durableWritesPerSave gained exactly
+# 1 (each of these saves makes one record; Sync's second manifest write
+# adds to that same record).
 engine.cues 219
 engine.opensPerBatch 1
 engine.tracks 1564
 engine.tracksWithAlbum 1563
 engine.tracksWithCues 125
 engine.writeRefusals 0
-matrix.addCue.durableWritesPerSave 5
+matrix.addCue.durableWritesPerSave 6
 matrix.addCue.pdbParses 1
-matrix.cleanup.durableWritesPerSave 7
+matrix.cleanup.durableWritesPerSave 8
 matrix.cleanup.pdbParses 2
-matrix.copyCues.durableWritesPerSave 5
-matrix.deleteOrphan.durableWritesPerSave 3
-matrix.deviceSetting.durableWritesPerSave 4
-matrix.mergeCues.durableWritesPerSave 5
-matrix.repair.durableWritesPerSave 6
+matrix.copyCues.durableWritesPerSave 6
+matrix.deleteOrphan.durableWritesPerSave 4
+matrix.deviceSetting.durableWritesPerSave 5
+matrix.mergeCues.durableWritesPerSave 6
+matrix.repair.durableWritesPerSave 7
 matrix.repair.pdbParses 1
-matrix.strayCue.durableWritesPerSave 8
+matrix.strayCue.durableWritesPerSave 9
 matrix.strayCue.encryptedOpensPerSave 2
 matrix.strayCue.pdbParsesPerSave 1
 # Changed 2026-09-18, third time, deliberately: a cue in the same slot at
@@ -67,7 +74,7 @@ matrix.strayCue.pdbParsesPerSave 1
 # -- which takes the first five plans carrying a hot cue -- now takes a
 # different five: one of them writes onto Engine (engineOpens 0 -> 1) and
 # the set needs two fewer whole-file writes (14 -> 12).
-matrix.sync.durableWritesPerSave 13
+matrix.sync.durableWritesPerSave 14
 matrix.sync.engineOpens 1
 onelibrary.tracks 1644
 rekordbox.cues 317

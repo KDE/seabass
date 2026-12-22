@@ -129,10 +129,23 @@ void SaveContext::noteSaveInProgress()
     // they are the older ones, and the session that takes the note up
     // restores the last named first, so the files come back as they were
     // before the click (LibraryEditSession::adoptInterruptedSave()).
-    // An undo, always alone, names the records it restores.
-    std::vector<std::string> ids = m_undoRecords.empty() ? m_spareOfThisClick : m_undoRecords;
+    // An undo names the records it restores; Carry On's put-back names
+    // the first half's (spared) before them, so a put-back cut off in turn
+    // still leads back to before the whole click. Each once.
+    std::vector<std::string> ids;
+    const auto name = [&ids](const std::string &id) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+            ids.push_back(id);
+        }
+    };
+    for (const std::string &id : m_spareOfThisClick) {
+        name(id);
+    }
+    for (const std::string &id : m_undoRecords) {
+        name(id);
+    }
     for (const UndoableBackup &backup : m_backups) {
-        ids.push_back(backup.id.toStdString());
+        name(backup.id.toStdString());
     }
     if (ids.empty()) {
         // Every record this save made is gone again, and no earlier half

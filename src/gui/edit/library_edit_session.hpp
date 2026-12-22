@@ -433,6 +433,8 @@ private:
     void checkBeforeCarryingOn();
     void carryOnChecked(quint64 generation, const std::vector<std::string> &problems);
     void endCarryOn(const QString &error, bool cancelled, bool restored);
+    // Carry On refused because the cut-off save's backup is not as it left it.
+    static QString carryOnBackupGoneText();
     // The changes of m_changes that reshape the playlist tree (true) or do
     // not (false), in their order.
     std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;

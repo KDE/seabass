@@ -95,6 +95,7 @@
 //
 // argv[1]: tests/fixtures/testshark_t73, argv[2]: the case.
 
+#include <QRegularExpression>
 #include <QCoreApplication>
 #include <QSignalSpy>
 
@@ -4185,10 +4186,14 @@ void testReusedInRenamedFolder()
         assert(!session->lastSaveBackups().empty());
         for (const auto &backup : session->lastSaveBackups()) {
             std::cout << "    backup record " << backup.id.toStdString() << "\n";
-            if (!backup.id.endsWith(QStringLiteral("-rekordbox-export-sync"))) {
+            // Its label after the timestamp, and maybe "-1" after it: a
+            // name is never made twice, so a record in the same second as
+            // one gone gets a suffix.
+            static const QRegularExpression filed(QStringLiteral("^\\d{8}T\\d{6}-rekordbox-export-sync(-\\d+)?$"));
+            if (!filed.match(backup.id).hasMatch()) {
                 std::cerr << "FAIL: the save's backup is filed as " << backup.id.toStdString() << "\n";
             }
-            assert(backup.id.endsWith(QStringLiteral("-rekordbox-export-sync")));
+            assert(filed.match(backup.id).hasMatch());
         }
     }
     assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Old';") == 0);

@@ -159,6 +159,11 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
     return files;
 }
 
+QString RestoreBackupsChange::recordsGoneWords()
+{
+    return QStringLiteral("they are no longer on the stick as the last save made them");
+}
+
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
@@ -167,38 +172,60 @@ void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
     // Every record there, and each the very one the save made: a record
-    // that went (deleted to free room, or in Manage Backups) may have
-    // left its name to a later one, which is not this save's way back.
-    // Known by the identity written into it; a record made before 1.1
-    // has none, and is taken by its name as before.
+    // that went (released to free room, pruned, deleted by Free Up Space)
+    // may have left its name to a later one, which is not this save's way
+    // back. Known by the identity written into it; a record made before
+    // 1.1 has none, and is taken by its name as before.
     QStringList missing;
     QStringList replaced;
+    QStringList unrecognised;
     for (const UndoableBackup &backup : m_backups) {
         infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
         if (!store.isRestorable(backup.id.toStdString())) {
             missing << backup.id;
-        } else if (!backup.identity.isEmpty()
-                   && store.identityOf(backup.id.toStdString()) != backup.identity.toStdString()) {
-            replaced << backup.id;
+        } else if (!backup.identity.isEmpty()) {
+            // An identity that is not there or does not read says nothing
+            // about another record: only that this one is not known.
+            const std::string now = store.identityOf(backup.id.toStdString());
+            if (now.empty()) {
+                unrecognised << backup.id;
+            } else if (now != backup.identity.toStdString()) {
+                replaced << backup.id;
+            }
         }
     }
-    if (!missing.isEmpty() || !replaced.isEmpty()) {
-        ctx.log().record("undo: refused, " + std::to_string(missing.size() + replaced.size()) + " of "
-                         + std::to_string(m_backups.size()) + " backup(s) are gone"
-                         + (missing.isEmpty() ? std::string() : ": " + missing.join(QStringLiteral(", ")).toStdString())
+    if (!missing.isEmpty() || !replaced.isEmpty() || !unrecognised.isEmpty()) {
+        const QStringList gone = missing + replaced + unrecognised;
+        ctx.log().record("undo: refused, " + std::to_string(gone.size()) + " of " + std::to_string(m_backups.size())
+                         + " backup(s) are not as the save made them"
+                         + (missing.isEmpty() ? std::string() : "; gone: " + missing.join(QStringLiteral(", ")).toStdString())
                          + (replaced.isEmpty() ? std::string()
-                                               : " (another backup now has the name of "
-                                                     + replaced.join(QStringLiteral(", ")).toStdString() + ")"));
-        const QStringList gone = missing + replaced;
+                                               : "; another backup now has the name of "
+                                                     + replaced.join(QStringLiteral(", ")).toStdString())
+                         + (unrecognised.isEmpty() ? std::string()
+                                                   : "; no identity to recognise: "
+                                                         + unrecognised.join(QStringLiteral(", ")).toStdString()));
+        QStringList reasons;
+        if (!replaced.isEmpty()) {
+            reasons << QStringLiteral("another backup was made under the same name since");
+        }
+        if (!unrecognised.isEmpty()) {
+            const bool all = unrecognised.size() == gone.size();
+            const bool one = unrecognised.size() == 1;
+            reasons << QStringLiteral("Seabass cannot recognise %1 as the backup%2 that save made")
+                           .arg(all ? (one ? QStringLiteral("it") : QStringLiteral("them"))
+                                    : unrecognised.join(QStringLiteral(", ")))
+                           .arg(one ? QString() : QStringLiteral("s"));
+        }
         return ChangeOutcome::failure(
-            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and they are no longer on the stick as the "
-                           "last save made them (%3)%4. Nothing was restored, and the stick stays as it is now. To "
-                           "put back files from an older backup, use Manage Backups.")
+            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and %3 (%4)%5. Nothing was restored, and the "
+                           "stick stays as it is now. If you have a full backup of this stick from before the save, "
+                           "you can restore it in Manage Backups.")
                 .arg(gone.size())
                 .arg(m_backups.size())
+                .arg(recordsGoneWords())
                 .arg(gone.join(QStringLiteral(", ")))
-                .arg(replaced.isEmpty() ? QString()
-                                        : QStringLiteral(": another backup was made under the same name since")));
+                .arg(reasons.isEmpty() ? QString() : QStringLiteral(": ") + reasons.join(QStringLiteral(", and "))));
     }
 
     // Everything the restores are about to overwrite, so a failure part-way

@@ -169,19 +169,21 @@ void LibraryEditSession::adoptInterruptedSave()
     if (adoptKeptSave(backupDir)) {
         return;
     }
+    // The note names a record only once its manifest is written
+    // (SaveContext::noteSaveInProgress() runs after backup() returns), so
+    // a record it names and that is not there went since: kept in the
+    // list, Undo Last Save refuses and says so, rather than taking back
+    // the rest and calling it done. None there at all: nothing to offer.
     std::vector<UndoableBackup> found;
+    bool anyThere = false;
     infrastructure::backup::FilesystemBackupStore store(backupDir);
     for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
-        // A record the interrupted save was still writing when the stick
-        // went is not one to restore from; the save wrote nothing it
-        // covers yet, since it is made before the files it holds change.
-        if (store.isRestorable(id)) {
-            // Taken up as it is now: what Undo then restores is this record.
-            found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id),
-                             QString::fromStdString(stickRootString()), QString::fromStdString(store.identityOf(id))});
-        }
+        anyThere = anyThere || store.isRestorable(id);
+        // Taken up as it is now: what Undo then restores is this record.
+        found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id),
+                         QString::fromStdString(stickRootString()), QString::fromStdString(store.identityOf(id))});
     }
-    if (found.empty()) {
+    if (!anyThere) {
         return;
     }
     m_lastBackups = std::move(found);
@@ -195,18 +197,18 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
     if (!kept) {
         return false;
     }
-    // A record deleted since (Manage Backups) is no longer one to offer.
-    std::vector<UndoableBackup> found;
-    for (auto &backup : kept->backups) {
-        infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
-        if (store.isRestorable(backup.id.toStdString())) {
-            found.push_back(std::move(backup));
-        }
-    }
-    if (found.empty()) {
+    // Every record kept, also one gone since (released, pruned, deleted by
+    // Free Up Space): Undo Last Save then refuses and says so, rather than
+    // taking back the rest and calling it done. None there at all: nothing
+    // to offer.
+    const bool anyThere = std::any_of(kept->backups.begin(), kept->backups.end(), [](const UndoableBackup &backup) {
+        return infrastructure::backup::FilesystemBackupStore(backup.backupDir.toStdString())
+            .isRestorable(backup.id.toStdString());
+    });
+    if (!anyThere) {
         return false;
     }
-    m_lastBackups = std::move(found);
+    m_lastBackups = std::move(kept->backups);
     m_interruptedSave = kept->interrupted;
     emit canUndoChanged();
     return true;
@@ -1134,15 +1136,21 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // The second half of one click spares the first half's records when
     // the stick is tight, and names them in the stick's note of a save in
     // progress: Undo Last Save restores them too, after a crash as well.
-    // So does Carry On, putting back and then saving the rest of a click
-    // cut off in its second half: onSaveFinished() keeps the first half's
-    // backups first in m_lastBackups as for a second half, and the
-    // records it puts back from (m_carryOnKept) are the ones its undo
-    // needs. Without this the tidy-up of a stick short of room deleted
-    // the first half's record, and Undo Last Save took back only half.
+    // So does Carry On for a click cut off in its second half. Putting
+    // back, it spares the first half's (m_carryOnKept) and names them
+    // before the cut-off records it restores from; those it needs only
+    // until the put-back has gone through, and the tidy-up runs only
+    // then, so they may go to make room for the save after it. Saving,
+    // the first half's are m_lastBackups (put back there by the restore).
+    // Without this the tidy-up of a stick short of room deleted the first
+    // half's record, and Undo Last Save took back only half.
     std::vector<std::string> spare;
     if (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Restoring || m_carryOn == CarryOn::Saving) {
+        const bool puttingBack = m_carryOn == CarryOn::Restoring;
         for (const auto *backups : {&m_lastBackups, &m_carryOnKept}) {
+            if (puttingBack && backups == &m_lastBackups) {
+                continue;
+            }
             for (const UndoableBackup &backup : *backups) {
                 if (std::find(spare.begin(), spare.end(), backup.id.toStdString()) == spare.end()) {
                     spare.push_back(backup.id.toStdString());
@@ -1943,6 +1951,19 @@ void LibraryEditSession::onSaveFinished()
             return;
         }
         const QString why = result.error.trimmed();
+        if (!restored && why.contains(RestoreBackupsChange::recordsGoneWords())) {
+            // A record of the cut-off save is gone, or not the one it made:
+            // nothing was put back, and pressing Carry On again would meet
+            // the same. As when the note no longer names them (NoteOther):
+            // what Undo takes back is what stood before that save, and the
+            // next Save saves over it.
+            m_cutOff.reset();
+            m_lastBackups = std::exchange(m_carryOnKept, {});
+            m_interruptedSave = false;
+            emit canUndoChanged();
+            endCarryOn(carryOnBackupGoneText(), result.cancelled || m_cancelRequested, false);
+            return;
+        }
         endCarryOn(why.isEmpty()
                        ? QString()
                        : QStringLiteral("Seabass could not first put back what the save that did not finish had "
@@ -2129,10 +2150,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_lastBackups = std::exchange(m_carryOnKept, {});
         m_interruptedSave = false;
         emit canUndoChanged();
-        endCarryOn(QStringLiteral("The backup of the save that did not finish is no longer on the stick as Seabass "
-                                  "left it, so Seabass cannot put back what that save wrote. Save again to save "
-                                  "your changes over it, or discard them"),
-                   false, false);
+        endCarryOn(carryOnBackupGoneText(), false, false);
         return;
     case CarryOnComparison::Found::Changed:
         // Kept: nothing was written, and the user decides.
@@ -2221,6 +2239,13 @@ void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<st
                                    "its backup.");
     m_sourceReads.reset();
     beginSave();
+}
+
+QString LibraryEditSession::carryOnBackupGoneText()
+{
+    return QStringLiteral("The backup of the save that did not finish is no longer on the stick as Seabass left it, "
+                          "so Seabass cannot put back what that save wrote. Save again to save your changes over it, "
+                          "or discard them");
 }
 
 void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool restored)

@@ -132,16 +132,29 @@ int main(int argc, char **argv)
         std::cout << "case 1 (the replug offers Undo of the interrupted save, and the undo puts the files back) OK\n";
     }
 
-    // ---- 2. a record the save was still writing is not adopted -------------------------------------------
+    // ---- 2. a record named in the note and gone: Undo refuses, nothing restored -----------------------
+    // The note names a record only once its manifest is written
+    // (SaveContext::noteSaveInProgress() runs after the record is made), so
+    // one it names and that is not there went since. Taking back the rest
+    // would undo half the save and call it done.
     {
         Stick stick(scratch / "STICK-two");
         assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups),
-                                                                    {stick.first, "20990101T000000-never-finished", stick.second}));
+                                                                    {stick.first, "20990101T000000-gone-since", stick.second}));
         LibraryEditSession *session = openOn(stick);
         assert(session->canUndo());
-        assert(session->lastSaveBackups().size() == 2 && "only the records that can be restored from are adopted");
+        assert(session->lastSaveBackups().size() == 3 && "every record the note names is taken up");
+        const std::string pdbBefore = read(stick.pdb);
+        const std::string anlzBefore = read(stick.anlz);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->undoLastSave();
+        assert(finished.wait(60000) && "the undo finishes");
+        const QString error = finished.takeFirst().at(0).toMap().value("error").toString();
+        std::cout << "  case 2 said: " << error.toStdString() << "\n";
+        assert(error.contains(QStringLiteral("20990101T000000-gone-since")) && "it names the record gone");
+        assert(read(stick.pdb) == pdbBefore && read(stick.anlz) == anlzBefore && "and restores nothing");
         closeOn(stick);
-        std::cout << "case 2 (a record named in the note that is not on the stick is not adopted) OK\n";
+        std::cout << "case 2 (a record named in the note that is not on the stick: Undo refuses) OK\n";
     }
 
     // ---- 3. no note, no offer ---------------------------------------------------------------------------------

@@ -99,7 +99,7 @@ std::string newIdentity()
 }
 
 // Every record folder this process removed once it was a record (released
-// to free room, pruned, deleted in Manage Backups or Free Up Space): never
+// to free room, pruned, deleted by Free Up Space or on the command line): never
 // made again under the same name, so an undo that still names it finds it
 // missing rather than another record in its place. Another process may
 // still take such a name: the identity check covers that

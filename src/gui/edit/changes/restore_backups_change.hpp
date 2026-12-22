@@ -30,6 +30,10 @@ class RestoreBackupsChange : public PendingChange
 {
 public:
     explicit RestoreBackupsChange(std::vector<UndoableBackup> backups);
+    // Part of the words apply() refuses with when a record it needs is gone
+    // or not the one its save made: Carry On's put-back knows that refusal
+    // by them (LibraryEditSession::onSaveFinished()).
+    static QString recordsGoneWords();
 
     QString id() const override { return QStringLiteral("undo:last-save"); }
     QString description() const override;

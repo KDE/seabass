@@ -6,6 +6,7 @@
 // order, stops between them on cancel or failure, runs the finish hooks
 // regardless, and reports exactly which changes landed.
 
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 
@@ -1008,10 +1009,12 @@ int main()
         assert(result.appliedIds == QStringList{QStringLiteral("cleanup:moves")}
                && "the follow-up is the save's own step, not a change the page staged");
         bool engineBackedUp = false;
-        // (contains: the second run makes its record in the same second as
-        // the first, and a name is never made twice, so it may carry -1.)
+        // Its label after the timestamp, maybe with a "-1": the second
+        // run makes its record in the same second as the first, and a name
+        // is never made twice.
+        static const QRegularExpression importCounter(QStringLiteral("^\\d{8}T\\d{6}-engine-import-counter(-\\d+)?$"));
         for (const UndoableBackup &backup : result.backups) {
-            engineBackedUp = engineBackedUp || backup.id.contains(QStringLiteral("-engine-import-counter"));
+            engineBackedUp = engineBackedUp || importCounter.match(backup.id).hasMatch();
         }
         assert(engineBackedUp && "and it is backed up with the save, so Undo Last Save puts it back too");
     }
@@ -1041,7 +1044,10 @@ int main()
         assert(result.error.isEmpty() && result.warning.isEmpty());
         assert(engineCounter(stick.engine) == 501);
         assert(result.backups.size() == 1 && "m.db joins the save's one record");
-        assert(!result.backups.front().id.endsWith(QStringLiteral("-engine-import-counter"))
+        // Its label after the timestamp, maybe with a "-1" (a name is never
+        // made twice): not the import step's.
+        static const QRegularExpression importStep(QStringLiteral("^\\d{8}T\\d{6}-engine-import-counter(-\\d+)?$"));
+        assert(!importStep.match(result.backups.front().id).hasMatch()
                && "the import step found m.db already backed up");
         assert(bytesOf(mdb) != mdbBefore);
 
