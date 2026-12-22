@@ -7274,13 +7274,15 @@ int main(int argc, char **argv)
         // A flush held until let go, told when it is reached.
         auto flushHeld = std::make_shared<std::atomic<bool>>(false);
         auto inFlush = std::make_shared<std::atomic<bool>>(false);
-        controller.setAheadFlushForTesting([flushHeld, inFlush]() {
+        // What the flush answers once let go: empty, it goes on (33r).
+        auto flushFails = std::make_shared<std::string>();
+        controller.setAheadFlushForTesting([flushHeld, inFlush, flushFails]() {
             inFlush->store(true);
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
             while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            return std::string();
+            return *flushFails;
         });
         const auto holdTheFlush = [&]() {
             flushHeld->store(true);
@@ -7313,6 +7315,94 @@ int main(int argc, char **argv)
         assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
         assert(onStickNamed("flush one.wav") && onStickNamed("flush two.wav") && waitingFiles().empty());
         std::cout << "case 33g (Save pressed during the flush is the save of the files copied ahead) OK\n";
+
+        // 33v. A Save pressed while the tracks copied ahead are written out
+        //      is owed (Save on quit waits for it): whatever the copy then
+        //      meets, it ends once, as a save that finished or as one
+        //      dropped with its reason, and nothing stays owed.
+        {
+            auto *registry = EditSessionRegistry::instance();
+            const auto pause = [&]() {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+                while (std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            };
+            // Offered, copied ahead, the flush held, and Save pressed.
+            const auto owedDuringFlush = [&](const std::string &folder, std::int16_t mark) {
+                writeWav(computer / folder / (folder + " one.wav"), 44100, mark);
+                writeWav(computer / folder / (folder + " two.wav"), 44100, static_cast<std::int16_t>(mark + 1));
+                importNow(computer / folder, QString::fromStdString(folder));
+                holdTheFlush();
+                session->save();
+                assert(!session->writing() && session->saveOwed() && registry->anySaveOwed());
+            };
+            // Its one end: `reason` empty is a save that finished.
+            const auto endedOnce = [&](const char *name, const QString &reason) {
+                assert(waitUntil([&] {
+                    return !controller.copyingAhead() && !controller.busy() && !session->writing() && lockFree();
+                }));
+                pause();
+                const QString dropped = session->owedSaveDropped();
+                const int ends = int(finished.size()) + (dropped.isEmpty() ? 0 : 1);
+                std::cerr << "  33v " << name << ": owed " << registry->anySaveOwed() << ", saves "
+                          << finished.size() << ", dropped \"" << dropped.toStdString() << "\"\n";
+                assert(!registry->anySaveOwed() && !session->saveOwed());
+                assert(ends == 1);
+                assert(reason.isEmpty() ? dropped.isEmpty() : dropped.contains(reason));
+            };
+
+            // The copy is written out: its save is that Save.
+            owedDuringFlush("owed saved", 181);
+            flushHeld->store(false);
+            endedOnce("saved", {});
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            controller.resultClosed();
+
+            // Cancel: the copy goes, and that Save still runs.
+            owedDuringFlush("owed cancelled", 183);
+            controller.cancel();
+            flushHeld->store(false);
+            endedOnce("cancelled", {});
+            assert(session->pendingCount() == 0);
+            controller.resultClosed();
+
+            // The flush fails: the copy goes, and that Save does not run;
+            // the reason is the copy's own words.
+            owedDuringFlush("owed failed", 185);
+            *flushFails = "The stick stopped answering while the tracks were written out.";
+            flushHeld->store(false);
+            endedOnce("failed", QStringLiteral("The stick stopped answering"));
+            flushFails->clear();
+            assert(session->pendingCount() > 0);
+            session->discard();
+            controller.resultClosed();
+
+            // The stick pulled: the Save does not run, and says why.
+            owedDuringFlush("owed pulled", 187);
+            {
+                const QString strength = session->stickIdentityStrength();
+                session->setStickPresent(false, strength);
+                flushHeld->store(false);
+                endedOnce("pulled", QStringLiteral("was removed while the tracks copied ahead"));
+                session->setStickPresent(true, strength);
+                assert(waitUntil([&] {
+                    return waitingFiles().empty();
+                }));
+            }
+            session->discard();
+            controller.resultClosed();
+
+            // Discard while the flush runs: nothing is left to save.
+            owedDuringFlush("owed discarded", 189);
+            session->discard();
+            flushHeld->store(false);
+            endedOnce("discarded", QStringLiteral("its changes were discarded before it ran"));
+            controller.resultClosed();
+            finished.clear();
+        }
+        std::cout << "case 33v (a Save owed during the flush ends once, whatever the copy meets) OK\n";
 
         // 33h. Cancel while the files copied ahead are flushed: the
         //      progress stays until they are off, nothing is saved, and the
