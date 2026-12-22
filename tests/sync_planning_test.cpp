@@ -2860,6 +2860,52 @@ int main(int argc, char **argv)
         std::cout << "case (a plain sync onto a pad keeps its lack of colour) OK\n";
     }
 
+    // Engine's rekordbox import gives each palette colour a shade of its own.
+    // That shade coming back is nobody's choice: the pad keeps rekordbox's
+    // colour. Another pad's shade, a cue without a code and a code whose
+    // shade was not measured take Engine's colour, as before.
+    {
+        struct Pad
+        {
+            std::uint8_t code;
+            const char *own;
+            const char *engine;
+            const char *written;
+        };
+        const Pad pads[] = {{0x09, "#00E0FF", "#08E1FF", "#00E0FF"}, {0x16, "#1AFF00", "#2DFF15", "#1AFF00"},
+                            {0x21, "#FFD100", "#FFD620", "#FFD100"}, {0x22, "#FFBA00", "#FFC321", "#FFBA00"},
+                            {0x2A, "#FF0000", "#FF2929", "#FF0000"}, {0x34, "#FF00E6", "#FF33EB", "#FF00E6"},
+                            {0x38, "#B300FF", "#C337FF", "#B300FF"}, {0x2A, "#FF0000", "#C337FF", "#C337FF"},
+                            {0x00, "#FF0000", "#FF2929", "#FF2929"}, {0x15, "#00FF00", "#2DFF15", "#2DFF15"}};
+        for (std::size_t i = 0; i < std::size(pads); i += 8) {
+            std::vector<CuePoint> rekordbox;
+            std::vector<CuePoint> engine;
+            const std::size_t end = std::min(std::size(pads), i + 8);
+            for (std::size_t k = i; k < end; ++k) {
+                const int pad = static_cast<int>(k - i) + 1;
+                CuePoint own{CuePoint::Kind::Hot, pad, pad * 10000.0, pads[k].own, ""};
+                own.paletteCode = pads[k].code;
+                rekordbox.push_back(own);
+                engine.push_back({CuePoint::Kind::Hot, pad, pad * 10000.0 + 1000.0, pads[k].engine, ""});
+            }
+            Track r = makeTrack("r1", "song.mp3", 200.0, rekordbox);
+            Track e = makeTrack("e1", "song.mp3", 200.0, engine);
+            r.format = "rekordbox";
+            e.format = "engine";
+            const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice);
+            assert(plan.cuesIfBWins.size() == end - i);
+            for (const CuePoint &c : plan.cuesIfBWins) {
+                const Pad &want = pads[i + static_cast<std::size_t>(c.hotCueNumber) - 1];
+                if (c.color != want.written) {
+                    std::cerr << "code " << int(want.code) << " with Engine's " << want.engine << " wrote " << c.color << "\n";
+                    assert(false);
+                }
+            }
+        }
+    }
+    std::cout << "case (Engine's shade of the pad's colour is not carried back) OK\n";
+
     std::cout << "all cases passed\n";
     return 0;
 }

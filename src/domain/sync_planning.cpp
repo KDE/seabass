@@ -1630,9 +1630,9 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
     if (aIsEngine != bIsEngine) {
         const std::vector<CuePoint> &own = (aIsEngine ? original.trackB : original.trackA).cues;
         std::vector<CuePoint> &fromEngine = aIsEngine ? result.cuesIfAWins : result.cuesIfBWins;
-        fromEngine = keepColoursOverEngineDefaults(std::move(fromEngine), own);
+        fromEngine = keepColoursOverEngineOwn(std::move(fromEngine), own);
         if (result.direction == toX) {
-            result.cuesToApply = keepColoursOverEngineDefaults(std::move(result.cuesToApply), own);
+            result.cuesToApply = keepColoursOverEngineOwn(std::move(result.cuesToApply), own);
         }
     }
     if (result.kind == SyncPlan::Kind::Conflict) {

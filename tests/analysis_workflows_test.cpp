@@ -133,7 +133,7 @@ std::string cuesOf(const Track &row)
         out += (cue.kind == CuePoint::Kind::Hot ? "pad " + std::to_string(cue.hotCueNumber) : std::string("memory")) + " at "
             + std::to_string(std::llround(cue.positionMs))
             + (cue.isLoop ? " to " + std::to_string(std::llround(cue.loopEndMs)) : "") + " '" + cue.comment + "' "
-            + cue.color + "\n";
+            + cue.color + " code " + std::to_string(cue.paletteCode) + "\n";
     }
     return out;
 }
@@ -158,7 +158,7 @@ void sameCues(const Track &was, const Track &now, double moveMs, const std::stri
         const CuePoint &a = was.cues[i];
         const CuePoint &b = now.cues[i];
         same = a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.isLoop == b.isLoop && a.comment == b.comment
-            && a.color == b.color && std::abs(b.positionMs - a.positionMs - moveMs) < 1.5
+            && a.color == b.color && a.paletteCode == b.paletteCode && std::abs(b.positionMs - a.positionMs - moveMs) < 1.5
             && (!a.isLoop || std::abs(b.loopEndMs - a.loopEndMs - moveMs) < 1.5);
     }
     if (!same) {
@@ -524,7 +524,8 @@ void syncCase(const fs::path &fixture)
 {
     const Stick stick = freshStick(fixture, "analysis_workflows_sync", {SyncFile});
     const std::string file = SyncFile;
-    // The DJ moves pad 1 a beat on in Engine.
+    // The DJ moves pad 1 a beat on in Engine, where it has Engine's shade of
+    // the pad's palette colour (code 22), as after Engine's rekordbox import.
     double engineAt = 0.0;
     {
         const Track row = rowsOf(stick, file)[2];
@@ -532,6 +533,7 @@ void syncCase(const fs::path &fixture)
         for (CuePoint &cue : cues) {
             if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1) {
                 cue.positionMs += 500.0;
+                cue.color = "#2DFF15";
                 engineAt = cue.positionMs;
             }
         }
@@ -540,6 +542,7 @@ void syncCase(const fs::path &fixture)
         invalidate(stick);
     }
     const std::vector<Track> before = rowsOf(stick, file);
+    assert(before[0].cues[0].hotCueNumber == 1 && before[0].cues[0].paletteCode == 22);
     const testing::DatabaseDump engine = testing::dumpDatabase(stick.database());
     const auto one = oneLibraryBesidesCues(stick);
     const std::map<std::string, std::string> files = filesUnder(stick.root, {"PIONEER", "Contents"});
@@ -684,9 +687,9 @@ void plainSyncCase(const fs::path &fixture)
         const CuePoint pad7 = padOf(after[i], 7);
         const CuePoint pad8 = padOf(after[i], 8);
         assert(std::abs(pad7.positionMs - pad7At) < 1.5 && std::abs(pad8.positionMs - pad8At) < 1.5);
-        // A pad that is new takes the colour Engine gave it, pad 7's purple.
+        // A pad that is new takes the colour Engine gave it, pad 7's teal.
         assert(pad7.color == "#00A8A9");
-        // Pad 8 had a cue without a colour, and Engine's red is nobody's choice.
+        // Pad 8 had a cue without a colour, and Engine's blue is nobody's choice.
         const bool engine = i == 2;
         if (engine ? pad8.color != "#1571E2" : !(pad8.color.empty() || pad8.color == "#000000")) {
             std::cerr << at << ": pad 8 is '" << pad8.color << "'\n" << cuesOf(after[i]);

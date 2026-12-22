@@ -160,11 +160,13 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming,
 
 // For cues going from Engine onto rekordbox or OneLibrary, never the other
 // way. Engine gives every pad it was handed no colour for its own default
-// (engineDefaultPadColour), so a pad cue or loop coming back in exactly that
-// colour brings no choice of the DJ's: the cue already on that pad in
-// `existing` keeps what it has, none included. A pad `existing` holds nothing
-// on takes what Engine has. Someone who picked the default on purpose keeps
-// the other side's colour: colour never decides a sync difference.
-std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing);
+// (engineDefaultPadColour), and its rekordbox import gives a palette colour a
+// shade of its own (engineShadeOfPaletteColour). A pad cue or loop coming
+// back in the default, or in the shade of the code already on that pad, brings
+// no choice of the DJ's: the cue on that pad in `existing` keeps what it has,
+// none included. A pad `existing` holds nothing on takes what Engine has.
+// Someone who picked such a colour on purpose keeps the other side's colour:
+// colour never decides a sync difference.
+std::vector<CuePoint> keepColoursOverEngineOwn(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing);
 
 }  // namespace seabass::domain

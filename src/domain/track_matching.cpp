@@ -290,10 +290,10 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming, const 
     return incoming;
 }
 
-std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing)
+std::vector<CuePoint> keepColoursOverEngineOwn(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing)
 {
     for (CuePoint &cue : incoming) {
-        if (cue.kind != CuePoint::Kind::Hot || !isEngineDefaultPadColourHex(cue.hotCueNumber, cue.color)) {
+        if (cue.kind != CuePoint::Kind::Hot || cue.color.empty()) {
             continue;
         }
         const auto onPad = [&](const CuePoint &other, bool loop) {
@@ -313,7 +313,9 @@ std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incomi
                 had = &other;
             }
         }
-        if (had != nullptr) {
+        if (had != nullptr
+            && (isEngineDefaultPadColourHex(cue.hotCueNumber, cue.color)
+                || cue.color == engineShadeOfPaletteColour(had->paletteCode))) {
             // rekordbox's black is its "no colour", which is not written.
             cue.color = had->color == "#000000" ? std::string() : had->color;
         }

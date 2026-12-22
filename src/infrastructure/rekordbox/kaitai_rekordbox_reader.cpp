@@ -275,6 +275,7 @@ std::vector<domain::CuePoint> readCues(const std::string &anlzBytes, const std::
                 domain::clampLoopEndToStart(cp);
             }
             cp.color = cueColor(*cue);
+            cp.paletteCode = cue->_is_null_color_code() ? 0 : cue->color_code();
             if (!cue->_is_null_comment()) {
                 cp.comment = domain::withoutTrailingNuls(cue->comment());
             }

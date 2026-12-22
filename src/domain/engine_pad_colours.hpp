@@ -41,4 +41,28 @@ inline bool isEngineDefaultPadColourHex(int pad, const std::string &hex)
         || hex == spelled(engineDefaultPadColour(((pad - 1) % 4 + 4) % 4 + 1));
 }
 
+// The shade Engine's rekordbox import gives rekordbox's palette colour
+// `paletteCode`; empty for a code whose shade was not measured.
+inline std::string engineShadeOfPaletteColour(std::uint8_t paletteCode)
+{
+    switch (paletteCode) {
+    case 0x09:
+        return "#08E1FF";
+    case 0x16:
+        return "#2DFF15";
+    case 0x21:
+        return "#FFD620";
+    case 0x22:
+        return "#FFC321";
+    case 0x2A:
+        return "#FF2929";
+    case 0x34:
+        return "#FF33EB";
+    case 0x38:
+        return "#C337FF";
+    default:
+        return {};
+    }
+}
+
 }  // namespace seabass::domain

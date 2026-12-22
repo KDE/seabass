@@ -45,6 +45,9 @@ struct CuePoint
     // colour it had before went with that write, not by the DJ's hand
     // (#239). Only the cue origins' restore asks.
     bool bareSeabassEntry = false;
+    // rekordbox's palette code, beside the RGB in its analysis files; 0 for
+    // none, as on a cue Seabass encodes and on every other format's.
+    std::uint8_t paletteCode = 0;
 };
 
 // A cue comment as Seabass keeps it: without trailing NUL characters.
