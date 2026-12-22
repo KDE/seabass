@@ -2192,6 +2192,42 @@ std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engine
     return *order;
 }
 
+std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t listId,
+                                                       ReadFor purpose)
+{
+    if (purpose == ReadFor::Writing) {
+        return engineTrackIdsInPlaylistById(engineLibraryPath, listId);
+    }
+    // From the shared read copy when a read would write beside m.db (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
+    bool flat = false;
+    sqlite3 *db = openEngineDbReadOnly(read, flat);
+    if (db == nullptr) {
+        throw std::runtime_error("engine: could not read the playlists of " + engineLibraryPath);
+    }
+    // A 1.x library's entries are in PlaylistTrackList, not PlaylistEntity.
+    const char *sql = flat ? "SELECT trackId FROM PlaylistTrackList WHERE playlistId = ?;"
+                           : "SELECT trackId FROM PlaylistEntity WHERE listId = ?;";
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        const std::string why = sqlite3_errmsg(db);
+        sqlite3_close(db);
+        throw std::runtime_error("engine: could not read the playlist entries of " + engineLibraryPath + ": " + why);
+    }
+    sqlite3_bind_int64(stmt, 1, listId);
+    std::vector<std::int64_t> ids;
+    int step = SQLITE_ROW;
+    while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+        ids.push_back(sqlite3_column_int64(stmt, 0));
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    if (step != SQLITE_DONE) {
+        throw std::runtime_error("engine: the playlist entries of " + engineLibraryPath + " did not read to the end");
+    }
+    return ids;
+}
+
 bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t listId, std::int64_t trackId,
                           std::optional<std::int64_t> afterTrackId)
 {

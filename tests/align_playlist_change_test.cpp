@@ -367,7 +367,7 @@ struct CrateStick
         catalogs.push_back({"onelibrary", infrastructure::onelibrary::OneLibraryReader(pioneerText).readTracks()});
         catalogs.push_back({"engine", infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine)).readTracks()});
         for (auto &c : catalogs) {
-            foldPairedTracksChildren(c.tracks, c.format, pioneerText);
+            foldPairedTracksChildren(c.tracks, c.format, pioneerText, &catalogs.back().tracks);
         }
         const auto key = [](const std::string &f) { return application::normalizedPathKey(f); };
         for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
@@ -435,6 +435,90 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         check(stick.bytesOf(stick.pdbFile()) == pdbBefore, "a: Undo puts export.pdb back byte for byte");
         is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 0}}, "a: Undo in OneLibrary");
         check(!fs::exists(stick.pairsFile()), "a: Undo removes the pairing file");
+        fs::remove_all(stick.root);
+    }
+    // h. #392: "Crate tracks" renamed on the Pioneer side ("Mine"), in a
+    //    folder still at Engine's path, is still the folder's own tracks:
+    //    the scan folds it, and a track added in Engine goes into it.
+    for (const bool withPdb : {true, false}) {
+        const std::string tag = withPdb ? "h (with export.pdb): " : "h (OneLibrary alone): ";
+        CrateStick stick(pdbFixtures, olFixture, withPdb ? "renamed" : "renamed_ol", Has::Folder, withPdb);
+        stick.makeBoth("Crate", "Inner", false);
+        const auto first = stick.save(stick.follow(crate));
+        check(first.error.isEmpty(), tag + "made: " + first.error.toStdString());
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto folder = CrateStick::idIn(rows.playlistTree(), 0, "Crate");
+            assert(rows.renamePlaylist(CrateStick::idIn(rows.playlistTree(), folder, "Crate tracks"), "Mine"));
+            assert(rows.commit());
+        }
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                   .renamePlaylist("Crate/Crate tracks", "Mine"));
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+            auto tracks = db.tracks_by_relative_path(std::string("../Contents/") + A03);  // narrow-ok: ASCII fixture name, as Engine stores it
+            assert(!tracks.empty());
+            db.root_playlist_by_name("Crate")->add_track_back(tracks.front());
+        }
+        const auto change = stick.follow(crate);
+        check(change != nullptr, tag + "the scan offers Crate");
+        if (change) {
+            const auto result = stick.save(change);
+            check(result.error.isEmpty() && result.appliedIds.size() == 1,
+                  tag + "the save stands: " + result.error.toStdString());
+            const Children mine{{"Mine", 3}, {"Inner", 0}, {"(itself)", 0}};
+            if (withPdb) {
+                is(stick.inPdb(), mine, tag + "export.pdb");
+            }
+            is(stick.inOneLibrary(), mine, tag + "OneLibrary");
+            check(stick.follow(crate) == nullptr, tag + "the next scan finds no difference");
+        }
+        fs::remove_all(stick.root);
+    }
+    // i. #392: renamed ("Mine") and holding a track Engine's "Crate" does
+    //    not (a03, in Engine's "Inner" only): perhaps a playlist of the
+    //    user's that took the child's id. Seabass cannot tell, so it
+    //    neither writes into it nor makes a second "Crate tracks" beside
+    //    it, and says so, naming it.
+    for (const bool withPdb : {true, false}) {
+        const std::string tag = withPdb ? "i (with export.pdb): " : "i (OneLibrary alone): ";
+        CrateStick stick(pdbFixtures, olFixture, withPdb ? "foreign" : "foreign_ol", Has::Folder, withPdb);
+        stick.makeBoth("Crate", "Inner", false);
+        const auto first = stick.save(stick.follow(crate));
+        check(first.error.isEmpty(), tag + "made: " + first.error.toStdString());
+        const std::string a03 = pathToUtf8(stick.root / "Contents" / A03);
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto folder = CrateStick::idIn(rows.playlistTree(), 0, "Crate");
+            const auto child = CrateStick::idIn(rows.playlistTree(), folder, "Crate tracks");
+            assert(rows.renamePlaylist(child, "Mine"));
+            std::uint32_t a03Id = 0;
+            for (const auto &row : rows.trackPathRows()) {
+                if (row.filePath.ends_with("a03.mp3")) {
+                    a03Id = row.id;
+                }
+            }
+            assert(a03Id != 0);
+            assert(rows.appendPlaylistEntries(child, {a03Id}) == 1);
+            assert(rows.commit());
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
+            assert(w.renamePlaylist("Crate/Crate tracks", "Mine"));
+            assert(w.addToPlaylist("Crate/Mine", a03));
+        }
+        const Children mine{{"Mine", 3}, {"Inner", 0}, {"(itself)", 0}};
+        const auto change = stick.follow(crate);
+        check(change != nullptr, tag + "the scan shows Crate without Mine's tracks");
+        if (change) {
+            const auto result = stick.save(change);
+            check(result.appliedIds.empty() && result.error.contains(QStringLiteral("\"Mine\"")),
+                  tag + "refused, naming Mine: " + result.error.toStdString());
+        }
+        if (withPdb) {
+            is(stick.inPdb(), mine, tag + "export.pdb as it was");
+        }
+        is(stick.inOneLibrary(), mine, tag + "OneLibrary as it was");
         fs::remove_all(stick.root);
     }
     // b. No export.pdb: the same in OneLibrary alone.

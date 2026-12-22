@@ -12,6 +12,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -319,7 +320,11 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 // written there (#361).
                 if (n <= 1 && a.format == "rekordbox" && !a.create && (!a.remove.empty() || !a.add.empty())
                     && !pdbPlaylistAt(rows, m_playlist)
-                    && !pioneerTracksChildAt(ctx, m_pioneerRoot, "rekordbox", tree, m_playlist)) {
+                    && !pioneerTracksChildAt(ctx, m_pioneerRoot, "rekordbox", tree, m_playlist, m_enginePath,
+                                             [&](std::int64_t id) {
+                                                 return pdbPlaylistFiles(rows, infrastructure::paths::normalStickRootForCatalogPath(pioneer),
+                                                                         static_cast<std::uint32_t>(id));
+                                             })) {
                     rekordboxLacksIt = true;
                 }
             }
@@ -535,7 +540,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 tracksChildEngineId =
                     engineNodeIn(infrastructure::engine::listEnginePlaylists(rootFor("engine", enginePath).first));
             }
-            tracksChildren = makePioneerTracksChildren(ctx, m_pioneerRoot, tracksChildFormats, titles, tracksChildEngineId,
+            tracksChildren = makePioneerTracksChildren(ctx, m_pioneerRoot, m_enginePath, tracksChildFormats, titles, tracksChildEngineId,
                                                        engineFiles, fileKey, m_itemCountHint, Label);
             for (const std::string &format : tracksChildFormats) {
                 if (tracksChildren.at(format).made) {
@@ -567,8 +572,12 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 if (!playlist) {
                     // A folder: its paired "<name> tracks" playlist holds
                     // the tracks of Engine's playlist (#361).
-                    if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "rekordbox",
-                                                                pioneerTreeOf(rows.playlistTree()), m_playlist)) {
+                    if (const auto child = pioneerTracksChildAt(
+                            ctx, m_pioneerRoot, "rekordbox", pioneerTreeOf(rows.playlistTree()), m_playlist, m_enginePath,
+                            [&](std::int64_t id) {
+                                return pdbPlaylistFiles(rows, infrastructure::paths::normalStickRootForCatalogPath(pioneer),
+                                                        static_cast<std::uint32_t>(id));
+                            })) {
                         playlist = static_cast<std::uint32_t>(child->id);
                     }
                 }
@@ -609,13 +618,17 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
                 // Twins at the path were refused before the first write.
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+                const auto oneLibraryFilesOf = [&](std::int64_t id) {
+                    return oneLibraryPlaylistFiles(writer, infrastructure::paths::normalStickRootForCatalogPath(pioneer), id);
+                };
                 // A folder paired with its "<name> tracks" playlist is
                 // written there (#361).
                 std::string path = m_playlist;
                 const auto madeChild = tracksChildren.find(a.format);
                 if (madeChild == tracksChildren.end() && (!a.add.empty() || !a.remove.empty())) {
                     if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "onelibrary",
-                                                                pioneerTreeOf(writer.playlistTree()), m_playlist)) {
+                                                                pioneerTreeOf(writer.playlistTree()), m_playlist,
+                                                                m_enginePath, oneLibraryFilesOf)) {
                         path = child->path;
                         if (writer.playlistCountAtPath(path) != 1) {
                             throw std::runtime_error("OneLibrary has more than one \"" + path
@@ -637,7 +650,8 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                     removed += writer.moveFolderTracksTo(m_playlist, madeChild->second.id, drop).second;
                     if (!madeChild->second.made) {
                         if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "onelibrary",
-                                                                    pioneerTreeOf(writer.playlistTree()), m_playlist)) {
+                                                                    pioneerTreeOf(writer.playlistTree()), m_playlist,
+                                                                    m_enginePath, oneLibraryFilesOf)) {
                             path = child->path;
                         }
                     }

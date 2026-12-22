@@ -28,6 +28,10 @@ namespace seabass::infrastructure::rekordbox
 {
 class PdbRowWriter;
 }
+namespace seabass::infrastructure::onelibrary
+{
+class OneLibraryCueWriter;
+}
 
 namespace seabass::gui
 {
@@ -270,8 +274,11 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
 // what, why and what next, when the pairing file or the library's
 // playlists cannot be read: compared without the fold, the child would
 // pass for a playlist of its own. Returns how many memberships moved.
+// `engineTracks`, the Engine catalog of the same stick (nullptr when there
+// is none): a child renamed on the Pioneer side folds only while it holds
+// nothing but tracks of its Engine playlist (#392).
 int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::string &format,
-                             const std::string &pioneerPath);
+                             const std::string &pioneerPath, const std::vector<domain::Track> *engineTracks);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each
@@ -820,17 +827,28 @@ bool pioneerFolderAt(const std::vector<PioneerPlaylistNode> &tree, const std::st
 // `format` ("rekordbox" or "onelibrary") at `folderPath`: it holds the
 // own tracks of the Engine playlist that folder stands for. Its id and
 // its path; nothing when the path is no folder or the folder is paired
-// with no child Seabass can show is still its own. Throws, saying what
-// happened, why and what next, when the list of pairs cannot be read.
+// with no child Seabass can show is still its own: named "<folder>
+// tracks", or renamed in a folder still at Engine's playlist path and
+// holding only tracks of the Engine playlist at `enginePath` (`filesOf`
+// gives a Pioneer playlist's files by its id; without it a renamed child
+// is never shown to be the one, #392). Throws, saying what happened, why
+// and what next, when the list of pairs cannot be read.
 struct PioneerTracksChild
 {
     std::int64_t id = 0;
     std::string path;
 };
-std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const QString &pioneerRoot,
-                                                       const std::string &format,
-                                                       const std::vector<PioneerPlaylistNode> &tree,
-                                                       const std::string &folderPath);
+std::optional<PioneerTracksChild> pioneerTracksChildAt(
+    SaveContext &ctx, const QString &pioneerRoot, const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
+    const std::string &folderPath, const QString &enginePath,
+    const std::function<std::vector<std::string>(std::int64_t)> &filesOf);
+// The files of export.pdb's playlist `playlistId`, absolute on the stick,
+// in its order; "" for a row with no track behind it.
+std::vector<std::string> pdbPlaylistFiles(const infrastructure::rekordbox::PdbRowWriter &rows,
+                                          const std::string &stickRoot, std::uint32_t playlistId);
+// The same for OneLibrary's playlist `playlistId`.
+std::vector<std::string> oneLibraryPlaylistFiles(infrastructure::onelibrary::OneLibraryCueWriter &writer,
+                                                 const std::string &stickRoot, std::int64_t playlistId);
 // Whether the playlist of `format` at `path` is such a child: what Engine
 // holds as the folder's playlist, never a playlist of its own there.
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
@@ -864,12 +882,14 @@ struct PioneerTracksChildMade
 // first in the folder, and paired; the folder itself, and those above it,
 // made where missing. A paired one deleted on the Pioneer side is made
 // again: for a caller the DJ asked to match Engine's playlist, never for
-// an add. `engineFiles` are the Engine playlist's files as `fileKey`
-// spells them, by which a renamed child is told. The pairs are written
-// when the save is committed, so the change must have the pairing file in
-// its undo copy (pioneerTracksChildrenBackup()). Throws, saying why.
+// an add. A renamed child is told by its tracks: all of them in the
+// Engine playlist at `enginePath` as it is now, or among `engineFiles`
+// (as `fileKey` spells them), the files this save puts into it (#392).
+// The pairs are written when the save is committed, so the change must
+// have the pairing file in its undo copy (pioneerTracksChildrenBackup()).
+// Throws, saying why.
 std::map<std::string, PioneerTracksChildMade> makePioneerTracksChildren(
-    SaveContext &ctx, const QString &pioneerRoot, const std::vector<std::string> &formats,
+    SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath, const std::vector<std::string> &formats,
     const std::vector<std::string> &titles, std::int64_t engineId, const std::set<std::string> &engineFiles,
     const std::function<std::string(const std::string &)> &fileKey, int itemCountHint, const char *label);
 BackupTarget pioneerTracksChildrenBackup(const QString &pioneerRoot, const char *label);

@@ -623,8 +623,14 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // Pioneer side holds the own tracks of the Engine playlist
                 // "<name>": compared as that playlist, never as one of its
                 // own that a repair would make in Engine.
+                const std::vector<domain::Track> *engineTracks = nullptr;
+                for (const auto &catalog : catalogs) {
+                    if (catalog.format == "engine") {
+                        engineTracks = &catalog.tracks;
+                    }
+                }
                 for (auto &catalog : catalogs) {
-                    foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString());
+                    foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString(), engineTracks);
                 }
                 const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };
                 // The rekordbox playlist's files, for the rule that

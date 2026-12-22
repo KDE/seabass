@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -91,9 +92,16 @@ struct TracksChildNode
 // as a playlist of its own that Engine would have to make. Matched by the
 // child's id in `tree` (that library's playlists); since ids are reused
 // on the Pioneer side, only where the child still sits directly in the
-// pair's folder and tracksChildFits(). Returns how many memberships moved.
+// pair's folder and is still Seabass's own: named "<folder> tracks", or,
+// renamed, in a folder still at Engine's playlist path and holding only
+// tracks `inEngine` finds in that Engine playlist (#392). The writers
+// test the same (pairedChildIn()), so what is folded here is what a save
+// writes. Ids and the path alone cannot tell a renamed child from a
+// playlist of the user's that took its id after a re-export: its tracks
+// can. Returns how many memberships moved.
 inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::string &format,
-                                      const PlaylistTracksChildren &pairs, const std::vector<TracksChildNode> &tree)
+                                      const PlaylistTracksChildren &pairs, const std::vector<TracksChildNode> &tree,
+                                      const std::function<bool(const PlaylistTracksChild &, const Track &)> &inEngine)
 {
     const auto nodeOf = [&tree](std::int64_t id) -> const TracksChildNode * {
         const auto at = std::find_if(tree.begin(), tree.end(), [id](const TracksChildNode &n) { return n.id == id; });
@@ -104,14 +112,32 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
         const TracksChildNode *folder = pair.format == format ? nodeOf(pair.folderId) : nullptr;
         const TracksChildNode *child = folder ? nodeOf(pair.childId) : nullptr;
         if (!child || folder->titles.empty() || child->titles.size() != folder->titles.size() + 1
-            || !std::equal(folder->titles.begin(), folder->titles.end(), child->titles.begin())
-            || !tracksChildFits(pair, folder->path, folder->titles.back(), child->titles.back())) {
+            || !std::equal(folder->titles.begin(), folder->titles.end(), child->titles.begin())) {
             continue;
+        }
+        const auto inChild = [&](const PlaylistMembership &membership) {
+            return membership.playlistId != 0 && membership.playlistId == static_cast<std::uint32_t>(pair.childId)
+                   && membership.name == child->path;  // path-ok: beside the id
+        };
+        if (child->titles.back() != playlistTracksChildName(folder->titles.back())) {
+            if (folder->path != pair.enginePath) {
+                continue;
+            }
+            bool any = false;
+            bool onlyEngine = true;
+            for (const auto &track : tracks) {
+                if (std::any_of(track.playlists.begin(), track.playlists.end(), inChild)) {
+                    any = true;
+                    onlyEngine = onlyEngine && inEngine && inEngine(pair, track);
+                }
+            }
+            if (!any || !onlyEngine) {
+                continue;
+            }
         }
         for (auto &track : tracks) {
             for (auto &membership : track.playlists) {
-                if (membership.playlistId != 0 && membership.playlistId == static_cast<std::uint32_t>(pair.childId)
-                    && membership.name == child->path) {  // path-ok: beside the id
+                if (inChild(membership)) {
                     membership.name = folder->path;
                     membership.playlistId = static_cast<std::uint32_t>(pair.folderId);
                     membership.titles = folder->titles;

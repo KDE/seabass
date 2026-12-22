@@ -277,12 +277,6 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                     catalog.tracks = LibraryCatalogCache::instance().tracksFor(
                         format, path, LibraryCatalogCache::Detail::Tracks,
                         application::NullProgressReporter::instance(), cancel);
-                    // #361: a paired "<name> tracks" playlist on the
-                    // Pioneer side is Engine's "<name>", as Library Health
-                    // compares it. A catalog whose pairing cannot be read
-                    // is left out (said why), never shown with the child
-                    // as a playlist of its own.
-                    foldPairedTracksChildren(catalog.tracks, format, path);
                     // The order the players list the playlists in (#350).
                     // A tree that cannot be read leaves the names by name,
                     // and says so.
@@ -304,6 +298,28 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                 } catch (const std::exception &e) {
                     result.failures << QStringLiteral("%1: %2").arg(
                         catalogLabel(QString::fromStdString(format)), userFacingReadError(QString::fromStdString(e.what())));
+                }
+            }
+            // #361: a paired "<name> tracks" playlist on the Pioneer side
+            // is Engine's "<name>", as Library Health compares it; a
+            // renamed one only while it holds Engine's tracks alone
+            // (#392), so Engine's catalog is read first. A catalog whose
+            // pairing cannot be read is left out (said why), never shown
+            // with the child as a playlist of its own.
+            const auto engine = result.catalogs.find(QStringLiteral("engine"));
+            const std::vector<domain::Track> *engineTracks =
+                engine == result.catalogs.end() ? nullptr : &engine->second.tracks;
+            for (const auto &[format, path] : reads) {
+                const auto catalog = result.catalogs.find(QString::fromStdString(format));
+                if (format == "engine" || catalog == result.catalogs.end()) {
+                    continue;
+                }
+                try {
+                    foldPairedTracksChildren(catalog->second.tracks, format, path, engineTracks);
+                } catch (const std::exception &e) {
+                    result.failures << QStringLiteral("%1: %2").arg(
+                        catalogLabel(QString::fromStdString(format)), userFacingReadError(QString::fromStdString(e.what())));
+                    result.catalogs.erase(catalog);
                 }
             }
             for (auto &[format, catalog] : result.catalogs) {

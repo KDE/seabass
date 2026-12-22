@@ -446,6 +446,12 @@ bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std
 // entry chain from the head; a track Engine lists under two databaseUuids
 // is there twice. Throws when the chain does not walk.
 std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
+// The same ids in no particular order, for a look that only reads the
+// stick (ReadFor::Reading: from its shared read copy, never opened for
+// writing, #110); ReadFor::Writing is the call above. Throws when the
+// library cannot be read.
+std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                                       ReadFor purpose);
 
 // Moves the track's entry in the playlist with this id to right after
 // the entry for afterTrackId, or first with no anchor: Browse's move

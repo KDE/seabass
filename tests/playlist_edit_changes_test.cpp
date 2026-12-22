@@ -1498,7 +1498,9 @@ int main(int argc, char **argv)
 
         // h. Paired with this same Engine playlist, but the child's id now
         //    names a playlist that is not Seabass's (a re-export renumbered
-        //    them): it is gone, not written into, and not made again.
+        //    them): not written into, and not made again; it is still in
+        //    the folder under another name, so Seabass cannot tell and says
+        //    so (#392 option A).
         {
             const PioneerIds ids = makeFolder("Again", "Set 2", {A02});
             pairAlso(ids, engineIdOf("Again"), "Again");
@@ -1508,8 +1510,12 @@ int main(int argc, char **argv)
             assert((pdbChildrenOf("Again") == PdbChildren{{"Set 2", {A02.pdbId}}, {"(folder's own)", {}}})
                    && "never written into, none made");
             assert((oneLibraryChildrenOf("Again") == OneLibraryChildren{{"Set 2", 1}, {"(folder's own)", 0}}));
-            assert(result.notes.join(QLatin1Char(' '))
-                       .contains(QStringLiteral("the playlist that held the tracks of \"Again\" is gone")));
+            if (!result.notes.join(QLatin1Char(' '))
+                     .contains(QStringLiteral("holds \"Set 2\", the playlist Seabass made for the tracks of \"Again\", "
+                                              "under another name"))) {
+                std::cerr << "case 13h: said (got \"" << result.notes.join(QLatin1Char(' ')).toStdString() << "\")\n";
+                assert(false);
+            }
             assert(pairsText() == before && "the pairing stays for Sync to ask about");
         }
         std::cout << "case 13h (a paired id that now names another playlist is gone, never written into) OK\n";
