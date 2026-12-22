@@ -2811,6 +2811,41 @@ int main(int argc, char **argv)
     }
     std::cout << "case (Engine's defaults on pads 5 to 8, both sets) OK\n";
 
+    // A loop Engine adds beside the pad's cue is new and keeps its own
+    // colour. One that takes the cue's place takes its colour, both ways round.
+    {
+        const auto cue = [](int pad, double ms, const std::string &colour, double endMs = 0.0) {
+            CuePoint c{CuePoint::Kind::Hot, pad, ms, colour, ""};
+            c.isLoop = endMs > 0.0;
+            c.loopEndMs = endMs;
+            return c;
+        };
+        Track r = makeTrack("r1", "song.mp3", 200.0,
+                            {cue(1, 10000.0, ""), cue(2, 20000.0, "#00FF00"), cue(3, 30000.0, "#00FF00"),
+                             cue(4, 40000.0, "#24FF8C", 42000.0)});
+        Track e = makeTrack("e1", "song.mp3", 200.0,
+                            {cue(1, 11000.0, "#F4D338"), cue(2, 20000.0, "#EF8130"), cue(2, 25000.0, "#EF8130", 27000.0),
+                             cue(3, 30000.0, "#AA55C4", 32000.0), cue(4, 40000.0, "#CE3239")});
+        r.format = "rekordbox";
+        e.format = "engine";
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+        assert(plan.needsChoice);
+        const auto colourOf = [&](int pad, bool loop) {
+            for (const CuePoint &c : plan.cuesIfBWins) {
+                if (c.hotCueNumber == pad && c.isLoop == loop) {
+                    return c.color;
+                }
+            }
+            assert(false && "the pad is written");
+            return std::string();
+        };
+        assert(colourOf(2, false) == "#00FF00");
+        assert(colourOf(2, true) == "#EF8130" && "an added loop keeps its own colour");
+        assert(colourOf(3, true) == "#00FF00" && "a loop in the cue's place takes its colour");
+        assert(colourOf(4, false) == "#24FF8C" && "a cue in the loop's place takes its colour");
+    }
+    std::cout << "case (a loop added beside a cue keeps its own colour) OK\n";
+
     // The same without a question: Engine's cue goes onto a 0:00 cue
     // rekordbox's export left on the pad, which keeps having no colour.
     {

@@ -296,10 +296,20 @@ std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incomi
         if (cue.kind != CuePoint::Kind::Hot || !isEngineDefaultPadColourHex(cue.hotCueNumber, cue.color)) {
             continue;
         }
+        const auto onPad = [&](const CuePoint &other, bool loop) {
+            return other.kind == CuePoint::Kind::Hot && other.hotCueNumber == cue.hotCueNumber && other.isLoop == loop;
+        };
         const CuePoint *had = nullptr;
         for (const CuePoint &other : existing) {
-            if (other.kind == CuePoint::Kind::Hot && other.hotCueNumber == cue.hotCueNumber
-                && (had == nullptr || other.isLoop == cue.isLoop)) {
+            if (onPad(other, cue.isLoop)) {
+                had = &other;
+                break;
+            }
+            // A cue in a loop's place, or a loop in a cue's: only when the
+            // one that was there does not stay beside it.
+            if (onPad(other, !cue.isLoop)
+                && std::none_of(incoming.begin(), incoming.end(),
+                                [&](const CuePoint &stays) { return onPad(stays, other.isLoop); })) {
                 had = &other;
             }
         }
