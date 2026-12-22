@@ -30,6 +30,10 @@ TestCase {
         const button = createTemporaryObject(buttonComponent, testCase);
         verify(button !== null);
         const background = String(button.background);
-        compare(background.indexOf("ButtonBackground") === 0, breezeLaneRequested, "a button's background: " + background);
+        // Outside the Breeze lane, Windows runs its native style, which names its
+        // button's background the same way; there the style's name says it.
+        if (breezeLaneRequested || Qt.platform.os !== "windows") {
+            compare(background.indexOf("ButtonBackground") === 0, breezeLaneRequested, "a button's background: " + background);
+        }
     }
 }
