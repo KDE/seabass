@@ -331,8 +331,10 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             return id != 0 && onlyEngineTracksBeforeWrite(ctx, m_enginePath, id, files);
         };
         const QString nothingChanged = QStringLiteral("nothing was changed");
-        // Each Pioneer library's paired child of the folder at the path,
-        // decided before the first write, and what refuses the save.
+        // rekordbox's paired child of the folder at the path, decided
+        // before the first write, and what refuses the save. OneLibrary's
+        // folder is always made and paired by makePioneerTracksChildren(),
+        // which goes by the child's id.
         std::map<std::string, PioneerTracksChild> plannedChild;
         QString unsureChild;
         // export.pdb as planned from, for the files of a paired child.
@@ -512,6 +514,15 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
+        // Without its titles a path with a "/" may be a playlist inside a
+        // folder or one name: the child would be made under a guess.
+        if (!tracksChildFormats.empty()) {
+            if (const std::string refusal = createRefusalFor(m_playlist, engineByTitles() ? m_referenceTitles
+                                                                                        : std::vector<std::string>{});
+                !refusal.empty()) {
+                return ChangeOutcome::failure(QString::fromStdString(refusal));
+            }
+        }
         // A child still in the folder that Seabass cannot show is the one
         // it made (renamed, its pairing gone or stale) refuses the save in
         // any library before the first write: never written into, never
@@ -540,15 +551,6 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                                        tracksChildEngineId, filesOf, onlyEngineFiles, nothingChanged);
             if (!plan.refusal.isEmpty()) {
                 return ChangeOutcome::failure(plan.refusal);
-            }
-        }
-        // Without its titles a path with a "/" may be a playlist inside a
-        // folder or one name: the child would be made under a guess.
-        if (!tracksChildFormats.empty()) {
-            if (const std::string refusal = createRefusalFor(m_playlist, engineByTitles() ? m_referenceTitles
-                                                                                        : std::vector<std::string>{});
-                !refusal.empty()) {
-                return ChangeOutcome::failure(QString::fromStdString(refusal));
             }
         }
         const auto asTracksChild = [&](const std::string &format) {
@@ -686,31 +688,11 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
                 // Twins at the path were refused before the first write.
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-                // The path of OneLibrary's playlist `id`, by its row: the
-                // child decided before the first write, never checked
-                // again against libraries this save already changed (#392).
-                const auto pathOfId = [&](std::int64_t id) -> std::optional<std::string> {
-                    for (const auto &node : writer.playlistTree()) {
-                        if (node.id == id) {
-                            return m_playlist + "/" + node.name;
-                        }
-                    }
-                    return std::nullopt;
-                };
                 // A folder paired with its "<name> tracks" playlist is
-                // written there (#361).
-                std::string path = m_playlist;
+                // written there by the child's id (#361), the child decided
+                // before the first write (makePioneerTracksChildren(), #392).
+                const std::string path = m_playlist;
                 const auto madeChild = tracksChildren.find(a.format);
-                if (madeChild == tracksChildren.end() && (!a.add.empty() || !a.remove.empty())) {
-                    if (const auto child = plannedChild.find("onelibrary"); child != plannedChild.end()) {
-                        path = child->second.path;
-                        if (writer.playlistCountAtPath(path) != 1) {
-                            throw std::runtime_error("OneLibrary has more than one \"" + path
-                                                     + "\", so Seabass cannot tell which one holds the tracks of \""
-                                                     + m_playlist + "\". Rename one of them in rekordbox, then save again.");
-                        }
-                    }
-                }
                 // Tracks an older build listed against the folder go into
                 // its "<name> tracks" playlist first, in their order; those
                 // Engine's playlist lacks are only taken off (#361).
@@ -722,9 +704,6 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                         drop.push_back(track.filePath);
                     }
                     removed += writer.moveFolderTracksTo(m_playlist, madeChild->second.id, drop).second;
-                    if (const auto childPath = pathOfId(madeChild->second.id)) {
-                        path = *childPath;
-                    }
                 }
                 // A row gone since the scan (the leftover repair in the
                 // same save removes it) has nothing to add or take out.
@@ -739,7 +718,10 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
                 for (const auto &track : a.remove) {
                     try {
-                        removed += writer.removeFromPlaylist(path, track.filePath) ? 1 : 0;
+                        const bool lost = madeChild != tracksChildren.end()
+                                              ? writer.removeFromPlaylistById(madeChild->second.id, track.filePath)
+                                              : writer.removeFromPlaylist(path, track.filePath);
+                        removed += lost ? 1 : 0;
                     } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                     }
                 }

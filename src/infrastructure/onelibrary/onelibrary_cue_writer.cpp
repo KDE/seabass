@@ -2005,6 +2005,27 @@ bool OneLibraryCueWriter::removeFromPlaylist(const std::string &playlistPath, co
         throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + playlistPath
                                  + "\", so none was changed. Rename one of them first.");
     }
+    return takeFromPlaylist(*playlistId, contentPath, filePath, playlistPath);
+}
+
+bool OneLibraryCueWriter::removeFromPlaylistById(int64_t playlistId, const std::string &filePath)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    SqlCipherStatement there(db, "SELECT coalesce(name, '') FROM playlist WHERE playlist_id = ?");
+    there.bindInt64(1, playlistId);
+    if (!there.step()) {
+        throw std::runtime_error("onelibrary: no playlist " + std::to_string(playlistId));
+    }
+    const std::string name = there.columnText(0);
+    return takeFromPlaylist(playlistId, toContentPath(m_stickRoot, filePath), filePath, name);
+}
+
+bool OneLibraryCueWriter::takeFromPlaylist(int64_t playlistIdValue, const std::string &contentPath,
+                                           const std::string &filePath, const std::string &playlistPath)
+{
+    SqlCipherDb &db = writeConnection();
+    const std::optional<int64_t> playlistId = playlistIdValue;
     const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
     if (contentIds.empty()) {
         throw OneLibraryRowMissing("onelibrary: no content row lists " + filePath);

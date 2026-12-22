@@ -288,6 +288,37 @@ int main(int argc, char **argv)
     }
     std::cout << "step 7 (a removal leaves no gap) OK\n";
 
+    // 8. Two playlists spelling "G/Twin" (the folder G's "Twin" and a
+    //    top-level title, #324): by the path neither is touched; by its id
+    //    one loses the track and the other keeps it (#392).
+    {
+        const std::string track = file("Tone Artist 02", "Tone Album 03", "a07.mp3");
+        w.createPlaylist("", "G", true);
+        w.createPlaylist("G", "Twin", false);
+        const std::int64_t title = w.createPlaylistUnder(0, "G/Twin", false);
+        std::int64_t inFolder = 0;
+        std::int64_t folder = 0;
+        for (const auto &n : w.playlistTree()) {
+            folder = n.name == "G" && n.isFolder ? n.id : folder;
+        }
+        for (const auto &n : w.playlistTree()) {
+            inFolder = n.name == "Twin" && n.parentId == folder ? n.id : inFolder;
+        }
+        assert(inFolder != 0 && title != 0);
+        assert(w.addToPlaylistById(inFolder, track) && w.addToPlaylistById(title, track));
+        bool refused = false;
+        try {
+            (void)w.removeFromPlaylist("G/Twin", track);
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        assert(refused && "two playlists spell the path: neither by the path");
+        assert(w.removeFromPlaylistById(inFolder, track));
+        assert(w.playlistContentById(inFolder).empty() && w.playlistContentById(title).size() == 1);
+        assert(!w.removeFromPlaylistById(inFolder, track) && "already gone");
+    }
+    std::cout << "step 8 (a removal by id between two of one path) OK\n";
+
     writer.reset();
     std::error_code ignored;
     fs::remove_all(stick, ignored);

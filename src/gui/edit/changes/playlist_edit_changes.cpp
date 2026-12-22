@@ -927,7 +927,7 @@ PioneerTracksChildPlan planPioneerTracksChild(
                && child->parentId == *folderId && !child->isFolder) {
         plan.refusal = unsureTracksChildText(
             format == "onelibrary" ? QStringLiteral("OneLibrary") : productName(domain::product_names::kRekordbox),
-            folderPath, QString::fromStdString(folderPath), child->name,
+            folderPath, QString::fromStdString(folder->name), child->name,
             domain::playlistTracksChildName(folder->name), filesOf && filesOf(childId).empty(), outcome);
     }
     return plan;

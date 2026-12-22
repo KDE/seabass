@@ -630,6 +630,10 @@ public:
     // playlist or a folder.
     bool addToPlaylistById(int64_t playlistId, const std::string &filePath);
     bool removeFromPlaylist(const std::string &playlistPath, const std::string &filePath);
+    // The same removal, from the playlist with this id (playlistTree()):
+    // for a caller that found it by its row, which a same-named sibling
+    // cannot make ambiguous (#392). Throws when the id is no playlist.
+    bool removeFromPlaylistById(int64_t playlistId, const std::string &filePath);
     // The tracks an older build listed against the folder at
     // `folderPath`, which a folder cannot hold (#361), moved in their
     // order to the end of the playlist `playlistId`; those whose file is
@@ -810,6 +814,10 @@ private:
     // what kind of node it is: the path form keeps writing where it always
     // has, addToPlaylistById refuses a folder first.
     bool appendToPlaylist(int64_t playlistId, const std::string &filePath);
+    // removeFromPlaylist()'s write, `playlistPath` naming the playlist in
+    // what it throws.
+    bool takeFromPlaylist(int64_t playlistId, const std::string &contentPath, const std::string &filePath,
+                          const std::string &playlistPath);
     // Both renamePlaylist forms once they have found the row: `shown`
     // names it in a message.
     bool renamePlaylistRow(int64_t id, const std::string &name, const std::string &shown);
