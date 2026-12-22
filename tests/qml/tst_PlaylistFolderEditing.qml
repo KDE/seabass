@@ -2857,6 +2857,11 @@ TestCase {
         edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Box/Only", picked[1], "Picked's", -1);
         compare(settledEdits(edits), "\"Box/Only\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
                 "Save it is \"Crate/Only\". Edit it there, or Save first.", "an add where missing by the old path");
+        // One not on the stick yet, by the old path: the import would
+        // make a second "Box" after the rename.
+        edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Box/New Here", picked[1], "Picked's", -1);
+        compare(settledEdits(edits), "\"Box/New Here\" is in \"Box\", which waits to be renamed \"Crate\": until " +
+                "you Save it is \"Crate/New Here\". Save first, then add to it.", "a new one where missing by the old path");
         compare(session.pendingCount, 1, "nothing staged by the old path");
 
         // Made where missing, moved into or given a new folder by the new

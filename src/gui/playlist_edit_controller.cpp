@@ -2007,6 +2007,14 @@ QString PlaylistEditController::whereMissingRefusal(const QString &playlist) con
                                   "menu), then add to it.")
                 .arg(r.from, r.to);
         }
+        // Inside a renamed folder by its old name, not on the stick yet:
+        // the import would make a fresh folder of the old name after the
+        // rename (#405). One that is there oldNameRefusal() says.
+        if (m_staged.count(r.id) > 0 && within(playlist, r.path) && playlist != r.path) {
+            return QStringLiteral("\"%1\" is in \"%2\", which waits to be renamed \"%3\": until you Save it is "
+                                  "\"%4\". Save first, then add to it.")
+                .arg(playlist, r.path, r.to, r.to + playlist.mid(r.path.size()));
+        }
         // Inside a renamed folder by its new name: the import would make
         // it where the stick has no such folder yet (#405).
         if (m_staged.count(r.id) > 0 && within(playlist, r.to) && playlist != r.to) {
