@@ -29,6 +29,8 @@ FocusScope {
 
     // title | scores | settings | playing | paused | levelend | over | entry | won
     property string mode: "title"
+    // The screen the help came from, and goes back to.
+    property string previousMode: "title"
     property var game: null
     property var unlocked: []
     property int selected: 0
@@ -160,6 +162,23 @@ FocusScope {
         if (mode === "paused") {
             mode = "playing"
             audio.resume()
+        }
+    }
+
+    // Help opens over the title or a paused game; a running game pauses first.
+    function showHelp() {
+        if (mode === "playing") {
+            pause()
+        }
+        if (mode === "title" || mode === "paused") {
+            previousMode = mode
+            mode = "help"
+        }
+    }
+
+    function closeHelp() {
+        if (mode === "help") {
+            mode = previousMode
         }
     }
 
@@ -410,7 +429,8 @@ FocusScope {
             ctx.imageSmoothingEnabled = false
             const t = root.ticks
             const g = root.game
-            const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won")
+            const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won"
+                                 || (root.mode === "help" && root.previousMode === "paused"))
             const cam = playing ? g.cam : t * 0.4
             const bands = ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"]
             for (let i = 0; i < bands.length; i++) {
@@ -683,6 +703,7 @@ FocusScope {
                     scores: qsTr("High scores"),
                     settings: qsTr("Settings"),
                     paused: qsTr("Paused"),
+                    help: qsTr("How to play"),
                     levelend: qsTr("Level complete"),
                     over: qsTr("Game over"),
                     entry: qsTr("New high score"),
@@ -704,13 +725,13 @@ FocusScope {
                         return qsTr("%1. Score %2").arg(root.endReason).arg(root.finalScore)
                     }
                     if (root.mode === "paused") {
-                        return qsTr("Press P to go on, Escape for the title")
+                        return qsTr("Press P to go on, Escape for the title, ? for help")
                     }
                     if (root.mode === "settings") {
                         return qsTr("Difficulty. Enter picks, Escape goes back")
                     }
                     if (root.mode === "title") {
-                        return qsTr("Arrows or WASD swim, Space blows bubbles, C throws a harpoon, P pauses, M mutes")
+                        return qsTr("Arrows or WASD swim, Space blows bubbles, C throws a harpoon, P pauses, M mutes, ? helps")
                     }
                     return ""
                 }
@@ -773,6 +794,39 @@ FocusScope {
                 }
             }
 
+            // The help screen: one block per topic.
+            Repeater {
+                model: root.mode === "help" ? [
+                    { head: qsTr("Swim and shoot"),
+                      body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on.") },
+                    { head: qsTr("Pick up"),
+                      body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
+                    { head: qsTr("Watch out"),
+                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once.") },
+                    { head: qsTr("The kraken"),
+                      body: qsTr("A kraken waits at the end of every level. A harpoon hurts it five times as much as a bubble, so save them for the fight.") }
+                ] : []
+                delegate: Column {
+                    required property var modelData
+                    width: parent.width
+                    spacing: Theme.tightSpacing
+                    Text {
+                        width: parent.width
+                        color: "#ffcf4a"
+                        font.pointSize: Theme.fontNormal
+                        font.bold: true
+                        text: modelData.head
+                    }
+                    Text {
+                        width: parent.width
+                        color: "#eef4f7"
+                        font.pointSize: Theme.fontSmall
+                        wrapMode: Text.WordWrap
+                        text: modelData.body
+                    }
+                }
+            }
+
             // The name of a new high score.
             Rectangle {
                 visible: root.mode === "entry"
@@ -824,7 +878,7 @@ FocusScope {
                 text: qsTr("No scores yet")
             }
             Text {
-                visible: root.mode === "scores" || root.mode === "over" || root.mode === "won"
+                visible: root.mode === "scores" || root.mode === "over" || root.mode === "won" || root.mode === "help"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 color: "#ffcf4a"
@@ -852,6 +906,18 @@ FocusScope {
         const h = held
         if (k === Qt.Key_M) {
             store.muted = !store.muted
+            event.accepted = true
+            return
+        }
+        // "?" is Shift and / on most keyboards, so the text decides too.
+        const question = k === Qt.Key_Question || k === Qt.Key_F1 || event.text === "?"
+        if (mode === "help") {
+            if (question || k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { closeHelp() }
+            event.accepted = true
+            return
+        }
+        if (question && (mode === "playing" || mode === "paused" || mode === "title")) {
+            showHelp()
             event.accepted = true
             return
         }

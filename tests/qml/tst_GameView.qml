@@ -131,4 +131,22 @@ TestCase {
         compare(view.gameStore.highScores[0].difficulty, "hard");
         compare(view.difficultyLabel("hard"), qsTr("Hard"));
     }
+
+    function test_questionMarkShowsHelp() {
+        const view = makeView(scratch + "-g");
+        keyClick(Qt.Key_Question, Qt.ShiftModifier);
+        compare(view.mode, "help");
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "title");
+        view.selected = view.menuItems.findIndex(item => item.id === "new");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        keyClick(Qt.Key_Question, Qt.ShiftModifier);
+        compare(view.mode, "help");
+        compare(view.previousMode, "paused", "a running game must pause under the help");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "paused");
+        keyClick(Qt.Key_P);
+        compare(view.mode, "playing");
+    }
 }
