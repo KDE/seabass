@@ -81,6 +81,18 @@ TestCase {
             function carryOn() { carryOnCalls += 1; }
             function carryOnAnyway() { carryOnAnywayCalls += 1; }
             function archivePathForLabel(label) { return defaultBackupDirectory + "/" + label + ".zip"; }
+            // The record of unfinished restores (#232), keyed here by mount point.
+            property int unfinishedRevision: 0
+            property var unfinished: ({})
+            property var leaveCalls: []
+            function unfinishedRestoreFor(mountPoint) { return unfinished[mountPoint] || ({}); }
+            function leaveStickAsItIs(mountPoint) {
+                leaveCalls = leaveCalls.concat([mountPoint]);
+                const rest = Object.assign({}, unfinished);
+                delete rest[mountPoint];
+                unfinished = rest;
+                unfinishedRevision += 1;
+            }
         }
     }
 
@@ -520,6 +532,50 @@ TestCase {
         compare(controller.carryOnAnywayCalls, 1, "accepted: the restore carries on");
         controller.canCarryOn = false;
         tryCompare(row, "visible", false);
+    }
+
+    // A restore of the selected stick that did not finish in an earlier run (#232): the page says so,
+    // names the backup and chooses it, once, and Leave the Stick as It Is forgets the record.
+    function test_unfinishedRestoreNote() {
+        const other = "/home/u/Seabass Backups/OTHER.zip";
+        const controller = createTemporaryObject(liveDisksControllerComponent, testCase,
+                                                 {disks: [makeDisk({})], nextDisks: [makeDisk({})]});
+        controller.unfinished = {"/media/STICK": {found: true, backupName: "OTHER", archivePath: other,
+                                                  archiveFound: true, archiveChanged: false, exact: false,
+                                                  stickLabel: "STICK", startedUtc: "2026-12-20T20:00:00Z",
+                                                  stoppedUtc: "2026-12-20T20:05:00Z"}};
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controller: controller, appSettingsController: fakeAppSettings()});
+        const note = findChild(page, "unfinishedNote");
+        tryCompare(note, "visible", true);
+        const text = findChild(page, "unfinishedNoteText").text;
+        verify(text.indexOf("OTHER") >= 0 && text.indexOf("did not finish") >= 0, text);
+        compare(controller.archivePath, other, "the backup of the unfinished restore is chosen");
+        verify(controller.analyzeCalls.indexOf("/media/STICK") >= 0, "and compared with the stick");
+
+        // The user picks another backup: it is not taken back.
+        page.chooseArchive("/home/u/Seabass Backups/STICK.zip");
+        compare(controller.archivePath, "/home/u/Seabass Backups/STICK.zip");
+
+        // Carry On of this run speaks instead of the note.
+        controller.canCarryOn = true;
+        tryCompare(note, "visible", false);
+        controller.canCarryOn = false;
+        tryCompare(note, "visible", true);
+
+        verify(waitForPolish(page.Window.window));
+        const leave = findChild(page, "leaveStickAsItIsButton");
+        tryVerify(() => leave.width > 0 && leave.height > 0, 2000, "the button is laid out");
+        mouseClick(leave);
+        compare(controller.leaveCalls, ["/media/STICK"], "the record of this stick is forgotten");
+        tryCompare(note, "visible", false);
+
+        // A record that cannot be read: said, with nothing to forget.
+        controller.unfinished = {"/media/STICK": {unknown: true}};
+        controller.unfinishedRevision += 1;
+        tryCompare(note, "visible", true);
+        verify(findChild(page, "unfinishedNoteText").text.indexOf("cannot tell") >= 0);
+        compare(leave.visible, false);
     }
 
     // The real order (#232 S6b review MUST 1): a pulled restore ends in a

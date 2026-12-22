@@ -189,10 +189,61 @@ Page {
         root.analyzeSelectedDrive();
     }
 
+    // A restore of the selected stick that did not finish (#232): its record, or an empty map.
+    // Re-read when the record changes or another drive is selected.
+    readonly property var unfinishedRestore: {
+        if (root.controller.unfinishedRevision < 0 || !root.controller.unfinishedRestoreFor || root.selectedDisk === null
+                || root.selectedDisk.usable !== true) {
+            return ({});
+        }
+        return root.controller.unfinishedRestoreFor(root.selectedDisk.mountPoint) || ({});
+    }
+    // The note is for a restore of an earlier run: Carry On speaks for this one.
+    readonly property bool showUnfinishedNote: (root.unfinishedRestore.found === true
+                                                || root.unfinishedRestore.unknown === true)
+        && root.controller.restoring !== true && root.controller.canCarryOn !== true
+        && root.controller.waitingForStick !== true
+    readonly property string unfinishedNoteText: {
+        const r = root.unfinishedRestore;
+        if (r.unknown === true) {
+            return "Seabass cannot read its list of unfinished restores, so it cannot tell whether this stick was "
+                + "fully restored.";
+        }
+        if (r.found !== true) {
+            return "";
+        }
+        const when = root.friendlyTimestamp(r.stoppedUtc || r.startedUtc);
+        let text = "A restore of this stick from " + r.backupName + " did not finish"
+            + (when.length > 0 ? " (" + when + ")" : "") + ", so it holds only part of that backup. ";
+        if (r.archiveFound !== true) {
+            text += "That backup is no longer where it was: choose it below to restore it again.";
+        } else if (r.archiveChanged === true) {
+            text += "That backup has changed since. Restoring it again puts the changed backup on the stick.";
+        } else {
+            text += "That backup is chosen below: restore it again to finish.";
+        }
+        return text;
+    }
+    // The drive the backup of its unfinished restore was chosen for, once, so a backup the user
+    // picks afterwards is not taken back.
+    property string unfinishedPreselectedFor: ""
+    function preselectUnfinishedArchive() {
+        const r = root.unfinishedRestore;
+        if (r.found !== true || r.archiveFound !== true || root.preselectedArchivePath.length > 0
+                || root.unfinishedPreselectedFor === root.selectedDisk.mountPoint) {
+            return;
+        }
+        root.unfinishedPreselectedFor = root.selectedDisk.mountPoint;
+        root.controller.archivePath = r.archivePath;
+    }
+
     // Compares the backup with the selected drive, or drops the preview
     // when there is no usable drive to compare it with.
     function analyzeSelectedDrive() {
         if (!root.controller.analyze) return;
+        if (root.selectedDisk !== null && root.selectedDisk.usable === true) {
+            root.preselectUnfinishedArchive();
+        }
         root.controller.analyze(root.selectedDisk !== null && root.selectedDisk.usable === true
             ? root.selectedDisk.mountPoint : "");
     }
@@ -672,6 +723,36 @@ Page {
                     objectName: "carryOnButton"
                     text: "Carry On"
                     onClicked: root.controller.carryOn()
+                }
+            }
+            ColumnLayout {
+                objectName: "unfinishedNote"
+                Layout.fillWidth: true
+                visible: root.showUnfinishedNote
+                spacing: 4
+                Label {
+                    objectName: "unfinishedNoteText"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.warnIcon
+                    text: root.unfinishedNoteText
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.unfinishedRestore.found === true
+                    spacing: 8
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: "Or keep the stick as it is now: Seabass stops reminding you, and the files the "
+                            + "restore did not put back stay missing."
+                    }
+                    Button {
+                        objectName: "leaveStickAsItIsButton"
+                        text: "Leave the Stick as It Is"
+                        onClicked: root.controller.leaveStickAsItIs(root.selectedDisk.mountPoint)
+                    }
                 }
             }
 
