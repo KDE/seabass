@@ -67,8 +67,24 @@ Page {
 
     Component.onCompleted: root.controller.analyze(root.stickLabel, root.rekordboxPath, root.enginePath)
 
+    // Every change staged is this page's own (#371): its Save, pressed
+    // once every question is answered, runs in the background on the bar
+    // at the foot of the window, and the page may be left meanwhile.
+    // Anything another page staged keeps the modal save; so do Undo Last
+    // Save, the Save in the unsaved-changes dialog and Remember this export
+    // (a save() of the record alone).
+    readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
+        && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
+    Binding {
+        target: editHost.session
+        property: "backgroundTag"
+        value: root.ownBatchStaged ? "rekordbox-export-sync" : ""
+        when: editHost.session !== null && editHost.session !== undefined
+    }
+
     EditSessionHost {
         id: editHost
+        savesInBackground: root.ownBatchStaged
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "rekordbox-export-sync"
         saveLabel: "Sync Engine"
@@ -112,7 +128,8 @@ Page {
         }
     }
     function sayWholeSave(summary) {
-        if (!summary || !(summary.written > 0)) {
+        // A save in the background is said on the bar (#371), once.
+        if (!summary || !(summary.written > 0) || (summary.backgroundTag || "").length > 0) {
             return;
         }
         const whole = !(summary.error && summary.error.length > 0)

@@ -571,6 +571,38 @@ TestCase {
         compare(note.visible, false);
     }
 
+    // Remember this export stays modal (#371): it stages the record, a
+    // change of this page's own, and calls the session's save() itself,
+    // which never runs in the background whatever the page's tag. The
+    // fixture's proposal is never empty, so the button is not offered on
+    // it: the same steps, with this page's own rows staged.
+    function test_rememberExportStaysModal() {
+        const page = openOnAFreshCopy(false, true);
+        for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                            "cuesToEngine", "restoresToRekordbox"]) {
+            page.controller.setSectionIncluded(name, false);
+        }
+        const create = createRow(page);
+        for (const m of rowsDependingOn(page, rowData(page, create, "key"))) {
+            mouseClick(findChild(rowItem(page, m), "rowCheck"));
+        }
+        mouseClick(findChild(page.header, "stageButton"));
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        verify(session !== null);
+        compare(session.backgroundTag, "rekordbox-export-sync", "the batch is all this page's");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        verify(session.writingPassively !== true, "not passive");
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.passive, false, "saved in the modal dialog");
+        compare((EditSessionRegistry.backgroundResults.find(r => r.libraryId === session.libraryId) || null), null,
+                "and leaves no line on the bar");
+        tryCompare(page.controller, "busy", false, 120000);
+    }
+
     function test_aSmallSelectionSavedThroughTheHost() {
         // Saves to the stick: on a copy of its own, so the shared one the
         // other tests read stays as the fixture made it.
@@ -612,14 +644,18 @@ TestCase {
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.warning, "", JSON.stringify(summary));
         compare(summary.written, summary.total);
-        // The save is confirmed by the toast, in the summary's words, not
-        // by a dialog to close (#97). Looked at here, while it is up: it
-        // hides by itself, and the analysis below can outlast it.
-        const toast = findChild(page, "savedToast");
-        verify(toast !== null, "the page has its confirmation toast");
-        const said = summary.written + " " + summary.unit + " " + summary.verb;
-        tryVerify(() => toast.showing && findChild(toast, "confirmationToastLabel").text === said,
-                  5000, "the toast says the save");
+        // The batch is all this page's: the save ran in the background, on
+        // the bar at the foot of the window (#371), and how it ended is the
+        // bar's line, not a toast over the page as well, nor a dialog.
+        compare(summary.passive, true, "the save ran in the background");
+        compare(summary.backgroundTag, "rekordbox-export-sync");
+        const line = EditSessionRegistry.backgroundResults.find(r => r.libraryId === session.libraryId) || null;
+        verify(line !== null, "its line is on the bar");
+        compare(line.kind, "whole", line.text);
+        verify(line.text.indexOf(" on ") > 0, line.text);
+        wait(300);
+        compare(findChild(page, "savedToast").showing, false, "the page does not say it again");
+        EditSessionRegistry.dismissBackgroundResult(line.id);
 
         // Analysed again: the record is there, and what is left is what
         // nobody decided, now Engine's own, and the conflicts that remain.
