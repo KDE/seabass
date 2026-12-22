@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Whole workflows (#245) on MP3s with a non-zero lead-in, in all three
 // libraries of tests/fixtures/cue-offsets:
