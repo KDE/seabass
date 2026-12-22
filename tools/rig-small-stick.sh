@@ -41,6 +41,16 @@ small_stick_refused() {  # what udisksctl said
     esac
 }
 
+# macOS: whether <device> is a whole disk that hdiutil has attached from <image>.
+small_stick_is_ours() {  # <device> <image>
+    [[ "$1" =~ ^/dev/disk[0-9]+$ ]] || return 1
+    hdiutil info | awk -v device="$1" -v image="$2" '
+        /^=+$/ { mine = 0 }
+        /^image-path/ { sub(/^image-path[ \t]*:[ \t]*/, ""); mine = ($0 == image) }
+        mine && $1 == device { found = 1 }
+        END { exit !found }'
+}
+
 # Makes and mounts the stick; its mount point is left in small_stick_mount.
 # Clusters of 32 KiB, as on the real sticks.
 small_stick_make() {  # <folder for the image> <fixture> [MB, default 400]
@@ -52,6 +62,12 @@ small_stick_make() {  # <folder for the image> <fixture> [MB, default 400]
         hdiutil create -size "${mb}m" -type SPARSE -layout NONE "$folder/rigsmall" >/dev/null || return 1
         small_stick_device=$(hdiutil attach -nomount "$folder/rigsmall.sparseimage" | awk 'NR==1 {print $1}')
         [ -n "$small_stick_device" ] || return 1
+        # The one line here that formats a device: it has to be our image's.
+        if ! small_stick_is_ours "$small_stick_device" "$(cd "$folder" && pwd -P)/rigsmall.sparseimage"; then
+            echo "$small_stick_device is not shown as $folder/rigsmall.sparseimage: not formatting it"
+            small_stick_device=""  # nor detaching what may not be ours
+            return 1
+        fi
         newfs_exfat -b 32768 -v "$small_stick_label" "$small_stick_device" >/dev/null || return 1
         diskutil mount "$small_stick_device" >/dev/null || return 1
     else

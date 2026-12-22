@@ -462,7 +462,8 @@ references_unchanged() {
 suite_was_gated() {
     [ "$(uname -s)" = Linux ] && [ "${RIG_HUMAN_CHECKS:-due}" != all ] || return 1
     [ -n "${RIG_GATE_GREEN:-}" ] && [ "$RIG_GATE_GREEN" = "$(rig_human_gated_head)" ] || return 1
-    [ -z "$(git -C "$(rig_human_gated_repo)" status --porcelain --untracked-files=no 2>&1)" ]
+    # Untracked files count too: a new test is built, and no gate has run it.
+    [ -z "$(git -C "$(rig_human_gated_repo)" status --porcelain --untracked-files=normal 2>&1)" ]
 }
 
 suite() {
@@ -733,6 +734,7 @@ f4_stick() {
     small_stick_remove "$out/small-stick" || return 1
     if ! small_stick_make "$out/small-stick" "$root/tests/fixtures/anonymized_library"; then
         echo "the small virtual stick could not be made"
+        small_stick_remove "$out/small-stick" || echo "and could not be removed: $small_stick_device"
         return 1
     fi
     F4_STICK="$small_stick_mount"
@@ -789,6 +791,8 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
     # is written for real, and A's spare gigabytes cost minutes where B's cost
     # the better part of an hour for exactly the same proof.
     f4_stick || return 1
+    # The greps below judge these runs, so no earlier check's lines may be left.
+    rm -f "$out"/live-*FullStick*.txt
     local rig_catalog_baseline="$rig_catalog_baseline" rig_catalog_digest_baseline="$rig_catalog_digest_baseline"
     if ! f4_real_stick; then
         rig_catalog_baseline="$out/catalog-baseline-small.txt"
