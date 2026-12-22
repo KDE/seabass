@@ -227,4 +227,62 @@ TestCase {
         verify(scene.second.checked, "a chosen radio button was unchosen");
         compare(scene.chosen, 2);
     }
+
+    Component {
+        id: bareBoxComponent
+        SeabassCheckBox {}
+    }
+
+    // The width of a box with no words is the indicator and the control's
+    // padding, whatever the style's background asks for. FluentWinUI3's is
+    // 73 px wide, and before the box sized itself an unlabelled one took all
+    // 73 of every track row it sat in, squeezing the title beside it.
+    function test_anUnlabelledBoxIsAsWideAsItsIndicatorAndPadding() {
+        var box = createTemporaryObject(bareBoxComponent, testCase);
+        verify(box !== null);
+        var ind = findChild(box, "seabassCheckIndicator");
+        verify(ind !== null, "no indicator");
+        var wanted = ind.width + box.leftPadding + box.rightPadding;
+        compare(box.implicitWidth, wanted,
+                "an unlabelled box is " + box.implicitWidth + " px wide, its indicator and padding " + wanted);
+        verify(box.implicitWidth < 2 * ind.width + box.leftPadding + box.rightPadding + 1,
+               "the box is " + box.implicitWidth + " px for an indicator of " + ind.width);
+    }
+
+    // Words take what they need beside the box.
+    function test_aLabelledBoxCoversItsIndicatorAndItsText() {
+        var scene = createTemporaryObject(sceneComponent, testCase, {color: Theme.rowEven});
+        waitForRendering(scene);
+        var box = scene.box;
+        var ind = findChild(box, "seabassCheckIndicator");
+        var label = box.contentItem;
+        var textWidth = label.implicitWidth - label.leftPadding - label.rightPadding;
+        verify(textWidth > 0, "the words have no width");
+        verify(box.implicitWidth >= ind.width + box.spacing + textWidth + box.leftPadding + box.rightPadding - 0.5,
+               "the box is " + box.implicitWidth + " px, short of its indicator and words");
+        verify(box.width >= box.implicitWidth - 0.5);
+    }
+
+    // What the box draws and answers to stays inside it: the indicator, the
+    // focus frame around it (the background's, where a style has one) and
+    // the spot that takes a click.
+    function test_theIndicatorAndTheHitAreaAreNotClipped() {
+        var box = createTemporaryObject(bareBoxComponent, testCase, {x: 20, y: 10});
+        verify(box !== null);
+        waitForRendering(box);
+        var ind = findChild(box, "seabassCheckIndicator");
+        verify(ind.x >= 0 && ind.x + ind.width <= box.width + 0.5,
+               "the indicator spans " + ind.x + ".." + (ind.x + ind.width) + " in a box " + box.width + " wide");
+        verify(ind.y >= 0 && ind.y + ind.height <= box.height + 0.5, "the indicator runs past the box's height");
+        if (box.background) {
+            verify(box.background.x >= -0.5 && box.background.x + box.background.width <= box.width + 0.5,
+                   "the style's frame spans " + box.background.x + ".." + (box.background.x + box.background.width)
+                   + " in a box " + box.width + " wide");
+        }
+        compare(box.checked, false);
+        mouseClick(box, ind.x + ind.width / 2, box.height / 2);
+        compare(box.checked, true, "a click on the indicator did not tick the box");
+        mouseClick(box, box.width - 1, box.height / 2);
+        compare(box.checked, false, "a click at the box's right edge did not take");
+    }
 }
