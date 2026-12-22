@@ -1173,6 +1173,59 @@ TestCase {
         }
     }
 
+    // Opened again while its save still runs: no row or preview read
+    // starts before the save ends, and once it ends whole nothing is
+    // staged on the page.
+    function test_aPageOpenedDuringItsSaveWaitsAndEndsClean() {
+        const stick = t73();
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "");
+        waitSettled(o.c);
+        clickOn(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 11);
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        const save = findChild(o.page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
+        verify(stickFixture.holdTheSaveAtItsStart(stick), "the save waits before it writes");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        let page = null;
+        let reads = -1;
+        try {
+            mouseClick(save);
+            verify(session.writing && session.writingPassively, "on the bar");
+            o.page.destroy();
+            wait(0);
+            page = createTemporaryObject(pageComponent, testCase, {
+                rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+            tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+            const c = page.controller;
+            compare(c.stagedCount, 11, "it knows the save running is its own");
+            reads = c.rowAnalysisReads;
+            for (let i = 0; i < c.tracks.count; ++i) {
+                c.requestRowAnalysis(c.tracks.get(i).rekordboxId);
+            }
+            wait(1000);
+            compare(c.rowAnalysisReads, reads, "no row read while the save runs");
+            compare(c.previewBusy, false, "no preview read while the save runs");
+            verify(session.writing, "still running");
+        } finally {
+            stickFixture.letTheSaveStart(stick);
+        }
+        tryVerify(() => summary !== null, 300000, "the save ends");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.written, 11);
+        tryCompare(page.controller, "stagedCount", 0, 5000, "nothing staged after a whole save");
+        compare(session.pendingCount, 0);
+        waitSettled(page.controller, "worked out once the save is done");
+        tryVerify(() => page.controller.rowAnalysisReads > reads, 30000, "the rows are read once it is done");
+        for (const l of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(l.id);
+        }
+    }
+
     // What another page staged on the stick is never taken as this page's.
     function test_aReopenedPageLeavesAnotherPagesChanges() {
         const stick = t73();
