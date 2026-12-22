@@ -6296,6 +6296,8 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME align_playlist_change_test COMMAND align_playlist_change_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree)
+    add_test(NAME align_playlist_states_test COMMAND align_playlist_change_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree states)
 
     # Sync after Rekordbox Export's changes, each through the save loop on a
     # copy of the anonymized fixture, with Undo. OwnedChange first: the

@@ -193,6 +193,30 @@ TestCase {
         verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
     }
 
+    // Another playlist of Engine's where the folder of a conflict is now
+    // (#411): it says to settle that one first. Nothing to follow; it can
+    // still be deleted.
+    function test_aRowHeldByAConflictCannotBeFollowed() {
+        const why = "Seabass cannot make the libraries match here yet: the conflict for \"Crate\" is about the folder too.";
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        const follows = (row) => controller.playlistDifferences[0].references
+            .map((r) => findChild(row, "match_" + r.format)).filter((b) => b !== null && b.visible).length;
+        const rows = findChild(page, "playlistDifferences");
+        verify(follows(rows.itemAt(0)) > 0, "it can be followed");
+        verify(!findChild(rows.itemAt(0), "playlistHeldBy").visible, "and says nothing");
+        controller.playlistDifferences = [Object.assign({}, controller.playlistDifferences[0], {heldBy: why})]
+            .concat(controller.playlistDifferences.slice(1));
+        waitForRendering(page);
+        const held = findChild(rows.itemAt(0), "playlistHeldBy");
+        verify(held.visible && held.height > 0 && held.width <= rows.itemAt(0).width, "inside its row");
+        compare(held.text, why);
+        compare(follows(rows.itemAt(0)), 0, "nothing to follow");
+        verify(findChild(rows.itemAt(0), "deletePlaylistButton").visible, "it can be deleted");
+        verify(!findChild(rows.itemAt(1), "playlistHeldBy").visible, "the other row is as it was");
+    }
+
     // Following Engine for a playlist that holds playlists there fills a
     // folder's "<name> tracks" on the Pioneer side: said before Save (#361).
     function test_theTipSaysWhereATracksPlaylistIsMade() {

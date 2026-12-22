@@ -2563,10 +2563,10 @@ public:
 
     // #361: pairs the top-level folder `folder` in export.pdb and OneLibrary
     // with its "<folder> tracks" playlist directly inside it, as Seabass's
-    // own add does, for the Engine playlist at path `folder` (engine id 1:
-    // nothing here reads Engine for it). Written straight to the stick's
+    // own add does, for the Engine playlist at path `enginePath`, or `folder`
+    // without one (engine id 1: nothing here reads Engine for it). Written straight to the stick's
     // pairing file. False when a side lacks the folder or the playlist.
-    Q_INVOKABLE bool pairTracksChild(const QString &stickRoot, const QString &folder)
+    Q_INVOKABLE bool pairTracksChild(const QString &stickRoot, const QString &folder, const QString &enginePath = {})
     {
         namespace domain = seabass::domain;
         const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
@@ -2581,7 +2581,8 @@ public:
                 for (const auto &inner : tree) {
                     if (inner.parentId == top.id && !inner.isFolder && inner.name == child) {
                         pairs.push_back({format, static_cast<std::int64_t>(top.id),
-                                         static_cast<std::int64_t>(inner.id), 1, name});
+                                         static_cast<std::int64_t>(inner.id), 1,
+                                         enginePath.isEmpty() ? name : enginePath.toStdString()});
                         return true;
                     }
                 }

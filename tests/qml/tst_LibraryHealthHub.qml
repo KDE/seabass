@@ -1207,6 +1207,37 @@ TestCase {
         compare(stickFixture.sha256(database), before, "Engine's database as it was");
     }
 
+    // #411: the folder "Bag" was Engine's "Holder" when it was paired, and
+    // Engine has a "Bag" of its own. Following that one would write into
+    // the folder and drop the pairing: its row waits for the conflict.
+    function test_anotherEnginePlaylistAtTheFolderWaitsForTheConflict() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.plantFolder(stick, "Bag", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, "Bag/Bag tracks", ["rekordbox", "onelibrary"], 3, ["Bag", "Bag tracks"]);
+        compare(files.length, 3);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Holder"], [files[0], files[1]], []), "Engine's Holder");
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Bag"], [files[2]], []), "Engine's own Bag");
+        verify(stickFixture.pairTracksChild(stick, "Bag", "Holder"), "paired");
+        verify(stickFixture.renamePlaylistIn(stick, ["rekordbox", "onelibrary"], ["Bag", "Bag tracks"], "Mine"));
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const rowOf = (name) => controller.playlistDifferences.find((d) => d.name === name);
+        verify(rowOf("Holder") !== undefined && rowOf("Holder").conflict.length > 0, "Holder is the conflict");
+        const bag = rowOf("Bag");
+        verify(bag !== undefined && bag.conflict === "", "Bag keeps its row");
+        verify(bag.heldBy.indexOf("the conflict for \"Holder\" is about the folder \"Bag\" too") > 0, bag.heldBy);
+        controller.alignPlaylist("Bag", "engine");
+        compare(controller.errorMessage, bag.heldBy, "it says why");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        verify(session === null || session.pendingCount === 0, "nothing staged");
+    }
+
     // #327/#328: a playlist inside a folder, followed from rekordbox, is
     // made inside that folder in OneLibrary. Only Engine builds folders it
     // lacks, and the fixture's Engine shares no tracks with the other two,

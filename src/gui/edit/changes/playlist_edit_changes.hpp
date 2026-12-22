@@ -291,6 +291,9 @@ struct TracksChildConflict
     std::string enginePath;
     std::set<std::string> covers;
     QString text;
+    // Playlists that keep their own row, but cannot be followed before
+    // this is settled: another one of Engine's where the folder is now.
+    std::set<std::string> holds;
 };
 std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure);
 
@@ -892,8 +895,9 @@ std::vector<std::string> oneLibraryPlaylistFiles(infrastructure::onelibrary::One
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                               const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
 // #411: the same for a child that was renamed, by the scan's rule
-// (domain::judgeRenamedTracksChild()): `own`, or `refusal` when Seabass
-// cannot tell, neither for any other playlist. Read before the first
+// (domain::judgeRenamedTracksChild()): `own`, or `refusal` when `path` is
+// one the conflict over such a child stands for, or its folder's; neither
+// for any other playlist. Read before the first
 // write; `filesOf` gives a playlist's files by its id.
 struct RenamedTracksChildAt
 {

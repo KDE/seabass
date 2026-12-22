@@ -114,7 +114,7 @@ HealthCheckPage {
             : (root.differences.length === 1 ? "One playlist does" : root.differences.length + " playlists do")
               + " not hold the same tracks in every library on this stick. A Pioneer player reads the "
               + "rekordbox side and a Denon player the Engine side, so the set changes with the player. "
-              + (root.differences.every((d) => (d.conflict ?? "").length > 0)
+              + (root.differences.every((d) => (d.conflict ?? "").length + (d.heldBy ?? "").length > 0)
                  ? "Seabass cannot make them match by itself: each says why, and what you can do."
                  : "Pick which library each playlist should follow; Seabass makes the others match. Only tracks "
                    + "every library lists are compared, and order is not. A track added to a playlist goes at its "
@@ -198,6 +198,7 @@ HealthCheckPage {
                     id: playlistRow
                     required property var modelData
                     readonly property string conflict: modelData.conflict ?? ""
+                    readonly property string heldBy: modelData.heldBy ?? ""
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.tightSpacing
                     spacing: Theme.tightSpacing
@@ -228,6 +229,16 @@ HealthCheckPage {
                         color: Theme.warnText
                         text: "Conflict: " + playlistRow.conflict
                     }
+                    // A conflict over its folder comes first: it can be
+                    // deleted, not followed.
+                    Label {
+                        objectName: "playlistHeldBy"
+                        visible: playlistRow.heldBy.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnText
+                        text: playlistRow.heldBy
+                    }
                     // Two playlists of one spelling are one row (#324):
                     // why following leaves one of them alone.
                     Label {
@@ -254,6 +265,7 @@ HealthCheckPage {
                                 readonly property bool hasWork: modelData.adds + modelData.removes + modelData.swaps > 0
                                     || (modelData.creates ?? []).length > 0
                                 visible: hasWork && playlistRow.modelData.staged.length === 0
+                                    && playlistRow.heldBy.length === 0
                                 text: "Follow " + modelData.library
                                 enabled: !consistencyController?.busy && !consistencyController?.writing
                                     && !consistencyController?.stickReadOnly

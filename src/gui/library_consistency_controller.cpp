@@ -655,7 +655,14 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 });
                 const auto stopBetween = [&cancel]() { cancel.throwIfCancelled(); };
                 auto differences = domain::findPlaylistDifferences(index, stopBetween);
+                std::map<std::string, QString> heldBy;
                 for (const TracksChildConflict &conflict : tracksChildConflicts(unsure)) {
+                    for (const auto &path : conflict.holds) {
+                        heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "
+                                                      "\"%1\" is about the folder \"%2\" too. Settle that one first, "
+                                                      "then check the library again.")
+                                           .arg(QString::fromStdString(conflict.enginePath), QString::fromStdString(path));
+                    }
                     std::erase_if(differences, [&](const auto &d) { return conflict.covers.contains(d.name); });
                     PlaylistFinding finding;
                     finding.difference.name = conflict.enginePath;
@@ -731,6 +738,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 for (auto &difference : differences) {
                     cancel.throwIfCancelled();
                     PlaylistFinding finding;
+                    if (const auto held = heldBy.find(difference.name); held != heldBy.end()) {
+                        finding.heldBy = held->second;
+                    }
                     if (const auto twin = twins.find(difference.name); twin != twins.end()) {
                         finding.twinsAtScan = twin->second;
                     }
@@ -2667,6 +2677,7 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
         m["name"] = QString::fromStdString(d.name);
         m["missingSomewhere"] = d.missingSomewhere();
         m["conflict"] = finding.conflict;
+        m["heldBy"] = finding.heldBy;
         QVariantList sides;
         for (const auto &side : d.sides) {
             QVariantMap sm;
@@ -2820,6 +2831,10 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     }
     if (!finding->conflict.isEmpty()) {
         setErrorMessage(finding->conflict);
+        return;
+    }
+    if (!finding->heldBy.isEmpty()) {
+        setErrorMessage(finding->heldBy);
         return;
     }
     const auto alignments = finding->byReference.find(ref);
