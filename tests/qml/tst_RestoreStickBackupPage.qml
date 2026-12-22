@@ -1453,7 +1453,8 @@ TestCase {
             {tag: "missing-tracks-only", kind: "missingTracksOnly", popups: 0,
              status: "Backup restored. 15402 files written."},
             {tag: "write-error-too", kind: "writeErrorAndMissingTracks", popups: 1,
-             status: "Restored 15402 files, but with problems."},
+             status: "Restored 15402 files, but with problems. 1 file could not be written, so the USB Stick "
+                     + "is only partly restored. Restoring again may finish it."},
         ];
     }
     function test_oneFileWrittenIsNotOneFiles() {

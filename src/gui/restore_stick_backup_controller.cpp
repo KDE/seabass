@@ -1009,20 +1009,24 @@ void RestoreStickBackupController::onRestoreFinished()
         // and then offers Carry On; one that ended for a reason of its own
         // (done, stopped, refused, thrown) waits for nothing. The drive
         // gone is usually heard only after the run said so, so a late
-        // pull counts when it did.
+        // pull counts when how it failed fits one: the target gone, a
+        // read of the backup failed (its drive went), or a write onto a
+        // target whose mount still answers failed.
         const bool usable = thrown.isEmpty() && result && result->refusal.isEmpty();
         const RestoreSummary::Status status = usable ? result->summary.status : RestoreSummary::Status::Failed;
         const bool driveRemoved = usable && result->summary.driveRemoved;
+        const bool lateCounts =
+            driveRemoved || (usable && (result->summary.archiveReadFailed || result->summary.targetWriteFailed));
         const bool ownEnd = !usable || status == RestoreSummary::Status::Restored
                             || status == RestoreSummary::Status::Cancelled
-                            || !(driveRemoved || m_rerun.pulledWhileRunning());
+                            || !(lateCounts || m_rerun.pulledWhileRunning());
         if (usable) {
             m_lastStamps = result->summary.libraryStamps;
             if (!m_runIsCarryOn && result->summary.extrasFound) {
                 m_extrasAtStop = result->summary.extrasFound;
             }
         }
-        m_rerun.end(false, driveRemoved, ownEnd);
+        m_rerun.end(false, lateCounts, ownEnd);
     }
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);
@@ -1043,6 +1047,30 @@ void RestoreStickBackupController::onRestoreFinished()
     }
     applySummary(result->summary);
 }
+
+namespace {
+// #232: a restore that could not put every file back leaves the stick
+// only partly restored; said with what to do next. Empty when every file
+// got there (the problems were of another kind).
+QString unfinishedSentence(const RestoreSummary &s)
+{
+    const std::size_t missed = s.writeErrors.size();
+    if (missed == 0 && !s.archiveReadFailed) {
+        return {};
+    }
+    const QString files = missed == 0   ? QStringLiteral("Some files")
+                          : missed == 1 ? QStringLiteral("1 file")
+                                        : QStringLiteral("%1 files").arg(missed);
+    if (s.archiveReadFailed) {
+        return QStringLiteral(" %1 could not be read from the backup, so the USB Stick is only partly restored. "
+                              "Plug in the drive with the backup and the USB Stick, and restore again.")
+            .arg(files);
+    }
+    return QStringLiteral(" %1 could not be written, so the USB Stick is only partly restored. "
+                          "Restoring again may finish it.")
+        .arg(files);
+}
+}  // namespace
 
 void RestoreStickBackupController::applySummary(const RestoreSummary &s)
 {
@@ -1146,7 +1174,8 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
                                  .arg(s.partial.size())
                              + notesAfter);
         } else {
-            setStatusMessage(QStringLiteral("Restored %1 files, but with problems.").arg(s.filesWritten) + notesAfter);
+            setStatusMessage(QStringLiteral("Restored %1 files, but with problems.").arg(s.filesWritten)
+                             + unfinishedSentence(s) + notesAfter);
         }
         emit actionFeedback(m_statusMessage, true, QString());
         break;

@@ -253,6 +253,13 @@ struct RestoreSummary
     // mid-restore): a known situation with its own way forward, which
     // the message says, rather than a failure of the restore itself.
     bool driveRemoved = false;
+    // A read of the backup failed part way (its drive went, #232), and a
+    // write onto the target failed for a reason other than a full disk
+    // (a stick whose mount still answers after the pull). Neither is a
+    // pull by itself; a pull heard just after the run ended counts when
+    // one of them is set.
+    bool archiveReadFailed = false;
+    bool targetWriteFailed = false;
     // Stopped in the compare phase, before the restore touched the
     // stick's library: no file written, none removed, no folder made
     // (the archive's own lock and journal, when it is kept on the stick,
@@ -371,5 +378,9 @@ std::string restoreAsideMainRecord(const std::filesystem::path &main);
 // and their records written. A test copies the folder there: what a
 // stick pulled at that moment holds.
 inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMainHookForTesting;
+
+// Test hook: called before every read of the backup during a restore; a
+// test throws ArchiveIoError from it to stand for the backup's drive gone.
+inline std::function<void()> restoreArchiveReadForTesting;
 
 }  // namespace seabass::application

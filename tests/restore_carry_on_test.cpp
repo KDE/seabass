@@ -36,6 +36,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -44,6 +45,7 @@ using namespace seabass::application;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::pathToQString;
 using seabass::gui::RestoreStickBackupController;
+using seabass::infrastructure::stick_backup::ArchiveIoError;
 namespace fs = std::filesystem;
 
 namespace
@@ -372,6 +374,91 @@ void aPulledRestoreOffersCarryOn(Case c)
     expect(!page.canCarryOn() && !page.rerunForTesting().waiting(), what + "nothing is offered any more");
 }
 
+// Review MUST 4: a pull heard only after the run ended still counts when
+// how the run failed fits it. `archiveSide`: the backup's stick goes, and
+// every read of the backup after that fails; otherwise the target goes
+// but its mount still answers, so writes fail with the folder still there.
+void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
+{
+    const std::string what = archiveSide ? "late pull of the backup's stick: " : "late pull, mount still answers: ";
+    Fixture f(archiveSide);
+    RestoreStickBackupController page;
+    page.rerunForTesting().watchForTesting().setCheck(
+        [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+    QStringList outcomes;
+    QObject::connect(&page, &RestoreStickBackupController::outcome, &page,
+                     [&outcomes](const QString &kind, const QString &, int) { outcomes << kind; });
+    int runs = 0;
+    bool wasBusy = false;
+    QObject::connect(&page, &RestoreStickBackupController::busyChanged, &page, [&] {
+        if (page.busy() && !wasBusy) {
+            ++runs;
+        }
+        wasBusy = page.busy();
+    });
+
+    const fs::path archiveAway = f.root / "ARCH-away";
+    std::atomic<bool> pulled = false;
+    std::atomic<bool> readsFail = false;
+    restoreArchiveReadForTesting = [&readsFail] {
+        if (readsFail) {
+            throw ArchiveIoError("Input/output error");
+        }
+    };
+    const fs::path target = f.target;
+    const fs::path away = f.away;
+    const fs::path archiveStick = f.archiveStick;
+    RestoreStickBackupController::setRestoreProgressHookForTesting(
+        [&, archiveSide](const RestoreProgress &progress, CancellationToken &) {
+            if (progress.phase != RestoreProgress::Phase::Writing || pulled.exchange(true)) {
+                return;
+            }
+            if (archiveSide) {
+                fs::rename(archiveStick, archiveAway);
+                readsFail = true;
+            } else {
+                // The old mount point answers, but nothing can be made on it.
+                fs::rename(target, away);
+                writeFile(target / "Contents", "");
+                writeFile(target / "PIONEER", "");
+            }
+        });
+
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(f.mount());
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    runs = 0;
+    page.restore(f.mount(), false);
+    spinUntil([&] { return runs == 1 && !page.busy(); });
+    RestoreStickBackupController::setRestoreProgressHookForTesting({});
+    // The system tells of the pull only now, after the run ended.
+    const QString gone = archiveSide ? pathToQString(f.archiveStick) : f.mount();
+    seabass::gui::StickEvents::instance().announceStickGone(gone);
+    spinABit();
+    expect(pulled && runs == 1 && !outcomes.isEmpty() && outcomes.back() != QStringLiteral("done"),
+           what + "the first run ran and did not finish", outcomes.join(QLatin1Char(',')).toStdString());
+    expect(page.rerunForTesting().waiting(), what + "the late pull is waited for");
+    expect(page.statusMessage().contains(QStringLiteral("only partly restored")),
+           what + "the page says the stick is only partly restored", page.statusMessage().toStdString());
+
+    readsFail = false;
+    if (archiveSide) {
+        fs::rename(archiveAway, archiveStick);
+        seabass::gui::StickEvents::instance().announceStickBack(gone, QStringLiteral("hardware"), QStringLiteral("uuid-R"));
+    } else {
+        fs::remove_all(f.target);
+        f.putBack();
+    }
+    spinUntil([&] { return page.canCarryOn(); }, 500);
+    expect(page.canCarryOn(), what + "back, Carry On is offered");
+    if (page.canCarryOn()) {
+        page.carryOn();
+        spinUntil([&] { return runs == 2 && !page.busy(); });
+        expect(restoredWhole(f), what + "Carry On restored the backup's files");
+    }
+    restoreArchiveReadForTesting = {};
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -391,6 +478,8 @@ int main(int argc, char **argv)
                          Case::AnotherBackupPickedWhileWaiting}) {
         aPulledRestoreOffersCarryOn(c);
     }
+    aLatePullAfterFailedIoIsWaitedFor(true);
+    aLatePullAfterFailedIoIsWaitedFor(false);
 
     fs::remove_all(sandbox, ec);
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;

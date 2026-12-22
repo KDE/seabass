@@ -16,6 +16,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <string>
 #include <fstream>
@@ -184,10 +185,59 @@ std::size_t countUnreadableEntries(const Zip64Reader &reader)
     return unreadable;
 }
 
+// Every read of the backup passes through here, so one flag knows whether
+// any of them failed for a read error: what the backup's drive pulled
+// from under a restore looks like (#232). An entry that reads but does not
+// verify throws ArchiveFormatError, which is not that.
+class ReadWatchedArchiveFile final : public ArchiveFile
+{
+public:
+    ReadWatchedArchiveFile(const ArchiveFile &file, std::shared_ptr<std::atomic<bool>> failed)
+        : m_file(file), m_failed(std::move(failed))
+    {
+    }
+    std::uint64_t size() const override
+    {
+        return watch([&] { return m_file.size(); });
+    }
+    void readAt(std::uint64_t offset, std::span<std::byte> out) const override
+    {
+        watch([&] {
+            if (restoreArchiveReadForTesting) {
+                restoreArchiveReadForTesting();
+            }
+            m_file.readAt(offset, out);
+        });
+    }
+    void append(std::span<const std::byte>) override { throw ArchiveIoError("the backup is read only here"); }
+    void truncate(std::uint64_t) override { throw ArchiveIoError("the backup is read only here"); }
+    void barrier() override {}
+
+private:
+    template<typename F>
+    auto watch(F &&f) const -> decltype(f())
+    {
+        try {
+            return f();
+        } catch (const ArchiveDiskFullError &) {
+            throw;
+        } catch (const ArchiveIoError &) {
+            m_failed->store(true);
+            throw;
+        }
+    }
+    const ArchiveFile &m_file;
+    std::shared_ptr<std::atomic<bool>> m_failed;
+};
+
 struct Opened
 {
     std::unique_ptr<PosixArchiveFile> archive;
     std::unique_ptr<PosixArchiveFile> journal;
+    // Whether a read of the backup failed (ReadWatchedArchiveFile), and the
+    // archive read through that watch. Before `settled`, which reads it.
+    std::shared_ptr<std::atomic<bool>> ioFailed = std::make_shared<std::atomic<bool>>(false);
+    std::unique_ptr<ReadWatchedArchiveFile> watched;
     // Preview of an unfinished update: what the rollback will leave. Declared
     // before `reader`, which reads through it and must go first.
     std::unique_ptr<ArchiveFile> settled;
@@ -222,7 +272,11 @@ struct Opened
     // generation, if an update did not finish) but rolls nothing back.
     bool canWrite = true;
 
-    const ArchiveFile &readable() const { return settled ? *settled : *archive; }
+    const ArchiveFile &readable() const
+    {
+        return settled ? static_cast<const ArchiveFile &>(*settled)
+                       : watched ? static_cast<const ArchiveFile &>(*watched) : *archive;
+    }
 
     // The journal record of an update that did not finish, if there is one.
     // Read-only: looks at the journal, never clears it. `thorough` checks the
@@ -268,7 +322,7 @@ struct Opened
         if (archive->size() < record.preLength) {
             throw ArchiveIoError("the backup is shorter than its journaled pre-update length");
         }
-        settled = std::make_unique<SettledArchiveView>(*archive, record.preLength);
+        settled = std::make_unique<SettledArchiveView>(*watched, record.preLength);
         rollsBackUnfinishedUpdate = true;
     }
 
@@ -312,6 +366,7 @@ struct Opened
                     recovered = true;
                 }
             }
+            watched = std::make_unique<ReadWatchedArchiveFile>(*archive, ioFailed);
             // For a link, the journal may lie beside the file it points to,
             // where an update of that file put it.
             std::vector<fs::path> journals;
@@ -1401,7 +1456,29 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     return preview;
 }
 
+namespace {
+// What a run found out about how it failed, kept outside the summary so
+// every way out of executeRun() reports it (#232).
+struct RunFailures
+{
+    std::shared_ptr<std::atomic<bool>> archiveRead = std::make_shared<std::atomic<bool>>(false);
+    bool targetWrite = false;
+};
+
+RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures);
+}  // namespace
+
 RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, ProgressReporter &reporter)
+{
+    RunFailures failures;
+    RestoreSummary summary = executeRun(options, reporter, failures);
+    summary.archiveReadFailed = failures.archiveRead->load();
+    summary.targetWriteFailed = failures.targetWrite;
+    return summary;
+}
+
+namespace {
+RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
 {
     RestoreSummary summary;
     // Held for the whole call, before the recovering open below: recovery
@@ -1428,6 +1505,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         }
         opened.canWrite = false;
     }
+    opened.ioFailed = failures.archiveRead;
     if (!opened.open(options.archivePath, Opened::Journal::Recover)) {
         summary.message = opened.error;
         return summary;
@@ -1773,6 +1851,19 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     report(RestoreProgress::Phase::Writing);
     reporter.start("Restoring files", progress.filesTotal);
     bool targetLost = false;  // the target went during the restore: no file after that is written
+    // A write that failed, and not because the backup could not be read or
+    // the drive is full: what a stick whose mount still answers after the
+    // pull gives (#232).
+    const auto noteTargetWriteFailed = [&](std::uint64_t bytes) {
+        if (failures.archiveRead->load()) {
+            return;
+        }
+        // Room for the file and a little more: not a full disk.
+        const std::optional<std::uint64_t> free = freeBytesAtTarget();
+        if (!free || *free > bytes + (std::uint64_t{1} << 20)) {
+            failures.targetWrite = true;
+        }
+    };
     // `unconfirmed`: files written whose flush did not come back, so they are not told as complete.
     const auto driveGone = [&](std::size_t unconfirmed) {
         summary.status = RestoreSummary::Status::Failed;
@@ -1892,6 +1983,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                                                &keptTemps);
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
+            noteTargetWriteFailed(file.size);
             summary.filesFoundBadNotWritten +=
                 file.content == OnTarget::Differs || file.content == OnTarget::Unreadable ? 1 : 0;
             if (file.databaseMember) {
@@ -1934,6 +2026,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                 // flush at the end would not see it again.)
                 reporter.finish();
                 summary.writeErrors.push_back("the restored files could not all be written out to the drive: " + groupError);
+                noteTargetWriteFailed(0);
                 if (!fs::is_directory(options.targetRoot, ec)) {
                     ec.clear();
                     driveGone(written.size() - flushedFiles);
@@ -2370,6 +2463,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     summary.status = problems ? RestoreSummary::Status::RestoredWithProblems : RestoreSummary::Status::Restored;
     return summary;
 }
+}  // namespace
 
 std::string restoreAsideMainRecord(const fs::path &main)
 {
