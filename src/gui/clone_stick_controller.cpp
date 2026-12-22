@@ -20,6 +20,7 @@
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/archive_location.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
@@ -182,6 +183,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     // sticks that were picked, not to whichever ones are at these places by
     // the time it starts.
     m_sourceIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
+    m_halfRestoredConfirmedFor.clear();
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
     m_shownArchivePath = m_archivePath;
@@ -376,10 +378,52 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     emit progressChanged();
 }
 
+bool CloneStickController::askIfHalfRestored()
+{
+    const QString strongId = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
+    if (strongId.isEmpty() || strongId == m_halfRestoredConfirmedFor) {
+        return false;
+    }
+    const UnfinishedRestoreStore::Result found = UnfinishedRestoreStore().find(strongId);
+    if (found.lookup == UnfinishedRestoreStore::Lookup::None) {
+        return false;
+    }
+    QVariantMap info;
+    if (found.lookup == UnfinishedRestoreStore::Lookup::Unknown) {
+        info.insert(QStringLiteral("unknown"), true);
+    } else {
+        info.insert(QStringLiteral("backupName"), found.restore.backupName);
+        const auto same = [&](const QString &path) {
+            if (path.isEmpty() || found.restore.archivePath.isEmpty()) {
+                return false;
+            }
+            const QFileInfo a(path);
+            const QFileInfo b(found.restore.archivePath);
+            if (a.absoluteFilePath() == b.absoluteFilePath()) {
+                return true;
+            }
+            const QString ca = a.canonicalFilePath();
+            return !ca.isEmpty() && ca == b.canonicalFilePath();
+        };
+        info.insert(QStringLiteral("sameBackup"), same(m_archivePath) || same(m_shownArchivePath));
+    }
+    emit halfRestoredSource(info);
+    return true;
+}
+
+void CloneStickController::startAnyway(bool exact)
+{
+    m_halfRestoredConfirmedFor = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
+    start(exact);
+}
+
 void CloneStickController::start(bool exact)
 {
     if (busy() || m_sourceRoot.isEmpty() || m_targetRoot.isEmpty()) {
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
+        return;
+    }
+    if (askIfHalfRestored()) {
         return;
     }
     // The source's archive on disk is updated and the target is
@@ -555,6 +599,11 @@ void CloneStickController::onRunFinished()
             m_writeHold.releaseNothingWritten();
         } else {
             m_writeHold.release(result->refusal.isEmpty() && status == Status::Cloned);
+        }
+        // The target now holds the whole source: a restore that did not
+        // finish on it is nothing left to finish (#232).
+        if (result->refusal.isEmpty() && status == Status::Cloned && !m_targetIdAtRead.isEmpty()) {
+            UnfinishedRestoreStore().remove(m_targetIdAtRead);
         }
     } else {
         m_writeHold.release();

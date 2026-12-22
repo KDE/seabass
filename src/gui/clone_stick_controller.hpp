@@ -122,7 +122,13 @@ public:
                                const QString &targetLabel, const QString &backupDirectory);
     // Recomputes the preview (background).
     Q_INVOKABLE void refresh();
+    // Asks first (halfRestoredSource) when a restore did not finish on the
+    // source: its backup step would update the source's backup from the
+    // half-restored stick, and the target would get the half library (#232).
     Q_INVOKABLE void start(bool exact);
+    // The answer "Copy Anyway": starts and does not ask again for this
+    // source until the page is configured anew.
+    Q_INVOKABLE void startAnyway(bool exact);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last run's report and messages (the page's "Start Over").
@@ -145,6 +151,10 @@ signals:
     void errorMessageChanged();
     void statusMessageChanged();
     void actionFeedback(const QString &message, bool isError);
+    // start() found a note that a restore did not finish on the source.
+    // info: unknown (the note could not be read), backupName, sameBackup
+    // (the restore came from the backup this copy would update).
+    void halfRestoredSource(const QVariantMap &info);
     // The target stick was written to, so anything that read it before
     // is now wrong. Same reason as the restore page's: invalidating the
     // catalog cache stops the stale answer being reused, but nothing
@@ -173,6 +183,9 @@ private:
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
     DirectWriteHold m_writeHold;
+    // The source's strong id once "Copy Anyway" was answered for it.
+    QString m_halfRestoredConfirmedFor;
+    bool askIfHalfRestored();
     // While the copy runs: a restore that would read the source's backup,
     // write to the source or read a backup lying on it waits for the copy
     // (EditSessionRegistry::holdCopyFrom, #342).

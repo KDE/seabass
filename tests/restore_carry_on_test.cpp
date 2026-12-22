@@ -30,6 +30,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "gui/clone_stick_controller.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
@@ -582,6 +583,32 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         expect(askedTimes == 2 && fs::exists(f.archive.parent_path() / "SOURCE (2).zip")
                    && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize,
                what + "New Backup writes a new file and leaves the restored one as it was");
+    }
+    // So does a copy from it: its backup step would update that backup,
+    // and the new stick would get the half library.
+    {
+        seabass::gui::CloneStickController clone;
+        QVariantMap asked;
+        int askedTimes = 0;
+        QObject::connect(&clone, &seabass::gui::CloneStickController::halfRestoredSource, &clone,
+                         [&](const QVariantMap &info) {
+                             asked = info;
+                             ++askedTimes;
+                         });
+        const fs::path cloneTarget = f.target.parent_path() / "clone-target";
+        fs::create_directories(cloneTarget);
+        const auto archiveTime = fs::last_write_time(f.archive);
+        const auto archiveSize = fs::file_size(f.archive);
+        clone.configure(QStringLiteral("SOURCE"), pathToQString(f.target / "PIONEER"), QString(),
+                        pathToQString(cloneTarget), QStringLiteral("COPY"), pathToQString(f.archive.parent_path()));
+        spinUntil([&] { return !clone.busy(); }, 3000);
+        clone.start(false);
+        spinABit();
+        expect(askedTimes == 1 && asked.value(QStringLiteral("sameBackup")).toBool()
+                   && asked.value(QStringLiteral("backupName")).toString() == QStringLiteral("SOURCE") && !clone.busy()
+                   && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize
+                   && !fs::exists(cloneTarget / "PIONEER"),
+               what + "a copy from the half-restored stick asks first and writes nothing");
     }
 
     expect(page.canCarryOn(), what + "back, Carry On is offered");

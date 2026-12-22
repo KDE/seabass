@@ -106,6 +106,58 @@ Page {
         function onActionFeedback(message, isError) {
             messagePopup.show(message, isError, root.feedbackTitle(isError), root.feedbackWarns(isError));
         }
+        function onHalfRestoredSource(info) {
+            halfRestoredDialog.info = info;
+            halfRestoredDialog.open();
+        }
+    }
+
+    // A restore did not finish on the source (#232). Cancel is the default:
+    // the copy would update the source's backup from the half-restored
+    // stick and give the new stick the half library.
+    SeabassDialog {
+        id: halfRestoredDialog
+        objectName: "halfRestoredDialog"
+        property var info: ({})
+        severity: SeabassDialog.Question
+        closePolicy: Popup.NoAutoClose
+        title: root.sourceLabel + " is only partly restored"
+        headline: halfRestoredDialog.info.unknown === true
+            ? "Seabass could not read its note of unfinished restores, so " + root.sourceLabel
+              + " may be only partly restored. Copy it anyway?"
+            : halfRestoredDialog.info.sameBackup === true
+                ? "A restore from this backup did not finish on " + root.sourceLabel + ". The copy would replace "
+                  + "the backup's good copy with the half-restored stick."
+                : "A restore from \"" + (halfRestoredDialog.info.backupName || "") + "\" did not finish on "
+                  + root.sourceLabel + ". Copy it anyway?"
+        detailText: "Restore " + root.sourceLabel + " again to finish it, then copy it."
+        Component.onCompleted: halfRestoredDialog.markFooterDefault(halfRestoredCancelButton)
+        onOpened: {
+            halfRestoredDialog.markFooterDefault(halfRestoredCancelButton);
+            Qt.callLater(halfRestoredDialog.focusDefaultFooterButton);
+        }
+        footer: DialogButtonBox {
+            Button {
+                id: halfRestoredCancelButton
+                objectName: "halfRestoredCancelButton"
+                text: "Cancel"
+                focus: true
+                onActiveFocusChanged: if (activeFocus) halfRestoredDialog.selectFooterButton(halfRestoredCancelButton)
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: halfRestoredDialog.close()
+            }
+            Button {
+                // Never the default and never focused.
+                objectName: "halfRestoredCopyAnywayButton"
+                text: "Copy Anyway"
+                focusPolicy: Qt.NoFocus
+                DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
+                onClicked: {
+                    halfRestoredDialog.close();
+                    root.controller.startAnyway(exactCheckBox.checked);
+                }
+            }
+        }
     }
 
     header: ToolBar {
