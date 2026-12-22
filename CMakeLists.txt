@@ -5915,6 +5915,22 @@ if(TARGET seabass_edit)
     target_link_libraries(metronome_arguments_test PRIVATE Qt6::Core)
     add_test(NAME metronome_arguments_test COMMAND metronome_arguments_test)
 
+    # `seabass --justplay`: only the option starts the game.
+    add_executable(game_arguments_test tests/game_arguments_test.cpp src/gui/game_arguments.cpp)
+    target_include_directories(game_arguments_test PRIVATE src)
+    target_link_libraries(game_arguments_test PRIVATE Qt6::Core)
+    add_test(NAME game_arguments_test COMMAND game_arguments_test)
+
+    add_executable(game_store_test tests/game_store_test.cpp src/gui/game_store.cpp)
+    target_include_directories(game_store_test PRIVATE src)
+    target_link_libraries(game_store_test PRIVATE Qt6::Core Qt6::Qml)
+    add_test(NAME game_store_test COMMAND game_store_test)
+
+    add_executable(chiptune_test tests/chiptune_test.cpp src/gui/chiptune.cpp)
+    target_include_directories(chiptune_test PRIVATE src)
+    target_link_libraries(chiptune_test PRIVATE Qt6::Core Qt6::Qml Qt6::Multimedia)
+    add_test(NAME chiptune_test COMMAND chiptune_test)
+
     # docs/async-requests.md's seven rules, against gui::AsyncRequest.
     add_executable(async_request_test tests/async_request_test.cpp)
     target_include_directories(async_request_test PRIVATE src)

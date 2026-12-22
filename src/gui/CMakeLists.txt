@@ -282,6 +282,12 @@ set(SEABASS_GUI_SOURCES
     metronome_track.cpp
     metronome_arguments.hpp
     metronome_arguments.cpp
+    game_arguments.hpp
+    game_arguments.cpp
+    game_store.hpp
+    game_store.cpp
+    chiptune.hpp
+    chiptune.cpp
     scan_controller.hpp
     scan_controller.cpp
     listen_passes.hpp
