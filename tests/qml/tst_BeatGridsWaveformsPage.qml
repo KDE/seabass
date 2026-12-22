@@ -1122,6 +1122,57 @@ TestCase {
         }
     }
 
+    // The rest taken back keeps the options it was staged with, for the
+    // boxes and the summary: Waveforms off stays off (#371 review).
+    function test_aReopenedPageShowsTheOptionsItsRestHas() {
+        const stick = t73();
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        clickOn(findChild(o.page, "waveformsCheckBox"));
+        compare(o.c.waveforms, false);
+        waitSettled(o.c);
+        clickOn(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 1, "one beat grid to copy");
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        const save = findChild(o.page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
+        verify(stickFixture.holdTheSaveAtItsStart(stick), "the save waits before it writes");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        try {
+            mouseClick(save);
+            session.cancelWrite();
+        } finally {
+            stickFixture.letTheSaveStart(stick);
+        }
+        tryVerify(() => summary !== null, 300000, "the save ends");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 1, "the rest is still staged");
+        o.page.destroy();
+        wait(0);
+
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
+        const c = page.controller;
+        compare(c.stagedCount, 1);
+        compare(c.waveforms, false, "Waveforms as the rest was staged");
+        compare(c.grids, true);
+        compare(c.replaceEngineEdits, false);
+        compare(findChild(page, "waveformsCheckBox").checked, false, "and its box");
+        waitSettled(c);
+        compare(c.waveformsToCopy, 0, "no waveform to copy is promised");
+        compare(c.gridsToCopy, 1);
+        verify(findChild(page, "summaryLabel").text.indexOf("waveform") < 0, findChild(page, "summaryLabel").text);
+        clickOn(findChild(page, "stageButton"));
+        compare(session.pendingCount, 0);
+        for (const l of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(l.id);
+        }
+    }
+
     // What another page staged on the stick is never taken as this page's.
     function test_aReopenedPageLeavesAnotherPagesChanges() {
         const stick = t73();

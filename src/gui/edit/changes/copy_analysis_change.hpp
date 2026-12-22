@@ -198,6 +198,9 @@ public:
     // staged rest back by them (BeatGridsController::takeBackOwnRest()).
     const application::BeatGridCopyItem &item() const { return m_item; }
     const std::shared_ptr<AnalysisSaveTally> &tally() const { return m_tally; }
+    // The options the copy was staged with (beat grids, waveforms, what
+    // it may replace): shown again by a page that takes it back.
+    const application::AnalysisImportOptions &options() const { return m_options; }
 
     QString id() const override;
     QString description() const override;

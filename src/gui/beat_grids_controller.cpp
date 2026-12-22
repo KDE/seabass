@@ -2448,6 +2448,7 @@ void BeatGridsController::takeBackOwnRest()
     QString action;
     std::shared_ptr<AnalysisSaveTally> tally;
     QSet<QString> tracks;
+    std::optional<application::AnalysisImportOptions> copyOptions;
     for (const std::shared_ptr<PendingChange> &change : m_session->pendingChanges()) {
         QString kind;
         const application::BeatGridCopyItem *item = nullptr;
@@ -2475,6 +2476,11 @@ void BeatGridsController::takeBackOwnRest()
         if (!tally) {
             tally = *itsTally;
         }
+        if (!copyOptions) {
+            if (const auto *copy = dynamic_cast<const CopyAnalysisChange *>(change.get())) {
+                copyOptions = copy->options();
+            }
+        }
         ids << change->id();
         if (!item->rekordboxTrackId.empty()) {
             tracks.insert(QString::fromStdString(item->rekordboxTrackId));
@@ -2486,6 +2492,21 @@ void BeatGridsController::takeBackOwnRest()
     m_stagedIds = ids;
     m_stagedAction = action;
     m_tally = tally;
+    // A copy's options, as it was staged: the boxes and the summary say
+    // what that rest writes, not the page's defaults. Only on this page:
+    // no preference holds them. Restore and Let the Player Analyse Again
+    // have none of their own and leave them as they are.
+    if (copyOptions
+        && (m_options.grids != copyOptions->grids || m_options.waveforms != copyOptions->waveforms
+            || m_options.overwriteEngineEdits != copyOptions->overwriteEngineEdits
+            || m_options.overwritePlayerWaveforms != copyOptions->overwritePlayerWaveforms)) {
+        m_options.grids = copyOptions->grids;
+        m_options.waveforms = copyOptions->waveforms;
+        m_options.overwriteEngineEdits = copyOptions->overwriteEngineEdits;
+        m_options.overwritePlayerWaveforms = copyOptions->overwritePlayerWaveforms;
+        emit optionsChanged();
+        invalidateStates();
+    }
     if (!tracks.isEmpty() && !(m_ticked.contains(tracks) && tracks.contains(m_ticked))) {
         m_ticked = tracks;
         ++m_tickRevision;
