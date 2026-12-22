@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -128,6 +129,21 @@ bool waitUntil(const std::function<bool()> &done, int milliseconds = 120000)
 }
 
 }  // namespace
+
+// A change of stick A that writes nothing, for a save of A to be asked.
+class NothingChange : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:a-nothing"); }
+    QString description() const override { return QStringLiteral("nothing"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+};
+
+std::atomic<bool> prepareEntered{false};
+std::atomic<bool> prepareGo{false};
+std::atomic<bool> prepareThrows{false};
 
 int main(int argc, char **argv)
 {
@@ -484,6 +500,92 @@ int main(int argc, char **argv)
     }
     std::cout << "case 8 (what is saved is what the answers now given come to) OK\n";
 
+
+    // 9. While an export from A is prepared, a save of A is refused
+    //    (#371, S2): the staged rows would mix A before and after it. The
+    //    mark goes when the run ends well, fails or is cancelled, and when
+    //    the page goes, but not while the run's worker still reads A.
+    {
+        LibraryEditSession *onA = registry->openSession(registry->libraryIdForPath(a.pioneerPath()), QStringLiteral("STICKA"),
+                                                         a.pioneerPath(), a.enginePath());
+        require(onA != nullptr, "A has an edit session");
+        const QString rootA = QString::fromStdString(pathToUtf8(a.root));
+        PlaylistExportController::setPrepareGateForTesting([] {
+            prepareEntered = true;
+            while (!prepareGo) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (prepareThrows) {
+                throw std::runtime_error("the test preparation fails");
+            }
+        });
+        const auto held = [&](PlaylistExportController &c) {
+            prepareEntered = false;
+            prepareGo = false;
+            require(c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
+                    "prepared: " + c.errorMessage().toStdString());
+            require(waitUntil([] { return prepareEntered.load(); }), "the run reads A");
+        };
+        const auto marked = [&] { return !registry->libraryReadRefusal(rootA).isEmpty(); };
+        const auto markGone = [&] { return waitUntil([&] { return !marked(); }, 30000); };
+
+        // Ends well.
+        {
+            PlaylistExportController c;
+            held(c);
+            QVariantMap refused;
+            const auto connection = QObject::connect(onA, &LibraryEditSession::saveFinished,
+                                                     [&](const QVariantMap &summary) { refused = summary; });
+            require(onA->stage(std::make_unique<NothingChange>()), "a change of A");
+            onA->save();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+            QObject::disconnect(connection);
+            const QString error = refused.value(QStringLiteral("error")).toString();
+            require(error.startsWith(QStringLiteral("Not saved: Seabass is reading ")) && error.contains(QStringLiteral(
+                        "to prepare an export of its tracks to ")) && error.contains(QStringLiteral("Export Playlist first.")),
+                    "A's save is refused while the export reads it: " + error.toStdString());
+            require(!onA->writing() && onA->pendingCount() == 1, "nothing of A written, its change stays staged");
+            prepareGo = true;
+            require(waitUntil([&] { return !c.busy(); }), "the run lands");
+            require(markGone(), "the run over, A may be saved");
+            onA->save();
+            require(waitUntil([&] { return !onA->writing(); }) && onA->pendingCount() == 0, "and is saved");
+            c.dropStaged();
+        }
+        // Fails.
+        {
+            PlaylistExportController c;
+            prepareThrows = true;
+            held(c);
+            require(marked(), "marked while it reads");
+            prepareGo = true;
+            require(waitUntil([&] { return !c.busy(); }), "the failing run ends");
+            require(markGone(), "failed, the mark goes");
+            prepareThrows = false;
+        }
+        // Cancelled: the mark stays until the worker lets go of A.
+        {
+            PlaylistExportController c;
+            held(c);
+            c.cancel();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+            require(marked(), "cancelled, the worker still reads: marked");
+            prepareGo = true;
+            require(markGone(), "the worker done, the mark goes");
+        }
+        // The page goes while its run reads A.
+        {
+            auto *c = new PlaylistExportController;
+            held(*c);
+            delete c;
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+            require(marked(), "the page gone, its worker still reads: marked");
+            prepareGo = true;
+            require(markGone(), "the worker done, the mark goes");
+        }
+        PlaylistExportController::setPrepareGateForTesting({});
+    }
+    std::cout << "case 9 (a save of A waits for an export reading A) OK\n";
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
 }

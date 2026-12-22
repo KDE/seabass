@@ -508,7 +508,7 @@ public:
     // is held (#371). Set and let go on the GUI thread, by the session.
     // `reader`: what reads them, which the refusal names. The token may
     // be let go on any thread: a worker's copy goes when the worker does.
-    enum class LibraryReader { Save, MetadataBackup };
+    enum class LibraryReader { Save, MetadataBackup, ExportPrepare };
     std::shared_ptr<void> holdLibraryReads(const QStringList &paths, const QString &readerRoot,
                                            const QString &readerId, const QString &readerLabel,
                                            LibraryReader reader = LibraryReader::Save);

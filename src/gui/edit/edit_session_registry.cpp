@@ -1976,6 +1976,21 @@ QString EditSessionRegistry::libraryReadRefusal(const QString &root) const
                     .arg(stick);
             }
             QString reader = stickNameFor(reads.readerId, reads.readerLabel);
+            if (reads.reader == LibraryReader::ExportPrepare) {
+                QString name = jobStickName(root);
+                for (const auto &[id, session] : m_sessions) {
+                    if (session->stickRoot() == root) {
+                        name = stickNameFor(id, session->stickLabel());
+                        break;
+                    }
+                }
+                return QStringLiteral("Not saved: Seabass is reading %1 right now to prepare an export of its tracks "
+                                      "to %2, and a write to %1 now would mix the stick before and after in that "
+                                      "export. Nothing was written: save again when the export is prepared, or close "
+                                      "Export Playlist first.")
+                    .arg(name.isEmpty() ? QStringLiteral("the stick") : name,
+                         reader.isEmpty() ? QStringLiteral("another stick") : reader);
+            }
             if (reader.isEmpty()) {
                 reader = QStringLiteral("another stick");
             }

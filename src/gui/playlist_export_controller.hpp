@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include <map>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -62,6 +63,10 @@ class PlaylistExportController : public QObject
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY overviewChanged)
 
 public:
+    // For a test: run on the worker before each preparation reads
+    // anything; empty for none.
+    static void setPrepareGateForTesting(std::function<void()> gate);
+
     explicit PlaylistExportController(QObject *parent = nullptr);
     ~PlaylistExportController() override;
 
@@ -146,6 +151,10 @@ private:
     // Each preparing has a watcher of its own: a newer one supersedes it
     // and its late answer is swallowed. Last, so it goes first, waiting
     // a bounded moment for its worker.
+    // The stick exported from, marked as read while a run prepares the
+    // export (EditSessionRegistry::holdLibraryReads); the run's worker
+    // holds it too.
+    std::shared_ptr<void> m_prepareReadMark;
     AsyncRequest<PreparedPlaylistExport> m_prepare{this, [this]() { emit busyChanged(); }};
 };
 

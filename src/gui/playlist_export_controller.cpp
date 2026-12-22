@@ -23,6 +23,12 @@ namespace
 {
 
 // The stick a library folder (PIONEER or Engine Library) is on.
+std::function<void()> &prepareGate()
+{
+    static std::function<void()> gate;
+    return gate;
+}
+
 QString stickRootOf(const QString &rekordbox, const QString &engine)
 {
     const QString library = rekordbox.isEmpty() ? engine : rekordbox;
@@ -85,6 +91,11 @@ PlaylistExportController::PlaylistExportController(QObject *parent)
 // then lets it go. The worker writes nothing and holds its own copies of
 // the request and the token.
 PlaylistExportController::~PlaylistExportController() = default;
+
+void PlaylistExportController::setPrepareGateForTesting(std::function<void()> gate)
+{
+    prepareGate() = std::move(gate);
+}
 
 bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QString &sourceEngine,
                                        const QString &targetRekordbox, const QString &targetEngine,
@@ -322,17 +333,38 @@ bool PlaylistExportController::start()
     m_request.date = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();
     m_request.coverReader = readCoverPictures;
     m_request.pictureReader = readPictureFile;
+    // While the run reads the stick exported from, a save of it is refused
+    // (#371): the staged rows would mix it before and after. Held by the
+    // run's worker too, so it goes only once nothing reads that stick, on
+    // any ending and after the page is gone.
+    {
+        auto *registry = EditSessionRegistry::instance();
+        m_prepareReadMark = registry->holdLibraryReads(
+            QStringList{stickRootOf(m_request.sourceRekordboxPath, m_request.sourceEnginePath)}, QString(),
+            m_targetLibraryId, QString(), EditSessionRegistry::LibraryReader::ExportPrepare);
+    }
     // restart, not start: an answer changed, so a run for the same pair
     // of sticks is out of date and must not serve this one.
     m_prepare.restartOnSticks(
         QString::fromStdString(m_request.playlist),
         QStringList{stickRootOf(m_request.sourceRekordboxPath, m_request.sourceEnginePath),
                     stickRootOf(m_request.targetRekordboxPath, m_request.targetEnginePath)},
-        [request = m_request](application::CancellationToken cancel) { return preparePlaylistExport(request, cancel); },
+        [request = m_request, readMark = m_prepareReadMark, gate = prepareGate()](application::CancellationToken cancel) {
+            if (gate) {
+                gate();
+            }
+            return preparePlaylistExport(request, cancel);
+        },
         {
-            [this](PreparedPlaylistExport &&prepared) { onPrepared(std::move(prepared)); },
-            [this](const QString &message) { setErrorMessage(message); },
-            {},
+            [this](PreparedPlaylistExport &&prepared) {
+                m_prepareReadMark.reset();
+                onPrepared(std::move(prepared));
+            },
+            [this](const QString &message) {
+                m_prepareReadMark.reset();
+                setErrorMessage(message);
+            },
+            [this]() { m_prepareReadMark.reset(); },
         });
     return true;
 }
