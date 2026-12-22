@@ -242,8 +242,8 @@ TestCase {
         StackView { width: 1000; height: 800 }
     }
     function test_zBackLeavesAtOnceDuringABackgroundCleanUp() {
-        const stick = stickFixture.stickCopy(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
-                                             .replace(/^file:\/\//, ""));
+        const stick = stickFixture.stickCopy(decodeURIComponent(
+            Qt.resolvedUrl("../fixtures/anonymized_library").toString().replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1")));
         verify(stick.length > 0);
         const controller = createTemporaryObject(fakeController, testCase);
         const view = createTemporaryObject(stackComponent, testCase);
