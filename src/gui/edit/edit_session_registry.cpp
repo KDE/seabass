@@ -1697,15 +1697,29 @@ QString EditSessionRegistry::copyFromRefusal(const QString &libraryId, const QSt
     if (QString held = jobRefusal(libraryId, QStringLiteral("copyFrom"), mountPoint); !held.isEmpty()) {
         return held;
     }
-    if (m_archiveReads.empty()) {
-        return {};
-    }
     QString id = libraryId;
     if (id.isEmpty() && !mountPoint.isEmpty()) {
         id = m_mediaController ? m_mediaController->libraryIdForMountPoint(mountPoint) : QString();
         if (id.isEmpty()) {
             id = libraryIdReadFromMount(mountPoint);
         }
+    }
+    // A save of the stick running, a long one in the background too
+    // (#371): a copy of it would take its library halfway written.
+    if (const LibraryEditSession *session = id.isEmpty() ? nullptr : findSession(id); session && session->writing()) {
+        QString name = stickNameFor(id, session->stickLabel());
+        if (name.isEmpty()) {
+            name = QStringLiteral("this stick");
+        }
+        if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+            return QStringLiteral("Seabass is %1 %2 right now. Copy from it when that is done, or press Cancel on the "
+                                  "bar at the bottom of the window.")
+                .arg(doing, name);
+        }
+        return QStringLiteral("Seabass is saving changes to %1 right now. Copy from it when the save is done.").arg(name);
+    }
+    if (m_archiveReads.empty()) {
+        return {};
     }
     const auto it = id.isEmpty() ? m_archiveReads.end() : m_archiveReads.find(id);
     if (it == m_archiveReads.end()) {

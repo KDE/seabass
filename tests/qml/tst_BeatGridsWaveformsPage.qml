@@ -960,6 +960,56 @@ TestCase {
         compare(row(o.c, b01).gridState, "New");
     }
 
+    // The Save press after the last answer runs on the bar (#371): the
+    // batch is all this page's, so no dialog over the page, and how it
+    // ended is the bar's line, not the page's toast as well.
+    function test_saveRunsOnBar() {
+        const stick = t73();
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "");
+        waitSettled(o.c);
+        clickOn(findChild(o.page, "stageButton"));
+        compare(o.c.stagedCount, 11);
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        compare(findChild(o.page, "saveOverlay").backgroundTag, "beat-grids", "the batch is all this page's");
+        const save = findChild(o.page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
+        const saved = finished(session, () => mouseClick(save), "the save");
+        compare(saved.passive, true, JSON.stringify(saved));
+        compare(saved.backgroundTag, "beat-grids");
+        compare(findChild(o.page, "writeProgressDialog").visible, false, "no modal dialog over the page");
+        const line = EditSessionRegistry.backgroundResults.find(r => r.libraryId === o.libraryId) || null;
+        verify(line !== null, "its line is on the bar");
+        compare(line.kind, "whole", line.text);
+        compare(line.text, "11 tracks given rekordbox's analysis on USB Stick TESTSHARK.");
+        wait(300);
+        compare(findChild(o.page, "savedToast").showing, false, "the page does not say it again");
+        EditSessionRegistry.dismissBackgroundResult(line.id);
+    }
+
+    // While the page's own save runs in the background the rows' waveforms
+    // are not read from the stick it writes; they are once it is done.
+    function test_rowsWaitDuringOwnSave() {
+        const stick = t73();
+        const o = openOn(stick);
+        let ready = 0;
+        const count = () => { ++ready; };
+        o.c.rowAnalysisReady.connect(count);
+        try {
+            verify(stickFixture.holdBackgroundSave(stick, "beat-grids"), "a save of the page's stick in the background");
+            o.c.requestRowAnalysis(b01);
+            wait(1000);
+            compare(ready, 0, "no read while it writes");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
+        tryVerify(() => ready > 0, 30000, "read once it is done");
+        o.c.rowAnalysisReady.disconnect(count);
+        for (const l of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(l.id);
+        }
+    }
+
     // Copies T73 New's three rows (all analysed by a player), so their
     // analysis is kept, and leaves them ticked.
     function copyT73New(o) {

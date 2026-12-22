@@ -2093,6 +2093,31 @@ void aLongSaveLeavesItsResultOnTheBar()
 // the background goes through while stick A is backed up, and while a
 // backup of stick A is refused by a Sync saving A, a backup of stick B
 // starts beside it.
+// A copy of a stick (Duplicate Stick) whose beat grids are being copied in
+// the background (#371): refused, naming that save, until it is done. A
+// copy of another stick goes on.
+void aCopyFromAStickWaitsForItsBeatGridsSave()
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    Fixture f;
+    seabass::gui::LibraryEditSession *session = startHeldBackgroundSave(f.stickA, "STICKA", QStringLiteral("beat-grids"));
+    expect(session != nullptr, "beat grids of A copy in the background");
+    const QString said = registry->copyFromRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA));
+    expect(said.contains(QStringLiteral("copying beat grids and waveforms on")), "a copy from A waits, naming it",
+           said.toStdString());
+    expect(registry->copyFromRefusal(libraryIdOf(f.stickB), pathToQString(f.stickB)).isEmpty(),
+           "a copy from B goes on");
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    letHeldSaveGo = true;
+    spinUntil([&] { return finished.count() > 0; });
+    expect(registry->copyFromRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA)).isEmpty(),
+           "and from A once it is done");
+    for (const QVariant &l : registry->backgroundResults()) {
+        registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+    }
+    closeSessions({&f.stickA});
+}
+
 void aBackgroundSaveWaitsOnlyForItsOwnStick()
 {
     EditSessionRegistry *registry = EditSessionRegistry::instance();
@@ -2457,6 +2482,7 @@ int main(int argc, char **argv)
     aBackupKeepsOnlyItsStickFromSaving();
     aBackupKeepsTheStickItWritesToFromSaving();
     aBackgroundSaveWaitsOnlyForItsOwnStick();
+    aCopyFromAStickWaitsForItsBeatGridsSave();
     theDriveABackupWritesToIsHeldByWhereItIs();
     theDriveABackupWritesToIsFreeAfterACancelAndAFailure();
     aBackupWaitsForTheSaveOfTheStickItWritesTo();

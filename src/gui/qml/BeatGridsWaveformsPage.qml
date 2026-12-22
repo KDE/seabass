@@ -81,8 +81,21 @@ Page {
     // libraries are read again, the ticks that still apply kept.
     StackView.onActivated: root.controller.reloadIfStale()
 
+    // Every change staged is this page's own (#371): its Save, pressed
+    // once every question is answered, runs in the background on the bar
+    // at the foot of the window, and the page may be left meanwhile.
+    // Anything another page staged keeps the modal save; so do Undo Last
+    // Save and the Save in the unsaved-changes dialog.
+    readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
+        && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
+    // The save running now is said on the bar: the toast below then says
+    // nothing, the bar's line says how it ended.
+    property bool saveOnBar: false
+
     EditSessionHost {
         id: editHost
+        savesInBackground: root.ownBatchStaged
+        backgroundTag: root.ownBatchStaged ? "beat-grids" : ""
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         // A save that landed whole is said with the toast below, in this
         // page's words; anything short of that gets the summary dialog.
@@ -160,7 +173,7 @@ Page {
     Connections {
         target: root.controller
         function onSaveCounted(whole) {
-            if (whole) {
+            if (whole && !root.saveOnBar) {
                 savedToast.show(root.controller.lastSaveText);
             }
         }
@@ -173,6 +186,11 @@ Page {
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
+        function onStateChanged() {
+            if (editHost.session.writing) {
+                root.saveOnBar = editHost.session.backgroundSaveTag.length > 0;
+            }
+        }
         function onSaveFinished(summary) {
             if (SaveSummary.isUndo(summary) && !(summary.error && summary.error.length > 0)
                     && summary.written > 0) {
