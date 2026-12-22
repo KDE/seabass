@@ -17,6 +17,7 @@ PulledTaskRerun::PulledTaskRerun(QObject *parent) : QObject(parent), m_watch(thi
 {
     connect(&StickEvents::instance(), &StickEvents::stickGone, this, &PulledTaskRerun::onStickGone);
     connect(&m_watch, &StickReturnWatch::cameBackClean, this, &PulledTaskRerun::onCameBackClean);
+    connect(&m_watch, &StickReturnWatch::cameBackWithProblems, this, &PulledTaskRerun::onCameBackWithProblems);
     // The library compared is read the same way at begin() and when the
     // stick is back: from the mount, off the GUI thread under the watch's
     // time limit, so not through the registry and its media controller.
@@ -40,6 +41,8 @@ void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &stick
     m_watch.disarm();
     m_settle.stop();
     m_waitLimit.stop();
+    setCarryOnOffered(false);
+    m_carryOnWait = false;
     // One run again per run the user started: a stick that keeps dropping
     // out does not keep starting it.
     m_thisIsRerun = m_inRerun;
@@ -66,18 +69,19 @@ void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &stick
     m_running = true;
 }
 
-void PulledTaskRerun::end(bool nothingWritten, bool lateCounts)
+void PulledTaskRerun::end(bool nothingWritten, bool lateCounts, bool nothingWaits)
 {
     if (!m_running) {
         return;
     }
     m_running = false;
     m_heldToast.clear();
-    // Something written is S4's "Carry on", never a re-run.
-    if (!nothingWritten) {
+    if (nothingWaits) {
         m_pulled.clear();
         return;
     }
+    // Something written is never run again by itself, only offered.
+    m_carryOnWait = !nothingWritten;
     if (m_pulled.empty()) {
         if (lateCounts) {
             m_settle.start();  // the pull may be announced in a moment
@@ -91,7 +95,9 @@ void PulledTaskRerun::armIfOnePulled()
 {
     // Only one stick can be waited for; two gone is for the user to start
     // again.
-    if (m_pulled.size() != 1 || m_thisIsRerun) {
+    // The user presses "Carry on", so a run that began as a re-run may
+    // offer it too.
+    if (m_pulled.size() != 1 || (m_thisIsRerun && !m_carryOnWait)) {
         m_pulled.clear();
         return;
     }
@@ -108,7 +114,10 @@ void PulledTaskRerun::armIfOnePulled()
     const Tracked &gone = m_sticks[static_cast<std::size_t>(m_pulled.front())];
     m_watch.arm(gone.stick.mountPoint, gone.strongId, gone.libraryId, gone.stick.rekordboxPath,
                 gone.stick.enginePath);
-    m_waitLimit.start();
+    // Nothing starts by itself from a "Carry on" wait, so it may last.
+    if (!m_carryOnWait) {
+        m_waitLimit.start();
+    }
 }
 
 void PulledTaskRerun::cancel()
@@ -119,6 +128,25 @@ void PulledTaskRerun::cancel()
     m_running = false;
     m_pulled.clear();
     m_heldToast.clear();
+    m_carryOnWait = false;
+    setCarryOnOffered(false);
+}
+
+bool PulledTaskRerun::takeCarryOn()
+{
+    if (!m_carryOnOffered) {
+        return false;
+    }
+    setCarryOnOffered(false);
+    return true;
+}
+
+void PulledTaskRerun::setCarryOnOffered(bool offered)
+{
+    if (m_carryOnOffered != offered) {
+        m_carryOnOffered = offered;
+        emit carryOnChanged();
+    }
 }
 
 void PulledTaskRerun::announceWhenStarted()
@@ -141,6 +169,11 @@ void PulledTaskRerun::onStickGone(const QString &mountPoint)
     for (std::size_t i = 0; i < m_sticks.size(); ++i) {
         if (!application::samePath(m_sticks[i].stick.mountPoint.toStdString(), mountPoint.toStdString())) {
             continue;
+        }
+        if (m_carryOnOffered) {
+            // Gone again: what was checked is no longer known.
+            cancel();
+            return;
         }
         if (m_watch.armed()) {
             // Another of its sticks went while waiting: the user is at it,
@@ -176,6 +209,11 @@ void PulledTaskRerun::onCameBackClean()
         }
     }
     m_pulled.clear();
+    if (m_carryOnWait) {
+        m_carryOnWait = false;
+        setCarryOnOffered(true);
+        return;
+    }
     const QString what = m_what;
     m_heldToast.clear();
     m_holdToast = false;
@@ -195,6 +233,15 @@ void PulledTaskRerun::onCameBackClean()
         }
     }
     m_holdToast = false;
+}
+
+void PulledTaskRerun::onCameBackWithProblems(const QStringList &problems)
+{
+    const QString what = m_what;
+    cancel();
+    emit backWithProblems(what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, but ")
+                          + problems.join(QStringLiteral("; "))
+                          + QStringLiteral(". Run Check and Repair on the stick, or restore it from a backup."));
 }
 
 }  // namespace seabass::gui

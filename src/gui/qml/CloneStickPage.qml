@@ -223,6 +223,23 @@ Page {
                 color: Theme.danger
                 text: root.controller.errorMessage
             }
+            RowLayout {
+                objectName: "carryOnRow"
+                Layout.fillWidth: true
+                visible: root.controller.canCarryOn === true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: root.targetName + " is back and checked. Carry on plans the copy again from what is on "
+                        + "the sticks now; nothing is copied until you start it."
+                }
+                Button {
+                    objectName: "carryOnButton"
+                    text: "Carry On"
+                    onClicked: root.controller.carryOn()
+                }
+            }
 
             // ---- From / To ----
             PageSection {

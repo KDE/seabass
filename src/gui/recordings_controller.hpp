@@ -199,6 +199,10 @@ class RecordingsController : public QObject
     Q_PROPERTY(QString currentItem READ currentItem NOTIFY progressChanged)
     Q_PROPERTY(bool cancelRequested READ cancelRequested NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY messagesChanged)
+    // A delete had removed something when the stick was pulled, and that
+    // very stick is back and checked clean: the page offers "Carry on"
+    // (#232, class B).
+    Q_PROPERTY(bool canCarryOn READ canCarryOn NOTIFY carryOnChanged)
     // The page's KeepRecordingController; null for none.
     Q_PROPERTY(seabass::gui::KeepRecordingController *keepController READ keepController WRITE setKeepController
                    NOTIFY keepControllerChanged)
@@ -260,6 +264,10 @@ public:
     Q_INVOKABLE void deleteSelected();
     // Stops after the file in flight.
     Q_INVOKABLE void cancel();
+    // "Carry on": lists again, with what is left of the ticked ones
+    // ticked; nothing is deleted until the user presses Delete again.
+    Q_INVOKABLE void carryOn();
+    bool canCarryOn() const;
 
     // For a test only: seams handed to the use case (see
     // RecordingDeleteHooks), copied into each run when it starts, so a
@@ -268,6 +276,7 @@ public:
     PulledTaskRerun &rerunForTesting() { return m_rerun; }
 
 signals:
+    void carryOnChanged();
     void busyChanged();
     void listingChanged();
     void selectionChanged();
@@ -307,6 +316,7 @@ private:
     PulledTaskRerun m_rerun;
     std::vector<std::string> m_rerunPaths;  // what the user ticked for the run that waits
     bool m_replanning = false;              // the fresh listing for a run again is under way
+    bool m_carryingOn = false;              // the fresh listing for "Carry on" is under way
     bool m_listing = false;
     bool m_working = false;
     bool m_listed = false;

@@ -982,6 +982,10 @@ void KeepRecordingController::cancelFor(const QString &stickRoot)
         m_rerunJobs.clear();
         m_rerun.cancel();
     }
+    if (m_running && m_running->stickRoot == key) {
+        // The user's stop wins over a pull heard first: it stays stopped.
+        m_cancelledByPull = false;
+    }
     if (m_running && m_running->stickRoot == key && !m_cancel.cancelled()) {
         m_cancel.cancel();
         emit busyChanged();  // cancelRequested
@@ -1038,7 +1042,7 @@ void KeepRecordingController::onJobFinished()
         aside.rerunIfState = stateKey(result.status);
         m_rerunJobs.push_back(std::move(aside));
     }
-    m_rerun.end(runsAgain);
+    m_rerun.end(runsAgain, true, !runsAgain);
 
     const QString folder = QDir::toNativeSeparators(QString::fromStdString(job.request.folder));
     const bool kept = result.status == KeepRecordingResult::Status::Kept;

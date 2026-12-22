@@ -71,6 +71,9 @@ class CloneStickController : public QObject
     Q_PROPERTY(QVariantMap result READ result NOTIFY resultChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    // The copy had written when a stick was pulled, and that very stick is
+    // back and checked clean: the page offers "Carry on" (#232, class B).
+    Q_PROPERTY(bool canCarryOn READ canCarryOn NOTIFY carryOnChanged)
 
 public:
     explicit CloneStickController(QObject *parent = nullptr);
@@ -124,8 +127,13 @@ public:
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last run's report and messages (the page's "Start Over").
     Q_INVOKABLE void clearResult();
+    // "Carry on": previews again from a fresh read; nothing is copied
+    // until the user presses Clone again.
+    Q_INVOKABLE void carryOn();
+    bool canCarryOn() const;
 
 signals:
+    void carryOnChanged();
     void configuredChanged();
     void previewChanged();
     void busyChanged();

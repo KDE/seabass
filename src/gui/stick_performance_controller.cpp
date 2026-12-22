@@ -1117,7 +1117,10 @@ void StickPerformanceController::onWriteFinished()
     m_stickHold.release(result.errorMessage.isEmpty() && !result.cancelled);
     // Stopped by the user it stays stopped; failed because the stick went,
     // it runs again when it is back.
-    m_writeRerun.end(!result.cancelled && !result.errorMessage.isEmpty());
+    {
+        const bool runsAgain = !result.cancelled && !result.errorMessage.isEmpty();
+        m_writeRerun.end(runsAgain, true, !runsAgain);
+    }
     setWriteBusy(false);
     if (result.cancelled) {
         return;

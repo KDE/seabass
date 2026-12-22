@@ -300,6 +300,8 @@ RecordingsController::RecordingsController(QObject *parent) : QObject(parent)
     // the run again starts from a fresh one (onListed), and begin() here,
     // inside rerunNow, makes that listing and its delete one run, the one
     // that may not run again itself.
+    connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &RecordingsController::carryOnChanged);
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &RecordingsController::setError);
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
         if (busy() || m_rerunPaths.empty()) {
             return;
@@ -425,7 +427,7 @@ void RecordingsController::load(const QString &stickLabel, const QString &rekord
     const QString root = stickRoot();
     if (root != rootBefore) {
         // Another stick on the page: nothing of the last one runs again.
-        if (!m_replanning) {
+        if (!m_replanning && !m_carryingOn) {
             m_rerun.cancel();
             m_rerunPaths.clear();
         }
@@ -500,6 +502,20 @@ void RecordingsController::onListed()
     emit busyChanged();
     emit listingChanged();
     emit selectionChanged();
+    if (m_carryingOn) {
+        m_carryingOn = false;
+        // What the user ticked and is still listed, ticked again; nothing
+        // goes until the user deletes.
+        if (m_listed) {
+            for (const std::string &path : m_rerunPaths) {
+                const int row = rowOf(qtPathFromUtf8(path));
+                if (row >= 0) {
+                    m_model.setData(m_model.index(row), true, RecordingListModel::IncludedRole);
+                }
+            }
+            emit selectionChanged();
+        }
+    }
     if (m_replanning) {
         m_replanning = false;
         // Only what the user ticked and is still listed; a listing that
@@ -687,7 +703,8 @@ void RecordingsController::onRunFinished()
         for (const auto &o : result.report.outcomes) {
             pullShaped = pullShaped || o.status == S::Vanished || o.status == S::DeleteFailed;
         }
-        m_rerun.end(result.error.isEmpty() && result.report.deleted == 0 && !result.report.cancelled, pullShaped);
+        // Something deleted offers "Carry on" once the stick is back.
+        m_rerun.end(result.report.deleted == 0, pullShaped, !result.error.isEmpty() || result.report.cancelled);
     }
     m_working = false;
     if (m_keep) {
@@ -738,6 +755,26 @@ void RecordingsController::setError(const QString &message)
     }
     m_errorMessage = message;
     emit messagesChanged();
+}
+
+void RecordingsController::carryOn()
+{
+    // Lists the stick again and ticks again what is left of the user's
+    // choice; nothing is deleted until the user says so.
+    if (busy() || !m_rerun.takeCarryOn()) {
+        return;
+    }
+    setError({});
+    m_carryingOn = true;
+    load(m_stickLabel, m_rekordboxPath, m_enginePath);
+    if (!m_listing) {
+        m_carryingOn = false;
+    }
+}
+
+bool RecordingsController::canCarryOn() const
+{
+    return m_rerun.carryOnOffered();
 }
 
 }  // namespace seabass::gui

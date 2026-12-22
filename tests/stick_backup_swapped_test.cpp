@@ -417,18 +417,32 @@ void pulledDuringAClone()
 // Pulled before it wrote anything, a clone starts again by itself once that
 // very stick is back with the same library and nothing wrong on it, and a
 // toast says so (#232). Another stick at the place starts nothing; nor does
-// a target swapped for another stick meanwhile, or a backup step that wrote
-// to an archive on the target.
+// a target swapped for another stick meanwhile. A backup step that wrote to
+// an archive on the target runs nothing by itself: with the stick back and
+// clean it offers "Carry on", which previews again (class B). Back with
+// problems, either kind says what the check found and runs nothing.
 void pulledCloneRunsAgainWhenTheStickIsBack()
 {
-    enum class Case { OtherStickBack, SameStickBack, TargetSwapped, GoneAgainWhileChecked, ArchiveOnTarget };
+    enum class Case {
+        OtherStickBack,
+        SameStickBack,
+        TargetSwapped,
+        GoneAgainWhileChecked,
+        ArchiveOnTarget,
+        BackWithProblems,
+        WrittenBackWithProblems
+    };
     for (const Case c : {Case::OtherStickBack, Case::SameStickBack, Case::TargetSwapped, Case::GoneAgainWhileChecked,
-                         Case::ArchiveOnTarget}) {
+                         Case::ArchiveOnTarget, Case::BackWithProblems, Case::WrittenBackWithProblems}) {
+        const bool written = c == Case::ArchiveOnTarget || c == Case::WrittenBackWithProblems;
+        const bool problems = c == Case::BackWithProblems || c == Case::WrittenBackWithProblems;
         const std::string what = c == Case::OtherStickBack          ? "pulled clone, another stick back: "
                                  : c == Case::SameStickBack         ? "pulled clone, the same stick back: "
                                  : c == Case::TargetSwapped         ? "pulled clone, target swapped meanwhile: "
                                  : c == Case::GoneAgainWhileChecked ? "pulled clone, gone again while checked: "
-                                                                    : "pulled clone, archive on the target: ";
+                                 : c == Case::ArchiveOnTarget       ? "pulled clone, archive on the target: "
+                                 : c == Case::BackWithProblems      ? "pulled clone, back with problems: "
+                                                                    : "pulled clone, written, back with problems: ";
         Fixture f;
         f.certain = true;
         f.backUpA(f.archive);
@@ -469,8 +483,9 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
             return info;
         });
         seabass::gui::CloneStickController clone;
-        clone.rerunForTesting().watchForTesting().setCheck(
-            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        clone.rerunForTesting().watchForTesting().setCheck([problems](const std::string &, const std::string &) {
+            return problems ? std::vector<std::string>{"export.pdb could not be read"} : std::vector<std::string>{};
+        });
         QStringList toasts;
         QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &clone,
                          [&toasts](const QString &message) { toasts << message; });
@@ -493,7 +508,7 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
             }
             assert(!clone.busy());
         };
-        const fs::path backups = c == Case::ArchiveOnTarget ? target / "Backups" : f.backups;
+        const fs::path backups = written ? target / "Backups" : f.backups;
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
                         QStringLiteral("TARGET"), pathToQString(backups));
         wait();
@@ -502,8 +517,9 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
         runs = 0;
         clone.start(false);
         wait();
-        if (c == Case::ArchiveOnTarget) {
-            expect(runs == 1 && !clone.rerunForTesting().waiting(), what + "the target was written to, nothing waits");
+        if (written) {
+            expect(runs == 1 && clone.rerunForTesting().waiting() && !clone.canCarryOn(),
+                   what + "the target was written to: it waits for the stick, Carry on not offered yet");
         } else {
             expect(readFile(f.archive) == before && fs::is_empty(target) && runs == 1, what + "the first run wrote nothing");
             expect(clone.rerunForTesting().waiting(), what + "it waits for the stick that went");
@@ -519,7 +535,25 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
             QThread::msleep(10);
         }
         wait();
-        if (c == Case::SameStickBack) {
+        if (c == Case::ArchiveOnTarget) {
+            expect(runs == 1 && asked == 0 && toasts.isEmpty() && clone.canCarryOn()
+                       && !clone.rerunForTesting().waiting(),
+                   what + "back and clean: nothing runs by itself, Carry on is offered");
+            int previews = 0;
+            QObject::connect(&clone, &seabass::gui::CloneStickController::busyChanged, &clone,
+                             [&clone, &previews] { previews += clone.previewing() ? 1 : 0; });
+            clone.carryOn();
+            wait();
+            expect(previews > 0 && runs == 1 && !clone.canCarryOn(),
+                   what + "Carry on previews again and copies nothing until pressed");
+        } else if (problems) {
+            expect(runs == 1 && asked == 0 && toasts.isEmpty() && !clone.canCarryOn()
+                       && !clone.rerunForTesting().waiting(),
+                   what + "nothing runs, nothing offered");
+            expect(clone.errorMessage().contains(QStringLiteral("export.pdb could not be read"))
+                       && clone.errorMessage().contains(QStringLiteral("Check and Repair")),
+                   what + "the page says what the check found and offers Check and Repair");
+        } else if (c == Case::SameStickBack) {
             // The fixture stick has no library a restore could fill the
             // target with: that the backup step and the restore ran is what
             // shows the second run.

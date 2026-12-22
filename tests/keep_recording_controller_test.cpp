@@ -1739,6 +1739,60 @@ void pulledJobsRunOnce(const QString &scratch)
         check(toasts.size() == 1, round + "one toast");
     }
 
+    // The window hears the pull first and stops the job in hand; the user
+    // then cancels the stick's jobs while it winds down: the user's cancel
+    // wins, nothing runs again (the review's NIT on S3c).
+    {
+        const std::string round = "cancelled by the user after a pull heard first: ";
+        const QString base = scratch + QStringLiteral("/cancel-after-pull");
+        const QString stick = makeStick(base);
+        const QString folder = base + QStringLiteral("/kept");
+        atStick = QStringLiteral("one");
+        toasts.clear();
+        encodes = 0;
+        holding = false;
+        std::atomic<bool> release{false};
+        step = [&holding, &release](int call, const seabass::application::RecordingEncodeOptions &options)
+            -> std::optional<seabass::application::RecordingEncodeResult> {
+            if (call > 1) {
+                return std::nullopt;
+            }
+            holding = true;
+            for (int i = 0; i < 1000 && !options.cancel.cancelled(); ++i) {
+                QThread::msleep(10);
+            }
+            // Winds down only when the test lets it.
+            for (int i = 0; i < 1000 && !release; ++i) {
+                QThread::msleep(10);
+            }
+            seabass::application::RecordingEncodeResult result;
+            result.cancelled = true;
+            return result;
+        };
+        useParts();
+        KeepRecordingController controller;
+        noCheck(controller);
+        controller.setStickRoot(stick);
+        const std::string first = writeWav(base, QStringLiteral("first.wav"), 0.5);
+        const std::string second = writeWav(base, QStringLiteral("second.wav"), 0.5);
+        QSignalSpy finished(&controller, &KeepRecordingController::finished);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
+        check(controller.keep(form(second, folder, QString(), QStringLiteral("Second"))), round + "and one behind it");
+        check(waitUntil([&]() { return holding.load(); }), round + "the first one encodes");
+        atStick = QStringLiteral("gone");
+        seabass::gui::StickEvents::instance().announceStickGone(stick);
+        controller.stickPulledFor(stick);
+        controller.cancelFor(stick);
+        release = true;
+        check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), round + "it ends");
+        waitUntil([]() { return false; }, 1500);
+        check(!controller.rerunForTesting().waiting(), round + "nothing waits for the stick");
+        back(stick);
+        waitUntil([]() { return false; }, 1500);
+        check(encodes == 1 && entries(folder).empty(), round + "nothing ran again: " + std::to_string(encodes.load()));
+        check(toasts.isEmpty(), round + "no toast");
+    }
+
     // The job behind runs again too; pulled in its turn, it does not run a
     // third time.
     {

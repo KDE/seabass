@@ -280,6 +280,23 @@ Page {
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
+        RowLayout {
+            objectName: "carryOnRow"
+            Layout.fillWidth: true
+            visible: root.controller.canCarryOn === true
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "The USB Stick is back and checked. Carry on lists it again and ticks what is left of "
+                    + "your choice; nothing is deleted until you say so."
+            }
+            Button {
+                objectName: "carryOnButton"
+                text: "Carry On"
+                onClicked: root.controller.carryOn()
+            }
+        }
         Label {
             objectName: "unreadableLabel"
             visible: (root.controller.unreadableFolders || []).length > 0

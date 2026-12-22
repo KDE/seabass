@@ -137,6 +137,8 @@ CloneStickController::CloneStickController(QObject *parent) : QObject(parent)
     connect(&m_runWatcher, &QFutureWatcher<std::shared_ptr<RunResult>>::finished, this,
             &CloneStickController::onRunFinished);
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] { start(m_lastExact); });
+    connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &CloneStickController::carryOnChanged);
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &CloneStickController::setErrorMessage);
 }
 
 CloneStickController::~CloneStickController()
@@ -558,11 +560,17 @@ void CloneStickController::onRunFinished()
     }
     m_copyFrom.reset();
     // Runs again only when the target was never touched and the archive is
-    // on neither stick (then the backup step wrote only to this computer),
-    // and not when the user stopped it.
-    m_rerun.end(thrown.isEmpty() && result && result->refusal.isEmpty() && !result->outcome.restoreStarted
-                    && result->outcome.status != Status::Cancelled && !m_archiveOnSource && !m_archiveOnTarget,
-                result && pullHeardLateCounts(result->outcome.status, result->outcome.backupStatus));
+    // on neither stick (then the backup step wrote only to this computer).
+    // Written, it offers "Carry on" once the stick is back. Neither when
+    // the user stopped it, it was refused or threw, or it is done.
+    {
+        const bool ownEnd = !thrown.isEmpty() || !result || !result->refusal.isEmpty()
+                            || result->outcome.status == Status::Cancelled
+                            || result->outcome.status == Status::Cloned;
+        const bool written = result && (result->outcome.restoreStarted || m_archiveOnSource || m_archiveOnTarget);
+        m_rerun.end(!written, result && pullHeardLateCounts(result->outcome.status, result->outcome.backupStatus),
+                    ownEnd);
+    }
     m_cloning = false;
     emit busyChanged();
     if (!thrown.isEmpty()) {
@@ -670,6 +678,21 @@ void CloneStickController::setStatusMessage(const QString &message)
     }
     m_statusMessage = message;
     emit statusMessageChanged();
+}
+
+void CloneStickController::carryOn()
+{
+    // Plans again from a fresh read of both sticks; nothing is copied
+    // until the user starts it.
+    if (m_rerun.takeCarryOn()) {
+        clearResult();
+        refreshPreview(true);
+    }
+}
+
+bool CloneStickController::canCarryOn() const
+{
+    return m_rerun.carryOnOffered();
 }
 
 }  // namespace seabass::gui

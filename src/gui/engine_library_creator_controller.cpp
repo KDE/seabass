@@ -78,6 +78,7 @@ EngineLibraryCreatorController::EngineLibraryCreatorController(QObject *parent) 
             create(m_rekordboxPath, m_lastSchema, m_lastLabel);
         }
     });
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &EngineLibraryCreatorController::setErrorMessage);
 }
 
 std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter()
@@ -199,7 +200,9 @@ void EngineLibraryCreatorController::onCreateFinished()
     // (then it built in scratch alone), and not when the user stopped it.
     // A throw is taken as before the copy: it says nothing of the stick
     // only when nothing reached it, and the copy reports its own errors.
-    m_rerun.end(!result.errorMessage.isEmpty() && !result.cancelled && !result.stickWritten);
+    // Written, it waits for the stick only to say what the check finds;
+    // its "Carry on" comes later.
+    m_rerun.end(!result.stickWritten, true, result.cancelled || result.errorMessage.isEmpty());
     setBusy(false);
     emit cancellableChanged();
     if (!result.errorMessage.isEmpty()) {

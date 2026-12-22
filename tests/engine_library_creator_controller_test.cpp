@@ -88,10 +88,12 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
         Ending ending;
         const char *back;
         bool runsAgain;
+        bool problems = false;
     };
     for (const Way way : {Way{"pulled before the copy, the same stick back: ", Ending::FailedBeforeCopy, "one", true},
                           Way{"pulled before the copy, another stick back: ", Ending::FailedBeforeCopy, "two", false},
                           Way{"pulled in the copy, the same stick back: ", Ending::FailedInCopy, "one", false},
+                          Way{"pulled in the copy, back with problems: ", Ending::FailedInCopy, "one", false, true},
                           Way{"cancelled, the same stick back: ", Ending::Cancelled, "one", false}}) {
         const std::string what = way.what;
         toasts.clear();
@@ -125,15 +127,19 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
         });
         setStick("one");
         EngineLibraryCreatorController controller;
-        controller.rerunForTesting().watchForTesting().setCheck(
-            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        const bool problems = way.problems;
+        controller.rerunForTesting().watchForTesting().setCheck([problems](const std::string &, const std::string &) {
+            return problems ? std::vector<std::string>{"the Engine database is damaged"} : std::vector<std::string>{};
+        });
         controller.readStick(rekordbox);
         controller.create(rekordbox, 2, QStringLiteral("T"));
         check(waitUntil([&] { return runs == 1 && !controller.busy(); }), what + "the first run ends");
         processFor(100);
+        // Written in the copy, it waits too, only to say what the check
+        // finds (S4); a run the user stopped waits for nothing.
         const bool waits = controller.rerunForTesting().waiting();
-        check(waits == (ending == Ending::FailedBeforeCopy),
-              what + (ending == Ending::FailedBeforeCopy ? "it waits for the stick" : "nothing waits"));
+        check(waits == (ending != Ending::Cancelled),
+              what + (ending != Ending::Cancelled ? "it waits for the stick" : "nothing waits"));
         setStick(way.back);
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"),
                                                                 QString::fromLatin1(way.back));
@@ -147,6 +153,20 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
             check(!controller.rerunForTesting().waiting(), what + "nothing waits after it");
         } else {
             check(runs == 1 && toasts.isEmpty(), what + "nothing runs again, no toast");
+            // Another stick back leaves it waiting for its own.
+            if (std::string(way.back) == "one") {
+                check(!controller.rerunForTesting().waiting(), what + "nothing waits once the stick is back");
+            }
+            controller.rerunForTesting().cancel();
+        }
+        if (way.problems) {
+            const QString message = controller.errorMessage();
+            check(message.contains(QStringLiteral("the Engine database is damaged"))
+                      && message.contains(QStringLiteral("Check and Repair")),
+                  what + "the page says what the check found: \"" + message.toStdString() + "\"");
+        } else if (ending == Ending::FailedInCopy) {
+            check(controller.errorMessage() == QStringLiteral("could not write the database"),
+                  what + "its own message stays");
         }
         DirectWriteHold after;
         const QString id = EditSessionRegistry::instance()->libraryIdForPath(rekordbox);

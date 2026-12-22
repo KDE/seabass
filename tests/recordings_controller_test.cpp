@@ -181,6 +181,10 @@ void tick(RecordingsController &controller, const QStringList &names)
 // again once that very stick is back (#232): from a fresh listing, on
 // what the user ticked and is still there. While `pulled`, the stick
 // answers no volume, so every recording is Vanished, as on a pulled stick.
+// One that had deleted something runs nothing by itself: back and clean it
+// offers "Carry on", which lists again with what is left of the ticked
+// ones ticked, and deletes nothing until pressed (class B). Back with
+// problems, nothing runs and the page says what the check found.
 void pulledDeleteRunsAgain(const fs::path &scratch)
 {
     using seabass::gui::EditSessionRegistry;
@@ -221,11 +225,14 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
         int deleteFirst;
         const char *what;
         bool bothGone = false;
+        bool problems = false;
     };
     for (const Way way : {Way{QStringLiteral("one"), 0, "pulled delete, the same stick back: "},
                           Way{QStringLiteral("two"), 0, "pulled delete, another stick back: "},
                           Way{QStringLiteral("one"), 1, "pulled delete after one went: "},
-                          Way{QStringLiteral("one"), 0, "pulled delete, both gone while away: ", true}}) {
+                          Way{QStringLiteral("one"), 0, "pulled delete, both gone while away: ", true},
+                          Way{QStringLiteral("one"), 0, "pulled delete, back with problems: ", false, true},
+                          Way{QStringLiteral("one"), 1, "pulled delete after one went, back with problems: ", false, true}}) {
         const std::string what = way.what;
         for (const char *name : {"R1.wav", "R2.wav", "R3.wav"}) {
             write(stick / "Sessions" / name, wav(1000, name[1]));
@@ -236,8 +243,9 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
         attempts = 0;
         deleteFirst = way.deleteFirst;
         RecordingsController controller;
-        controller.rerunForTesting().watchForTesting().setCheck(
-            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.rerunForTesting().watchForTesting().setCheck([&way](const std::string &, const std::string &) {
+            return way.problems ? std::vector<std::string>{"the Engine database is damaged"} : std::vector<std::string>{};
+        });
         controller.load(QStringLiteral("PULLED"), QString(), pathToQString(engine));
         assert(waitUntil([&] { return controller.listed() && !controller.busy(); }));
         assert(controller.recordingCount() == 3);
@@ -248,8 +256,31 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
         processFor(50);
         if (way.deleteFirst > 0) {
             assert(!fs::exists(stick / "Sessions" / "R1.wav"));
+            assert(controller.rerunForTesting().waiting() && !controller.canCarryOn());
+            std::cout << "ok: " << what << "it had deleted something: it waits, Carry on not offered yet\n";
+            pulled = false;
+            const int attemptsBefore = attempts;
+            seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), way.back);
+            waitUntil([&] { return controller.canCarryOn() || !controller.errorMessage().isEmpty(); }, 3000);
+            processFor(100);
+            assert(attempts == attemptsBefore && toasts.isEmpty() && fs::exists(stick / "Sessions" / "R2.wav"));
             assert(!controller.rerunForTesting().waiting());
-            std::cout << "ok: " << what << "nothing waits, the run had deleted something\n";
+            if (way.problems) {
+                assert(!controller.canCarryOn());
+                assert(controller.errorMessage().contains(QStringLiteral("the Engine database is damaged")));
+                assert(controller.errorMessage().contains(QStringLiteral("Check and Repair")));
+                std::cout << "ok: " << what << "nothing runs, the page says what was found\n";
+                continue;
+            }
+            assert(controller.canCarryOn());
+            std::cout << "ok: " << what << "back and clean, nothing runs by itself, Carry on offered\n";
+            controller.carryOn();
+            assert(waitUntil([&] { return controller.listed() && !controller.busy(); }));
+            processFor(100);
+            assert(!controller.canCarryOn() && attempts == attemptsBefore);
+            assert(controller.recordingCount() == 2 && controller.selectedCount() == 1);
+            assert(controller.selectedPaths() == QStringList{pathToQString(stick / "Sessions" / "R2.wav")});
+            std::cout << "ok: " << what << "Carry on lists again, ticks what is left, deletes nothing\n";
             continue;
         }
         assert(fs::exists(stick / "Sessions" / "R1.wav") && fs::exists(stick / "Sessions" / "R2.wav"));
@@ -265,7 +296,13 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), way.back);
         waitUntil([&] { return attempts > attemptsBefore && !controller.busy(); }, 3000);
         processFor(100);
-        if (way.bothGone) {
+        if (way.problems) {
+            assert(attempts == attemptsBefore && toasts.isEmpty() && fs::exists(stick / "Sessions" / "R1.wav"));
+            assert(!controller.rerunForTesting().waiting() && !controller.canCarryOn());
+            assert(controller.errorMessage().contains(QStringLiteral("the Engine database is damaged"))
+                   && controller.errorMessage().contains(QStringLiteral("Check and Repair")));
+            std::cout << "ok: " << what << "nothing runs, the page says what was found\n";
+        } else if (way.bothGone) {
             // The listing runs again, but nothing ticked is left: no delete
             // starts, so the toast that says it runs again is never said.
             assert(attempts == attemptsBefore);

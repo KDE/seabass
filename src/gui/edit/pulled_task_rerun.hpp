@@ -27,8 +27,18 @@ namespace seabass::gui
 // What runs again is the task's start() from a fresh read: it takes its
 // hold again, so a stick swapped in the meantime is still refused there.
 //
-// Two sticks pulled, an empty strong identity, a stick back with problems,
-// a stick not back within five minutes, or a re-run pulled in its turn:
+// A task that had written when the stick went (class B) runs nothing by
+// itself: it waits the same way, with no time limit, and once the very
+// stick is back and checked clean it offers "Carry on" (carryOnOffered(),
+// carryOnChanged()). The task takes it (takeCarryOn()) when the user
+// presses the button, and plans again from a fresh read.
+//
+// Back with problems, either class: backWithProblems() says what the check
+// found and that Check and Repair or a backup is the way on; nothing runs
+// and nothing is offered.
+//
+// Two sticks pulled, an empty strong identity, a stick not back within
+// five minutes, a re-run pulled in its turn, or a run the user stopped:
 // nothing runs again; the task's own message stays.
 //
 // GUI thread only.
@@ -54,8 +64,9 @@ public:
     // The task ended. `nothingWritten`: it changed nothing on any stick.
     // `lateCounts`: how it failed fits a stick that went, so a pull heard
     // only just after the end still counts (a refusal for another reason
-    // does not).
-    void end(bool nothingWritten, bool lateCounts = true);
+    // does not). `nothingWaits`: the user stopped it, it succeeded, or it
+    // ended for a reason of its own (a refusal, a throw): nothing waits.
+    void end(bool nothingWritten, bool lateCounts = true, bool nothingWaits = false);
     // Nothing is to run again (the page went, the user started something
     // else).
     void cancel();
@@ -66,6 +77,12 @@ public:
     // The re-run really works on the stick now: says the toast held back
     // by announceWhenStarted().
     void started();
+    // "Carry on" is offered: the task had written, and its stick is back,
+    // the very one, and checked clean.
+    bool carryOnOffered() const { return m_carryOnOffered; }
+    // The user pressed "Carry on": true when it was offered, and then it
+    // is not any more.
+    bool takeCarryOn();
 
     bool running() const { return m_running; }
     bool waiting() const { return m_watch.armed(); }
@@ -79,6 +96,10 @@ public:
 
 signals:
     void rerunNow();
+    void carryOnChanged();
+    // The stick is back, but the check found problems: `message` says what
+    // and what to do, for the page to show as its error.
+    void backWithProblems(const QString &message);
 
 private:
     struct Tracked {
@@ -89,7 +110,9 @@ private:
 
     void onStickGone(const QString &mountPoint);
     void onCameBackClean();
+    void onCameBackWithProblems(const QStringList &problems);
     void armIfOnePulled();
+    void setCarryOnOffered(bool offered);
 
     QString m_what;
     std::vector<Tracked> m_sticks;
@@ -98,6 +121,8 @@ private:
     bool m_inRerun = false;    // rerunNow() is being said
     bool m_thisIsRerun = false;  // the run began from a rerunNow()
     bool m_holdToast = false;    // announceWhenStarted() was said
+    bool m_carryOnWait = false;  // what is waited for offers "Carry on", runs nothing
+    bool m_carryOnOffered = false;
     QString m_heldToast;
     StickReturnWatch m_watch;
     QTimer m_settle;
