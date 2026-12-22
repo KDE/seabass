@@ -685,22 +685,29 @@ SeabassDialog {
     // may not be in yet, its file is enough to play on from the place.
     function loadSide(index) {
         const side = root.sides[index];
-        if (!side || !side.track || !(side.track.filePath || "").length || index === root.loadedSide) {
+        if (!side || !side.track || !(side.track.filePath || "").length || root.holds(side.track)) {
             return;
         }
         const c = root.controller;
         const t = side.track;
         root.stopGlide();
-        root.pendingSideFollow = root.attached;
-        root.pendingSideMs = c.position || 0;
+        // Picked again while the pick before still loads: the player is at
+        // 0 and paused only for that, so the place, the zoom, the view and
+        // the playing are still those of the first pick (#397).
+        if (root.pendingSideMs < 0 || !root.holds(root.pendingSideTrack)) {
+            root.pendingSideFollow = root.attached;
+            root.pendingSideMs = c.position || 0;
+            root.heldSpanMs = root.shownSpanMs;
+            root.manualMs = root.centerMs;
+            root.attached = false;
+            root.pendingSidePlays = false;
+        }
         root.pendingSide = index;
         root.pendingSideTrack = t;
-        root.heldSpanMs = root.shownSpanMs;
-        root.manualMs = root.centerMs;
-        root.attached = false;
         // Loaded paused and played on from the same place once it is
-        // there: never a moment from the start in between (#397).
-        root.pendingSidePlays = root.showsPause;
+        // there: never a moment from the start in between. Play pressed
+        // while the first pick loaded counts too.
+        root.pendingSidePlays = root.pendingSidePlays || root.showsPause;
         console.info(playbackLog, "popup: switch to side", index, "from", root.loadedSide, "at", root.pendingSideMs,
                      root.pendingSidePlays ? "playing" : "paused");
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],

@@ -2310,6 +2310,48 @@ TestCase {
         }
         player.stop();
     }
+    // Picked back at once, before the first side's length came: the player
+    // is at 0 and paused then, and neither is what the user had. A pick of
+    // the side already on its way changes nothing.
+    function test_aSwitchBackBeforeTheFirstHasLoadedKeepsThePlace_data() {
+        return [{tag: "playing, following", plays: true, scrolled: false, picks: [1, 0]},
+                {tag: "paused, following", plays: false, scrolled: false, picks: [1, 0]},
+                {tag: "paused, scrolled", plays: false, scrolled: true, picks: [1, 0]},
+                {tag: "playing, the same side twice", plays: true, scrolled: false, picks: [1, 1]}];
+    }
+    function test_aSwitchBackBeforeTheFirstHasLoadedKeepsThePlace(data) {
+        const open = openPaneOnRealFiles(false, data.plays, 20000);
+        const player = open.player;
+        const popup = open.popup;
+        tryVerify(() => popup.pxPerMs > 0, 5000, "laid out");
+        popup.zoomBy(2, popup.lineX);
+        if (data.scrolled) {
+            popup.scrollBy(400);
+        }
+        const span = popup.shownSpanMs;
+        const viewAt = popup.manualMs;
+        const before = player.position;
+        const box = findChild(popup.contentItem, "zoomSideBox");
+        box.activated(data.picks[0]);
+        verify(popup.pendingSideMs >= 0 && !popup.lengthKnown, "the first copy is still loading");
+        box.activated(data.picks[1]);
+        compare(player.currentFormat, data.picks[1] === 1 ? "engine" : "rekordbox", "the last pick is loaded");
+        tryVerify(() => popup.pendingSideMs < 0 && popup.lengthKnown, 10000, "the switch has finished");
+        const at = () => player.position >= before - 100 && player.position < before + 2000;
+        tryVerify(at, 5000, "at the same place, was " + before);
+        if (data.plays) {
+            tryVerify(() => player.playing, 5000, "still playing");
+        }
+        wait(200);
+        compare(player.playing, data.plays, "as it was");
+        verify(at(), "and stays there: " + player.position + ", was " + before);
+        fuzzyCompare(popup.shownSpanMs, span, 0.001, "at the same zoom");
+        compare(popup.attached, !data.scrolled, "following, or held, as before");
+        if (data.scrolled) {
+            compare(popup.manualMs, viewAt, "where it was scrolled to");
+        }
+        player.stop();
+    }
     // The same order, and another track (a media key, the queue) before the
     // side's length came: that one is not moved, nor made to play.
     function test_aSwitchInThePaneOvertakenByAnotherTrackIsGivenUp() {
