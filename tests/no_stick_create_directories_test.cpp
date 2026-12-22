@@ -45,6 +45,7 @@ const std::map<std::string, int> Listed = {
     {"src/gui/anonymize_library_controller.cpp", 1},
     {"src/gui/app_color_scheme.cpp", 1},
     {"src/gui/cover_cache.cpp", 1},
+    {"src/gui/game_store.cpp", 1},
     {"src/gui/edit/changes/copy_analysis_change.cpp", 1},
     {"src/gui/edit/changes/import_track_change.cpp", 2},
     {"src/gui/edit/changes/moved_file_changes.cpp", 1},

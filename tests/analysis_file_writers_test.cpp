@@ -82,6 +82,7 @@ const std::map<std::string, Entry> &knownWriters()
         {"cli/damage_filesystem.cpp", {Kind::NeverAnalysis, "a hidden test command that damages a FAT32 device's bookkeeping"}},
         {"cli/main.cpp", {Kind::NeverAnalysis, "a rekordbox XML named on the command line"}},
         {"gui/app_color_scheme.cpp", {Kind::NeverAnalysis, "a colour scheme in the user's settings"}},
+        {"gui/game_store.cpp", {Kind::NeverAnalysis, "the in-app game's savegame, highscores and settings in the app data folder"}},
         {"gui/backup_changelog_text.cpp", {Kind::NeverAnalysis, "a backup's history as text, where the user saves it"}},
         {"gui/cover_cache.cpp", {Kind::NeverAnalysis, "a QBuffer in memory"}},
         {"gui/edit/changes/import_track_change.cpp",
