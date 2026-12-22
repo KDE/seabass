@@ -4549,6 +4549,22 @@ int main()
             assert(c.color.empty() && "Engine's default is not carried back");
         }
         std::cout << "Engine DJ's default pad colour is not carried back OK\n";
+
+        // Engine's shade of the palette colour the 0:00 cue still has: the
+        // cue goes back in rekordbox's own colour.
+        World shaded = cuePair({hot(1, 10000), hot(3, 67751)}, {hot(1, 10000), hot(3, 67751)});
+        const auto shadedBase = baselineOf(shaded);
+        shaded.engine[0].cues[1].color = "#14FF14";
+        CuePoint atStart = hot(3, 0);
+        atStart.color = "#00FF00";
+        atStart.paletteCode = 0x15;
+        shaded.rekordbox[0].cues = {hot(1, 10000), atStart};
+        const auto s = plan(shaded, shadedBase);
+        assert(s.cuesToRekordbox.size() == 1);
+        const auto &back = s.cuesToRekordbox[0].plan.cuesToApply;
+        assert(sameCueList(back, {hot(1, 10000), hot(3, 67751)}));
+        assert(back[1].color == "#00FF00" && "Engine's shade is not carried back");
+        std::cout << "Engine DJ's shade of the palette colour is not carried back OK\n";
     }
 
     // Where Engine holds no cue on the pad, the 0:00 cue stays ignored: not

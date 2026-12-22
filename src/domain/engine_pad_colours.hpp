@@ -42,24 +42,42 @@ inline bool isEngineDefaultPadColourHex(int pad, const std::string &hex)
 }
 
 // The shade Engine's rekordbox import gives rekordbox's palette colour
-// `paletteCode`; empty for a code whose shade was not measured.
+// `paletteCode`; empty for a code nobody has measured. 08, 13, 15, 17, 20,
+// 26, 2B and 3C were matched in the anonymized_library fixture; 09, 16, 21,
+// 22, 2A, 34 and 38, which the fixture does not have, in real libraries.
 inline std::string engineShadeOfPaletteColour(std::uint8_t paletteCode)
 {
     switch (paletteCode) {
+    case 0x08:
+        return "#07C5FF";
     case 0x09:
         return "#08E1FF";
+    case 0x13:
+        return "#12FF3F";
+    case 0x15:
+        return "#14FF14";
     case 0x16:
         return "#2DFF15";
+    case 0x17:
+        return "#45FF16";
+    case 0x20:
+        return "#FFEA1F";
     case 0x21:
         return "#FFD620";
     case 0x22:
         return "#FFC321";
+    case 0x26:
+        return "#FF7525";
     case 0x2A:
         return "#FF2929";
+    case 0x2B:
+        return "#FF2A3E";
     case 0x34:
         return "#FF33EB";
     case 0x38:
         return "#C337FF";
+    case 0x3C:
+        return "#763BFF";
     default:
         return {};
     }

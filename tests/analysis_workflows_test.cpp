@@ -614,6 +614,40 @@ void syncCase(const fs::path &fixture)
         assert(sectionsBesidesCues(was->second) == sectionsBesidesCues(bytes));
     }
     assert(cueFiles == 2);
+
+    // What is left of this track is the second memory cue Engine never had.
+    // With that synced too, the next scan has nothing for it: Engine's shade
+    // is no difference, and rekordbox still has its own colour.
+    SyncController again;
+    const auto rowOfFile = [&] {
+        again.analyze(stick.pioneerPath(), stick.enginePath());
+        waitFor(&again, &SyncController::busyChanged, [&] { return !again.busy(); });
+        assert(again.errorMessage().isEmpty());
+        const auto &plans = again.plansModel()->plans();
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            if (pathToUtf8(pathFromUtf8(plans[i].match.trackA.filePath).filename()) == file
+                && plans[i].direction != domain::SyncPlan::Direction::None) {
+                return static_cast<int>(i);
+            }
+        }
+        for (const auto &conflict : again.plansModel()->conflicts()) {
+            assert(pathToUtf8(pathFromUtf8(conflict.sourceA.filePath).filename()) != file);
+        }
+        return -1;
+    };
+    const int leftover = rowOfFile();
+    assert(leftover >= 0);
+    again.plansModel()->setAllIncluded(false);
+    again.plansModel()->setIncluded(leftover, true);
+    again.stageSelected();
+    assert(again.stagedCount() == 1);
+    save(sessionOf(stick));
+    invalidate(stick);
+    assert(rowOfFile() == -1);
+    const std::vector<Track> settled = rowsOf(stick, file);
+    for (std::size_t i = 0; i < 2; ++i) {
+        sameCues(after[i], settled[i], 0.0, file + " settled, " + Libraries[i]);
+    }
     std::cout << "sync OK\n";
 }
 

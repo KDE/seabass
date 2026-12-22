@@ -2876,7 +2876,11 @@ int main(int argc, char **argv)
                             {0x21, "#FFD100", "#FFD620", "#FFD100"}, {0x22, "#FFBA00", "#FFC321", "#FFBA00"},
                             {0x2A, "#FF0000", "#FF2929", "#FF0000"}, {0x34, "#FF00E6", "#FF33EB", "#FF00E6"},
                             {0x38, "#B300FF", "#C337FF", "#B300FF"}, {0x2A, "#FF0000", "#C337FF", "#C337FF"},
-                            {0x00, "#FF0000", "#FF2929", "#FF2929"}, {0x15, "#00FF00", "#2DFF15", "#2DFF15"}};
+                            {0x00, "#FF0000", "#FF2929", "#FF2929"}, {0x15, "#00FF00", "#2DFF15", "#2DFF15"},
+                            {0x13, "#00FF30", "#12FF3F", "#00FF30"}, {0x2B, "#FF0017", "#FF2A3E", "#FF0017"},
+                            {0x08, "#00C4FF", "#07C5FF", "#00C4FF"}, {0x15, "#00FF00", "#14FF14", "#00FF00"},
+                            {0x17, "#33FF00", "#45FF16", "#33FF00"}, {0x20, "#FFE800", "#FFEA1F", "#FFE800"},
+                            {0x26, "#FF5E00", "#FF7525", "#FF5E00"}, {0x3C, "#4D00FF", "#763BFF", "#4D00FF"}};
         for (std::size_t i = 0; i < std::size(pads); i += 8) {
             std::vector<CuePoint> rekordbox;
             std::vector<CuePoint> engine;
