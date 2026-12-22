@@ -347,6 +347,32 @@ ApplicationWindow {
         })
     }
 
+    // "Show details" on the bar's line of a long save that ended (#371).
+    OperationSummaryDialog {
+        id: backgroundSummaryDialog
+        objectName: "backgroundSummaryDialog"
+    }
+
+    // "Open <page>" on the bar's line of a long save (#371): that page on
+    // the stick it saved, found by its library id and the strong id taken
+    // when the save started, so a look-alike is not opened. A stick that
+    // is gone says so instead.
+    function openBackgroundSavePage(result) {
+        const stick = EditSessionRegistry.mountedStickFor(result.libraryId, result.strongId || "");
+        if (stick.stickLabel === undefined) {
+            windowToast.show((result.stickName && result.stickName.length > 0 ? result.stickName : "The stick")
+                             + " is not connected. Plug it back in, then open " + result.page + " from its page.");
+            return null;
+        }
+        const props = {stickLabel: stick.stickLabel, rekordboxPath: stick.rekordboxPath, enginePath: stick.enginePath};
+        switch (result.tag) {
+        case "sync": return stackView.push(syncPageComponent, props);
+        case "rekordbox-export-sync": return stackView.push(rekordboxExportSyncPageComponent, props);
+        case "beat-grids": return stackView.push(beatGridsWaveformsPageComponent, props);
+        default: return null;
+        }
+    }
+
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
@@ -656,8 +682,9 @@ ApplicationWindow {
             initialItem: stickListPageComponent
         }
 
-        // A clean-up saving in the background, and the full stick backups
-        // and restores (#342), on every page.
+        // A save in the background (Clean Up Duplicates, Sync, Sync after
+        // rekordbox export, beat grids) with how the long ones ended (#371),
+        // and the full stick backups and restores (#342), on every page.
         BackgroundSaveBar {
             objectName: "backgroundSaveBar"
             Layout.fillWidth: true
@@ -668,6 +695,12 @@ ApplicationWindow {
                 ? stackView.currentItem.controller : null
             onOpenJobRequested: job => window.openStickJobPage(job)
             onShowFolderRequested: job => job.controller.openArchiveFolder()
+            // How a long save ended (#371), until Close.
+            results: EditSessionRegistry.backgroundResults
+            onOpenSaveRequested: result => window.openBackgroundSavePage(result)
+            onDiscardRestRequested: result => EditSessionRegistry.discardBackgroundRest(result.id)
+            onDetailsRequested: result => backgroundSummaryDialog.show(result.summary)
+            onDismissResultRequested: result => EditSessionRegistry.dismissBackgroundResult(result.id)
         }
         PlayerBar {
             id: playerBar

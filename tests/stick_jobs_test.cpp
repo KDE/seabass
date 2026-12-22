@@ -1707,6 +1707,170 @@ void managingBackupsOnADriveIsNamedAsSuch()
           QStringLiteral("Seabass is compacting a backup on STICKC right now. Format it when that is done."));
 }
 
+// The bar's words for a long save in the background (#371), from one
+// table: what runs, and how it ended, whole, in part, failed, cancelled or
+// with its stick pulled, each with what happened, why and what next.
+void theBarSaysWhatALongSaveDoesAndHowItEnded()
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString blue = QStringLiteral("USB Stick BLUE");
+    const auto said = [&](const QString &tag, const QString &want) {
+        const QString got = registry->backgroundSaveSummary(tag, blue);
+        expect(got == want, "the bar row of " + tag.toStdString(), got.toStdString());
+    };
+    said(QStringLiteral("sync"), QStringLiteral("Syncing cue points on USB Stick BLUE. Do not remove the stick."));
+    said(QStringLiteral("rekordbox-export-sync"),
+         QStringLiteral("Syncing the rekordbox export to Engine DJ on USB Stick BLUE. Do not remove the stick."));
+    said(QStringLiteral("beat-grids"),
+         QStringLiteral("Copying beat grids and waveforms on USB Stick BLUE. Do not remove the stick."));
+    said(QStringLiteral("dedup"), QStringLiteral("Cleaning up duplicates on USB Stick BLUE. Do not remove the stick."));
+    expect(registry->backgroundSaveSummary(QStringLiteral("sync"), QString())
+               == QStringLiteral("Syncing cue points on the stick. Do not remove the stick."),
+           "a stick with no name");
+    expect(registry->backgroundSaveStopping(QStringLiteral("sync")) == QStringLiteral("Stopping after this item..."),
+           "a Sync stops after the item in hand");
+    expect(registry->backgroundSaveStopping(QStringLiteral("dedup")) == QStringLiteral("Stopping after this group..."),
+           "a clean-up after the group");
+    expect(registry->backgroundSavePage(QStringLiteral("sync")) == QStringLiteral("Sync Cue Points")
+               && registry->backgroundSavePage(QStringLiteral("rekordbox-export-sync"))
+                      == QStringLiteral("Sync after rekordbox Export")
+               && registry->backgroundSavePage(QStringLiteral("beat-grids")) == QStringLiteral("Beat Grids & Waveforms"),
+           "the pages are named as the user knows them");
+
+    const QVariantMap base{{"unit", QStringLiteral("cue points")}, {"verb", QStringLiteral("synced")},
+                           {"backgroundTag", QStringLiteral("sync")}};
+    const auto with = [&](std::initializer_list<std::pair<const char *, QVariant>> more) {
+        QVariantMap m = base;
+        for (const auto &[key, value] : more) {
+            m[QLatin1String(key)] = value;
+        }
+        return m;
+    };
+    const auto result = [&](const QVariantMap &summary, bool pulled, bool staged, const QString &kind,
+                            const QString &text) {
+        const QVariantMap r = EditSessionRegistry::backgroundSaveResult(summary, blue, pulled, staged);
+        expect(r.value("kind").toString() == kind, "kind " + kind.toStdString(), r.value("kind").toString().toStdString());
+        expect(r.value("text").toString() == text, "the line for " + kind.toStdString(),
+               r.value("text").toString().toStdString());
+    };
+    result(with({{"written", 120}, {"total", 120}}), false, false, QStringLiteral("whole"),
+           QStringLiteral("120 cue points synced on USB Stick BLUE."));
+    result(with({{"written", 1}, {"total", 1}}), false, false, QStringLiteral("whole"),
+           QStringLiteral("1 cue point synced on USB Stick BLUE."));
+    result(with({{"written", 118}, {"total", 120}, {"skipped", 2}}), false, false, QStringLiteral("partial"),
+           QStringLiteral("118 of 120 cue points synced on USB Stick BLUE. 2 were skipped. Show details says why."));
+    result(with({{"written", 120}, {"total", 120}, {"notes", QStringLiteral("Analysis copied along.")}}), false, false,
+           QStringLiteral("partial"),
+           QStringLiteral("120 cue points synced on USB Stick BLUE. Show details says more."));
+    result(with({{"written", 0}, {"total", 120}, {"rolledBack", true},
+                 {"error", QStringLiteral("The Engine DJ database could not be opened: disk I/O error")}}),
+           false, true, QStringLiteral("failed"),
+           QStringLiteral("The sync on USB Stick BLUE did not finish. The Engine DJ database could not be opened: disk "
+                          "I/O error. Nothing on the stick changed, and the changes are still staged. Open Sync Cue "
+                          "Points to save again, or discard them there."));
+    result(with({{"written", 40}, {"total", 120}, {"cancelled", true}}), false, true, QStringLiteral("cancelled"),
+           QStringLiteral("The sync on USB Stick BLUE was cancelled. 40 cue points synced before it stopped, and the "
+                          "rest is still staged. Open Sync Cue Points to save it, or discard the rest."));
+    result(with({{"written", 0}, {"total", 120}, {"cancelled", true}}), false, true, QStringLiteral("cancelled"),
+           QStringLiteral("The sync on USB Stick BLUE was cancelled before anything was written. The changes are "
+                          "still staged. Open Sync Cue Points to save them, or discard them."));
+    result(with({{"written", 120}, {"total", 120}, {"cancelled", true}}), false, false, QStringLiteral("cancelled"),
+           QStringLiteral("The sync on USB Stick BLUE was cancelled. 120 cue points synced before it stopped."));
+    result(with({{"written", 40}, {"total", 120}, {"error", QStringLiteral("The stick could not be written")}}), true,
+           true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync. What was saved before it went is kept, and the "
+                          "rest is still staged. Plug it back in and press Save on Sync Cue Points."));
+}
+
+// A long save in the background leaves how it ended on the bar (#371),
+// with or without its page: kept until Close. A cancelled one leaves the
+// rest staged, which the bar can discard. A pulled stick is said on the
+// bar, not in the window's modal notice, and is not run again.
+void aLongSaveLeavesItsResultOnTheBar()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString id = libraryIdOf(f.stickB);
+    const auto results = [registry] { return registry->backgroundResults(); };
+    // The lines earlier cases left, closed.
+    for (const QVariant &line : results()) {
+        registry->dismissBackgroundResult(line.toMap().value("id").toInt());
+    }
+    {
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:whole"))), "a change on B");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        spinUntil([&] { return finished.count() > 0; });
+        const QVariantList now = results();
+        expect(now.size() == 1, "one line on the bar", std::to_string(now.size()));
+        const QVariantMap line = now.value(0).toMap();
+        expect(line.value("kind").toString() == QStringLiteral("whole"), "a whole save",
+               line.value("kind").toString().toStdString());
+        expect(line.value("text").toString() == QStringLiteral("1 thing written on USB Stick STICKB."), "its line",
+               line.value("text").toString().toStdString());
+        expect(line.value("page").toString() == QStringLiteral("Sync Cue Points") && line.value("tag") == "sync"
+                   && line.value("libraryId").toString() == id,
+               "with its page, tag and stick");
+        registry->dismissBackgroundResult(line.value("id").toInt());
+        expect(results().isEmpty(), "Close takes it off");
+        closeSessions({&f.stickB});
+    }
+    {
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:dedup"))), "a change on B");
+        session->setBackgroundTag(QStringLiteral("dedup"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        spinUntil([&] { return finished.count() > 0; });
+        expect(results().isEmpty(), "a clean-up keeps its own report");
+        session->setBackgroundTag({});
+        closeSessions({&f.stickB});
+    }
+    {
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        heldSaveEntered = false;
+        letHeldSaveGo = false;
+        expect(session->stage(std::make_unique<HeldSaveChange>()), "a held change");
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:after"))), "and one after it");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        expect(spinUntil([] { return heldSaveEntered.load(); }), "the save writes");
+        expect(results().isEmpty(), "no line while it runs");
+        session->cancelWrite();
+        letHeldSaveGo = true;
+        spinUntil([&] { return finished.count() > 0; });
+        const QVariantMap line = results().value(0).toMap();
+        expect(line.value("kind").toString() == QStringLiteral("cancelled") && line.value("staged").toBool(),
+               "cancelled, the rest staged", line.value("text").toString().toStdString());
+        registry->discardBackgroundRest(line.value("id").toInt());
+        expect(!session->dirty(), "Discard the rest discards it");
+        expect(results().isEmpty(), "and takes the line off");
+        closeSessions({&f.stickB});
+    }
+    {
+        seabass::gui::LibraryEditSession *session = startHeldBackgroundSave(f.stickB, "STICKB", QStringLiteral("sync"));
+        expect(session != nullptr, "a Sync saves B");
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        registry->onStickRemoved(id, QStringLiteral("STICKB"));
+        expect(registry->stickRemovedSession() == nullptr, "no modal notice over the window: the bar says it");
+        letHeldSaveGo = true;
+        spinUntil([&] { return finished.count() > 0; });
+        const QVariantMap line = results().value(0).toMap();
+        expect(line.value("kind").toString() == QStringLiteral("pulled"), "the bar says the stick went",
+               line.value("text").toString().toStdString());
+        expect(!session->writing(), "and nothing runs again by itself");
+        registry->dismissBackgroundResult(line.value("id").toInt());
+        registry->onStickReturned(id, QStringLiteral("hardware"), pathToQString(f.stickB));
+        closeSessions({&f.stickB});
+    }
+}
+
 // Per stick, not one job for the whole window (#371): a save of stick B in
 // the background goes through while stick A is backed up, and while a
 // backup of stick A is refused by a Sync saving A, a backup of stick B
@@ -2044,6 +2208,8 @@ int main(int argc, char **argv)
     theDriveABackupWritesToIsFreeAfterACancelAndAFailure();
     aBackupWaitsForTheSaveOfTheStickItWritesTo();
     managingBackupsOnADriveIsNamedAsSuch();
+    theBarSaysWhatALongSaveDoesAndHowItEnded();
+    aLongSaveLeavesItsResultOnTheBar();
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();

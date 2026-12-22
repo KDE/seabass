@@ -198,6 +198,33 @@ public:
     // Cancel (BackgroundSaveBar.qml).
     Q_PROPERTY(QVariantList backgroundSaves READ backgroundSaves NOTIFY stateChanged)
     QVariantList backgroundSaves() const;
+    // The bar's words for a long save in the background (#371), one table
+    // for every tag: what runs ("Syncing cue points on USB Stick X. Do not
+    // remove the stick."), what Cancel says while it stops, and the page
+    // the save came from, as the user knows it. `name` is "USB Stick X",
+    // or empty for "the stick".
+    Q_INVOKABLE QString backgroundSaveSummary(const QString &tag, const QString &name) const;
+    Q_INVOKABLE QString backgroundSaveStopping(const QString &tag) const;
+    Q_INVOKABLE QString backgroundSavePage(const QString &tag) const;
+    // The long saves whose end the bar says (Sync, Sync after rekordbox
+    // export, beat grids): not "dedup", which has its own report.
+    static bool barReportsSave(const QString &tag);
+    // How a long save ended, for its line on the bar: {kind, text}, kind
+    // one of "whole", "partial" (skips, warnings or notes: Show details),
+    // "failed", "cancelled" and "pulled" (its stick went). Said with what
+    // happened, why and what next; `staged` says whether a part is still
+    // staged, which the next step depends on.
+    static QVariantMap backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled, bool staged);
+    // The lines of those saves that ended, kept until Close, the newest
+    // last: {id, libraryId, tag, page, strongId, kind, text, staged,
+    // summary}. A stick that saves again drops its old line.
+    Q_PROPERTY(QVariantList backgroundResults READ backgroundResults NOTIFY stateChanged)
+    QVariantList backgroundResults() const;
+    // Close on a line.
+    Q_INVOKABLE void dismissBackgroundResult(int id);
+    // "Discard the rest" on a line: what is still staged goes, and so does
+    // the line.
+    Q_INVOKABLE void discardBackgroundRest(int id);
     // The library ids of those: a page asks whether the save is on ITS stick.
     Q_PROPERTY(QStringList backgroundSaveLibraryIds READ backgroundSaveLibraryIds NOTIFY stateChanged)
     QStringList backgroundSaveLibraryIds() const;
@@ -523,6 +550,7 @@ signals:
     void sessionsChanged();
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
+    void backgroundResultsChanged();
     // The same stick, verified by hardware identity and back at its place,
     // came back while its "stick removed" notice was up: the notice has
     // been closed by itself (#232). The window says so in a short note.
@@ -645,6 +673,21 @@ private:
     // Notes of holds that hold no library (a format of a blank drive): only
     // their places say where they work (#371).
     std::vector<DirectHolds::HoldNote> m_looseNotes;
+    // See backgroundResults().
+    struct BackgroundResult
+    {
+        int id = 0;
+        QString libraryId;
+        QString tag;
+        QString stickName;
+        QString strongId;
+        QVariantMap summary;
+        bool pulled = false;
+        QPointer<LibraryEditSession> session;
+    };
+    std::vector<BackgroundResult> m_backgroundResults;
+    int m_nextBackgroundResult = 0;
+    void noteBackgroundResult(const QString &libraryId, LibraryEditSession *session, const QVariantMap &summary);
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;

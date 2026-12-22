@@ -11,10 +11,17 @@ import SeabassGui
 // Work that goes on at the foot of the window, on whatever page is open,
 // for a page that may be gone. Each row is the analyzer's PassiveProgress
 // (one look, #342): a strip that opens into a panel.
-// - A Clean Up Duplicates save (#387): what it is doing, how far it is, and
-//   the Cancel that stops it after the group being written, on the strip's
-//   own line. The refusals that say "press Cancel on the bar at the bottom
-//   of the window" point here.
+// - A save in the background: Clean Up Duplicates (#387), Sync, Sync after
+//   rekordbox export and beat grids (#371). What it is doing, in the words
+//   of one table (EditSessionRegistry.backgroundSaveSummary), how far it
+//   is, and the Cancel that stops it after the item being written, on the
+//   strip's own line. The refusals that say "press Cancel on the bar at the
+//   bottom of the window" point here.
+// - How such a long save ended (EditSessionRegistry.backgroundResults, not
+//   a clean-up, which has its own report): one line with what happened,
+//   why and what next, until Close. Show details for a save with skips or
+//   notes; Open the page and Discard the rest for one that left changes
+//   staged (cancelled, failed or its stick pulled).
 // - A full stick backup or restore (StickJobs, #342): it opens as a panel
 //   with its steps, the file in hand and Cancel; a cancelled backup asks
 //   keep or discard here; and how it ended stays as one line with what to
@@ -24,6 +31,18 @@ ColumnLayout {
     id: root
     // EditSessionRegistry.backgroundSaves: the sessions saving this way.
     property var saves: []
+    // EditSessionRegistry.backgroundResults: how the long saves ended.
+    property var results: []
+    // The registry the words come from; a test may hand in its own.
+    property var registry: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry : null
+    // A line's "Open <page>": that page on that stick (Main.qml).
+    signal openSaveRequested(var result)
+    // A line's "Discard the rest".
+    signal discardRestRequested(var result)
+    // A line's "Show details": its summary.
+    signal detailsRequested(var result)
+    // A line's Close.
+    signal dismissResultRequested(var result)
     // StickJobs.items: the window's backups and restores.
     property var jobs: []
     // The controller of the backup or restore page in front, if one is.
@@ -35,7 +54,7 @@ ColumnLayout {
     signal showFolderRequested(var job)
 
     spacing: 0
-    visible: saveRows.count > 0 || root.jobRowsShown > 0
+    visible: saveRows.count > 0 || resultRows.count > 0 || root.jobRowsShown > 0
     // How many job rows show now (each counts itself in and out).
     property int jobRowsShown: 0
 
@@ -49,9 +68,10 @@ ColumnLayout {
             Layout.fillWidth: true
             readonly property bool stopping: row.modelData.cancelRequested === true
             readonly property bool puttingBack: row.modelData.waitingToPutBack === true
+            readonly property string tag: row.modelData.backgroundSaveTag ?? ""
             running: true
-            summary: "Cleaning up duplicates on " + (row.modelData.stickLabel.length > 0
-                ? "USB Stick " + row.modelData.stickLabel : "the stick") + ". Do not remove the stick."
+            summary: root.registry !== null ? root.registry.backgroundSaveSummary(row.tag,
+                row.modelData.stickLabel.length > 0 ? "USB Stick " + row.modelData.stickLabel : "") : ""
             done: row.modelData.writeCurrent
             total: row.modelData.writeTotal
             hasDetail: false
@@ -60,12 +80,68 @@ ColumnLayout {
             openHeight: row.compactHeight
             actions: [{
                 key: "cancel",
-                text: row.puttingBack ? "Putting back..." : row.stopping ? "Stopping after this group..." : "Cancel",
+                text: row.puttingBack ? "Putting back..."
+                    : row.stopping ? (root.registry !== null ? root.registry.backgroundSaveStopping(row.tag) : "")
+                    : "Cancel",
                 enabled: !row.stopping && !row.puttingBack
             }]
             onActionTriggered: key => {
                 if (key === "cancel") {
                     row.modelData.cancelWrite();
+                }
+            }
+        }
+    }
+
+    Repeater {
+        id: resultRows
+        model: root.results
+        PassiveProgress {
+            id: resultRow
+            required property var modelData
+            objectName: "backgroundResultRow"
+            Layout.fillWidth: true
+            readonly property string kind: resultRow.modelData.kind ?? ""
+            readonly property bool staged: resultRow.modelData.staged === true
+            running: true
+            summary: resultRow.modelData.text ?? ""
+            done: resultRow.kind === "whole" || resultRow.kind === "partial" ? 1 : 0
+            total: 1
+            hasDetail: false
+            cancellable: false
+            offersMore: false
+            openHeight: resultRow.compactHeight
+            actions: {
+                const open = {key: "open", text: "Open " + (resultRow.modelData.page ?? "")};
+                const discard = {key: "discard", text: "Discard the rest"};
+                const details = {key: "details", text: "Show details"};
+                const close = {key: "close", text: "Close"};
+                switch (resultRow.kind) {
+                case "partial":
+                    return [details, close];
+                case "failed":
+                    return resultRow.staged ? [open, close] : [details, close];
+                case "cancelled":
+                case "pulled":
+                    return resultRow.staged ? [open, discard, close] : [close];
+                default:
+                    return [close];
+                }
+            }
+            onActionTriggered: key => {
+                switch (key) {
+                case "open":
+                    root.openSaveRequested(resultRow.modelData);
+                    break;
+                case "discard":
+                    root.discardRestRequested(resultRow.modelData);
+                    break;
+                case "details":
+                    root.detailsRequested(resultRow.modelData);
+                    break;
+                case "close":
+                    root.dismissResultRequested(resultRow.modelData);
+                    break;
                 }
             }
         }

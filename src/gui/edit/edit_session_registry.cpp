@@ -632,6 +632,244 @@ QString EditSessionRegistry::passiveWriteCloseText() const
     return {};
 }
 
+namespace
+{
+// "cue points" for many, "cue point" for one: the rule SaveSummary.js and
+// OperationSummaryDialog use.
+QString unitFor(int n, const QString &unit)
+{
+    if (n == 1) {
+        if (unit.endsWith(QLatin1String("ies"))) {
+            return unit.left(unit.size() - 3) + QLatin1Char('y');
+        }
+        if (unit.endsWith(QLatin1Char('s'))) {
+            return unit.left(unit.size() - 1);
+        }
+    }
+    return unit;
+}
+
+QString capitalised(const QString &text)
+{
+    return text.isEmpty() ? text : text.at(0).toUpper() + text.mid(1);
+}
+
+// The save as a thing that runs, for "The sync on USB Stick X ...".
+QString backgroundSaveNoun(const QString &tag)
+{
+    if (tag == QLatin1String("sync")) {
+        return QStringLiteral("the sync");
+    }
+    if (tag == QLatin1String("rekordbox-export-sync")) {
+        return QStringLiteral("the sync of the rekordbox export");
+    }
+    if (tag == QLatin1String("beat-grids")) {
+        return QStringLiteral("the copy of beat grids and waveforms");
+    }
+    if (tag == QLatin1String("dedup")) {
+        return QStringLiteral("the clean-up");
+    }
+    return QStringLiteral("the save");
+}
+
+QString withStop(QString sentence)
+{
+    sentence = sentence.trimmed();
+    if (!sentence.isEmpty() && !sentence.endsWith(QLatin1Char('.')) && !sentence.endsWith(QLatin1Char('!'))
+        && !sentence.endsWith(QLatin1Char('?'))) {
+        sentence += QLatin1Char('.');
+    }
+    return sentence;
+}
+}  // namespace
+
+QString EditSessionRegistry::backgroundSaveSummary(const QString &tag, const QString &name) const
+{
+    const QString doing = backgroundSaveDoing(tag);
+    const QString stick = name.isEmpty() ? QStringLiteral("the stick") : name;
+    return capitalised(doing.isEmpty() ? QStringLiteral("saving changes to") : doing) + QLatin1Char(' ') + stick
+        + QStringLiteral(". Do not remove the stick.");
+}
+
+QString EditSessionRegistry::backgroundSaveStopping(const QString &tag) const
+{
+    return tag == QLatin1String("dedup") ? QStringLiteral("Stopping after this group...")
+                                         : QStringLiteral("Stopping after this item...");
+}
+
+QString EditSessionRegistry::backgroundSavePage(const QString &tag) const
+{
+    if (tag == QLatin1String("sync")) {
+        return QStringLiteral("Sync Cue Points");
+    }
+    if (tag == QLatin1String("rekordbox-export-sync")) {
+        return QStringLiteral("Sync after rekordbox Export");
+    }
+    if (tag == QLatin1String("beat-grids")) {
+        return QStringLiteral("Beat Grids & Waveforms");
+    }
+    if (tag == QLatin1String("dedup")) {
+        return QStringLiteral("Clean Up Duplicates");
+    }
+    return {};
+}
+
+bool EditSessionRegistry::barReportsSave(const QString &tag)
+{
+    return tag == QLatin1String("sync") || tag == QLatin1String("rekordbox-export-sync")
+        || tag == QLatin1String("beat-grids");
+}
+
+QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled,
+                                                      bool staged)
+{
+    const QString tag = summary.value(QStringLiteral("backgroundTag")).toString();
+    const QString stick = name.isEmpty() ? QStringLiteral("the stick") : name;
+    const QString noun = backgroundSaveNoun(tag);
+    const QString page = EditSessionRegistry::instance() ? EditSessionRegistry::instance()->backgroundSavePage(tag)
+                                                         : QString();
+    const int written = summary.value(QStringLiteral("written")).toInt();
+    const int total = summary.value(QStringLiteral("total")).toInt();
+    const int skipped = summary.value(QStringLiteral("skipped")).toInt();
+    const QString unit = summary.value(QStringLiteral("unit")).toString();
+    QString verb = summary.value(QStringLiteral("verb")).toString();
+    if (verb.isEmpty()) {
+        verb = QStringLiteral("written");
+    }
+    const QString error = summary.value(QStringLiteral("error")).toString();
+    const QString warning = summary.value(QStringLiteral("warning")).toString();
+    const QString notes = summary.value(QStringLiteral("notes")).toString();
+    const bool cancelled = summary.value(QStringLiteral("cancelled")).toBool();
+    const bool rolledBack = summary.value(QStringLiteral("rolledBack")).toBool();
+    const QString count = QString::number(written) + QLatin1Char(' ') + unitFor(written, unit) + QLatin1Char(' ') + verb;
+
+    QString kind;
+    QString text;
+    if (pulled) {
+        kind = QStringLiteral("pulled");
+        text = capitalised(stick) + QStringLiteral(" was removed during ") + noun + QStringLiteral(". ")
+            + (written > 0 ? QStringLiteral("What was saved before it went is kept")
+                           : QStringLiteral("Nothing was written"))
+            + (staged ? (written > 0 ? QStringLiteral(", and the rest is still staged.")
+                                     : QStringLiteral(", and the changes are still staged."))
+                          + QStringLiteral(" Plug it back in and press Save on ") + page + QLatin1Char('.')
+                      : QStringLiteral("."));
+    } else if (!error.isEmpty()) {
+        kind = QStringLiteral("failed");
+        text = capitalised(noun) + QStringLiteral(" on ") + stick + QStringLiteral(" did not finish. ") + withStop(error);
+        if (staged) {
+            text += rolledBack || written == 0
+                ? QStringLiteral(" Nothing on the stick changed, and the changes are still staged.")
+                : QStringLiteral(" What was written is kept, and the rest is still staged.");
+            text += QStringLiteral(" Open ") + page + QStringLiteral(" to save again, or discard them there.");
+        }
+    } else if (cancelled) {
+        kind = QStringLiteral("cancelled");
+        if (written == 0) {
+            text = capitalised(noun) + QStringLiteral(" on ") + stick
+                + QStringLiteral(" was cancelled before anything was written.")
+                + (staged ? QStringLiteral(" The changes are still staged. Open ") + page
+                                + QStringLiteral(" to save them, or discard them.")
+                          : QString());
+        } else {
+            text = capitalised(noun) + QStringLiteral(" on ") + stick + QStringLiteral(" was cancelled. ") + count
+                + QStringLiteral(" before it stopped")
+                + (staged ? QStringLiteral(", and the rest is still staged. Open ") + page
+                                + QStringLiteral(" to save it, or discard the rest.")
+                          : QStringLiteral("."));
+        }
+    } else if (skipped > 0 || written < total || !warning.isEmpty() || !notes.isEmpty()) {
+        kind = QStringLiteral("partial");
+        text = (written == total ? count
+                                 : QString::number(written) + QStringLiteral(" of ") + QString::number(total)
+                                       + QLatin1Char(' ') + unitFor(total, unit) + QLatin1Char(' ') + verb)
+            + QStringLiteral(" on ") + stick + QLatin1Char('.');
+        if (skipped > 0) {
+            text += QLatin1Char(' ') + QString::number(skipped)
+                + (skipped == 1 ? QStringLiteral(" was skipped.") : QStringLiteral(" were skipped."))
+                + QStringLiteral(" Show details says why.");
+        } else {
+            text += QStringLiteral(" Show details says more.");
+        }
+    } else {
+        kind = QStringLiteral("whole");
+        text = count + QStringLiteral(" on ") + stick + QLatin1Char('.');
+    }
+    return {{QStringLiteral("kind"), kind}, {QStringLiteral("text"), text}};
+}
+
+void EditSessionRegistry::noteBackgroundResult(const QString &libraryId, LibraryEditSession *session,
+                                               const QVariantMap &summary)
+{
+    const QString tag = summary.value(QStringLiteral("backgroundTag")).toString();
+    if (!barReportsSave(tag) || !summary.value(QStringLiteral("passive")).toBool()) {
+        return;
+    }
+    // One line per stick: its last save.
+    m_backgroundResults.erase(std::remove_if(m_backgroundResults.begin(), m_backgroundResults.end(),
+                                             [&libraryId](const auto &r) { return r.libraryId == libraryId; }),
+                              m_backgroundResults.end());
+    BackgroundResult result;
+    result.id = ++m_nextBackgroundResult;
+    result.libraryId = libraryId;
+    result.tag = tag;
+    const QString label = session->stickLabel();
+    result.stickName = label.isEmpty() ? QString() : QStringLiteral("USB Stick ") + label;
+    result.strongId = summary.value(QStringLiteral("backgroundStrongId")).toString();
+    result.summary = summary;
+    result.pulled = !session->stickPresent();
+    result.session = session;
+    m_backgroundResults.push_back(std::move(result));
+    emit backgroundResultsChanged();
+    emit stateChanged();
+}
+
+QVariantList EditSessionRegistry::backgroundResults() const
+{
+    QVariantList lines;
+    for (const BackgroundResult &r : m_backgroundResults) {
+        // Saving again: its row shows that, and its new end replaces this.
+        if (r.session && r.session->writing()) {
+            continue;
+        }
+        const bool staged = r.session && r.session->dirty();
+        QVariantMap line = backgroundSaveResult(r.summary, r.stickName, r.pulled, staged);
+        line[QStringLiteral("id")] = r.id;
+        line[QStringLiteral("libraryId")] = r.libraryId;
+        line[QStringLiteral("tag")] = r.tag;
+        line[QStringLiteral("page")] = backgroundSavePage(r.tag);
+        line[QStringLiteral("strongId")] = r.strongId;
+        line[QStringLiteral("stickName")] = r.stickName;
+        line[QStringLiteral("staged")] = staged;
+        line[QStringLiteral("summary")] = r.summary;
+        lines.append(line);
+    }
+    return lines;
+}
+
+void EditSessionRegistry::dismissBackgroundResult(int id)
+{
+    const auto before = m_backgroundResults.size();
+    m_backgroundResults.erase(std::remove_if(m_backgroundResults.begin(), m_backgroundResults.end(),
+                                             [id](const auto &r) { return r.id == id; }),
+                              m_backgroundResults.end());
+    if (m_backgroundResults.size() != before) {
+        emit backgroundResultsChanged();
+        emit stateChanged();
+    }
+}
+
+void EditSessionRegistry::discardBackgroundRest(int id)
+{
+    for (const BackgroundResult &r : m_backgroundResults) {
+        if (r.id == id && r.session && !r.session->writing()) {
+            r.session->discard();
+            break;
+        }
+    }
+    dismissBackgroundResult(id);
+}
+
 int EditSessionRegistry::queuedImports() const
 {
     int count = 0;
@@ -713,8 +951,10 @@ LibraryEditSession *EditSessionRegistry::ensureSession(const QString &libraryId,
     QQmlEngine::setObjectOwnership(session, QQmlEngine::CppOwnership);
     connect(session, &LibraryEditSession::stateChanged, this, &EditSessionRegistry::stateChanged);
     connect(session, &LibraryEditSession::pendingChanged, this, &EditSessionRegistry::stateChanged);
-    connect(session, &LibraryEditSession::saveFinished, this,
-            [this, libraryId](const QVariantMap &summary) { emit saveFinished(libraryId, summary); });
+    connect(session, &LibraryEditSession::saveFinished, this, [this, libraryId, session](const QVariantMap &summary) {
+        noteBackgroundResult(libraryId, session, summary);
+        emit saveFinished(libraryId, summary);
+    });
     m_sessions.emplace(libraryId, session);
     emit sessionsChanged();
     return session;
@@ -1801,6 +2041,11 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
         return;
     }
     session->setStickPresent(false, QString());
+    // A long save in the background (#371): its line on the bar says the
+    // stick went, with what to do, whatever page is up. No modal notice.
+    if (session->writing() && barReportsSave(session->runningBackgroundTag())) {
+        return;
+    }
     if (m_stickRemovedSession != session) {
         m_stickRemovedSession = session;
         emit stickRemovedSessionChanged();
@@ -1893,3 +2138,4 @@ void EditSessionRegistry::acknowledgeStickReturned()
 }
 
 }  // namespace seabass::gui
+

@@ -6,8 +6,10 @@ import QtQuick
 import QtTest
 import SeabassGui
 
-// The bar a background Clean Up Duplicates save shows on every page (#387):
-// what it is doing, how far, and the Cancel that the refusals point to.
+// The bar a background save shows on every page: Clean Up Duplicates
+// (#387) and the long saves of Sync, Sync after rekordbox export and beat
+// grids (#371). What it is doing, how far, the Cancel that the refusals
+// point to, and how a long save ended, until Close.
 TestCase {
     id: testCase
     name: "BackgroundSaveBar"
@@ -20,6 +22,7 @@ TestCase {
         id: sessionComponent
         QtObject {
             property string stickLabel: "BLUE"
+            property string backgroundSaveTag: "dedup"
             property int writeCurrent: 1
             property int writeTotal: 4
             property bool cancelRequested: false
@@ -71,5 +74,103 @@ TestCase {
         }
         compare(JSON.stringify(labels), JSON.stringify(["Cleaning up duplicates on USB Stick BLUE",
                                                           "Cleaning up duplicates on USB Stick RED"]));
+    }
+
+    SignalSpy { id: openSpy; signalName: "openSaveRequested" }
+    SignalSpy { id: discardSpy; signalName: "discardRestRequested" }
+    SignalSpy { id: detailsSpy; signalName: "detailsRequested" }
+    SignalSpy { id: closeSpy; signalName: "dismissResultRequested" }
+    function spyOn(bar) {
+        for (const spy of [openSpy, discardSpy, detailsSpy, closeSpy]) {
+            spy.clear();
+            spy.target = bar;
+        }
+    }
+    function resultRows(bar) {
+        const rows = [];
+        for (const row of bar.children) {
+            if (row.objectName === "backgroundResultRow") {
+                rows.push(row);
+            }
+        }
+        return rows;
+    }
+    function actionKeys(row) {
+        return row.actions.map(a => a.key).join(",");
+    }
+    function line(kind, staged, more) {
+        return Object.assign({id: 7, libraryId: "lib-blue", tag: "sync", page: "Sync Cue Points", strongId: "",
+                              kind: kind, text: "The " + kind + " line.", staged: staged, summary: {written: 1}},
+                             more || {});
+    }
+
+    // A Sync saving in the background (#371): the row says so in the
+    // table's words, and Cancel stops after the item in hand.
+    function test_syncRowSummary() {
+        const session = createTemporaryObject(sessionComponent, testCase, {backgroundSaveTag: "sync"});
+        const bar = createTemporaryObject(barComponent, testCase, {saves: [session]});
+        waitForRendering(bar);
+        const label = findChild(bar, "passiveProgressSummary");
+        compare(label.text, "Syncing cue points on USB Stick BLUE. Do not remove the stick.");
+        const cancel = findChild(bar, "passiveProgressAction_cancel");
+        mouseClick(cancel);
+        tryCompare(cancel, "text", "Stopping after this item...");
+    }
+
+    // How a long save ended stays as one line until Close: whole with
+    // Close only, in part with Show details.
+    function test_resultLines() {
+        const bar = createTemporaryObject(barComponent, testCase,
+                                          {results: [line("whole", false, {id: 1}), line("partial", false, {id: 2})]});
+        spyOn(bar);
+        waitForRendering(bar);
+        verify(bar.visible, "lines show with nothing saving");
+        const rows = resultRows(bar);
+        compare(rows.length, 2);
+        compare(rows[0].summary, "The whole line.");
+        compare(actionKeys(rows[0]), "close");
+        compare(rows[1].summary, "The partial line.");
+        compare(actionKeys(rows[1]), "details,close");
+        mouseClick(findChild(rows[1], "passiveProgressAction_details"));
+        compare(detailsSpy.count, 1);
+        compare(detailsSpy.signalArguments[0][0].id, 2);
+        mouseClick(findChild(rows[0], "passiveProgressAction_close"));
+        compare(closeSpy.count, 1);
+        compare(closeSpy.signalArguments[0][0].id, 1);
+        const failed = createTemporaryObject(barComponent, testCase, {results: [line("failed", true)]});
+        waitForRendering(failed);
+        compare(actionKeys(resultRows(failed)[0]), "open,close");
+        compare(findChild(resultRows(failed)[0], "passiveProgressAction_open").text, "Open Sync Cue Points");
+    }
+
+    // A cancelled save leaves the rest staged: the line opens the page to
+    // save it, or discards it there and then.
+    function test_cancelledOffersOpenAndDiscard() {
+        const bar = createTemporaryObject(barComponent, testCase, {results: [line("cancelled", true)]});
+        spyOn(bar);
+        waitForRendering(bar);
+        const row = resultRows(bar)[0];
+        compare(actionKeys(row), "open,discard,close");
+        compare(findChild(row, "passiveProgressAction_open").text, "Open Sync Cue Points");
+        compare(findChild(row, "passiveProgressAction_discard").text, "Discard the rest");
+        mouseClick(findChild(row, "passiveProgressAction_open"));
+        compare(openSpy.count, 1);
+        compare(openSpy.signalArguments[0][0].tag, "sync");
+        mouseClick(findChild(row, "passiveProgressAction_discard"));
+        compare(discardSpy.count, 1);
+        compare(discardSpy.signalArguments[0][0].id, 7);
+        const nothingLeft = createTemporaryObject(barComponent, testCase, {results: [line("cancelled", false)]});
+        waitForRendering(nothingLeft);
+        compare(actionKeys(resultRows(nothingLeft)[0]), "close", "nothing staged: nothing to open or discard");
+    }
+
+    // A pulled stick is said on the bar, never run again by itself: open
+    // the page or discard the rest.
+    function test_pulledLine() {
+        const bar = createTemporaryObject(barComponent, testCase, {results: [line("pulled", true)]});
+        waitForRendering(bar);
+        const row = resultRows(bar)[0];
+        compare(row.summary, "The pulled line.");
+        compare(actionKeys(row), "open,discard,close");
     }
 }
