@@ -43,6 +43,27 @@ TestCase {
         verify(s.hurt > 0);
     }
 
+    function test_cheatKeepsTheFishAlive() {
+        const s = fresh();
+        clearField(s);
+        s.cheat = true;
+        s.air = 1;
+        s.enemies = [Logic.makeEnemy({ type: "jelly", x: s.fish.x + 10, y: s.fish.y + 4 }, 0)];
+        const events = Logic.step(s, idle);
+        verify(events.indexOf("hit") >= 0);
+        compare(s.status, "playing");
+        verify(s.air >= 1);
+    }
+
+    function test_withoutTheCheatTheLastAirKills() {
+        const s = fresh();
+        clearField(s);
+        s.air = 1;
+        s.enemies = [Logic.makeEnemy({ type: "jelly", x: s.fish.x + 10, y: s.fish.y + 4 }, 0)];
+        Logic.step(s, idle);
+        compare(s.status, "over");
+    }
+
     function test_shieldBlocksTheHit() {
         const s = fresh();
         clearField(s);

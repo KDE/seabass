@@ -51,6 +51,13 @@ FocusScope {
     property real pointerY: 0
     property bool pointerDown: false
     property int ticks: 0
+    // The secret word: typed in order within cheatWindow ticks (5 s) it gives
+    // unlimited lives for the rest of the run.
+    readonly property string cheatWord: "sebas"
+    readonly property int cheatWindow: 150
+    property bool cheat: false
+    property int cheatIndex: 0
+    property int cheatStart: 0
     property var ambient: []
 
     focus: true
@@ -115,6 +122,7 @@ FocusScope {
 
     function startLevel(index, pearls, air) {
         game = Logic.newState(index, pearls, air, store.difficulty)
+        game.cheat = cheat
         if (unlocked.indexOf(Levels.levels[index].id) < 0) {
             unlocked = unlocked.concat([Levels.levels[index].id])
         }
@@ -124,7 +132,34 @@ FocusScope {
         canvas.requestPaint()
     }
 
+    // Feed one typed letter to the secret word; true when it just completed.
+    function typeCheat(text) {
+        const c = text.toLowerCase()
+        if (c.length !== 1) {
+            return false
+        }
+        if (cheatIndex > 0 && ticks - cheatStart > cheatWindow) {
+            cheatIndex = 0
+        }
+        if (c !== cheatWord[cheatIndex]) {
+            cheatIndex = 0
+        }
+        if (c !== cheatWord[cheatIndex]) {
+            return false
+        }
+        if (cheatIndex === 0) {
+            cheatStart = ticks
+        }
+        cheatIndex += 1
+        if (cheatIndex < cheatWord.length) {
+            return false
+        }
+        cheatIndex = 0
+        return true
+    }
+
     function chooseMenu(id) {
+        cheat = false
         if (id === "continue") {
             unlocked = store.unlocked
             const index = Math.min(store.level, Levels.levels.length - 1)
@@ -211,7 +246,8 @@ FocusScope {
         audio.stopTune()
         finalScore = game.score
         endReason = qsTr("Out of air")
-        mode = store.qualifies(finalScore) ? "entry" : "over"
+        // A run with unlimited lives is not a score to put on the board.
+        mode = !cheat && store.qualifies(finalScore) ? "entry" : "over"
     }
 
     function submitName(name) {
@@ -1016,6 +1052,12 @@ FocusScope {
             return
         }
         // "?" is Shift and / on most keyboards, so the text decides too.
+        if (mode === "playing" && game && game.status === "playing" && typeCheat(event.text) && !cheat) {
+            cheat = true
+            game.cheat = true
+            Logic.addPopup(game, "Unlimited lives!", game.fish.x + 15, game.fish.y - 6)
+            audio.playEffect("powerup")
+        }
         const question = k === Qt.Key_Question || k === Qt.Key_F1 || event.text === "?"
         if (mode === "help") {
             if (question || k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { closeHelp() }

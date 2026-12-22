@@ -82,6 +82,51 @@ TestCase {
         verify(view.mode === "over" || view.mode === "entry", "mode " + view.mode);
     }
 
+    // Typing the secret word in time gives unlimited lives; the letters
+    // still steer the fish (S and A are movement keys).
+    function typeWord(word) {
+        for (const c of word) {
+            keyClick(c.toUpperCase().charCodeAt(0), Qt.NoModifier, 0, c);
+        }
+    }
+
+    function test_secretWordGivesUnlimitedLives() {
+        const view = makeView(scratch + "-cheat");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        compare(view.cheat, false);
+        typeWord("sebas");
+        compare(view.cheat, true);
+        compare(view.game.cheat, true);
+        verify(view.game.popups.some(p => p.text === "Unlimited lives!"));
+        const g = view.game;
+        g.hurt = 0;
+        g.timers.shield = 0;
+        g.air = 1;
+        Logic.hurtFish(g, []);
+        compare(g.status, "playing", "died with unlimited lives");
+        verify(g.air >= 1);
+    }
+
+    function test_secretWordTypedTooSlowlyDoesNothing() {
+        const view = makeView(scratch + "-slow");
+        keyClick(Qt.Key_Return);
+        typeWord("seb");
+        view.ticks += 151;
+        typeWord("as");
+        compare(view.cheat, false);
+        compare(view.game.cheat, false);
+    }
+
+    function test_secretWordNeedsTheRightOrder() {
+        const view = makeView(scratch + "-order");
+        keyClick(Qt.Key_Return);
+        typeWord("sebsa");
+        compare(view.cheat, false);
+        typeWord("sebas");
+        compare(view.cheat, true);
+    }
+
     function test_muteKeyToggles() {
         const view = makeView(scratch + "-c");
         const before = view.gameStore.muted;

@@ -90,6 +90,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         carryAir: Math.max(1, Math.min(ceiling, air)),
         score: pearls * 10,
         hurt: 0,
+        cheat: false,         // unlimited lives: a hit never takes the last air
         fireCooldown: 0,
         timers: { shield: 0, fin: 0, magnet: 0, rapid: 0 },
         shots: [],            // bubbles and harpoons: {x, y, life, harpoon}
@@ -323,6 +324,9 @@ function hurtFish(state, events) {
     state.hurt = mode.hurtTicks
     state.fish.vx = -2.5
     events.push("hit")
+    if (state.cheat && state.air < 1) {
+        state.air = 1
+    }
     if (state.air <= 0) {
         dieFish(state, events)
     }
