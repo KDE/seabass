@@ -384,9 +384,8 @@ SeabassAnalysisRecord SeabassAnalysisRecord::read(const std::string &stickRoot)
     SeabassAnalysisRecord record;
     std::string ledgerError;
     const auto ledger = infrastructure::local::readAnalysisLedger(pathFromUtf8(stickRoot), &ledgerError);
-    std::string keptError;
-    const auto kept = infrastructure::local::keptRekordboxSeabassGrids(pathFromUtf8(stickRoot), &keptError);
-    if (!ledgerError.empty() || !keptError.empty()) {
+    record.m_stickRoot = stickRoot;
+    if (!ledgerError.empty()) {
         return record;
     }
     for (const auto &[key, entry] : ledger) {
@@ -395,12 +394,34 @@ SeabassAnalysisRecord SeabassAnalysisRecord::read(const std::string &stickRoot)
         }
         record.rekordboxGridOf.emplace(key, entry.rekordboxGrid);
         record.engineGridOf.emplace(key, entry.engineGrid);
-        record.seabassRekordboxGrids.insert(entry.rekordboxGrid);
     }
-    record.seabassRekordboxGrids.insert(kept.begin(), kept.end());
     record.readable = true;
     return record;
 }
+
+const std::set<std::string> *SeabassAnalysisRecord::keptGrids() const
+{
+    if (!m_kept) {
+        std::string error;
+        int damaged = 0;
+        const auto grids = infrastructure::local::keptRekordboxSeabassGrids(pathFromUtf8(m_stickRoot), &error, &damaged);
+        m_kept.emplace();
+        if (error.empty() && damaged == 0) {
+            m_kept->emplace(grids.begin(), grids.end());
+        }
+    }
+    return *m_kept ? &**m_kept : nullptr;
+}
+
+namespace
+{
+// The fingerprint of the beat grid in the track's analysis file now.
+std::string analysisFileGridOf(const std::string &stickRoot, const domain::Track &rekordbox)
+{
+    const std::filesystem::path dat = pathFromUtf8(stickRoot) / pathFromUtf8(rekordbox.analysisFile.substr(1));
+    return infrastructure::rekordbox::pqtzGridFingerprint(infrastructure::rekordbox::AnlzFile::readRaw(pathToUtf8(dat)));
+}
+}  // namespace
 
 SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const std::string &stickRoot,
                                      const domain::Track &rekordbox, const std::string &ledgerKey,
@@ -423,9 +444,7 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
         if (check.engineGrid.empty() || check.engineGrid != engineGrid->second) {
             return check;
         }
-        const std::filesystem::path dat = pathFromUtf8(stickRoot) / pathFromUtf8(rekordbox.analysisFile.substr(1));
-        check.datGrid = infrastructure::rekordbox::pqtzGridFingerprint(
-            infrastructure::rekordbox::AnlzFile::readRaw(pathToUtf8(dat)));
+        check.datGrid = analysisFileGridOf(stickRoot, rekordbox);
     } catch (const std::exception &) {
         return check;
     }
@@ -433,9 +452,11 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
         return check;
     }
     check.seabassEngineGrid = engineGrid->second;
-    check.state = check.datGrid == rekordboxGrid->second || record.seabassRekordboxGrids.count(check.datGrid)
-        ? SeabassGridCheck::State::Unchanged
-        : SeabassGridCheck::State::Replaced;
+    if (check.datGrid == rekordboxGrid->second) {
+        check.state = SeabassGridCheck::State::Unchanged;
+    } else if (const auto *kept = record.keptGrids()) {
+        check.state = kept->count(check.datGrid) ? SeabassGridCheck::State::Unchanged : SeabassGridCheck::State::Replaced;
+    }
     return check;
 }
 
@@ -570,6 +591,8 @@ void AnalysisNoteCounts::add(const AnalysisSaveTally::Row &row)
     same += row.alreadySame ? 1 : 0;
     cannotKeep += row.cannotKeep && !row.grid && !row.waveform ? 1 : 0;
     differs += row.differs ? 1 : 0;
+    cuesMoved += row.cuesMoved;
+    tracksWithCuesMoved += row.cuesMoved > 0 ? 1 : 0;
     if (!row.otherReason.isEmpty()) {
         ++other[row.otherReason];
     }
@@ -687,7 +710,7 @@ struct SyncAnalysisSources
 {
     SyncAnalysisSources(const std::string &pioneer, const std::string &stickRoot,
                         std::shared_ptr<application::TrackMetadataProbe> metadataProbe)
-        : probe(std::move(metadataProbe)), seabass(SeabassAnalysisRecord::read(stickRoot))
+        : probe(std::move(metadataProbe))
     {
         std::string error;
         ledger = infrastructure::local::readBeatGridLedger(pathFromUtf8(stickRoot), &error);
@@ -709,9 +732,6 @@ struct SyncAnalysisSources
     std::string ledgerError;
     std::unique_ptr<infrastructure::rekordbox::AnlzPathIndex> index;
     std::unique_ptr<infrastructure::local::CachedSampleRates> rates;
-    // #236: Seabass's own analysis, so a grid Track import or Analyse
-    // again left on Engine is told from the player's as the preview did.
-    SeabassAnalysisRecord seabass;
 };
 
 // The save's own tally of the analysis riders of one owner: one per
@@ -875,15 +895,16 @@ std::vector<BackupTarget> SyncAnalysisChange::filesToBackup(SaveContext &) const
     if (const std::string kept = keptFileOf(m_stickRoot, item); !kept.empty()) {
         targets.push_back({kept, Label, true});
     }
-    if (m_declaresFiles || m_track.cueMove) {
+    const bool movesCues = m_track.overSeabassGrid && m_track.overSeabassGrid->move;
+    if (m_declaresFiles || movesCues) {
         targets.push_back({FormatWriteSession::databaseFileFor(Format, m_enginePath.toStdString()), Label});
     }
     if (m_declaresFiles) {
         targets.push_back({ledgerFileOf(m_stickRoot), Label, true});
     }
     // Where Engine's cues were first (#192), written before they move.
-    if (m_track.cueMove) {
-        if (auto origins = cueOriginsBackupTarget(m_enginePath.toStdString(), m_track.cueMove->engine, Label)) {
+    if (movesCues) {
+        if (auto origins = cueOriginsBackupTarget(m_enginePath.toStdString(), m_track.overSeabassGrid->engine, Label)) {
             targets.push_back(*origins);
         }
     }
@@ -978,73 +999,97 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
         return infrastructure::local::analysisFileFactsOf(of, *sources.rates);
     };
     Writer &writer = analysisWriterFor(ctx, session, m_stickRoot);
-    // #236: the preview's rule, on Engine's grid as it is now: Seabass's
-    // own grid there is no player's, and rekordbox's that is still
-    // Seabass's is not copied over it.
-    application::AnalysisCopyOptions options = m_options;
-    const std::map<std::string, std::string> *ledger = &sources.ledger;
+    // #236: the grid on Engine is Seabass's own, and the page settled the
+    // track's cues with rekordbox's: that grid is no player's.
+    const auto &over = m_track.overSeabassGrid;
     std::map<std::string, std::string> own;
-    adjustForSeabassGrid(
-        seabassGridOnEngine(sources.seabass, m_stickRoot, m_track.rekordbox, item.ledgerKey, engineId, writer),
-        item.ledgerKey, options, ledger, own);
-    if (m_track.cueMove) {
-        if (const QString why = moveEngineCues(ctx, writer, engineId, item, analysis, *ledger, facts);
-            !why.isEmpty()) {
+    int cuesMoved = 0;
+    if (over) {
+        own = {{item.ledgerKey, over->engineGrid}};
+        QString why = changedSincePage(writer, engineId);
+        if (why.isEmpty() && over->move) {
+            why = moveEngineCues(ctx, writer, engineId, item, analysis, own, facts, cuesMoved);
+        }
+        if (!why.isEmpty()) {
             return leftAlone(why);
         }
     }
     const application::AnalysisItemOutcome outcome =
-        application::importAnalysisItem(item, analysis, writer, *ledger, options, facts);
+        application::importAnalysisItem(item, analysis, writer, over ? own : sources.ledger, m_options, facts);
     // The cues moved for this grid: without it they are on no grid of the
     // track's, so the whole save goes back.
-    if (m_track.cueMove && outcome.result.grid.outcome != application::BeatGridWriteResult::Outcome::Written) {
+    if (cuesMoved > 0 && outcome.result.grid.outcome != application::BeatGridWriteResult::Outcome::Written) {
         return ChangeOutcome::failure(QStringLiteral("Engine's cue points of %1 were moved for rekordbox's beat grid, "
                                                      "which was then not written.")
                                           .arg(subject()));
     }
-    return landImport(ctx, session, id(), item, m_stickRoot, outcome.result, &saveTallyOf(ctx, m_owner));
+    AnalysisSaveTally &tally = saveTallyOf(ctx, m_owner);
+    ChangeOutcome landed = landImport(ctx, session, id(), item, m_stickRoot, outcome.result, &tally);
+    if (cuesMoved > 0) {
+        AnalysisSaveTally::Row row = tally.rowFor(id()).value_or(AnalysisSaveTally::Row{});
+        row.cuesMoved = cuesMoved;
+        tally.record(id(), row);
+    }
+    return landed;
+}
+
+QString SyncAnalysisChange::changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                                             const std::string &engineId) const
+{
+    const Track::OverSeabassGrid &order = *m_track.overSeabassGrid;
+    const QString stay = order.move
+        ? QStringLiteral(", so its cue points were not moved and rekordbox's analysis was not written")
+        : QStringLiteral(", so rekordbox's analysis was not written");
+    try {
+        if (writer.gridFingerprintOf(engineId) != order.engineGrid) {
+            return QStringLiteral("Engine's beat grid changed since it was checked") + stay;
+        }
+        if (analysisFileGridOf(m_stickRoot, m_track.rekordbox) != order.datGrid) {
+            return QStringLiteral("rekordbox's beat grid changed since it was checked") + stay;
+        }
+        if (order.cuesFromRekordbox) {
+            return {};
+        }
+        const auto now = writer.storedCues(engineId);
+        const double readShiftMs = writer.storedCuesShiftMs(engineId);
+        std::vector<domain::CuePoint> asRead = order.engine.cues;
+        for (domain::CuePoint &cue : asRead) {
+            cue.positionMs -= readShiftMs;
+            if (cue.isLoop) {
+                cue.loopEndMs -= readShiftMs;
+            }
+        }
+        if (!now || !domain::sameCuesAsRead(asRead, *now, 1.0, true)) {
+            return QStringLiteral("its cue points on Engine changed since they were checked") + stay;
+        }
+        // The page compared Engine's grid with the cues over this shift.
+        if (order.move && std::abs(writer.cueTimelineShiftMs(engineId) - order.engine.engineCueWriteShiftMs) > 0.01) {
+            return QStringLiteral("its audio file's start reads differently than when it was checked") + stay;
+        }
+    } catch (const std::exception &e) {
+        return QStringLiteral("its beat grids or cue points could not be read again (%1)").arg(QString::fromUtf8(e.what()))
+               + stay;
+    }
+    return {};
 }
 
 QString SyncAnalysisChange::moveEngineCues(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                                            const std::string &engineId, const application::BeatGridCopyItem &item,
                                            const application::RekordboxAnalysis &analysis,
                                            const std::map<std::string, std::string> &ledger,
-                                           const application::AnalysisFileFactsSource &facts)
+                                           const application::AnalysisFileFactsSource &facts, int &movedCount)
 {
-    const Track::CueMove &order = *m_track.cueMove;
+    const Track::OverSeabassGrid &order = *m_track.overSeabassGrid;
+    const double writeShiftMs = order.engine.engineCueWriteShiftMs;
     const QString stay = QStringLiteral(", so its cue points were not moved and rekordbox's analysis was not written");
-    // Engine's grid and cues as the page read them, or nothing is written.
-    std::optional<std::vector<domain::CuePoint>> now;
-    double readShiftMs = 0.0;
-    double writeShiftMs = 0.0;
-    try {
-        if (writer.gridFingerprintOf(engineId) != order.engineGrid) {
-            return QStringLiteral("Engine's beat grid changed since it was checked") + stay;
-        }
-        now = writer.storedCues(engineId);
-        readShiftMs = writer.storedCuesShiftMs(engineId);
-        writeShiftMs = writer.cueTimelineShiftMs(engineId);
-    } catch (const std::exception &e) {
-        return QStringLiteral("Engine's row could not be read again (%1)").arg(QString::fromUtf8(e.what())) + stay;
-    }
-    std::vector<domain::CuePoint> asRead = order.engine.cues;
-    for (domain::CuePoint &cue : asRead) {
-        cue.positionMs -= readShiftMs;
-        if (cue.isLoop) {
-            cue.loopEndMs -= readShiftMs;
-        }
-    }
-    if (!now || !domain::sameCuesAsRead(asRead, *now, 1.0, true)) {
-        return QStringLiteral("its cue points on Engine changed since they were checked") + stay;
-    }
     std::vector<double> newBeats;
     newBeats.reserve(analysis.beats.size());
     for (const domain::Beat &beat : analysis.beats) {
         newBeats.push_back(beat.timeMs);
     }
-    const application::CueGridPlan plan = application::planCueGridMoves(order.engine.cues, order.engineBeats, newBeats);
+    const application::CueGridPlan plan = application::planCueGridMoves(order.engine.cues, order.move->engineBeats, newBeats);
     if (plan.verdict != application::CueGridPlan::Verdict::Moves
-        || std::abs(application::largestCueMoveMs(plan) - order.largestMoveMs) >= application::CueMoveMinimumMs) {
+        || std::abs(application::largestCueMoveMs(plan) - order.move->largestMoveMs) >= application::CueMoveMinimumMs) {
         return QStringLiteral("the move of its cue points is no longer the one shown") + stay;
     }
     // The grid goes in with the cues or neither does.
@@ -1083,8 +1128,9 @@ QString SyncAnalysisChange::moveEngineCues(SaveContext &ctx, infrastructure::eng
                + stay;
     }
     writer.writeHotCues(engineId, moved);
+    movedCount = static_cast<int>(plan.moves.size());
     ctx.log().record("beat grids: moved Engine's cue points of " + subject().toStdString()
-                     + " with rekordbox's beat grid, the largest move " + std::to_string(std::lround(order.largestMoveMs))
+                     + " with rekordbox's beat grid, the largest move " + std::to_string(std::lround(order.move->largestMoveMs))
                      + " ms");
     return {};
 }
@@ -1160,6 +1206,11 @@ QString analysisSummaryNote(const AnalysisNoteCounts &c)
         if (c.kept > 0) {
             sentences << QStringLiteral("Engine's own analysis of %1 was kept on the stick first.")
                              .arg(counted(c.kept, QStringLiteral("one track"), QStringLiteral("tracks")));
+        }
+        if (c.cuesMoved > 0) {
+            sentences << QStringLiteral("With the beat grid, %1 of Engine's moved on %2.")
+                             .arg(counted(c.cuesMoved, QStringLiteral("one cue point"), QStringLiteral("cue points")),
+                                  counted(c.tracksWithCuesMoved, QStringLiteral("one track"), QStringLiteral("tracks")));
         }
     }
     QStringList alone;

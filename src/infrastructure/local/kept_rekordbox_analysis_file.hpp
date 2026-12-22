@@ -256,9 +256,11 @@ std::optional<KeptRekordboxAnalysisHead> readKeptRekordboxAnalysisHead(const std
 
 // Every grid any record on the stick lists as Seabass's, for a decision
 // about a track whose own record and ledger entry say nothing (a track
-// moved with neither carried). A record that cannot be read adds none.
+// moved with neither carried). A record that cannot be read adds none,
+// and is counted in `damaged` for a caller that must know (#236).
 // `error` says when the folder cannot be read whole (required).
-std::vector<std::string> keptRekordboxSeabassGrids(const std::filesystem::path &stickRoot, std::string *error);
+std::vector<std::string> keptRekordboxSeabassGrids(const std::filesystem::path &stickRoot, std::string *error,
+                                                   int *damaged = nullptr);
 
 // One kept entry as a listing sees it, without reading the kept bytes:
 // the file, its size on the stick, and the track it is of. For the

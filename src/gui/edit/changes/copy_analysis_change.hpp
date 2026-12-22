@@ -65,6 +65,8 @@ public:
         // A part both sides hold, differently, left alone: a conflict for
         // the user (AnalysisImportOptions::differingIsConflict).
         bool differs = false;
+        // Engine's cues that moved with rekordbox's grid (#236).
+        int cuesMoved = 0;
         QString otherReason;
         // With leftForPlayer, what kept the row from being completed, in
         // words ("no rekordbox waveform", "no length for the file"); empty
@@ -106,6 +108,8 @@ struct AnalysisNoteCounts
     int same = 0;
     int cannotKeep = 0;
     int differs = 0;
+    int cuesMoved = 0;
+    int tracksWithCuesMoved = 0;
     // Left for the player, by what kept the row from being completed.
     std::map<QString, int> forPlayerBecause;
     std::map<QString, int> other;
@@ -312,25 +316,36 @@ public:
         // changed in rekordbox since is left alone, never written with
         // what the preview did not show. Empty for none.
         std::string analysisDigest;
-        // #236, a row of Sync after rekordbox Export ticked: Engine's cues
-        // were set against the grid Seabass left on Engine, and rekordbox's
-        // grid now goes over it. Each cue on a beat of `engineBeats` moves
-        // to the same beat of rekordbox's grid before the grid is written,
-        // where each one was first recorded before that (#192). The track
-        // is left alone, nothing of it written, when Engine's grid
-        // (`engineGrid`) or its cues are no longer what the page read, or
-        // the move is not the one the page showed (`largestMoveMs`).
-        struct CueMove
+        // #236, Sync after rekordbox Export: the grid on Engine is the one
+        // Seabass left there, and rekordbox's goes over it unasked, since
+        // this save settles the track's cues too. Without it the grid is
+        // like any other of Engine's. The track is left alone, nothing of
+        // it written, when a grid or Engine's cues are no longer what the
+        // page read.
+        struct OverSeabassGrid
         {
             // The row as the page read it: its cues on rekordbox's timeline.
             domain::Track engine;
-            // Engine's grid then, on rekordbox's timeline, and its
-            // fingerprint (LibdjinteropEngineCueWriter::gridFingerprintOf()).
-            std::vector<double> engineBeats;
+            // Engine's grid and the analysis file's then, as fingerprints
+            // (gridFingerprintOf(), pqtzGridFingerprint()).
             std::string engineGrid;
-            double largestMoveMs = 0.0;
+            std::string datGrid;
+            // rekordbox's own cues go to the row in this save, so Engine's
+            // are not what the page read by the time the grid is written.
+            bool cuesFromRekordbox = false;
+            // A ticked move: each cue on a beat of `engineBeats` (Engine's
+            // grid on rekordbox's timeline) moves to the same beat of
+            // rekordbox's grid before the grid is written, where each one
+            // was first recorded before that (#192). Left alone too when
+            // the move is not the one the page showed.
+            struct CueMove
+            {
+                std::vector<double> engineBeats;
+                double largestMoveMs = 0.0;
+            };
+            std::optional<CueMove> move;
         };
-        std::optional<CueMove> cueMove;
+        std::optional<OverSeabassGrid> overSeabassGrid;
     };
 
     SyncAnalysisChange(QString owner, QString rekordboxPath, QString enginePath, std::string stickRoot, Track track,
@@ -379,14 +394,17 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
-    // #236: Engine's cues onto rekordbox's grid (Track::cueMove), recorded
-    // first; empty when done, else why the track is left alone, nothing of
-    // it written.
+    // #236: why the track is left alone, a grid or Engine's cues no longer
+    // being what the page read (Track::overSeabassGrid); empty when they are.
+    QString changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineId) const;
+    // Engine's cues onto rekordbox's grid (OverSeabassGrid::move), recorded
+    // first; empty when done, `movedCount` then how many, else why the track is
+    // left alone, nothing of it written.
     QString moveEngineCues(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                            const std::string &engineId, const application::BeatGridCopyItem &item,
                            const application::RekordboxAnalysis &analysis,
                            const std::map<std::string, std::string> &ledger,
-                           const application::AnalysisFileFactsSource &facts);
+                           const application::AnalysisFileFactsSource &facts, int &movedCount);
 
     QString m_owner;
     QString m_rekordboxPath;
@@ -533,16 +551,22 @@ std::string keptEngineAnalysisFileOf(const std::string &stickRoot, const std::st
 // #236: Seabass's own analysis of the stick's tracks, as Track import and
 // Analyse again record it: the analysis ledger's grids by ledger key (the
 // beat grid ledger never has them), and every rekordbox grid a kept record
-// says is Seabass's. Read once per preview or save. `readable` is false
-// when the ledger or the kept records cannot be read whole: then no track
-// is taken for Seabass's.
+// says is Seabass's. Read once per preview; the kept records, a file each,
+// only when a track asks for them. `readable` is false when the ledger
+// cannot be read, and keptGrids() is null when a kept record cannot be:
+// then no track is taken for one an export replaced.
 struct SeabassAnalysisRecord
 {
     std::map<std::string, std::string> rekordboxGridOf;
     std::map<std::string, std::string> engineGridOf;
-    std::set<std::string> seabassRekordboxGrids;
     bool readable = false;
     static SeabassAnalysisRecord read(const std::string &stickRoot);
+    const std::set<std::string> *keptGrids() const;
+
+private:
+    std::string m_stickRoot;
+    // Not read, or read: the grids, or nothing for a damaged record.
+    mutable std::optional<std::optional<std::set<std::string>>> m_kept;
 };
 
 // Where a track's grids stand against that record:
@@ -552,7 +576,8 @@ struct SeabassAnalysisRecord
 // - Replaced: Engine's grid is exactly the one Seabass recorded, and the
 //   analysis file's is in no record of Seabass's (a rekordbox Export wrote
 //   it). Engine's grid is Seabass's, not the player's: rekordbox's goes over
-//   it without a question.
+//   it without a question, but only when the same save settles the track's
+//   cues (Track::overSeabassGrid).
 // - NotSeabass: anything else, a grid on Engine changed in any way since (a
 //   player's, the DJ's) and a file or record that cannot be read included:
 //   as before, a difference is the user's to settle.

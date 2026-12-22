@@ -711,7 +711,7 @@ std::optional<KeptRekordboxAnalysisHead> readKeptRekordboxAnalysisHead(const fs:
     return head;
 }
 
-std::vector<std::string> keptRekordboxSeabassGrids(const fs::path &stickRoot, std::string *error)
+std::vector<std::string> keptRekordboxSeabassGrids(const fs::path &stickRoot, std::string *error, int *damaged)
 {
     error->clear();
     std::vector<std::string> grids;
@@ -720,6 +720,8 @@ std::vector<std::string> keptRekordboxSeabassGrids(const fs::path &stickRoot, st
         const KeptRekordboxRecordLookup read = readRecordFile(file, std::string());
         if (read.status == KeptRekordboxRecordLookup::Status::Found) {
             grids.insert(grids.end(), read.record.seabassGrids.begin(), read.record.seabassGrids.end());
+        } else if (damaged && read.status == KeptRekordboxRecordLookup::Status::Damaged) {
+            ++*damaged;
         }
     }
     std::sort(grids.begin(), grids.end());

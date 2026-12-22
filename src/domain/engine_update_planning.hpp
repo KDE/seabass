@@ -180,6 +180,10 @@ struct EngineUpdateItemHeader
     // playlist's create or rename and its parents'. Unticking one of
     // these unticks this row.
     std::vector<std::string> dependsOn;
+    // Keys of rows of which one is enough (#236: any row that writes the
+    // track to Engine brings its beat grid). Unticking the last of them
+    // unticks this row; ticking it with none ticked ticks the first.
+    std::vector<std::string> dependsOnOneOf;
     // engineUpdateStateHash of rekordbox's state of the item: what a
     // declined item is recorded with in RekordboxBaseline::declined, and
     // what that record is compared against on the next plan.
@@ -383,10 +387,11 @@ std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey)
 
 // #236: a rekordbox Export replaced Seabass's own analysis of the track
 // (the analysis ledger's grid is no longer in its analysis file), and the
-// save copies rekordbox's beat grid over Engine's, which is still the one
-// Seabass left there. Engine's cues were set against that grid: ticked,
-// each one on a beat of it moves to the same beat of rekordbox's grid, in
-// the same save as the grid, the move recorded first (#192).
+// Engine's beat grid is still the one Seabass left there. Engine's cues
+// were set against that grid: ticked, rekordbox's grid goes over it, and
+// each cue on a beat of it moves to the same beat of rekordbox's grid, in
+// the same save, the move recorded first (#192). Unticked, neither is
+// written, and the grid is a question (AnalysisEdit) the next time.
 struct CueGridMoveEdit
 {
     EngineUpdateItemHeader header;
@@ -396,11 +401,8 @@ struct CueGridMoveEdit
     // The largest move and how many cues move, as the page shows them.
     double largestMoveMs = 0.0;
     int cuesMoving = 0;
-    // What the row was planned from, so the save writes what the page
-    // showed or nothing: Engine's grid, its fingerprint and its beats (on
-    // rekordbox's timeline); Engine's cues are engine.cues.
+    // Engine's grid the row was planned from, as a fingerprint.
     std::string engineGrid;
-    std::vector<double> engineBeats;
 };
 
 std::string cueGridMoveItemKey(const std::string &pathKey);

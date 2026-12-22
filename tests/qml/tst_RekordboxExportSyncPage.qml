@@ -91,6 +91,7 @@ TestCase {
         realAppSettings.copyWaveformsOnSync = analysisCopyWas[1];
     }
     function init() {
+        realAppSettings.copyBeatGridsOnSync = false;
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
         failOnWarning(/is not a function/);
@@ -609,12 +610,13 @@ TestCase {
 
     // #236: tracks Seabass analysed whose analysis a rekordbox Export has
     // replaced since, Engine still holding Seabass's grid, are counted at
-    // the top of the page, in plain words. Copying beat grids is off here,
-    // so nothing more is offered.
+    // the top of the page, in plain words, while beat grids are copied.
     function test_replacedSeabassAnalysisIsCounted() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         verify(stickFixture.plantReplacedSeabassAnalysis(stick) > 0, "the ledger is planted");
+        realAppSettings.copyBeatGridsOnSync = true;
+        verify(controllerFixture.syncAnalysisInForce()[0], "beat grids are copied");
         const page = createTemporaryObject(pageComponent, testCase,
             {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         verify(page !== null, "the page must instantiate");

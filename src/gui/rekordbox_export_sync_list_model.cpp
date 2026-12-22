@@ -1025,6 +1025,11 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
         }
     }
 
+    const auto anyIncluded = [this](const std::vector<std::string> &of) {
+        return std::any_of(m_rows.begin(), m_rows.end(), [&](const Row &row) {
+            return writable(row.section) && row.included && std::find(of.begin(), of.end(), row.header.key) != of.end();
+        });
+    };
     bool changed = false;
     std::vector<std::string> pending = std::move(keys);
     std::set<std::string> seen;
@@ -1047,10 +1052,22 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
                 if (included) {
                     // Ticking brings what it cannot be applied without.
                     pending.insert(pending.end(), row.header.dependsOn.begin(), row.header.dependsOn.end());
+                    if (const auto &one = row.header.dependsOnOneOf; !one.empty() && !anyIncluded(one)) {
+                        pending.push_back(one.front());
+                    }
                 }
             } else if (!included && std::find(row.header.dependsOn.begin(), row.header.dependsOn.end(), key)
                                         != row.header.dependsOn.end()) {
                 // Unticking takes what cannot be applied without it.
+                pending.push_back(row.header.key);
+            }
+        }
+        // And, with the last of the rows of which one was enough gone, what
+        // needed one of them.
+        for (const auto &row : m_rows) {
+            const auto &one = row.header.dependsOnOneOf;
+            if (!included && writable(row.section) && std::find(one.begin(), one.end(), key) != one.end()
+                && !anyIncluded(one)) {
                 pending.push_back(row.header.key);
             }
         }
@@ -1509,6 +1526,8 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
         lines << QStringLiteral("Seabass analysed this track, and a rekordbox Export has replaced that analysis "
                                 "since: Engine's cue points were set against Seabass's beat grid");
         lines << cueMoveSummary(*e);
+        lines << QStringLiteral("Unticked, rekordbox's beat grid is not written either: Engine keeps Seabass's, and "
+                                "its cue points stay on it");
         lines << QStringLiteral("Where each cue point was first is recorded, and shown in Cue Origins");
         lines << QStringLiteral("File: ") + pathOnStick(e->engine, m_stickRoot);
     } else if (const auto *e = std::get_if<AnalysisEdit>(&edit)) {
