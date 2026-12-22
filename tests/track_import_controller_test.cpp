@@ -7338,11 +7338,23 @@ int main(int argc, char **argv)
                 session->save();
                 assert(!session->writing() && session->saveOwed() && registry->anySaveOwed());
             };
-            // Its one end: `reason` empty is a save that finished.
+            // Its one end: `reason` empty is a save that finished. Waited
+            // for itself: the copy's end lets go of the lock and leaves
+            // copyingAhead() before its callback runs the owed Save, so
+            // an idle controller and a free lock are no end yet. The
+            // pause after it catches a second end.
             const auto endedOnce = [&](const char *name, const QString &reason) {
-                assert(waitUntil([&] {
-                    return !controller.copyingAhead() && !controller.busy() && !session->writing() && lockFree();
-                }));
+                const bool ended = waitUntil(
+                    [&] {
+                        return (!finished.isEmpty() || !session->owedSaveDropped().isEmpty()) && !registry->anySaveOwed()
+                            && !controller.copyingAhead() && !controller.busy() && !session->writing() && lockFree();
+                    });
+                if (!ended) {
+                    std::cerr << "  33v " << name << ": no end within 30 s: owed " << registry->anySaveOwed()
+                              << ", writing " << session->writing() << ", saves " << finished.size() << ", dropped \""
+                              << session->owedSaveDropped().toStdString() << "\"\n";
+                }
+                assert(ended && "the owed Save ends, as a save or dropped with its reason");
                 pause();
                 const QString dropped = session->owedSaveDropped();
                 const int ends = int(finished.size()) + (dropped.isEmpty() ? 0 : 1);
