@@ -6,12 +6,42 @@
 
 #include "application/path_key.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/qt_path.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 namespace seabass::gui
 {
+
+namespace
+{
+
+// The catalogs of `stick` that are there now.
+QStringList catalogsOn(const PulledTaskRerun::Stick &stick)
+{
+    QStringList candidates;
+    if (!stick.rekordboxPath.isEmpty()) {
+        const std::filesystem::path rekordbox = pathFromUtf8(stick.rekordboxPath.toStdString()) / "rekordbox";
+        candidates << pathToQString(rekordbox / "export.pdb") << pathToQString(rekordbox / "exportLibrary.db");
+    }
+    if (!stick.enginePath.isEmpty()) {
+        candidates << pathToQString(pathFromUtf8(stick.enginePath.toStdString()) / "Database2" / "m.db");
+    }
+    QStringList there;
+    for (const QString &path : candidates) {
+        std::error_code ec;
+        if (std::filesystem::exists(pathFromUtf8(path.toStdString()), ec)) {
+            there << path;
+        }
+    }
+    return there;
+}
+
+}  // namespace
 
 PulledTaskRerun::PulledTaskRerun(QObject *parent) : QObject(parent), m_watch(this)
 {
@@ -64,7 +94,8 @@ void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &stick
             continue;  // a copy within one stick is one stick to wait for
         }
         m_sticks.push_back({stick, registry->strongStickIdentityAt(stick.mountPoint),
-                            EditSessionRegistry::libraryIdReadFromMount(stick.mountPoint)});
+                            EditSessionRegistry::libraryIdReadFromMount(stick.mountPoint),
+                            catalogsOn(stick)});
     }
     m_running = true;
 }
@@ -113,7 +144,7 @@ void PulledTaskRerun::armIfOnePulled()
     }
     const Tracked &gone = m_sticks[static_cast<std::size_t>(m_pulled.front())];
     m_watch.arm(gone.stick.mountPoint, gone.strongId, gone.libraryId, gone.stick.rekordboxPath,
-                gone.stick.enginePath);
+                gone.stick.enginePath, gone.catalogs);
     // Nothing starts by itself from a "Carry on" wait, so it may last.
     if (!m_carryOnWait) {
         m_waitLimit.start();
@@ -130,6 +161,13 @@ void PulledTaskRerun::cancel()
     m_heldToast.clear();
     m_carryOnWait = false;
     setCarryOnOffered(false);
+}
+
+void PulledTaskRerun::offerCarryOnInstead()
+{
+    if (m_inRerun) {
+        setCarryOnOffered(true);
+    }
 }
 
 bool PulledTaskRerun::takeCarryOn()

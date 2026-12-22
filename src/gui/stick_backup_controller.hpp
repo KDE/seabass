@@ -11,6 +11,7 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 
@@ -101,10 +102,20 @@ public:
     // so setting or clearing it during a run changes only later runs.
     using BackupProgressHook = std::function<void(const application::BackupProgress &, application::CancellationToken &)>;
     static void setBackupProgressHookForTesting(BackupProgressHook hook);
+    // Tests: called on the worker thread as Verify starts, before the
+    // archive is read, with the run's token. A test holds Verify busy here
+    // or changes the archive. Empty turns it off; verify() takes a copy.
+    using VerifyHook = std::function<void(const std::filesystem::path &archive, application::CancellationToken &)>;
+    static void setVerifyHookForTesting(VerifyHook hook);
     PulledTaskRerun &rerunForTesting() { return m_rerun; }
     // A pull heard only just after the run ended still counts when the run
     // broke off the way a stick that went makes it (#232).
-    static bool pullHeardLateCounts(application::BackupOutcomeStatus status);
+    // KeptPartial and Failed: how a run whose stick went ends.
+    static bool endedByAPull(application::BackupOutcomeStatus status);
+    // Something could still run again or be offered (StickJobs: a page
+    // closed meanwhile drops it and says so).
+    bool rerunPending() const { return m_rerun.pending(); }
+    void dropRerun();
     // Tests: ends a backup run of `activity` ("backup", "keep" or
     // "discard") with `outcome`, as onRunFinished does, without running one:
     // the same messages and the same outcome().
@@ -174,7 +185,7 @@ public:
     // The user pressed "Carry On": the page reads the stick again and
     // shows what the next backup does; nothing is written until Back Up.
     Q_INVOKABLE void carryOn();
-    bool canCarryOn() const { return m_rerun.carryOnOffered(); }
+    bool canCarryOn() const { return m_rerun.carryOnOffered() && !busy() && !m_pending; }
 
 signals:
     void carryOnChanged();
@@ -228,6 +239,10 @@ private:
     // Notes the listed drive the archive goes to, if another one, by its
     // places for the next acquire() (DirectWriteHold::setJobPlaces, #371).
     void holdArchiveDrive(const QString &purpose);
+    // The drive the archive is on when not this stick, by its listing.
+    QString archiveDriveRoot() const;
+    // Path, size and time of the archive, to tell it changed.
+    QString archiveStamp() const;
 
     struct PreviewResult;
     struct RunResult;
@@ -304,7 +319,8 @@ private:
     PulledTaskRerun m_rerun;
     // The rerun was asked while the page ran something else (a verify the
     // user started): backUp() once that has finished.
-    bool m_rerunWhenIdle = false;
+    // archiveStamp() when Carry On was offered.
+    QString m_archiveAtOffer;
     // The run's archive is written onto a stick (this one or another):
     // a pull leaves it half written, so the run offers Carry On.
     bool m_archiveOnAStick = false;

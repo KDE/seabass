@@ -258,6 +258,39 @@ int main(int argc, char **argv)
         std::cout << "case 4 (the real check: clean, a leftover, a broken m.db) OK\n";
     }
 
+    // Case 5 (#232 S6 review): a catalog there when the task began must
+    // still be there, before the check runs at all; and a stick with
+    // nothing to read on it (the archive's drive) gets only the read-only
+    // check, which a writable folder passes.
+    {
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        std::ofstream(pdb, std::ios::binary) << "pdb";
+        StickReturnWatch watch;
+        std::atomic<int> checks{0};
+        watch.setCheck([&](const std::string &, const std::string &) {
+            ++checks;
+            return std::vector<std::string>{};
+        });
+        QSignalSpy clean(&watch, &StickReturnWatch::cameBackClean);
+        QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
+
+        watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
+        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 1 && "still there: checked, clean");
+
+        fs::remove(pdb);
+        watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
+        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(problems.last().first().toStringList().join(QString())
+                   == QStringLiteral("export.pdb is no longer on the USB Stick"));
+        assert(checks == 1 && "a missing catalog is told before any check");
+
+        watch.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
+        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 1
+               && "nothing to read: only the read-only check, which a writable folder passes");
+        assert(clean.count() == 2 && problems.count() == 1);
+        std::cout << "case 5 (a catalog gone is a problem; nothing to read is only the read-only check) OK\n";
+    }
+
     fs::remove_all(scratch);
     std::cout << "stick_return_watch_test OK\n";
     return 0;

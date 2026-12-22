@@ -328,6 +328,34 @@ void anIdleControllerGoesWithItsPage()
            "idle, their pages gone: let go of");
 }
 
+// #232 S6 review: a backup that waits to run again after a pull keeps that
+// only while its page is open. Closed, nothing runs by itself later, and the
+// user is told so instead of the job going quietly.
+void aClosedBackupPageDropsItsRerun()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<StickBackupController> backup(f.open(f.stickA, "STICKA"));
+    // A run just ended that wrote nothing: a pull heard in the next moment
+    // would still make it wait for its stick.
+    seabass::gui::PulledTaskRerun &rerun = backup->rerunForTesting();
+    rerun.setSettleMsForTesting(60'000);
+    rerun.begin(QStringLiteral("The backup of USB Stick STICKA"), {});
+    rerun.end(true);
+    spinABit();
+    expect(backup && backup->rerunPending(), "page open: the run still listens for its stick");
+    jobs->close(backup);
+    spinABit();
+    expect(backup && !backup->rerunPending(), "page closed: nothing is left to run again");
+    const QVariantList unseen = backup ? jobs->takeUnseen(backup) : QVariantList();
+    const QString message = unseen.isEmpty() ? QString() : unseen.first().toMap().value(QStringLiteral("message")).toString();
+    expect(unseen.size() == 1
+               && message == QStringLiteral("With its page closed, the backup of USB Stick STICKA does not run again by "
+                                            "itself: open Back Up to start it again."),
+           "the user is told it will not run again by itself", message.toStdString());
+    expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "then the job goes");
+}
+
 void aSecondJobIsRefused()
 {
     Fixture f;
@@ -2730,6 +2758,7 @@ int main(int argc, char **argv)
     aRunningBackupOutlivesItsPage();
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
+    aClosedBackupPageDropsItsRerun();
     aSecondJobIsRefused();
     stopAllKeepsWhatWasCopied();
     aRefusedKeepStillLetsTheWindowClose();

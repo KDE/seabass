@@ -8,11 +8,15 @@
 #include "gui/async_request.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/media/filesystem_health.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 #include <QFuture>
 #include <QScopeGuard>
 
 #include <atomic>
+#include <filesystem>
+#include <system_error>
 
 namespace seabass::gui
 {
@@ -27,6 +31,8 @@ constexpr int DefaultTimeLimitMs = 60000;
 
 const char *const AnotherLibrary = "the USB Stick came back with another library on it";
 const char *const UnknownLibrary = "Seabass could not tell which library is on the USB Stick";
+const char *const MountedReadOnly =
+    "the system now has it mounted read-only, which it does with a filesystem it found damaged";
 
 }  // namespace
 
@@ -48,7 +54,8 @@ StickReturnWatch::StickReturnWatch(QObject *parent)
 StickReturnWatch::~StickReturnWatch() = default;
 
 void StickReturnWatch::arm(const QString &mountPoint, const QString &strongId, const QString &libraryId,
-                           const QString &rekordboxPath, const QString &enginePath)
+                           const QString &rekordboxPath, const QString &enginePath,
+                           const QStringList &mustStillBeThere)
 {
     disarm();
     m_armed = true;
@@ -57,6 +64,7 @@ void StickReturnWatch::arm(const QString &mountPoint, const QString &strongId, c
     m_libraryId = libraryId;
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
+    m_mustStillBeThere = mustStillBeThere;
 }
 
 void StickReturnWatch::disarm()
@@ -96,6 +104,10 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
     const std::weak_ptr<int> token = m_run;
     const std::string rekordbox = m_rekordboxPath.toStdString();
     const std::string engine = m_enginePath.toStdString();
+    std::vector<std::string> mustStillBeThere;
+    for (const QString &path : m_mustStillBeThere) {
+        mustStillBeThere.push_back(path.toStdString());
+    }
     auto running = std::make_shared<std::atomic<bool>>(true);
     m_previousCheckRunning = running;
     // Cleared when the work goes away: after it ran on its thread, or
@@ -105,7 +117,7 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
     // may read the stick, and a stick that hangs must meet the time limit.
     // It is asked of the armed place: the stick came back at the same one.
     runRead([check = m_check, libraryIdAt = m_libraryIdAt, mountPoint = m_mountPoint,
-             libraryId = m_libraryId, rekordbox, engine, clearWhenGone, running] {
+             libraryId = m_libraryId, rekordbox, engine, mustStillBeThere, clearWhenGone, running] {
         // Done as soon as it returns, not only once its thread lets go of
         // it: a return right after a check that just ended is checked, not
         // answered "not in time".
@@ -120,6 +132,32 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
                 // task planned was for the one that went.
                 return std::vector<std::string>{AnotherLibrary};
             }
+        }
+        // A catalog that was there when the task began and is gone now:
+        // what the task would do again was planned for a stick with it.
+        std::vector<std::string> missing;
+        for (const std::string &path : mustStillBeThere) {
+            std::error_code ec;
+            if (!std::filesystem::exists(pathFromUtf8(path), ec) && !ec) {
+                missing.push_back(pathToUtf8(
+                                      pathFromUtf8(path).filename())
+                                  + " is no longer on the USB Stick");
+            } else if (ec) {
+                missing.push_back("Seabass could not tell whether "
+                                  + pathToUtf8(pathFromUtf8(path).filename())
+                                  + " is still on the USB Stick");
+            }
+        }
+        if (!missing.empty()) {
+            return missing;
+        }
+        if (rekordbox.empty() && engine.empty()) {
+            // Nothing to read on it: what can be checked is that it is
+            // still writable.
+            if (infrastructure::media::isMountedReadOnly(mountPoint.toStdString())) {
+                return std::vector<std::string>{MountedReadOnly};
+            }
+            return std::vector<std::string>{};
         }
         return check(rekordbox, engine);
     })

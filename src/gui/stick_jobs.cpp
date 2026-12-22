@@ -77,6 +77,13 @@ void StickJobItem::setResult(const QVariantMap &result)
     }
 }
 
+void StickJobItem::appendToMessage(const QString &sentence)
+{
+    const QString message = m_result.value(QStringLiteral("message")).toString();
+    m_result.insert(QStringLiteral("message"), message.isEmpty() ? sentence : message + QLatin1Char(' ') + sentence);
+    emit changed();
+}
+
 StickJobs *StickJobs::instance()
 {
     // Never destroyed, as ListenPasses: a controller still running at the
@@ -501,6 +508,28 @@ void StickJobs::settle()
                 qWarning().noquote() << "StickJobs: the keep of a cancelled backup of" << name << "was refused ("
                                      << reason << "); left to the archive's journal recovery";
             }
+        }
+    }
+    // A backup cut off by a pull runs again or offers Carry On only with
+    // its page open (#232): with none, nothing runs by itself, and the user
+    // is told so rather than the job going quietly with its result.
+    for (Job &job : m_jobs) {
+        auto *backup = qobject_cast<StickBackupController *>(job.controller);
+        if (!backup || job.pages > 0 || backup->busy() || !backup->rerunPending()) {
+            continue;
+        }
+        backup->dropRerun();
+        const QString name = backup->stickLabel().isEmpty() ? QStringLiteral("the USB Stick")
+                                                            : QStringLiteral("USB Stick %1").arg(backup->stickLabel());
+        const QString told = QStringLiteral("With its page closed, the backup of %1 does not run again by itself: "
+                                            "open Back Up to start it again.")
+                                 .arg(name);
+        if (job.resultOpen && job.item) {
+            job.item->appendToMessage(told);
+        } else {
+            job.unseen.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("feedback")},
+                                          {QStringLiteral("message"), told},
+                                          {QStringLiteral("isError"), false}});
         }
     }
     // Let go of what has nothing left to show and no page.

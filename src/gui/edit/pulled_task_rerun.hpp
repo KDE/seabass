@@ -77,8 +77,12 @@ public:
     // The re-run really works on the stick now: says the toast held back
     // by announceWhenStarted().
     void started();
-    // "Carry on" is offered: the task had written, and its stick is back,
-    // the very one, and checked clean.
+    // Said inside rerunNow() by a task that cannot start now (its page
+    // runs something else): nothing starts by itself later, "Carry on" is
+    // offered instead, and the user starts it.
+    void offerCarryOnInstead();
+    // "Carry on" is offered: the task had written, or could not run again
+    // when its stick came back, and the very stick is back, checked clean.
     bool carryOnOffered() const { return m_carryOnOffered; }
     // The user pressed "Carry on": true when it was offered, and then it
     // is not any more.
@@ -86,6 +90,9 @@ public:
 
     bool running() const { return m_running; }
     bool waiting() const { return m_watch.armed(); }
+    // Anything left that could run again or be offered: a stick waited
+    // for, a late pull still listened for, or "Carry on" offered.
+    bool pending() const { return m_watch.armed() || m_settle.isActive() || m_carryOnOffered; }
     bool pulledWhileRunning() const { return m_pulled.size() > 0; }
 
     StickReturnWatch &watchForTesting() { return m_watch; }
@@ -106,6 +113,9 @@ private:
         Stick stick;
         QString strongId;
         QString libraryId;
+        // The catalogs on it at begin(): each must still be there when it
+        // is back.
+        QStringList catalogs;
     };
 
     void onStickGone(const QString &mountPoint);

@@ -1259,6 +1259,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     std::error_code rootEc;
     if (!stickRootReadable(options.stickRoot, rootEc)) {
         outcome.message = StickNotRead;
+        outcome.stickGone = true;
         return outcome;
     }
     auto impl = std::make_unique<PendingBackup::Impl>();
@@ -1310,6 +1311,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
             outcome.message = "Cancelled. The backup was not changed.";
         } else if (!there) {
             outcome.message = StickNotRead;
+            outcome.stickGone = true;
         } else {
             outcome.anotherSticksBackup = true;
             outcome.message = anotherSticksMessage(options, *opened.manifest);
@@ -1325,11 +1327,15 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         outcome.message = "cancelled while scanning the stick; nothing was written";
         return outcome;
     }
-    if (plan.stickNotRead || !stickStillThere(options)) {
+    const bool stillThere = stickStillThere(options);
+    if (plan.stickNotRead || !stillThere) {
         outcome.message = StickNotRead;
+        // A stick that is there but could not be read was not pulled.
+        outcome.stickGone = !stillThere;
         if (options.cancel.cancelled()) {
             outcome.status = BackupOutcomeStatus::Cancelled;
             outcome.message = "Cancelled. The backup was not changed.";
+            outcome.stickGone = false;
         }
         if (impl->firstBackup) {
             impl->removeFirstBackup();

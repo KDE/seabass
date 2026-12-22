@@ -48,10 +48,14 @@ public:
     ~StickReturnWatch() override;
 
     // Waits for the stick at `mountPoint`. `rekordboxPath` and
-    // `enginePath` (either may be empty) are what the check reads.
+    // `enginePath` (either may be empty) are what the check reads; with
+    // both empty (a stick only written to, such as one holding a backup)
+    // the check is that the system did not mount it read-only.
+    // `mustStillBeThere`: files (the catalogs) that were on the stick when
+    // the task began; one that is gone is a problem, not a clean return.
     // Arming again replaces what was armed; a check under way is dropped.
     void arm(const QString &mountPoint, const QString &strongId, const QString &libraryId,
-             const QString &rekordboxPath, const QString &enginePath);
+             const QString &rekordboxPath, const QString &enginePath, const QStringList &mustStillBeThere = {});
     void disarm();
     bool armed() const { return m_armed; }
     bool checking() const { return m_checking; }
@@ -92,6 +96,7 @@ private:
     QString m_libraryId;
     QString m_rekordboxPath;
     QString m_enginePath;
+    QStringList m_mustStillBeThere;
     LibraryIdAt m_libraryIdAt;
     Check m_check;
     QTimer m_timer;
