@@ -69,9 +69,19 @@ ColumnLayout {
             readonly property bool stopping: row.modelData.cancelRequested === true
             readonly property bool puttingBack: row.modelData.waitingToPutBack === true
             readonly property string tag: row.modelData.backgroundSaveTag ?? ""
+            readonly property string stickName: row.modelData.stickLabel.length > 0
+                ? "USB Stick " + row.modelData.stickLabel : ""
+            // What the save waits for, in its own words (the stick pulled
+            // and waited for, #229; another program's open file, #271).
+            readonly property string notice: row.modelData.writeNotice ?? ""
+            // The stick went (#371): said at once, also before the save
+            // has its own words for it, never "Do not remove the stick".
+            readonly property bool gone: row.modelData.stickPresent === false
             running: true
-            summary: root.registry !== null ? root.registry.backgroundSaveSummary(row.tag,
-                row.modelData.stickLabel.length > 0 ? "USB Stick " + row.modelData.stickLabel : "") : ""
+            summary: row.notice.length > 0 ? row.notice
+                : row.gone ? (row.stickName.length > 0 ? row.stickName : "The stick")
+                    + " was removed. Plug the same stick back in to carry on, or press Cancel."
+                : root.registry !== null ? root.registry.backgroundSaveSummary(row.tag, row.stickName) : ""
             done: row.modelData.writeCurrent
             total: row.modelData.writeTotal
             hasDetail: false
@@ -116,6 +126,11 @@ ColumnLayout {
                 const discard = {key: "discard", text: "Discard the rest"};
                 const details = {key: "details", text: "Show details"};
                 const close = {key: "close", text: "Close"};
+                // Cut off partway: part of it may be on the stick. The page
+                // offers Undo Last Save and Save; nothing is discarded here.
+                if (resultRow.modelData.interrupted === true) {
+                    return [open, close];
+                }
                 switch (resultRow.kind) {
                 case "partial":
                     return [details, close];

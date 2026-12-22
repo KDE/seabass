@@ -222,7 +222,8 @@ public:
     // "failed", "cancelled" and "pulled" (its stick went). Said with what
     // happened, why and what next; `staged` says whether a part is still
     // staged, which the next step depends on.
-    static QVariantMap backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled, bool staged);
+    static QVariantMap backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled, bool staged,
+                                            bool interrupted = false);
     // The lines of those saves that ended, kept until Close, the newest
     // last: {id, libraryId, tag, page, strongId, kind, text, staged,
     // summary}. A stick that saves again drops its old line.
@@ -692,7 +693,9 @@ private:
         QVariantMap summary;
         bool pulled = false;
         QPointer<LibraryEditSession> session;
+        QStringList restIds;  // what the save left staged
     };
+    QStringList restStillStaged(const BackgroundResult &result) const;
     std::vector<BackgroundResult> m_backgroundResults;
     int m_nextBackgroundResult = 0;
     void noteBackgroundResult(const QString &libraryId, LibraryEditSession *session, const QVariantMap &summary);

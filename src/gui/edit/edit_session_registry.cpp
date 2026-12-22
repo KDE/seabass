@@ -741,7 +741,7 @@ bool EditSessionRegistry::barReportsSave(const QString &tag)
 }
 
 QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary, const QString &name, bool pulled,
-                                                      bool staged)
+                                                      bool staged, bool interrupted)
 {
     const QString tag = summary.value(QStringLiteral("backgroundTag")).toString();
     const QString stick = name.isEmpty() ? QStringLiteral("the stick") : name;
@@ -761,11 +761,22 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
     const QString notes = summary.value(QStringLiteral("notes")).toString();
     const bool cancelled = summary.value(QStringLiteral("cancelled")).toBool();
     const bool rolledBack = summary.value(QStringLiteral("rolledBack")).toBool();
+    const int alreadyDone = summary.value(QStringLiteral("alreadyDone")).toInt();
+    // The save failed and could not be rolled back (the session marks it
+    // interrupted): part of it may be on the stick. Undo Last Save on the
+    // page puts it back; Save writes the rest (#232).
+    const QString undoOrSave = QStringLiteral(" Undo Last Save there puts the stick back as it was, and Save writes the "
+                                              "rest.");
     const QString count = QString::number(written) + QLatin1Char(' ') + unitFor(written, unit) + QLatin1Char(' ') + verb;
 
     QString kind;
     QString text;
-    if (pulled) {
+    if (pulled && interrupted) {
+        kind = QStringLiteral("pulled");
+        text = capitalised(stick) + QStringLiteral(" was removed during ") + noun
+            + QStringLiteral(", partway through. Part of it may be on the stick. Plug it back in and open ") + page
+            + QLatin1Char(':') + undoOrSave;
+    } else if (pulled) {
         kind = QStringLiteral("pulled");
         text = capitalised(stick) + QStringLiteral(" was removed during ") + noun + QStringLiteral(". ")
             + (written > 0 ? QStringLiteral("What was saved before it went is kept")
@@ -777,7 +788,9 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
     } else if (!error.isEmpty()) {
         kind = QStringLiteral("failed");
         text = capitalised(noun) + QStringLiteral(" on ") + stick + QStringLiteral(" did not finish. ") + withStop(error);
-        if (staged) {
+        if (interrupted) {
+            text += QStringLiteral(" Part of it may be on the stick. Open ") + page + QLatin1Char(':') + undoOrSave;
+        } else if (staged) {
             text += rolledBack || written == 0
                 ? QStringLiteral(" Nothing on the stick changed, and the changes are still staged.")
                 : QStringLiteral(" What was written is kept, and the rest is still staged.");
@@ -813,7 +826,14 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
         }
     } else {
         kind = QStringLiteral("whole");
-        text = count + QStringLiteral(" on ") + stick + QLatin1Char('.');
+        if (written == 0 && alreadyDone > 0) {
+            text = QString::number(alreadyDone) + QLatin1Char(' ') + unitFor(alreadyDone, unit)
+                + QStringLiteral(" already there on ") + stick + QStringLiteral(", nothing ") + verb + QLatin1Char('.');
+        } else if (written == 0) {
+            text = QStringLiteral("Nothing ") + verb + QStringLiteral(" on ") + stick + QLatin1Char('.');
+        } else {
+            text = count + QStringLiteral(" on ") + stick + QLatin1Char('.');
+        }
     }
     return {{QStringLiteral("kind"), kind}, {QStringLiteral("text"), text}};
 }
@@ -822,13 +842,19 @@ void EditSessionRegistry::noteBackgroundResult(const QString &libraryId, Library
                                                const QVariantMap &summary)
 {
     const QString tag = summary.value(QStringLiteral("backgroundTag")).toString();
-    if (!barReportsSave(tag) || !summary.value(QStringLiteral("passive")).toBool()) {
-        return;
-    }
-    // One line per stick: its last save.
+    // One line per stick: its last save. Any save of the stick that ends
+    // takes the old line off, a modal one too.
+    const auto before = m_backgroundResults.size();
     m_backgroundResults.erase(std::remove_if(m_backgroundResults.begin(), m_backgroundResults.end(),
                                              [&libraryId](const auto &r) { return r.libraryId == libraryId; }),
                               m_backgroundResults.end());
+    if (!barReportsSave(tag) || !summary.value(QStringLiteral("passive")).toBool()) {
+        if (m_backgroundResults.size() != before) {
+            emit backgroundResultsChanged();
+            emit stateChanged();
+        }
+        return;
+    }
     BackgroundResult result;
     result.id = ++m_nextBackgroundResult;
     result.libraryId = libraryId;
@@ -839,6 +865,8 @@ void EditSessionRegistry::noteBackgroundResult(const QString &libraryId, Library
     result.summary = summary;
     result.pulled = !session->stickPresent();
     result.session = session;
+    // What this save left staged, by change id: its rest, and only that.
+    result.restIds = session->pendingIds();
     m_backgroundResults.push_back(std::move(result));
     emit backgroundResultsChanged();
     emit stateChanged();
@@ -852,8 +880,10 @@ QVariantList EditSessionRegistry::backgroundResults() const
         if (r.session && r.session->writing()) {
             continue;
         }
-        const bool staged = r.session && r.session->dirty();
-        QVariantMap line = backgroundSaveResult(r.summary, r.stickName, r.pulled, staged);
+        const bool staged = !restStillStaged(r).isEmpty();
+        const bool interrupted = r.session && r.session->interruptedSave();
+        QVariantMap line = backgroundSaveResult(r.summary, r.stickName, r.pulled, staged, interrupted);
+        line[QStringLiteral("interrupted")] = interrupted;
         line[QStringLiteral("id")] = r.id;
         line[QStringLiteral("libraryId")] = r.libraryId;
         line[QStringLiteral("tag")] = r.tag;
@@ -879,11 +909,30 @@ void EditSessionRegistry::dismissBackgroundResult(int id)
     }
 }
 
+QStringList EditSessionRegistry::restStillStaged(const BackgroundResult &result) const
+{
+    if (!result.session || result.session->writing()) {
+        return {};
+    }
+    const QStringList pending = result.session->pendingIds();
+    QStringList rest;
+    for (const QString &changeId : result.restIds) {
+        if (pending.contains(changeId)) {
+            rest << changeId;
+        }
+    }
+    return rest;
+}
+
 void EditSessionRegistry::discardBackgroundRest(int id)
 {
     for (const BackgroundResult &r : m_backgroundResults) {
-        if (r.id == id && r.session && !r.session->writing()) {
-            r.session->discard();
+        if (r.id == id) {
+            // Only what this save left: an edit another page staged since
+            // stays (#371).
+            if (const QStringList rest = restStillStaged(r); !rest.isEmpty()) {
+                r.session->unstageAll(rest);
+            }
             break;
         }
     }
@@ -2061,10 +2110,26 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
         return;
     }
     session->setStickPresent(false, QString());
-    // A long save in the background (#371): its line on the bar says the
-    // stick went, with what to do, whatever page is up. No modal notice.
-    if (session->writing() && barReportsSave(session->runningBackgroundTag())) {
+    // A long save in the background (#371) that is writing: its row, and
+    // then its line on the bar, say the stick went and what to do,
+    // whatever page is up. No modal notice. One still waiting to start
+    // writing waits for the stick to come back (#229): the notice, with
+    // its question about the stick that returns, stays.
+    if (session->writing() && barReportsSave(session->runningBackgroundTag()) && session->writeStarted()) {
         return;
+    }
+    // Its save already ended, failed, before the stick was reported gone:
+    // the line says it went, and no notice is raised as well.
+    if (!session->writing()) {
+        for (BackgroundResult &r : m_backgroundResults) {
+            if (r.libraryId == libraryId && r.session == session
+                && !r.summary.value(QStringLiteral("error")).toString().isEmpty()) {
+                r.pulled = true;
+                emit backgroundResultsChanged();
+                emit stateChanged();
+                return;
+            }
+        }
     }
     if (m_stickRemovedSession != session) {
         m_stickRemovedSession = session;

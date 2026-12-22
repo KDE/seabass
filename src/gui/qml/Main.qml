@@ -363,8 +363,10 @@ ApplicationWindow {
     function openBackgroundSavePage(result) {
         const stick = EditSessionRegistry.mountedStickFor(result.libraryId, result.strongId || "");
         if (stick.stickLabel === undefined) {
+            // Gone, or another stick in its place (a look-alike).
             windowToast.show((result.stickName && result.stickName.length > 0 ? result.stickName : "The stick")
-                             + " is not connected. Plug it back in, then open " + result.page + " from its page.");
+                             + " is not connected, or another stick is in its place. Plug it in, then press Open "
+                             + result.page + " again.");
             return null;
         }
         const props = {stickLabel: stick.stickLabel, rekordboxPath: stick.rekordboxPath, enginePath: stick.enginePath};

@@ -210,6 +210,10 @@ public:
     static void setCarryOnCheckLimitForTesting(int milliseconds);
     using CarryOnCheck = std::function<std::vector<std::string>(const std::string &, const std::string &)>;
     static void setCarryOnCheckForTesting(CarryOnCheck check);
+    // The save running now is past its wait for the stick's background
+    // reads, and writes (#371): a pull now cuts it off rather than making
+    // it wait for the stick (#229).
+    bool writeStarted() const { return m_writing && m_waitOver && m_waitOver->load(); }
     bool stickPresent() const { return m_stickPresent; }
     QString stickIdentityStrength() const { return m_stickIdentityStrength; }
     // The returned stick is known to be the very one that was pulled: its

@@ -23,6 +23,8 @@ TestCase {
         QtObject {
             property string stickLabel: "BLUE"
             property string backgroundSaveTag: "dedup"
+            property bool stickPresent: true
+            property string writeNotice: ""
             property int writeCurrent: 1
             property int writeTotal: 4
             property bool cancelRequested: false
@@ -172,5 +174,25 @@ TestCase {
         const row = resultRows(bar)[0];
         compare(row.summary, "The pulled line.");
         compare(actionKeys(row), "open,discard,close");
+        // Cut off partway: the page's Undo Last Save or Save, never a
+        // discard from the bar of what may be half on the stick.
+        const cut = createTemporaryObject(barComponent, testCase, {results: [line("pulled", true, {interrupted: true})]});
+        waitForRendering(cut);
+        compare(actionKeys(resultRows(cut)[0]), "open,close");
+    }
+
+    // The stick goes while a long save runs (#371 review): the row says so
+    // at once, in the save's own words when it has them, and keeps Cancel.
+    function test_aPulledStickIsSaidOnTheRow() {
+        const session = createTemporaryObject(sessionComponent, testCase,
+                                              {backgroundSaveTag: "sync", stickPresent: false});
+        const bar = createTemporaryObject(barComponent, testCase, {saves: [session]});
+        waitForRendering(bar);
+        const label = findChild(bar, "passiveProgressSummary");
+        compare(label.text, "USB Stick BLUE was removed. Plug the same stick back in to carry on, or press Cancel.");
+        session.writeNotice = "USB Stick BLUE was removed. Nothing was changed. Plug the same stick back in to carry "
+            + "on, or cancel.";
+        compare(label.text, session.writeNotice);
+        verify(findChild(bar, "passiveProgressAction_cancel").enabled, "Cancel stays");
     }
 }

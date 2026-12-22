@@ -786,6 +786,19 @@ private:
     QString m_id;
 };
 
+class FailingChange : public seabass::gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:fails"); }
+    QString description() const override { return QStringLiteral("fails"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::failure(QStringLiteral("The stick could not be written"));
+    }
+};
+
 // The library id of a fixture stick, as a save and a job's hold key it.
 QString libraryIdOf(const fs::path &stick)
 {
@@ -1756,8 +1769,8 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
         return m;
     };
     const auto result = [&](const QVariantMap &summary, bool pulled, bool staged, const QString &kind,
-                            const QString &text) {
-        const QVariantMap r = EditSessionRegistry::backgroundSaveResult(summary, blue, pulled, staged);
+                            const QString &text, bool interrupted = false) {
+        const QVariantMap r = EditSessionRegistry::backgroundSaveResult(summary, blue, pulled, staged, interrupted);
         expect(r.value("kind").toString() == kind, "kind " + kind.toStdString(), r.value("kind").toString().toStdString());
         expect(r.value("text").toString() == text, "the line for " + kind.toStdString(),
                r.value("text").toString().toStdString());
@@ -1789,6 +1802,28 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
            true, QStringLiteral("pulled"),
            QStringLiteral("USB Stick BLUE was removed during the sync. What was saved before it went is kept, and the "
                           "rest is still staged. Plug it back in and press Save on Sync Cue Points."));
+    // What a pull mid-write really leaves (#371 review): the save failed, it
+    // could not be rolled back on a stick that is gone, part of it may be
+    // there. Not "nothing changed".
+    const QVariantMap cutOff = with({{"written", 0}, {"total", 120}, {"rolledBack", false},
+                                     {"error", QStringLiteral("The stick could not be written")}});
+    result(cutOff, true, true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync, partway through. Part of it may be on the stick. "
+                          "Plug it back in and open Sync Cue Points: Undo Last Save there puts the stick back as it "
+                          "was, and Save writes the rest."),
+           true);
+    result(cutOff, false, true, QStringLiteral("failed"),
+           QStringLiteral("The sync on USB Stick BLUE did not finish. The stick could not be written. Part of it may be "
+                          "on the stick. Open Sync Cue Points: Undo Last Save there puts the stick back as it was, and "
+                          "Save writes the rest."),
+           true);
+    // Pulled before anything was written: nothing to undo.
+    result(cutOff, true, true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync. Nothing was written, and the changes are still "
+                          "staged. Plug it back in and press Save on Sync Cue Points."));
+    // Every item there already: said as SaveSummary.js says it.
+    result(with({{"written", 0}, {"total", 0}, {"alreadyDone", 3}}), false, false, QStringLiteral("whole"),
+           QStringLiteral("3 cue points already there on USB Stick BLUE, nothing synced."));
 }
 
 // A long save in the background leaves how it ended on the bar (#371),
@@ -1860,9 +1895,79 @@ void aLongSaveLeavesItsResultOnTheBar()
         const QVariantMap line = results().value(0).toMap();
         expect(line.value("kind").toString() == QStringLiteral("cancelled") && line.value("staged").toBool(),
                "cancelled, the rest staged", line.value("text").toString().toStdString());
+        // The rest discarded on its page, and another page's edit staged
+        // since (#371 review): the line has nothing of its own left, and its
+        // Discard the rest leaves that edit alone.
+        session->discard();
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("addcue:browse-edit"))),
+               "a Browse edit staged later");
+        const QVariantMap later = results().value(0).toMap();
+        expect(!later.value("staged").toBool(), "the line no longer counts it as its rest",
+               later.value("text").toString().toStdString());
+        registry->discardBackgroundRest(later.value("id").toInt());
+        expect(session->pendingIds() == QStringList{QStringLiteral("addcue:browse-edit")},
+               "Discard the rest keeps the Browse edit", session->pendingIds().join(QLatin1Char(',')).toStdString());
+        session->discard();
+        closeSessions({&f.stickB});
+    }
+    {
+        // The rest still the save's own: Discard the rest takes only that.
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        heldSaveEntered = false;
+        letHeldSaveGo = false;
+        expect(session->stage(std::make_unique<HeldSaveChange>()), "a held change");
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:rest"))), "and its rest");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        expect(spinUntil([] { return heldSaveEntered.load(); }), "the save writes");
+        session->cancelWrite();
+        letHeldSaveGo = true;
+        spinUntil([&] { return finished.count() > 0; });
+        const QVariantMap line = results().value(0).toMap();
+        expect(line.value("staged").toBool(), "its rest is staged");
         registry->discardBackgroundRest(line.value("id").toInt());
         expect(!session->dirty(), "Discard the rest discards it");
         expect(results().isEmpty(), "and takes the line off");
+        closeSessions({&f.stickB});
+    }
+    {
+        // A failed save whose stick is reported gone only afterwards: the
+        // line says the stick went, and no modal notice is raised as well.
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(session->stage(std::make_unique<FailingChange>()), "a change that fails");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        spinUntil([&] { return finished.count() > 0; });
+        expect(results().value(0).toMap().value("kind").toString() == QStringLiteral("failed"), "it failed",
+               results().value(0).toMap().value("text").toString().toStdString());
+        registry->onStickRemoved(id, QStringLiteral("STICKB"));
+        expect(registry->stickRemovedSession() == nullptr, "the bar says it, not a modal notice");
+        expect(results().value(0).toMap().value("kind").toString() == QStringLiteral("pulled"),
+               "the line says the stick went", results().value(0).toMap().value("text").toString().toStdString());
+        registry->dismissBackgroundResult(results().value(0).toMap().value("id").toInt());
+        registry->onStickReturned(id, QStringLiteral("hardware"), pathToQString(f.stickB));
+        session->discard();
+        closeSessions({&f.stickB});
+    }
+    {
+        // A modal save of the stick later drops the old line.
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:bg"))), "a change");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        spinUntil([&] { return finished.count() > 0; });
+        expect(results().size() == 1, "a line");
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:modal"))), "another change");
+        session->setBackgroundTag({});
+        session->save();
+        spinUntil([&] { return finished.count() > 1; });
+        expect(results().isEmpty(), "the modal save of the stick takes the old line off");
         closeSessions({&f.stickB});
     }
     {
@@ -1876,6 +1981,8 @@ void aLongSaveLeavesItsResultOnTheBar()
         const QVariantMap line = results().value(0).toMap();
         expect(line.value("kind").toString() == QStringLiteral("pulled"), "the bar says the stick went",
                line.value("text").toString().toStdString());
+        expect(line.value("text").toString().startsWith(QStringLiteral("USB Stick STICKB was removed during the sync")),
+               "in words", line.value("text").toString().toStdString());
         expect(!session->writing(), "and nothing runs again by itself");
         registry->dismissBackgroundResult(line.value("id").toInt());
         registry->onStickReturned(id, QStringLiteral("hardware"), pathToQString(f.stickB));
