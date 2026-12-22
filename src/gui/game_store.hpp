@@ -5,7 +5,7 @@
 #pragma once
 
 // What the game keeps on disk: the saved game, the local top ten and the
-// one setting (sound off). Three small JSON files under
+// settings (sound off, difficulty). Three small JSON files under
 // <AppDataLocation>/game/, written only when a level ends, on pause and
 // on quit (never inside the game loop), each through a QSaveFile so a
 // crash leaves the old file or the new one and never half of either.
@@ -43,6 +43,8 @@ struct HighScore
 {
     QString name;
     int score = 0;
+    // "easy", "normal" or "hard": the setting the score was made on.
+    QString difficulty = QStringLiteral("normal");
 
     bool operator==(const HighScore &other) const = default;
 };
@@ -55,17 +57,23 @@ QString defaultGameDirectory();
 SaveGame loadSaveGame(const QString &directory, bool *found = nullptr);
 QList<HighScore> loadHighScores(const QString &directory);
 bool loadMuted(const QString &directory);
+// "easy", "normal" or "hard"; "normal" when missing or not understood.
+QString loadDifficulty(const QString &directory);
+// The given name when it is one of the three, "normal" for anything else.
+QString normalizeDifficulty(const QString &difficulty);
 
 // False, with `error` set, when the file could not be written.
 bool writeSaveGame(const QString &directory, const SaveGame &save, QString *error = nullptr);
 bool writeHighScores(const QString &directory, const QList<HighScore> &scores, QString *error = nullptr);
 bool writeMuted(const QString &directory, bool muted, QString *error = nullptr);
+// Both settings share settings.json; each write keeps the other's value.
+bool writeDifficulty(const QString &directory, const QString &difficulty, QString *error = nullptr);
 
 // The table with one more entry: best first, an earlier equal score above
 // a later one, no more than ten. The name is trimmed, cut to twelve
 // characters and "ANON" when empty. `rank` (optional) is the 1 based place
 // of the new entry, 0 when it did not make the table.
-QList<HighScore> insertHighScore(const QList<HighScore> &scores, const QString &name, int score, int *rank = nullptr);
+QList<HighScore> insertHighScore(const QList<HighScore> &scores, const QString &name, int score, int *rank = nullptr, const QString &difficulty = QStringLiteral("normal"));
 bool qualifiesForHighScores(const QList<HighScore> &scores, int score);
 
 // The QML side: one object per game, reading on creation and writing only
@@ -76,6 +84,7 @@ class GameStore : public QObject
     QML_ELEMENT
     Q_PROPERTY(QString directory READ directory WRITE setDirectory NOTIFY directoryChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    Q_PROPERTY(QString difficulty READ difficulty WRITE setDifficulty NOTIFY difficultyChanged)
     Q_PROPERTY(bool hasSave READ hasSave NOTIFY saveChanged)
     Q_PROPERTY(int level READ level NOTIFY saveChanged)
     Q_PROPERTY(int pearls READ pearls NOTIFY saveChanged)
@@ -90,6 +99,8 @@ public:
     void setDirectory(const QString &directory);
     bool muted() const { return m_muted; }
     void setMuted(bool muted);
+    QString difficulty() const { return m_difficulty; }
+    void setDifficulty(const QString &difficulty);
     bool hasSave() const { return m_hasSave; }
     int level() const { return m_save.level; }
     int pearls() const { return m_save.pearls; }
@@ -112,6 +123,7 @@ public:
 signals:
     void directoryChanged();
     void mutedChanged();
+    void difficultyChanged();
     void saveChanged();
     void highScoresChanged();
 
@@ -120,6 +132,7 @@ private:
     SaveGame m_save;
     bool m_hasSave = false;
     bool m_muted = false;
+    QString m_difficulty = QStringLiteral("normal");
     QList<HighScore> m_scores;
 };
 

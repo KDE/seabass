@@ -72,6 +72,12 @@ Tune levelTune(int level);
 enum class Effect { Pop, Pearl, Powerup, Hit, LevelEnd, Shoot, Select, GameOver };
 std::vector<int16_t> renderEffect(Effect effect, int sampleRate = kSampleRate);
 
+// The balance between the tune and the effects, applied in the mixer so a
+// rendered tune or effect keeps its own level. The music sits back, the
+// effects (pops, pearls, hits) come forward.
+constexpr double kMusicGain = 0.6;
+constexpr double kEffectGain = 1.3;
+
 // The thing a QAudioSink pulls from. The tune loops, effects play once on
 // top of it. Muted, it delivers silence and keeps its place, so unmuting
 // carries on with the tune. Nothing in here blocks or allocates while

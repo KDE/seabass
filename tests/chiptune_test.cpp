@@ -103,6 +103,46 @@ int main()
     mixer.stopTune();
     check(!mixer.tunePlaying(), "stopTune stops it");
 
+    // Balance: the same samples come out quieter as music and louder as
+    // an effect, and a pile of loud effects still cannot wrap around.
+    {
+        const std::vector<int16_t> probe(2000, 4000);
+        const auto peakOf = [](const std::vector<int16_t> &v) {
+            int peak = 0;
+            for (int16_t x : v) {
+                peak = std::max(peak, std::abs(static_cast<int>(x)));
+            }
+            return peak;
+        };
+        ChiptuneMixer music;
+        music.setTune(probe);
+        std::vector<int16_t> m(1000);
+        music.mix(m.data(), static_cast<qint64>(m.size()));
+        ChiptuneMixer effect;
+        effect.playEffect(probe);
+        std::vector<int16_t> e(1000);
+        effect.mix(e.data(), static_cast<qint64>(e.size()));
+        check(peakOf(m) < 4000, "music is mixed below its recorded level");
+        check(peakOf(e) > 4000, "an effect is mixed above its recorded level");
+        check(peakOf(e) > peakOf(m) * 2, "effects are more than twice as loud as the same music");
+
+        ChiptuneMixer loud;
+        loud.setTune(std::vector<int16_t>(2000, 32767));
+        for (int i = 0; i < 8; ++i) {
+            loud.playEffect(std::vector<int16_t>(2000, 32767));
+        }
+        std::vector<int16_t> l(1000);
+        loud.mix(l.data(), static_cast<qint64>(l.size()));
+        check(std::all_of(l.begin(), l.end(), [](int16_t x) { return x == 32767; }), "a pile of loud effects clips, not wraps");
+        ChiptuneMixer negative;
+        negative.setTune(std::vector<int16_t>(2000, -32768));
+        for (int i = 0; i < 8; ++i) {
+            negative.playEffect(std::vector<int16_t>(2000, -32768));
+        }
+        negative.mix(l.data(), static_cast<qint64>(l.size()));
+        check(std::all_of(l.begin(), l.end(), [](int16_t x) { return x == -32767; }), "negative pile clips, not wraps");
+    }
+
     if (failures == 0) {
         std::cout << "chiptune_test: all good\n";
     }

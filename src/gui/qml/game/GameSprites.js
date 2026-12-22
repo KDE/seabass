@@ -9,7 +9,8 @@
 // paints a sprite with a few fillRect calls and no image files.
 
 const fishColours = { k: "#0d1822", d: "#3c5367", m: "#7f97ab", l: "#c3d3de", w: "#eef4f7",
-                      f: "#5d7790", e: "#ffffff", p: "#0d1822", r: "#c0565f" }
+                      f: "#5d7790", e: "#ffffff", p: "#0d1822", r: "#c0565f",
+                      g: "#0a0d12", s: "#1e2a36", h: "#9fd4f0" }
 
 function toRects(grid, palette) {
     const rects = []
@@ -106,10 +107,14 @@ function fishFrame(phase) {
     for (const p of [[22, 6], [22, 7], [22, 8], [23, 9]]) {
         px[p[1]][p[0]] = "r"
     }
-    px[6][25] = "e"
-    px[6][26] = "p"
-    px[7][25] = "e"
-    px[7][26] = "e"
+    // Sunglasses: a dark lens over the eye with a glint, the temple running back to the gill.
+    for (const p of [[21, 5], [22, 5], [23, 5]]) {
+        px[p[1]][p[0]] = "s"
+    }
+    for (const p of [[24, 5], [25, 5], [26, 5], [27, 5], [24, 6], [25, 6], [26, 6], [27, 6], [25, 7], [26, 7]]) {
+        px[p[1]][p[0]] = "g"
+    }
+    px[6][25] = "h"
     outline(px, "k")
     return px
 }

@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QVariantMap>
 
 #include <iostream>
 
@@ -140,6 +141,61 @@ void mutedAndStoreTests(const QString &dir)
     again.setMuted(false);
     check(!loadMuted(dir), "unmuting is stored");
 }
+
+void difficultyTests(const QString &dir)
+{
+    check(loadDifficulty(dir) == QStringLiteral("normal"), "difficulty is normal by default");
+    check(normalizeDifficulty(QStringLiteral("hard")) == QStringLiteral("hard"), "hard is known");
+    check(normalizeDifficulty(QStringLiteral("HARD")) == QStringLiteral("normal"), "unknown spelling is normal");
+
+    check(writeDifficulty(dir, QStringLiteral("hard")), "write difficulty");
+    check(loadDifficulty(dir) == QStringLiteral("hard"), "difficulty round trip");
+    // The two settings share a file: one write must not drop the other.
+    check(writeMuted(dir, true), "write muted next to difficulty");
+    check(loadDifficulty(dir) == QStringLiteral("hard") && loadMuted(dir), "muted write keeps the difficulty");
+    check(writeDifficulty(dir, QStringLiteral("easy")), "write easy");
+    check(loadMuted(dir) && loadDifficulty(dir) == QStringLiteral("easy"), "difficulty write keeps muted");
+
+    const QString path = dir + QStringLiteral("/settings.json");
+    for (const QByteArray &bad : {QByteArray("{\"difficulty\":\"brutal\"}"), QByteArray("{\"difficulty\":3}"), QByteArray("{broken"), QByteArray()}) {
+        writeRaw(path, bad);
+        check(loadDifficulty(dir) == QStringLiteral("normal"), "junk difficulty falls back to normal");
+    }
+    check(writeDifficulty(dir, QStringLiteral("nonsense")) && loadDifficulty(dir) == QStringLiteral("normal"), "writing junk stores normal");
+
+    GameStore store;
+    store.setDirectory(dir);
+    check(store.difficulty() == QStringLiteral("normal"), "store starts on normal");
+    int changes = 0;
+    QObject::connect(&store, &GameStore::difficultyChanged, [&] { ++changes; });
+    store.setDifficulty(QStringLiteral("hard"));
+    check(store.difficulty() == QStringLiteral("hard") && changes == 1, "store changes difficulty and says so");
+    store.setDifficulty(QStringLiteral("hard"));
+    check(changes == 1, "same difficulty is no change");
+    store.setDifficulty(QStringLiteral("junk"));
+    check(store.difficulty() == QStringLiteral("normal"), "store maps junk to normal");
+    store.setDifficulty(QStringLiteral("easy"));
+    GameStore again;
+    again.setDirectory(dir);
+    check(again.difficulty() == QStringLiteral("easy"), "a second store reads the difficulty");
+
+    // High scores carry the difficulty they were made on.
+    QList<HighScore> table;
+    int rank = 0;
+    table = insertHighScore(table, QStringLiteral("a"), 10, &rank, QStringLiteral("hard"));
+    table = insertHighScore(table, QStringLiteral("b"), 5, &rank, QStringLiteral("bogus"));
+    check(table.at(0).difficulty == QStringLiteral("hard") && table.at(1).difficulty == QStringLiteral("normal"), "insert tags the score");
+    check(writeHighScores(dir, table) && loadHighScores(dir) == table, "score tag round trip");
+    writeRaw(dir + QStringLiteral("/highscores.json"), QByteArray("{\"format\":1,\"scores\":[{\"name\":\"old\",\"score\":7}]}"));
+    const QList<HighScore> old = loadHighScores(dir);
+    check(old.size() == 1 && old.first().difficulty == QStringLiteral("normal"), "old score file without tag reads normal");
+
+    again.setDifficulty(QStringLiteral("hard"));
+    check(again.submitScore(QStringLiteral("zed"), 99) >= 1, "submit on hard");
+    const QVariantList shown = again.highScores();
+    check(!shown.isEmpty() && shown.first().toMap().value(QStringLiteral("difficulty")).toString() == QStringLiteral("hard"), "store shows the tag");
+    check(loadHighScores(dir).first().difficulty == QStringLiteral("hard"), "stored tag is hard");
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -159,6 +215,7 @@ int main(int argc, char **argv)
     failureTests(tmp.path());
     highScoreTests(fresh("scores"));
     mutedAndStoreTests(fresh("store"));
+    difficultyTests(fresh("difficulty"));
 
     if (failures == 0) {
         std::cout << "game_store_test: all good\n";

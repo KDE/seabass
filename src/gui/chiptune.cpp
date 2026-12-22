@@ -293,16 +293,18 @@ void ChiptuneMixer::mix(int16_t *out, qint64 count)
 {
     // Everything keeps running while muted, so unmuting joins in time.
     for (qint64 i = 0; i < count; ++i) {
-        int value = 0;
+        // Summed as doubles and clipped once: eight loud effects over a
+        // tune cannot wrap an int16.
+        double value = 0.0;
         if (!m_tune.empty()) {
-            value += m_tune[m_tunePosition];
+            value += kMusicGain * m_tune[m_tunePosition];
             if (++m_tunePosition >= m_tune.size()) {
                 m_tunePosition = 0;
             }
         }
         for (Running &effect : m_effects) {
             if (effect.position < effect.samples.size()) {
-                value += effect.samples[effect.position++];
+                value += kEffectGain * effect.samples[effect.position++];
             }
         }
         out[i] = m_muted ? int16_t(0) : clip(value);

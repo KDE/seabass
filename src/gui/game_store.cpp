@@ -177,7 +177,9 @@ QList<HighScore> loadHighScores(const QString &directory)
         if (!name.isString() || !isWholeNumber(score) || score.toDouble() < 0) {
             continue;
         }
-        result.append({cleanName(name.toString()), static_cast<int>(score.toDouble())});
+        const QJsonValue difficulty = row.value(QStringLiteral("difficulty"));
+        // Files from before the tag existed read as normal.
+        result.append({cleanName(name.toString()), static_cast<int>(score.toDouble()), normalizeDifficulty(difficulty.isString() ? difficulty.toString() : QString())});
     }
     // Sorted again whatever the file said: a hand edited table is
     // still a table in order.
@@ -195,6 +197,7 @@ bool writeHighScores(const QString &directory, const QList<HighScore> &scores, Q
         QJsonObject row;
         row.insert(QStringLiteral("name"), entry.name);
         row.insert(QStringLiteral("score"), entry.score);
+        row.insert(QStringLiteral("difficulty"), normalizeDifficulty(entry.difficulty));
         rows.append(row);
     }
     QJsonObject object;
@@ -212,14 +215,41 @@ bool loadMuted(const QString &directory)
     return muted.isBool() && muted.toBool();
 }
 
+QString normalizeDifficulty(const QString &difficulty)
+{
+    if (difficulty == QStringLiteral("easy") || difficulty == QStringLiteral("hard")) {
+        return difficulty;
+    }
+    return QStringLiteral("normal");
+}
+
+QString loadDifficulty(const QString &directory)
+{
+    QJsonObject object;
+    if (!readObject(fileIn(directory, QStringLiteral("settings.json")), &object)) {
+        return normalizeDifficulty({});
+    }
+    const QJsonValue difficulty = object.value(QStringLiteral("difficulty"));
+    return normalizeDifficulty(difficulty.isString() ? difficulty.toString() : QString());
+}
+
 bool writeMuted(const QString &directory, bool muted, QString *error)
 {
     QJsonObject object;
+    readObject(fileIn(directory, QStringLiteral("settings.json")), &object);
     object.insert(QStringLiteral("muted"), muted);
     return writeObject(directory, QStringLiteral("settings.json"), object, error);
 }
 
-QList<HighScore> insertHighScore(const QList<HighScore> &scores, const QString &name, int score, int *rank)
+bool writeDifficulty(const QString &directory, const QString &difficulty, QString *error)
+{
+    QJsonObject object;
+    readObject(fileIn(directory, QStringLiteral("settings.json")), &object);
+    object.insert(QStringLiteral("difficulty"), normalizeDifficulty(difficulty));
+    return writeObject(directory, QStringLiteral("settings.json"), object, error);
+}
+
+QList<HighScore> insertHighScore(const QList<HighScore> &scores, const QString &name, int score, int *rank, const QString &difficulty)
 {
     QList<HighScore> result = scores;
     // After every entry with at least the same score: the earlier one
@@ -228,7 +258,7 @@ QList<HighScore> insertHighScore(const QList<HighScore> &scores, const QString &
     while (position < result.size() && result.at(position).score >= score) {
         ++position;
     }
-    result.insert(position, {cleanName(name), score});
+    result.insert(position, {cleanName(name), score, normalizeDifficulty(difficulty)});
     if (result.size() > kMaxHighScores) {
         result.resize(kMaxHighScores);
     }
@@ -272,6 +302,11 @@ void GameStore::reload()
         m_muted = muted;
         emit mutedChanged();
     }
+    const QString difficulty = loadDifficulty(m_directory);
+    if (difficulty != m_difficulty) {
+        m_difficulty = difficulty;
+        emit difficultyChanged();
+    }
     emit saveChanged();
     emit highScoresChanged();
 }
@@ -287,11 +322,22 @@ void GameStore::setMuted(bool muted)
     writeMuted(m_directory, m_muted);
 }
 
+void GameStore::setDifficulty(const QString &difficulty)
+{
+    const QString value = normalizeDifficulty(difficulty);
+    if (value == m_difficulty) {
+        return;
+    }
+    m_difficulty = value;
+    emit difficultyChanged();
+    writeDifficulty(m_directory, m_difficulty);
+}
+
 QVariantList GameStore::highScores() const
 {
     QVariantList list;
     for (const HighScore &entry : m_scores) {
-        list.append(QVariantMap{{QStringLiteral("name"), entry.name}, {QStringLiteral("score"), entry.score}});
+        list.append(QVariantMap{{QStringLiteral("name"), entry.name}, {QStringLiteral("score"), entry.score}, {QStringLiteral("difficulty"), entry.difficulty}});
     }
     return list;
 }
@@ -334,7 +380,7 @@ int GameStore::submitScore(const QString &name, int score)
         return 0;
     }
     int rank = 0;
-    const QList<HighScore> table = insertHighScore(m_scores, name, score, &rank);
+    const QList<HighScore> table = insertHighScore(m_scores, name, score, &rank, m_difficulty);
     if (!writeHighScores(m_directory, table)) {
         return 0;
     }

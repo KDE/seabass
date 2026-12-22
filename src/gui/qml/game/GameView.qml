@@ -27,7 +27,7 @@ FocusScope {
     readonly property alias gameAudio: audio
     readonly property alias gameMode: root.mode
 
-    // title | scores | playing | paused | levelend | over | entry | won
+    // title | scores | settings | playing | paused | levelend | over | entry | won
     property string mode: "title"
     property var game: null
     property var unlocked: []
@@ -71,7 +71,39 @@ FocusScope {
         }
         items.push({ id: "new", label: qsTr("New game") })
         items.push({ id: "scores", label: qsTr("High scores") })
+        items.push({ id: "settings", label: qsTr("Settings") })
         return items
+    }
+
+    // The three modes of the settings screen, in the order shown.
+    readonly property var difficultyItems: [
+        { id: "easy", label: qsTr("Easy") },
+        { id: "normal", label: qsTr("Normal") },
+        { id: "hard", label: qsTr("Hard") }
+    ]
+
+    function difficultyLabel(id) {
+        for (const item of difficultyItems) {
+            if (item.id === id) {
+                return item.label
+            }
+        }
+        return ""
+    }
+
+    function openSettings() {
+        mode = "settings"
+        selected = Math.max(0, difficultyItems.findIndex(item => item.id === store.difficulty))
+    }
+
+    function chooseDifficulty(id) {
+        store.difficulty = id
+        audio.playEffect("select")
+    }
+
+    function leaveSettings() {
+        mode = "title"
+        selected = menuItems.findIndex(item => item.id === "settings")
     }
 
     function levelTitle(i) {
@@ -80,7 +112,7 @@ FocusScope {
     }
 
     function startLevel(index, pearls, air) {
-        game = Logic.newState(index, pearls, air)
+        game = Logic.newState(index, pearls, air, store.difficulty)
         if (unlocked.indexOf(Levels.levels[index].id) < 0) {
             unlocked = unlocked.concat([Levels.levels[index].id])
         }
@@ -98,9 +130,11 @@ FocusScope {
         } else if (id === "new") {
             store.newGame()
             unlocked = []
-            startLevel(0, 0, Logic.startAir)
+            startLevel(0, 0, Logic.startAirFor(store.difficulty))
         } else if (id === "scores") {
             mode = "scores"
+        } else if (id === "settings") {
+            openSettings()
         }
         audio.playEffect("select")
     }
@@ -216,7 +250,7 @@ FocusScope {
                 finishGame()
             }
         }
-        if (mode === "playing" || mode === "title" || mode === "scores" || mode === "levelend") {
+        if (mode === "playing" || mode === "title" || mode === "scores" || mode === "settings" || mode === "levelend") {
             canvas.requestPaint()
         }
     }
@@ -506,6 +540,7 @@ FocusScope {
                 text: ({
                     title: qsTr("Pixel Seabass"),
                     scores: qsTr("High scores"),
+                    settings: qsTr("Settings"),
                     paused: qsTr("Paused"),
                     levelend: qsTr("Level complete"),
                     over: qsTr("Game over"),
@@ -529,6 +564,9 @@ FocusScope {
                     }
                     if (root.mode === "paused") {
                         return qsTr("Press P to go on, Escape for the title")
+                    }
+                    if (root.mode === "settings") {
+                        return qsTr("Difficulty. Enter picks, Escape goes back")
                     }
                     if (root.mode === "title") {
                         return qsTr("Arrows or WASD swim, Space blows bubbles, P pauses, M mutes")
@@ -555,6 +593,41 @@ FocusScope {
                     MouseArea {
                         anchors.fill: parent
                         onClicked: root.chooseMenu(modelData.id)
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.mode === "settings" ? root.difficultyItems : []
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    objectName: "difficulty_" + modelData.id
+                    width: parent.width
+                    height: Theme.fontLarge * 2.4
+                    color: root.selected === index ? "#cc3c5367" : "#8804121e"
+                    border.color: root.selected === index ? "#ffcf4a" : "#5d7790"
+                    // The square marks the mode in use.
+                    Rectangle {
+                        visible: store.difficulty === modelData.id
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Theme.rowSpacing
+                        width: Theme.fontNormal
+                        height: width
+                        color: "#ffcf4a"
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        color: "#eef4f7"
+                        font.pointSize: Theme.fontLarge
+                        text: modelData.label
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            root.selected = index
+                            root.chooseDifficulty(modelData.id)
+                        }
                     }
                 }
             }
@@ -598,7 +671,7 @@ FocusScope {
                     width: parent.width
                     color: "#eef4f7"
                     font.pointSize: Theme.fontNormal
-                    text: (index + 1) + ".  " + modelData.name + "   " + modelData.score
+                    text: (index + 1) + ".  " + modelData.name + "   " + modelData.score + "   " + root.difficultyLabel(modelData.difficulty)
                 }
             }
             Text {
@@ -657,6 +730,13 @@ FocusScope {
             if (k === Qt.Key_Up || k === Qt.Key_W) { selected = (selected + menuItems.length - 1) % menuItems.length }
             else if (k === Qt.Key_Down || k === Qt.Key_S) { selected = (selected + 1) % menuItems.length }
             else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { chooseMenu(menuItems[selected].id) }
+            else { return }
+        } else if (mode === "settings") {
+            const n = difficultyItems.length
+            if (k === Qt.Key_Up || k === Qt.Key_W) { selected = (selected + n - 1) % n }
+            else if (k === Qt.Key_Down || k === Qt.Key_S) { selected = (selected + 1) % n }
+            else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { chooseDifficulty(difficultyItems[selected].id) }
+            else if (k === Qt.Key_Escape) { leaveSettings() }
             else { return }
         } else if (mode === "levelend") {
             if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { nextLevel() }

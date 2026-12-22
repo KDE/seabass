@@ -17,19 +17,54 @@ const fishWidth = 30
 const fishHeight = 16
 const powerupTicks = { shield: 300, fin: 300, magnet: 360, rapid: 300 }
 
-function newState(levelIndex, pearls, air) {
+// The three difficulties as one table. Normal is the game as first made;
+// the others only change numbers.
+//   startAir, maxAir   air a new game starts with, and the most the fish holds
+//   hurtTicks          grace after a hit (a shielded hit always gives 30)
+//   powerupScale       multiplies the powerup durations above
+//   minHp              the least hits any enemy takes (Hard: jelly and eel too)
+//   enemySpeed         multiplies how fast the enemies move
+//   current            multiplies the push of the level's current
+//   pearlRefill        one air back for every this many pearls
+//   airPickup          air given by an air bubble powerup
+const difficulties = {
+    easy: { startAir: 7, maxAir: 9, hurtTicks: 90, powerupScale: 1.5, minHp: 1,
+            enemySpeed: 0.75, current: 0.6, pearlRefill: 8, airPickup: 3 },
+    normal: { startAir: 5, maxAir: 9, hurtTicks: 60, powerupScale: 1, minHp: 1,
+              enemySpeed: 1, current: 1, pearlRefill: 10, airPickup: 2 },
+    hard: { startAir: 3, maxAir: 5, hurtTicks: 25, powerupScale: 0.5, minHp: 2,
+            enemySpeed: 1.4, current: 1.5, pearlRefill: 25, airPickup: 1 }
+}
+
+// Anything that is not a known name is Normal.
+function normalizeDifficulty(name) {
+    return (typeof name === "string" && Object.prototype.hasOwnProperty.call(difficulties, name)) ? name : "normal"
+}
+
+function startAirFor(name) {
+    return difficulties[normalizeDifficulty(name)].startAir
+}
+
+function powerupTicksFor(name, type) {
+    return Math.round(powerupTicks[type] * difficulties[normalizeDifficulty(name)].powerupScale)
+}
+
+function newState(levelIndex, pearls, air, difficulty) {
     const level = Levels.levels[levelIndex]
+    const mode = normalizeDifficulty(difficulty)
+    const ceiling = difficulties[mode].maxAir
     const state = {
+        difficulty: mode,
         levelIndex: levelIndex,
         level: level,
         status: "playing",    // playing | levelend | over
         t: 0,
         cam: 0,
         fish: { x: 30, y: 70, vx: 0, vy: 0, face: 1 },
-        air: Math.max(1, Math.min(maxAir, air)),
+        air: Math.max(1, Math.min(ceiling, air)),
         pearls: pearls,       // carried in plus picked up here
         carryPearls: pearls,
-        carryAir: Math.max(1, Math.min(maxAir, air)),
+        carryAir: Math.max(1, Math.min(ceiling, air)),
         score: pearls * 10,
         hurt: 0,
         fireCooldown: 0,
@@ -37,12 +72,12 @@ function newState(levelIndex, pearls, air) {
         shots: [],
         items: level.pearls.map(p => ({ x: p[0], y: p[1], got: false })),
         powerups: level.powerups.map(p => ({ type: p.type, x: p.x, y: p.y, got: false })),
-        enemies: level.enemies.map((e, i) => makeEnemy(e, i))
+        enemies: level.enemies.map((e, i) => makeEnemy(e, i, mode))
     }
     return state
 }
 
-function makeEnemy(e, i) {
+function makeEnemy(e, i, difficulty) {
     const enemy = { type: e.type, x: e.x, y: e.y, homeX: e.x, homeY: e.y, phase: i * 17, hp: 1, w: 10, h: 9,
                     dead: false, state: "idle", swollen: false }
     if (e.type === "crab") {
@@ -59,6 +94,7 @@ function makeEnemy(e, i) {
         enemy.w = 12
         enemy.h = 12
     }
+    enemy.hp = Math.max(enemy.hp, difficulties[normalizeDifficulty(difficulty)].minHp)
     return enemy
 }
 
@@ -86,12 +122,13 @@ function untouchable(e) {
 
 function updateEnemy(state, e) {
     const fish = state.fish
+    const speed = difficulties[normalizeDifficulty(state.difficulty)].enemySpeed
     const t = state.t + e.phase
     if (e.type === "jelly") {
-        e.x -= 0.3
+        e.x -= 0.3 * speed
         e.y = e.homeY + Math.sin(t / 20) * 12
     } else if (e.type === "crab") {
-        e.x = e.homeX + Math.sin(t / 55) * 40
+        e.x = e.homeX + Math.sin(t * speed / 55) * 40
         e.y = Levels.floorTop - e.h
     } else if (e.type === "eel") {
         if (e.state === "hidden") {
@@ -99,13 +136,13 @@ function updateEnemy(state, e) {
                 e.state = "dart"
             }
         } else {
-            e.x -= 2.6
+            e.x -= 2.6 * speed
             if (e.x < state.cam - 40) {
                 e.dead = true
             }
         }
     } else if (e.type === "puffer") {
-        e.x -= 0.2
+        e.x -= 0.2 * speed
         e.y = e.homeY + Math.sin(t / 30) * 8
         const near = Math.abs(fish.x - e.x) < 90 && Math.abs(fish.y - e.y) < 70
         e.swollen = near && (t % 120) < 70
@@ -115,9 +152,10 @@ function updateEnemy(state, e) {
 function collectPowerup(state, p, events) {
     p.got = true
     if (p.type === "air") {
-        state.air = Math.min(maxAir, state.air + 2)
+        const mode = difficulties[normalizeDifficulty(state.difficulty)]
+        state.air = Math.min(mode.maxAir, state.air + mode.airPickup)
     } else {
-        state.timers[p.type] = powerupTicks[p.type]
+        state.timers[p.type] = powerupTicksFor(state.difficulty, p.type)
     }
     events.push("powerup")
 }
@@ -133,7 +171,7 @@ function hurtFish(state, events) {
         return
     }
     state.air -= 1
-    state.hurt = 60
+    state.hurt = difficulties[normalizeDifficulty(state.difficulty)].hurtTicks
     state.fish.vx = -2.5
     events.push("hit")
     if (state.air <= 0) {
@@ -173,7 +211,8 @@ function step(state, input) {
 
     // Swimming, against the current.
     const boost = state.timers.fin > 0 ? 1.6 : 1
-    fish.vx = (fish.vx + input.ax * 0.18 * boost + level.current) * 0.94
+    const mode = difficulties[normalizeDifficulty(state.difficulty)]
+    fish.vx = (fish.vx + input.ax * 0.18 * boost + level.current * mode.current) * 0.94
     fish.vy = (fish.vy + input.ay * 0.16 * boost) * 0.92 + 0.004
     if (input.ax !== 0) {
         fish.face = input.ax > 0 ? 1 : -1
@@ -253,7 +292,7 @@ function step(state, input) {
             state.pearls += 1
             state.score += 10
             events.push("pearl")
-            if (state.pearls % 10 === 0 && state.air < maxAir) {
+            if (state.pearls % mode.pearlRefill === 0 && state.air < mode.maxAir) {
                 state.air += 1
             }
         }
@@ -276,7 +315,7 @@ function activeTimers(state) {
     const out = []
     for (const k of ["shield", "fin", "magnet", "rapid"]) {
         if (state.timers[k] > 0) {
-            out.push({ type: k, ticks: state.timers[k], total: powerupTicks[k] })
+            out.push({ type: k, ticks: state.timers[k], total: powerupTicksFor(state.difficulty, k) })
         }
     }
     return out
