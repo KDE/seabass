@@ -757,6 +757,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/compact_stick_backup.cpp
     src/application/use_cases/vacuum_stick_backup.cpp
     src/application/use_cases/restore_stick_backup.cpp
+    src/application/use_cases/restore_library_stamps.cpp
     src/application/use_cases/clone_stick.cpp
     src/application/use_cases/fill_missing_durations.cpp
     src/application/path_key.cpp
@@ -850,6 +851,7 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/vacuum_stick_backup.cpp
     src/application/use_cases/manage_stick_backups.cpp
     src/application/use_cases/restore_stick_backup.cpp
+    src/application/use_cases/restore_library_stamps.cpp
     src/application/use_cases/plan_engine_update.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
@@ -4985,6 +4987,25 @@ if(TARGET seabass_edit)
     set_tests_properties(stick_jobs_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    # A restore cut off by a pull of its stick offers Carry On once the very
+    # stick is back (#232 S6b): advised past damage, refused read-only, on
+    # another stick or after a stop, asked first when a player wrote.
+    add_executable(restore_carry_on_test
+        src/gui/clone_stick_controller.cpp
+        src/gui/stick_backup_controller.cpp
+        src/gui/restore_stick_backup_controller.cpp
+        src/gui/backup_changelog_text.cpp
+        src/gui/library_fingerprint_reader.cpp
+        src/gui/sleep_inhibitor.cpp
+        src/gui/dj_software_guard_controller.cpp
+        tests/restore_carry_on_test.cpp
+    )
+    target_include_directories(restore_carry_on_test PRIVATE src tests)
+    target_link_libraries(restore_carry_on_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Gui)
+    add_test(NAME restore_carry_on_test COMMAND restore_carry_on_test)
+    set_tests_properties(restore_carry_on_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     # What a Full Stick Backup run says when it finished with warnings (#403):
     # how many, and where the details are, instead of the plain done.
     add_executable(stick_backup_result_warnings_test
@@ -7544,6 +7565,18 @@ add_executable(pulled_restore_sweep_test tests/pulled_restore_sweep_test.cpp)
 target_include_directories(pulled_restore_sweep_test PRIVATE src tests)
 target_link_libraries(pulled_restore_sweep_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME pulled_restore_sweep_test COMMAND pulled_restore_sweep_test)
+
+# #232: a restore cut off by a pull and carried on ends byte for byte as an uncut one.
+add_executable(restore_stick_backup_pulled_test tests/restore_stick_backup_pulled_test.cpp)
+target_include_directories(restore_stick_backup_pulled_test PRIVATE src tests)
+target_link_libraries(restore_stick_backup_pulled_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME restore_stick_backup_pulled_test COMMAND restore_stick_backup_pulled_test)
+
+# #232: which files a player changed on the stick since a restore began.
+add_executable(restore_library_stamps_test tests/restore_library_stamps_test.cpp)
+target_include_directories(restore_library_stamps_test PRIVATE src tests)
+target_link_libraries(restore_library_stamps_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME restore_library_stamps_test COMMAND restore_library_stamps_test)
 
 # #308: Backup a stick with the stick pulled at every report, then asked again once it is back.
 add_executable(pulled_backup_sweep_test tests/pulled_backup_sweep_test.cpp)

@@ -1506,6 +1506,39 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     report(RestoreProgress::Phase::Analyzing);
     RestorePlan plan = planRestore(*opened.reader, *opened.manifest, options);
     progress.filesTotal = plan.files.size();
+    {
+        std::map<std::string, const ManifestRow *> rows;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            rows.emplace(row.path, &row);
+        }
+        for (const PlannedEntry &file : plan.files) {
+            RestoreFileStamp stamp;
+            stamp.relative = pathToGenericUtf8(file.relative);
+            if (!isPlayerWrittenPath(stamp.relative) || (file.databaseMember && file.setMainPath != file.name)) {
+                continue;  // the music no player writes; a database's logs its main file's fingerprint covers
+            }
+            const CentralEntry &entry = opened.reader->entries()[file.index];
+            stamp.backupSize = entry.size;
+            stamp.backupMtimeUnix = entry.mtimeUnix;
+            const fs::path target = longPathSafe(options.targetRoot / file.relative);
+            std::error_code stampEc;
+            if (fs::is_regular_file(target, stampEc)) {
+                stamp.startSize = fs::file_size(target, stampEc);
+                const fs::file_time_type time = stampEc ? fs::file_time_type{} : fs::last_write_time(target, stampEc);
+                stamp.startMtimeUnix = stampEc ? 0 : toUnixSeconds(time);
+                stamp.presentAtStart = !stampEc;
+            }
+            if (file.databaseMember) {
+                stamp.database = true;
+                const auto row = rows.find(file.name);
+                stamp.backupFingerprint = row == rows.end() ? std::string() : row->second->extra;
+                if (const std::optional<DbSetFingerprint> live = fingerprintDbSet(target)) {
+                    stamp.startFingerprint = live->toHex();
+                }
+            }
+            summary.libraryStamps.push_back(std::move(stamp));
+        }
+    }
     progress.bytesTotal = plan.totalBytes;
     RestoreBar bar;
     bar.total = plan.totalBytes;
@@ -2163,6 +2196,15 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             for (const std::string &file : proof.artworkFiles) {
                 coverFiles.push_back(
                     seabass::pathToGenericUtf8(seabass::pathFromUtf8(file).lexically_relative(options.targetRoot)));
+            }
+            // What the restore itself made of the database: not a player's.
+            if (const std::optional<DbSetFingerprint> finished = fingerprintDbSet(longPathSafe(targetDatabase))) {
+                const std::string relative = pathToGenericUtf8(targetDatabase.lexically_relative(options.targetRoot));
+                for (RestoreFileStamp &stamp : summary.libraryStamps) {
+                    if (stamp.database && stamp.relative == relative) {
+                        stamp.finishedFingerprint = finished->toHex();
+                    }
+                }
             }
             summary.coversCopied = proof.copied;
             summary.coverLinksRenamed = proof.renamed;

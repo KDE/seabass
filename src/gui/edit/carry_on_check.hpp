@@ -10,12 +10,26 @@
 namespace seabass::gui
 {
 
+// The findings no task carries on past (#232): the stick came back as
+// another library, or one Seabass cannot name, or read-only, or it could
+// not be checked at all. Every other finding is about the files on it,
+// which a restore puts back whole: a restore offers Carry On past those
+// and advises Check and Repair.
+inline constexpr const char *StickMountedReadOnly =
+    "the system now has it mounted read-only, which it does with a filesystem it found damaged";
+inline constexpr const char *StickAnotherLibrary = "the USB Stick came back with another library on it";
+inline constexpr const char *StickUnknownLibrary = "Seabass could not tell which library is on the USB Stick";
+inline constexpr const char *StickCheckTimedOut = "Seabass could not check the stick in time";
+inline constexpr const char *StickCheckUnreadable = "Seabass could not read the stick to check it";
+bool problemBlocksAnyWrite(const std::string &problem);
+
 // A save that waited while its stick was pulled, and the same stick came
 // back (#229): nobody knows what happened to the stick in between (a
 // player wrote to it, it was pulled in the middle of a write), so before
 // the save carries on, a quick look at what it will touch. Every finding
-// stops the carry-on; the save then ends with nothing changed and says
-// what was found.
+// stops a save's carry-on; the save then ends with nothing changed and
+// says what was found. A restore goes on past the findings that
+// problemBlocksAnyWrite() leaves out.
 //
 // What is looked at, each the cheap form of a check Seabass already has:
 //  - the filesystem: mounted read-only now, which is how the system marks
@@ -33,6 +47,7 @@ namespace seabass::gui
 // `rekordboxPath` is the PIONEER folder, `enginePath` the Engine Library
 // folder; either may be empty. Reads only, never the stick's own m.db
 // where a read would write beside it (StickDatabaseRead).
+
 std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekordboxPath,
                                                        const std::string &enginePath);
 

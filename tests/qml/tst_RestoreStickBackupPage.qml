@@ -71,6 +71,13 @@ TestCase {
             property bool listing: false
             signal driveMounted(string mountPoint)
             function mount(devicePath) { mountCalls = mountCalls.concat([devicePath]); }
+            property bool canCarryOn: false
+            property string carryOnAdvice: ""
+            property int carryOnCalls: 0
+            property int carryOnAnywayCalls: 0
+            signal playerChangedFiles(var files)
+            function carryOn() { carryOnCalls += 1; }
+            function carryOnAnyway() { carryOnAnywayCalls += 1; }
             function archivePathForLabel(label) { return defaultBackupDirectory + "/" + label + ".zip"; }
         }
     }
@@ -458,6 +465,44 @@ TestCase {
         compare(banner.visible, false, "the stick now holds its backup: nothing to warn of");
         advisor.answer("outdated", "The library has changed since its last backup.");
         compare(banner.visible, true, "and a stick that differs again is warned of again");
+    }
+
+    // A restore cut off by a pull (#232): once the stick is back the page
+    // offers Carry On, with the check's advice when it found damage, and a
+    // player's change is asked about before anything is written.
+    function test_carryOnRowAndPlayerChangedDialog() {
+        const controller = createTemporaryObject(liveDisksControllerComponent, testCase,
+                                                 {disks: [makeDisk({})], nextDisks: [makeDisk({})]});
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controller: controller, appSettingsController: fakeAppSettings()});
+        const row = findChild(page, "carryOnRow");
+        compare(row.visible, false, "nothing to carry on: no row");
+        controller.canCarryOn = true;
+        tryCompare(row, "visible", true);
+        verify(findChild(page, "carryOnText").text.indexOf("back and checked") >= 0);
+        controller.carryOnAdvice = "It is back, but export.pdb could not be read. Run Check and Repair on it.";
+        compare(findChild(page, "carryOnText").text, controller.carryOnAdvice, "the advice replaces the plain text");
+        // The row just appeared: click where the layout has put it.
+        verify(waitForPolish(page.Window.window));
+        const button = findChild(page, "carryOnButton");
+        tryVerify(() => button.width > 0 && button.height > 0, 2000, "the button is laid out");
+        mouseClick(button);
+        compare(controller.carryOnCalls, 1, "Carry On asks the controller");
+        compare(controller.carryOnAnywayCalls, 0);
+
+        const dialog = findChild(page, "playerChangedDialog");
+        controller.playerChangedFiles(["PIONEER/rekordbox/exportExt.pdb"]);
+        tryVerify(function() { return dialog.visible; });
+        verify(dialog.headline.indexOf("PIONEER/rekordbox/exportExt.pdb") >= 0, "the dialog names the file");
+        dialog.reject();
+        tryVerify(function() { return !dialog.visible; });
+        compare(controller.carryOnAnywayCalls, 0, "cancelled: nothing is written");
+        controller.playerChangedFiles(["PIONEER/rekordbox/exportExt.pdb"]);
+        tryVerify(function() { return dialog.visible; });
+        dialog.accept();
+        compare(controller.carryOnAnywayCalls, 1, "accepted: the restore carries on");
+        controller.canCarryOn = false;
+        tryCompare(row, "visible", false);
     }
 
     // A blank target with nothing at stake: no typing required.

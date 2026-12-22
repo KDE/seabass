@@ -160,6 +160,50 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
     m_monitor->start([this]() {
         QMetaObject::invokeMethod(this, [this]() { m_debounceTimer.start(); }, Qt::QueuedConnection);
     });
+
+    // A restore cut off by a pull (#232) never runs again by itself: it
+    // may have written, and a player may write the stick before it comes
+    // back. Once the very stick is back and checked, Carry On is offered,
+    // also past damaged files, which the restore writes again whole.
+    m_rerun.setDamageStillOffersCarryOn(true);
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] { m_rerun.offerCarryOnInstead(); });
+    connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, [this] {
+        m_archiveAtOffer = m_rerun.carryOnOffered() ? archiveStamp() : QString();
+        if (!m_rerun.carryOnOffered()) {
+            m_carryOnAdvice.clear();
+        }
+        emit carryOnChanged();
+    });
+    connect(this, &RestoreStickBackupController::busyChanged, this, &RestoreStickBackupController::carryOnChanged);
+    connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, [this](const QString &message) {
+        setErrorMessage(message);
+        emit actionFeedback(message, true, QString());
+    });
+    // Said before carryOnChanged() of the same offer (setCarryOnOffered()
+    // comes first): kept until the offer goes.
+    connect(&m_rerun, &PulledTaskRerun::backWithAdvice, this, [this](const QString &message) {
+        m_carryOnAdvice = message;
+        emit carryOnChanged();
+    });
+    connect(&m_playerCheckWatcher, &QFutureWatcher<QStringList>::finished, this, [this] {
+        QString thrown;
+        const QStringList changed = takeResult(m_playerCheckWatcher, &thrown);
+        m_checkingPlayerChanges = false;
+        emit carryOnChanged();
+        if (!m_rerun.carryOnOffered()) {
+            return;  // dropped meanwhile (Start Over, another restore)
+        }
+        if (!thrown.isEmpty()) {
+            // Not knowing is asked like a change: the person decides.
+            emit playerChangedFiles({thrown});
+            return;
+        }
+        if (!changed.isEmpty()) {
+            emit playerChangedFiles(changed);
+            return;
+        }
+        startCarryOn();
+    });
 }
 
 void RestoreStickBackupController::setRestoreProgressHookForTesting(RestoreProgressHook hook)
@@ -645,6 +689,23 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         }
         return;
     }
+    {
+        // The sticks the restore works on (#232): the target, whose library
+        // it replaces, and the stick the backup is read from when that is
+        // another one.
+        std::vector<PulledTaskRerun::Stick> sticks{
+            {targetRoot, QDir(targetRoot).filePath(QStringLiteral("PIONEER")),
+             QDir(targetRoot).filePath(QStringLiteral("Engine Library")), true}};
+        const QString archiveStick =
+            EditSessionRegistry::instance()->listedStickRootHolding(QFileInfo(m_archivePath).absolutePath());
+        if (!archiveStick.isEmpty() && archiveStick != targetRoot) {
+            sticks.push_back({archiveStick, {}, {}});
+        }
+        m_rerun.begin(tr("The restore onto %1").arg(targetRoot), sticks);
+        m_lastExact = exact;
+        m_lastTargetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot);
+        m_lastStamps.clear();
+    }
     // The backup's library is free all the same, but a copy from its stick
     // would back that stick up into this very backup first.
     if (!archiveId.isEmpty() && archiveId != targetId && !archiveOnItsStick) {
@@ -673,7 +734,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.exact = exact;
     options.checkEveryFile = checkEveryFile;
     options.cancel = m_cancel;
-    options.targetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot).toStdString();
+    options.targetIdentity = m_lastTargetIdentity.toStdString();
     // The check reads the target the restore has just written, which every
     // other reader keeps off until the restore is done (#342).
     options.libraryCheck = [check = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary)](
@@ -753,6 +814,8 @@ void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool
 
 void RestoreStickBackupController::cancel()
 {
+    // Stopped by the user: nothing waits for a stick (#232).
+    m_rerun.cancel();
     m_cancel.cancel();
     // A restore waiting for background reads to let go sees it at once.
     application::PrefetchRegistry::instance().wakeWriters();
@@ -767,6 +830,100 @@ void RestoreStickBackupController::clearResult()
     emit resultChanged();
     setErrorMessage({});
     setStatusMessage({});
+    // Start Over: what stopped is not carried on.
+    m_rerun.cancel();
+}
+
+void RestoreStickBackupController::dropRerun()
+{
+    m_rerun.cancel();
+}
+
+QString RestoreStickBackupController::archiveStamp() const
+{
+    if (m_archivePath.isEmpty()) {
+        return {};
+    }
+    const QFileInfo info(m_archivePath);
+    if (!info.exists()) {
+        return m_archivePath + QStringLiteral("|gone");
+    }
+    return QStringLiteral("%1|%2|%3").arg(m_archivePath).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
+}
+
+void RestoreStickBackupController::carryOn()
+{
+    if (!canCarryOn()) {
+        return;
+    }
+    if (archiveStamp() != m_archiveAtOffer) {
+        // Read before cancel(), which clears the stamp.
+        const bool otherBackup = !m_archiveAtOffer.startsWith(m_archivePath + QLatin1Char('|'));
+        m_rerun.cancel();
+        const QString message = otherBackup
+            ? QStringLiteral("Carry On was for the backup whose restore stopped, and another backup is picked now. "
+                             "Press Restore to restore it.")
+            : QStringLiteral("The backup changed since Carry On was offered. Press Restore to restore it again.");
+        setErrorMessage(message);
+        emit actionFeedback(message, true, QString());
+        return;
+    }
+    // What a player may have written since the restore stopped is looked
+    // for first, off the GUI thread: the stick may be slow.
+    m_checkingPlayerChanges = true;
+    emit carryOnChanged();
+    const std::filesystem::path root = pathFromQString(m_restoreTarget);
+    m_playerCheckWatcher.setFuture(QtConcurrent::run([root, stamps = m_lastStamps]() {
+        QStringList changed;
+        for (const std::string &relative : application::filesChangedSinceRestore(root, stamps)) {
+            changed << QString::fromStdString(relative);
+        }
+        return changed;
+    }));
+}
+
+void RestoreStickBackupController::carryOnAnyway()
+{
+    if (canCarryOn()) {
+        startCarryOn();
+    }
+}
+
+void RestoreStickBackupController::startCarryOn()
+{
+    if (busy() || !m_rerun.carryOnOffered()) {
+        return;
+    }
+    const QString target = m_restoreTarget;
+    // The watch saw the very stick come back; it may have been swapped
+    // since the offer.
+    const QString identity = EditSessionRegistry::instance()->strongStickIdentityAt(target);
+    if (identity.isEmpty() || identity != m_lastTargetIdentity) {
+        m_rerun.cancel();
+        const QString message =
+            QStringLiteral("The drive at %1 is not the USB Stick the restore stopped on. Pick the drive and restore again.")
+                .arg(target);
+        setErrorMessage(message);
+        emit actionFeedback(message, true, QString());
+        return;
+    }
+    // A copy from a stick the restore touches: restore() says so and
+    // starts nothing, and the offer stays for later.
+    if (!copyRefusal(target).isEmpty()) {
+        restore(target, m_lastExact, true);
+        return;
+    }
+    if (!m_rerun.takeCarryOn()) {
+        return;
+    }
+    // The same stick as the restore that stopped, checked above: the
+    // preview's drive check would only ask again.
+    m_analyzedTargetRoot = target;
+    m_analyzedTargetIdentifier = QString::fromStdString(
+        infrastructure::system::readStickHardwareInfo(target.toStdString(), std::string()).stickIdentifier);
+    // Every file is read and compared: one the pull cut short has the
+    // backup's size but not all its bytes.
+    restore(target, m_lastExact, true);
 }
 
 namespace
@@ -799,6 +956,23 @@ void RestoreStickBackupController::onRestoreFinished()
     }
     m_archiveRead.reset();
     m_restoring = false;
+    {
+        // #232: a restore that ended because a stick went waits for it
+        // and then offers Carry On; one that ended for a reason of its own
+        // (done, stopped, refused, thrown) waits for nothing. The drive
+        // gone is usually heard only after the run said so, so a late
+        // pull counts when it did.
+        const bool usable = thrown.isEmpty() && result && result->refusal.isEmpty();
+        const RestoreSummary::Status status = usable ? result->summary.status : RestoreSummary::Status::Failed;
+        const bool driveRemoved = usable && result->summary.driveRemoved;
+        const bool ownEnd = !usable || status == RestoreSummary::Status::Restored
+                            || status == RestoreSummary::Status::Cancelled
+                            || !(driveRemoved || m_rerun.pulledWhileRunning());
+        if (usable) {
+            m_lastStamps = result->summary.libraryStamps;
+        }
+        m_rerun.end(false, driveRemoved, ownEnd);
+    }
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);
         emit actionFeedback(thrown, true, QString());

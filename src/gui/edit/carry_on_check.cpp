@@ -66,6 +66,17 @@ void leftovers(const fs::path &dir, std::vector<std::string> &found)
 
 }  // namespace
 
+bool problemBlocksAnyWrite(const std::string &problem)
+{
+    for (const char *blocking : {StickMountedReadOnly, StickAnotherLibrary, StickUnknownLibrary, StickCheckTimedOut,
+                                 StickCheckUnreadable}) {
+        if (problem == blocking) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekordboxPath, const std::string &enginePath)
 {
     std::vector<std::string> found;
@@ -75,7 +86,7 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
     }
     const std::string root = infrastructure::paths::normalStickRootForCatalogPath(any);
     if (infrastructure::media::isMountedReadOnly(root)) {
-        found.push_back("the system now has it mounted read-only, which it does with a filesystem it found damaged");
+        found.push_back(StickMountedReadOnly);
         return found;
     }
     std::error_code ec;

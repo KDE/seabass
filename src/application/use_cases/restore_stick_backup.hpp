@@ -15,6 +15,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/restore_library_stamps.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 
 namespace seabass::application
@@ -250,6 +251,11 @@ struct RestoreSummary
     // be as it was (#342); filesWritten == 0 is not that (a pull during
     // the first file, extras removed before a failed flush).
     bool stickUntouched = false;
+    // The target's library files (PIONEER, Engine Library) as this run
+    // found them and as the backup has them, filled once the plan is made.
+    // Carrying on after a pull compares them again
+    // (filesChangedSinceRestore) to see what a player wrote in between.
+    std::vector<RestoreFileStamp> libraryStamps;
     std::size_t filesWritten = 0;
     std::size_t filesUnchanged = 0;  // on the target with the backup's bytes
     // Of filesWritten: files that had the backup's size and mtime on the

@@ -372,6 +372,36 @@ void aClosedBackupPageDropsItsRerun()
     expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "Closed, the job goes");
 }
 
+// #232 S6b: a restore cut off by a pull offers Carry On only on its page.
+// Closed, nothing waits, and the bar says how to restore it again.
+void aClosedRestorePageDropsItsRerun()
+{
+    Fixture f;
+    StickJobs *jobs = StickJobs::instance();
+    QPointer<RestoreStickBackupController> restore(
+        qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups))));
+    seabass::gui::PulledTaskRerun &rerun = restore->rerunForTesting();
+    rerun.begin(QStringLiteral("The restore onto STICKB"), {});
+    rerun.end(false, true, false);
+    rerun.watchForTesting().arm(QStringLiteral("/media/STICKB"), QStringLiteral("strong"), QString(), QString(), QString());
+    spinABit();
+    expect(restore && restore->rerunPending(), "page open: the restore waits for its stick");
+    jobs->close(restore);
+    spinABit();
+    expect(restore && !restore->rerunPending(), "page closed: nothing is left to carry on");
+    seabass::gui::StickJobItem *item = restore ? itemOf(jobs, restore) : nullptr;
+    const QVariantMap row = item ? item->result() : QVariantMap();
+    const QString told = row.value(QStringLiteral("message")).toString();
+    expect(row.value(QStringLiteral("kind")).toString() == QStringLiteral("notRerun")
+               && told.startsWith(QStringLiteral("With its page closed, the restore onto"))
+               && told.contains(QStringLiteral("open Restore a Stick Backup to restore it again")),
+           "the bar's row says it is not carried on and how to restore again", told.toStdString());
+    if (item) {
+        item->dismiss();
+    }
+    expect(spinUntil([&] { return restore.isNull(); }) && jobs->countForTesting() == 0, "Closed, the job goes");
+}
+
 // A write that failed on a stick that was not pulled: the run listened a
 // moment for a late pull that never came. The bar keeps how it ended.
 void aClosedBackupPageKeepsAPlainFailure()
@@ -2972,6 +3002,7 @@ int main(int argc, char **argv)
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
     aClosedBackupPageDropsItsRerun();
+    aClosedRestorePageDropsItsRerun();
     aClosedBackupPageKeepsAPlainFailure();
     aClosedBackupPageAddsToAShownResult();
     aSecondJobIsRefused();

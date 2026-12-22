@@ -4,6 +4,8 @@
 
 #include "gui/edit/pulled_task_rerun.hpp"
 
+#include "gui/edit/carry_on_check.hpp"
+
 #include "application/path_key.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
@@ -94,7 +96,8 @@ void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &stick
             continue;  // a copy within one stick is one stick to wait for
         }
         m_sticks.push_back({stick, registry->strongStickIdentityAt(stick.mountPoint),
-                            EditSessionRegistry::libraryIdReadFromMount(stick.mountPoint),
+                            stick.libraryMayBeReplaced ? QString()
+                                                       : EditSessionRegistry::libraryIdReadFromMount(stick.mountPoint),
                             catalogsOn(stick)});
     }
     m_running = true;
@@ -136,7 +139,7 @@ void PulledTaskRerun::armIfOnePulled()
     // from another: the re-run checks each is still the very stick, and
     // nobody is there to confirm a stick swapped in meanwhile.
     const bool allKnown = std::all_of(m_sticks.begin(), m_sticks.end(), [](const Tracked &tracked) {
-        return !tracked.strongId.isEmpty() && !tracked.libraryId.isEmpty();
+        return !tracked.strongId.isEmpty() && (tracked.stick.libraryMayBeReplaced || !tracked.libraryId.isEmpty());
     });
     if (!allKnown) {
         m_pulled.clear();
@@ -237,14 +240,9 @@ void PulledTaskRerun::onStickGone(const QString &mountPoint)
 void PulledTaskRerun::onCameBackClean()
 {
     m_waitLimit.stop();
-    // Every stick must still be the very one recorded at begin(): the one
-    // back too, which could have gone again while it was checked.
-    auto *registry = EditSessionRegistry::instance();
-    for (std::size_t i = 0; i < m_sticks.size(); ++i) {
-        if (registry->strongStickIdentityAt(m_sticks[i].stick.mountPoint) != m_sticks[i].strongId) {
-            cancel();
-            return;
-        }
+    if (!allSticksStillThere()) {
+        cancel();
+        return;
     }
     m_pulled.clear();
     if (m_carryOnWait) {
@@ -273,19 +271,52 @@ void PulledTaskRerun::onCameBackClean()
     m_holdToast = false;
 }
 
+bool PulledTaskRerun::allSticksStillThere() const
+{
+    // Every stick must still be the very one recorded at begin(): the one
+    // back too, which could have gone again while it was checked.
+    auto *registry = EditSessionRegistry::instance();
+    for (const Tracked &tracked : m_sticks) {
+        if (registry->strongStickIdentityAt(tracked.stick.mountPoint) != tracked.strongId) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void PulledTaskRerun::onCameBackWithProblems(const QStringList &problems)
 {
     const QString what = m_what;
-    cancel();
     // Findings come as sentences or as phrases: no full stop inside the
     // one sentence they are joined into.
     QStringList findings;
+    bool blocking = false;
     for (QString finding : problems) {
+        blocking = blocking || problemBlocksAnyWrite(finding.toStdString());
         while (finding.endsWith(QLatin1Char('.'))) {
             finding.chop(1);
         }
         findings << finding.trimmed();
     }
+    // A task that puts whole files back (a restore) carries on past what
+    // is wrong with the files: it writes them again. Not past a stick it
+    // cannot write or cannot name.
+    if (m_damageStillOffersCarryOn && m_carryOnWait && !blocking) {
+        m_waitLimit.stop();
+        if (!allSticksStillThere()) {
+            cancel();
+            return;
+        }
+        m_pulled.clear();
+        m_carryOnWait = false;
+        setCarryOnOffered(true);
+        emit backWithAdvice(what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, but ")
+                            + findings.join(QStringLiteral("; "))
+                            + QStringLiteral(". Carry On puts the backup's files back over them; if the stick gives "
+                                             "trouble afterwards, run Check and Repair on it."));
+        return;
+    }
+    cancel();
     emit backWithProblems(what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, but ")
                           + findings.join(QStringLiteral("; "))
                           + QStringLiteral(". Run Check and Repair on the stick, or restore it from a backup."));

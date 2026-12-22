@@ -26,6 +26,7 @@
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 
 namespace seabass::gui
 {
@@ -68,6 +69,12 @@ class RestoreStickBackupController : public QObject
     Q_PROPERTY(QVariantMap result READ result NOTIFY resultChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    // A restore cut off by a pull, its stick back and checked (#232):
+    // carryOn() restores again onto it, reading every file.
+    Q_PROPERTY(bool canCarryOn READ canCarryOn NOTIFY carryOnChanged)
+    // What the check found on the stick when it came back, when Carry On
+    // writes over it (damaged files); empty when it came back clean.
+    Q_PROPERTY(QString carryOnAdvice READ carryOnAdvice NOTIFY carryOnChanged)
 
 public:
     explicit RestoreStickBackupController(QObject *parent = nullptr);
@@ -147,6 +154,22 @@ public:
     // success.
     Q_INVOKABLE void mount(const QString &devicePath);
 
+    // A restore whose stick was pulled never runs again by itself (#232):
+    // once the very stick is back, Carry On is offered. carryOn() first
+    // looks whether a player changed library files since the restore
+    // stopped; if one did, playerChangedFiles() asks, and carryOnAnyway()
+    // goes on. Then the same restore runs again with checkEveryFile, so
+    // a file the pull cut short is written again.
+    Q_INVOKABLE void carryOn();
+    Q_INVOKABLE void carryOnAnyway();
+    QString carryOnAdvice() const { return m_rerun.carryOnOffered() ? m_carryOnAdvice : QString(); }
+    bool canCarryOn() const { return m_rerun.carryOnOffered() && !busy() && !m_checkingPlayerChanges; }
+    // For StickJobs: a closed page offers nothing (as StickBackupController).
+    bool rerunPending() const { return m_rerun.pending(); }
+    bool rerunHeardAPull() const { return m_rerun.waiting() || m_rerun.carryOnOffered(); }
+    void dropRerun();
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
+
     // A finished restore's summary into result, the status or error line
     // and actionFeedback. onRestoreFinished() hands it every summary that
     // got past the refusals; public so a test can hand it one directly.
@@ -193,6 +216,12 @@ signals:
     // had before the restore. Emitted for anything short of Failed:
     // a cancelled or partly-failed restore has still written files.
     void stickContentsChanged(const QString &targetRoot);
+    void carryOnChanged();
+    // carryOn() found library files a player changed since the restore
+    // stopped (paths relative to the stick): restoring again puts the
+    // backup's over them. carryOnAnyway() goes on; doing nothing keeps
+    // Carry On offered.
+    void playerChangedFiles(const QStringList &files);
 
 private:
     struct AnalyzeResult;
@@ -206,6 +235,8 @@ private:
     void applyProgress(const application::RestoreProgress &progress);
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
+    QString archiveStamp() const;
+    void startCarryOn();
 
     QVariantList m_disks;
     QString m_archivePath;
@@ -266,6 +297,21 @@ private:
     // A refresh asked for while a listing ran: one more pass once it lands.
     bool m_refreshAgain = false;
     QFutureWatcher<std::shared_ptr<MountResult>> m_mountWatcher;
+
+    // #232: what a restore cut off by a pull needs to carry on.
+    PulledTaskRerun m_rerun;
+    bool m_lastExact = false;
+    // The target's strong identity when the restore began: Carry On goes
+    // only onto that very stick.
+    QString m_lastTargetIdentity;
+    // The archive when Carry On was offered ("path|size|mtime"): another
+    // or a changed archive takes the offer away.
+    QString m_archiveAtOffer;
+    QString m_carryOnAdvice;
+    // The target's library files at the start of the restore that stopped.
+    std::vector<application::RestoreFileStamp> m_lastStamps;
+    bool m_checkingPlayerChanges = false;
+    QFutureWatcher<QStringList> m_playerCheckWatcher;
 
     // The archive (and drive) being analyzed, under docs/async-requests.md:
     // another archive or drive supersedes it, choosing another archive

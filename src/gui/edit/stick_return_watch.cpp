@@ -29,10 +29,9 @@ namespace
 // a stick that hangs takes forever.
 constexpr int DefaultTimeLimitMs = 60000;
 
-const char *const AnotherLibrary = "the USB Stick came back with another library on it";
-const char *const UnknownLibrary = "Seabass could not tell which library is on the USB Stick";
-const char *const MountedReadOnly =
-    "the system now has it mounted read-only, which it does with a filesystem it found damaged";
+const char *const AnotherLibrary = StickAnotherLibrary;
+const char *const UnknownLibrary = StickUnknownLibrary;
+const char *const MountedReadOnly = StickMountedReadOnly;
 
 }  // namespace
 
@@ -43,7 +42,7 @@ StickReturnWatch::StickReturnWatch(QObject *parent)
     m_timer.setInterval(DefaultTimeLimitMs);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         if (m_checking) {
-            finish({"Seabass could not check the stick in time"});
+            finish({StickCheckTimedOut});
         }
     });
     connect(&StickEvents::instance(), &StickEvents::stickBack, this, &StickReturnWatch::onStickBack);
@@ -94,7 +93,7 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
     if (m_previousCheckRunning && m_previousCheckRunning->load()) {
         // The last check of this stick never came back and still holds a
         // thread; another would only pile up behind it.
-        finish({"Seabass could not check the stick in time"});
+        finish({StickCheckTimedOut});
         return;
     }
 
@@ -172,7 +171,7 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
             if (!current || *current != run || !m_checking) {
                 return;
             }
-            finish({"Seabass could not read the stick to check it"});
+            finish({StickCheckUnreadable});
         });
 }
 

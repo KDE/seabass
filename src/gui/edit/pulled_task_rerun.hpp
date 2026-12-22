@@ -35,7 +35,9 @@ namespace seabass::gui
 //
 // Back with problems, either class: backWithProblems() says what the check
 // found and that Check and Repair or a backup is the way on; nothing runs
-// and nothing is offered.
+// and nothing is offered. A restore (setDamageStillOffersCarryOn()) is
+// offered "Carry on" past damaged files all the same, since it writes
+// them again.
 //
 // Two sticks pulled, an empty strong identity, a stick not back within
 // five minutes, a re-run pulled in its turn, or a run the user stopped:
@@ -54,6 +56,11 @@ public:
         QString mountPoint;
         QString rekordboxPath;
         QString enginePath;
+        // A stick the task writes a whole library onto (a restore's
+        // target): which library is on it when it comes back says nothing,
+        // since the task may have put the backup's there already, or the
+        // stick was blank. Only its strong identity tells it again.
+        bool libraryMayBeReplaced = false;
     };
 
     // The task started on `sticks`; `what` names it in the toast ("The
@@ -88,6 +95,11 @@ public:
     // is not any more.
     bool takeCarryOn();
 
+    // For a task that puts whole files back (a restore): a stick back with
+    // damaged files still offers "Carry on", with backWithAdvice() saying
+    // what was found. A stick back read-only, as another library, or not
+    // checkable refuses as for any task (problemBlocksAnyWrite()).
+    void setDamageStillOffersCarryOn(bool offers) { m_damageStillOffersCarryOn = offers; }
     bool running() const { return m_running; }
     bool waiting() const { return m_watch.armed(); }
     // Anything left that could run again or be offered: a stick waited
@@ -107,6 +119,10 @@ signals:
     // The stick is back, but the check found problems: `message` says what
     // and what to do, for the page to show as its error.
     void backWithProblems(const QString &message);
+    // The stick is back with problems Carry On writes over (see
+    // setDamageStillOffersCarryOn()): "Carry on" is offered, and `message`
+    // says what was found, for the page to show beside it.
+    void backWithAdvice(const QString &message);
 
 private:
     struct Tracked {
@@ -122,6 +138,7 @@ private:
     void onCameBackClean();
     void onCameBackWithProblems(const QStringList &problems);
     void armIfOnePulled();
+    bool allSticksStillThere() const;
     void setCarryOnOffered(bool offered);
 
     QString m_what;
@@ -133,6 +150,7 @@ private:
     bool m_holdToast = false;    // announceWhenStarted() was said
     bool m_carryOnWait = false;  // what is waited for offers "Carry on", runs nothing
     bool m_carryOnOffered = false;
+    bool m_damageStillOffersCarryOn = false;
     QString m_heldToast;
     StickReturnWatch m_watch;
     QTimer m_settle;

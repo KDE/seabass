@@ -513,23 +513,41 @@ void StickJobs::settle()
     // A backup cut off by a pull runs again or offers Carry On only with
     // its page open (#232): with none, nothing runs by itself, and the user
     // is told so rather than the job going quietly with its result.
+    // A restore likewise offers Carry On only on its page.
     for (Job &job : m_jobs) {
         auto *backup = qobject_cast<StickBackupController *>(job.controller);
-        if (!backup || job.pages > 0 || backup->busy() || !backup->rerunPending()) {
+        auto *restore = qobject_cast<RestoreStickBackupController *>(job.controller);
+        if ((!backup && !restore) || job.pages > 0) {
             continue;
         }
-        const bool pulled = backup->rerunHeardAPull();
-        backup->dropRerun();
+        if (backup ? (backup->busy() || !backup->rerunPending()) : (restore->busy() || !restore->rerunPending())) {
+            continue;
+        }
+        const bool pulled = backup ? backup->rerunHeardAPull() : restore->rerunHeardAPull();
+        if (backup) {
+            backup->dropRerun();
+        } else {
+            restore->dropRerun();
+        }
         if (!pulled) {
             // Only listened for a late pull, which did not come: the run
             // failed for a reason of its own, which its result says.
             continue;
         }
-        const QString name = backup->stickLabel().isEmpty() ? QStringLiteral("the USB Stick")
-                                                            : QStringLiteral("USB Stick %1").arg(backup->stickLabel());
-        const QString told = QStringLiteral("With its page closed, the backup of %1 does not run again by itself: "
-                                            "open Full Stick Backup to start it again.")
-                                 .arg(name);
+        QString told;
+        if (backup) {
+            const QString name = backup->stickLabel().isEmpty()
+                ? QStringLiteral("the USB Stick")
+                : QStringLiteral("USB Stick %1").arg(backup->stickLabel());
+            told = QStringLiteral("With its page closed, the backup of %1 does not run again by itself: "
+                                  "open Full Stick Backup to start it again.")
+                       .arg(name);
+        } else {
+            told = QStringLiteral("With its page closed, the restore onto %1 is not carried on: open Restore a "
+                                  "Stick Backup to restore it again.")
+                       .arg(restore->restoreTarget().isEmpty() ? QStringLiteral("the USB Stick")
+                                                               : restore->restoreTarget());
+        }
         // On the bar, where the user is now: after how the run ended,
         // which stays, when the row shows that; on its own when the page
         // had already said it. Then for the page too, when it is opened

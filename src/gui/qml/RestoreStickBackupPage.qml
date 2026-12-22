@@ -422,6 +422,10 @@ Page {
             messagePopup.show(message, isError, root.feedbackTitle(isError, title),
                               !isError && (root.controller.result || {}).filesUnreadable > 0);
         }
+        function onPlayerChangedFiles(files) {
+            playerChangedDialog.files = files;
+            playerChangedDialog.open();
+        }
         function onTargetChangedSinceAnalysis(targetRoot, exact) {
             targetChangedDialog.targetRoot = targetRoot;
             targetChangedDialog.exact = exact;
@@ -481,6 +485,24 @@ Page {
     // has been written. Cancel is the default (destructive puts the
     // highlight, and Return, on it); going on is allowed for someone who
     // knows they re-plugged the same stick and its identity read differently.
+    MessageDialog {
+        id: playerChangedDialog
+        objectName: "playerChangedDialog"
+        property var files: []
+        severity: SeabassDialog.Warning
+        destructive: true
+        title: "A player changed the stick"
+        headline: "These files changed on the USB Stick since the restore stopped: "
+            + playerChangedDialog.files.join(", ") + "."
+        detailText: "Carrying on replaces them with the backup's, so what a player wrote there is lost. To keep it, "
+            + "cancel and back the stick up first."
+        acceptText: "Carry On"
+        rejectText: "Cancel"
+        acceptObjectName: "carryOnAnywayButton"
+        rejectObjectName: "cancelCarryOnButton"
+        onAccepted: root.controller.carryOnAnyway()
+    }
+
     MessageDialog {
         id: targetChangedDialog
         objectName: "targetChangedDialog"
@@ -619,6 +641,26 @@ Page {
                 wrapMode: Text.WordWrap
                 color: Theme.danger
                 text: root.controller.errorMessage
+            }
+            RowLayout {
+                objectName: "carryOnRow"
+                Layout.fillWidth: true
+                visible: root.controller.canCarryOn === true
+                spacing: 8
+                Label {
+                    objectName: "carryOnText"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: (root.controller.carryOnAdvice || "").length > 0
+                        ? root.controller.carryOnAdvice
+                        : "The USB Stick is back and checked. Carry On restores the same backup onto it again and "
+                          + "reads every file, so one the pull cut short is written again."
+                }
+                Button {
+                    objectName: "carryOnButton"
+                    text: "Carry On"
+                    onClicked: root.controller.carryOn()
+                }
             }
 
             PageSection {

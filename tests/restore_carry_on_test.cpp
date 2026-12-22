@@ -1,0 +1,330 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// A restore cut off by a pull of its stick (#232 S6b). It never runs again
+// by itself: once the very stick is back and checked, the page offers
+// Carry On, which first looks for files a player wrote meanwhile, then
+// restores again reading every file. Damage on the stick is advised, a
+// read-only stick or another one refuses, and a restore the user stopped
+// waits for nothing. A real RestoreStickBackupController on folders in
+// scratch, the pull a rename at the run's first write, the stick's
+// identity the test's probe.
+
+#include <QCoreApplication>
+#include <QMetaObject>
+#include <QStringList>
+#include <QThread>
+
+#include <atomic>
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "gui/edit/carry_on_check.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/restore_stick_backup_controller.hpp"
+#include "gui/stick_events.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using seabass::gui::EditSessionRegistry;
+using seabass::gui::pathToQString;
+using seabass::gui::RestoreStickBackupController;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+void expect(bool ok, const std::string &what, const std::string &got = {})
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << (ok || got.empty() ? "" : ", got: " + got) << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+void writeFile(const fs::path &path, const std::string &content)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << content;
+}
+
+std::string readFile(const fs::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+template <typename Done>
+bool spinUntil(Done done, int tenMs = 3000)
+{
+    for (int i = 0; i < tenMs; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        if (done()) {
+            return true;
+        }
+        QThread::msleep(10);
+    }
+    return false;
+}
+
+void spinABit()
+{
+    for (int i = 0; i < 30; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        QThread::msleep(5);
+    }
+}
+
+enum class Case
+{
+    SameStickBack,
+    ArchiveOnAnotherStick,
+    BackWithDamage,
+    BackReadOnly,
+    StoppedByTheUser,
+    PlayerChangedAFile,
+    AnotherStickAtCarryOn,
+};
+
+std::string nameOf(Case c)
+{
+    switch (c) {
+    case Case::SameStickBack:
+        return "the same stick back: ";
+    case Case::ArchiveOnAnotherStick:
+        return "backup on another stick: ";
+    case Case::BackWithDamage:
+        return "back with a damaged file: ";
+    case Case::BackReadOnly:
+        return "back read-only: ";
+    case Case::StoppedByTheUser:
+        return "stopped by the user: ";
+    case Case::PlayerChangedAFile:
+        return "a player changed a file: ";
+    case Case::AnotherStickAtCarryOn:
+        return "another stick at Carry On: ";
+    }
+    return {};
+}
+
+struct Fixture
+{
+    fs::path root = seabass::testing::scratchRoot() / "restore_carry_on_test";
+    fs::path source = root / "SOURCE";
+    fs::path target = root / "TARGET";
+    fs::path away = root / "TARGET-away";
+    fs::path archiveStick = root / "ARCH";
+    fs::path archive;
+    // What the probe says the stick at the target is.
+    QString targetId = QStringLiteral("uuid-T");
+
+    explicit Fixture(bool archiveOnAStick)
+    {
+        fs::remove_all(root);
+        writeFile(source / "Contents" / "a.mp3", std::string(400'000, 'a'));
+        writeFile(source / "Contents" / "Sub" / "b.mp3", std::string(300'000, 'b'));
+        writeFile(source / "PIONEER" / "rekordbox" / "export.pdb", std::string(8192, 'p'));
+        // The target holds an older state of the same library.
+        writeFile(target / "Contents" / "a.mp3", std::string(400'000, 'o'));
+        writeFile(target / "PIONEER" / "rekordbox" / "export.pdb", std::string(8192, 'q'));
+        archive = (archiveOnAStick ? archiveStick / "Backups" : root / "Backups") / "SOURCE.zip";
+        fs::create_directories(archive.parent_path());
+        BackupStickOptions options;
+        options.stickRoot = source;
+        options.archivePath = archive;
+        options.stickIdentifier = "uuid-S";
+        options.stickLabel = "SOURCE";
+        options.userName = "SOURCE";
+        assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        EditSessionRegistry::setStickIdentityProbeForTesting([this](const QString &stickRoot) {
+            const fs::path at = seabass::gui::pathFromQString(stickRoot);
+            if (at == target) {
+                return EditSessionRegistry::ProbedIdentity{fs::exists(target) ? targetId : QString(), true};
+            }
+            if (at == archiveStick) {
+                return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-R"), true};
+            }
+            return EditSessionRegistry::ProbedIdentity{QString(), false};
+        });
+        if (archiveOnAStick) {
+            const QString stick = pathToQString(archiveStick);
+            EditSessionRegistry::setStickRootOfFolderForTesting([stick](const QString &folder) {
+                return folder.startsWith(stick) ? stick : QString();
+            });
+        }
+    }
+    ~Fixture()
+    {
+        RestoreStickBackupController::setRestoreProgressHookForTesting({});
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        EditSessionRegistry::setStickRootOfFolderForTesting({});
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    QString mount() const { return pathToQString(target); }
+    void putBack()
+    {
+        fs::rename(away, target);
+        seabass::gui::StickEvents::instance().announceStickBack(mount(), QStringLiteral("hardware"), targetId);
+    }
+};
+
+// What the stick should hold after a restore of SOURCE.zip in Overlay.
+bool restoredWhole(const Fixture &f)
+{
+    return readFile(f.target / "Contents" / "a.mp3") == readFile(f.source / "Contents" / "a.mp3")
+           && readFile(f.target / "Contents" / "Sub" / "b.mp3") == readFile(f.source / "Contents" / "Sub" / "b.mp3")
+           && readFile(f.target / "PIONEER" / "rekordbox" / "export.pdb")
+                  == readFile(f.source / "PIONEER" / "rekordbox" / "export.pdb");
+}
+
+void aPulledRestoreOffersCarryOn(Case c)
+{
+    const std::string what = nameOf(c);
+    Fixture f(c == Case::ArchiveOnAnotherStick);
+    RestoreStickBackupController page;
+    page.rerunForTesting().watchForTesting().setCheck([c](const std::string &, const std::string &) {
+        return c == Case::BackWithDamage ? std::vector<std::string>{"export.pdb could not be read"}
+               : c == Case::BackReadOnly ? std::vector<std::string>{seabass::gui::StickMountedReadOnly}
+                                         : std::vector<std::string>{};
+    });
+    QStringList outcomes;
+    QObject::connect(&page, &RestoreStickBackupController::outcome, &page,
+                     [&outcomes](const QString &kind, const QString &, int) { outcomes << kind; });
+    QStringList playerChanged;
+    QObject::connect(&page, &RestoreStickBackupController::playerChangedFiles, &page,
+                     [&playerChanged](const QStringList &files) { playerChanged << files; });
+    int runs = 0;
+    bool wasBusy = false;
+    QObject::connect(&page, &RestoreStickBackupController::busyChanged, &page, [&] {
+        if (page.busy() && !wasBusy) {
+            ++runs;
+        }
+        wasBusy = page.busy();
+    });
+
+    // Pulled at the run's first write.
+    std::atomic<bool> pulled = false;
+    const QString mount = f.mount();
+    const fs::path target = f.target;
+    const fs::path away = f.away;
+    RestoreStickBackupController::setRestoreProgressHookForTesting(
+        [&pulled, c, mount, target, away](const RestoreProgress &progress, CancellationToken &cancel) {
+            if (progress.phase != RestoreProgress::Phase::Writing || pulled.exchange(true)) {
+                return;
+            }
+            if (c == Case::StoppedByTheUser) {
+                cancel.cancel();
+            }
+            fs::rename(target, away);
+            QMetaObject::invokeMethod(
+                qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
+        });
+
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(mount);
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    // The analysis was busy too; count restore runs only.
+    runs = 0;
+    page.restore(mount, false);
+    spinUntil([&] { return runs == 1 && !page.busy(); });
+    RestoreStickBackupController::setRestoreProgressHookForTesting({});
+    // A pull heard late still counts: let the settle window see it.
+    spinABit();
+    expect(pulled && runs == 1 && !outcomes.isEmpty() && outcomes.back() != QStringLiteral("done"),
+           what + "the first run ran and was cut off", outcomes.join(QLatin1Char(',')).toStdString());
+    if (c == Case::StoppedByTheUser) {
+        expect(!page.rerunForTesting().waiting() && !page.rerunPending() && !page.canCarryOn(),
+               what + "nothing waits for the stick");
+        f.putBack();
+        spinABit();
+        expect(!page.canCarryOn() && runs == 1, what + "back, nothing is offered and nothing runs");
+        return;
+    }
+    expect(page.rerunForTesting().waiting() && !page.canCarryOn(), what + "it waits for the stick, no offer yet");
+
+    f.putBack();
+    spinUntil([&] { return page.canCarryOn() || !page.rerunForTesting().waiting(); }, 500);
+    spinABit();
+    if (c == Case::BackReadOnly) {
+        expect(!page.canCarryOn() && !page.rerunForTesting().waiting() && runs == 1, what + "no Carry On, nothing runs");
+        expect(page.errorMessage().contains(QString::fromUtf8(seabass::gui::StickMountedReadOnly)),
+               what + "the page says what the check found", page.errorMessage().toStdString());
+        return;
+    }
+    expect(page.canCarryOn() && runs == 1, what + "back: Carry On is offered and nothing runs by itself");
+    if (c == Case::BackWithDamage) {
+        expect(page.carryOnAdvice().contains(QStringLiteral("export.pdb could not be read"))
+                   && page.carryOnAdvice().contains(QStringLiteral("Check and Repair")),
+               what + "the offer says what was found and advises Check and Repair", page.carryOnAdvice().toStdString());
+    } else {
+        expect(page.carryOnAdvice().isEmpty(), what + "a clean stick needs no advice", page.carryOnAdvice().toStdString());
+    }
+
+    if (c == Case::AnotherStickAtCarryOn) {
+        // Swapped for another stick at the same place after the offer.
+        f.targetId = QStringLiteral("uuid-X");
+        page.carryOn();
+        spinUntil([&] { return !page.canCarryOn() && !page.busy(); }, 500);
+        spinABit();
+        expect(runs == 1 && !page.canCarryOn()
+                   && page.errorMessage().contains(QStringLiteral("is not the USB Stick the restore stopped on")),
+               what + "Carry On refuses, nothing runs", page.errorMessage().toStdString());
+        return;
+    }
+    if (c == Case::PlayerChangedAFile) {
+        // A player rewrote the library meanwhile: neither as before the
+        // restore nor as in the backup. (A file only a player made is not
+        // the restore's: Overlay leaves it alone.)
+        writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
+        page.carryOn();
+        spinUntil([&] { return !playerChanged.isEmpty(); }, 500);
+        expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 1 && page.canCarryOn(),
+               what + "Carry On names the file and asks before writing", playerChanged.join(QLatin1Char(',')).toStdString());
+        page.carryOnAnyway();
+    } else {
+        page.carryOn();
+    }
+    spinUntil([&] { return runs == 2 && !page.busy(); });
+    expect(runs == 2 && !outcomes.isEmpty() && outcomes.back() == QStringLiteral("done"),
+           what + "Carry On restored again, to the end", outcomes.join(QLatin1Char(',')).toStdString());
+    expect(restoredWhole(f), what + "the stick holds the backup's files");
+    expect(!page.canCarryOn() && !page.rerunForTesting().waiting(), what + "nothing is offered any more");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path sandbox = seabass::testing::scratchRoot() / "restore_carry_on_test_home";
+    std::error_code ec;
+    fs::remove_all(sandbox, ec);
+    seabass::testing::sandboxSeabassHome(sandbox / "home");
+    seabass::testing::sandboxSettings(sandbox / "config");
+    QCoreApplication app(argc, argv);
+
+    for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
+                         Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn}) {
+        aPulledRestoreOffersCarryOn(c);
+    }
+
+    fs::remove_all(sandbox, ec);
+    std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;
+    return failures == 0 ? 0 : 1;
+}
