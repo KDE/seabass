@@ -29,10 +29,17 @@ must be confirmed against the code in the slice that wires that task.
 | Clean up recordings (`clean_up_recordings`) | yes, deletes | A before first delete, B after | A done. B done (S4): "Carry On" lists the stick again and ticks what is left of the choice; nothing goes until the user deletes |
 | Keep recording (`keep_recording`) | no: reads the recording, the FLAC goes to a folder off the stick | A: a job that failed with nothing left in its folder, or that the window stopped when it heard the pull first (`stickPulledFor`), and the jobs behind it that found the stick gone | A done (S3c). Kept, or cancelled by the user (even after the pull was heard first), never runs again. Each job runs again at most once. Any job that starts before the rerun (another stick's, or one kept by hand) drops the jobs put aside |
 | Create Engine library (`EngineLibraryCreator`) | yes | A before the database copy starts (`copyBegan`), B after | A done (S3c). A summary still open closes when the run starts again. B: back with problems says so (S4); B done (S4b): "Carry On" lists what the stopped copy left, and OK removes only that, then creates again |
-| Anonymize library, sync libraries, onelibrary sync, carry cues, consolidate cues, copy beat grids, fill durations/file sizes, collapse catalog rows, archive rewrite | yes, catalog | A before first write, B after | provisional |
-| Compact, vacuum, open, advise, manage stick backups | backup archive only | R for the stick | provisional |
-| Scan library, find unreferenced files, unreferenced tracks, measure duplicate cue shifts, plan/summarize engine update, real file sizes, export rekordbox XML | no | R | provisional |
-| Mix fit, analysis files, library consistency, damaged audio view, original analysis | no (caches only) | R; they already note `stickGone` | provisional |
+| Sync libraries, onelibrary sync, carry cues, consolidate cues, copy beat grids, metadata restore | yes, catalog, through `LibraryEditSession` | as the save (first row) | Their writes are staged edits, so the save row covers a pull (S5). A pull during their plan or scan reads like the read-only rows below. No class of their own (S7b) |
+| Archive rewrite | backup archive only | R for the stick | Writes a temporary file and renames it into place, and removes the temporary file on a throw: a pull leaves the old archive whole (S7b) |
+| Compact stick backup | backup archive only | R for the stick | Compacting puts its copy in place by one rename only once the copy is verified, so the drive holds the old or the new archive, whole either way; the leftover copy goes on the next run. Nothing to carry on. Saying a pull on the page: S7c, waiting for the shared read-error helper |
+| Vacuum, open, advise, manage stick backups | backup archive only | R for the stick | provisional, not traced yet |
+| Anonymize library | no: reads the stick, writes one zip on this computer | R | A failed write leaves no zip (the zip writer removes an unfinished one). Moved here from the catalog writers (S7b) |
+| Scan library, find unreferenced files, unreferenced tracks, measure duplicate cue shifts, plan/summarize engine update, real file sizes, export rekordbox XML | no | R | Nothing to put back. The scan says a pull (`readFailureMessage`); the others keep the reader's words. Library Consistency, the duplicate scans, a manual merge's measure and Library Statistics naming a pull: S7c, waiting for the shared read-error helper |
+| Mix fit, analysis files, library consistency, damaged audio view, original analysis | no (caches only) | R; they already note `stickGone` | Nothing to put back; Library Consistency as the row above |
+
+Fill durations, fill file sizes and collapse catalog rows are helpers that
+work in memory for the tasks above and write nothing of their own, so they
+have no row (S7b).
 
 ## Consistency check before anything carries on
 
