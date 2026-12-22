@@ -285,10 +285,29 @@ int main(int argc, char **argv)
         assert(checks == 1 && "a missing catalog is told before any check");
 
         watch.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 1
-               && "nothing to read: only the read-only check, which a writable folder passes");
+        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 2
+               && "nothing to read: a writable folder passes the read-only check, then the check is asked");
         assert(clean.count() == 2 && problems.count() == 1);
-        std::cout << "case 5 (a catalog gone is a problem; nothing to read is only the read-only check) OK\n";
+
+        // A stand-in check is asked with nothing to read too, so a task
+        // that arms with no catalog paths (a recording, a backup) can be
+        // told "came back with problems" in a test.
+        watch.setCheck([&](const std::string &rekordbox, const std::string &eng) {
+            ++checks;
+            assert(rekordbox.empty() && eng.empty());
+            return std::vector<std::string>{"made up"};
+        });
+        watch.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
+        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000) && checks == 3);
+        assert(problems.last().first().toStringList() == QStringList{QStringLiteral("made up")});
+
+        // The real check with nothing to read finds nothing.
+        StickReturnWatch real;
+        QSignalSpy realClean(&real, &StickReturnWatch::cameBackClean);
+        real.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
+        assert(backAndHear(realClean, place, QStringLiteral("hw-1"), 5000)
+               && "the real check, nothing to read on a writable folder: clean");
+        std::cout << "case 5 (a catalog gone is a problem; nothing to read: read-only, then the check) OK\n";
     }
 
     fs::remove_all(scratch);

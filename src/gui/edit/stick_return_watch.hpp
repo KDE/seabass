@@ -50,7 +50,8 @@ public:
     // Waits for the stick at `mountPoint`. `rekordboxPath` and
     // `enginePath` (either may be empty) are what the check reads; with
     // both empty (a stick only written to, such as one holding a backup)
-    // the check is that the system did not mount it read-only.
+    // the system must not have mounted it read-only; the check is then
+    // asked with both empty (the real one finds nothing to read).
     // `mustStillBeThere`: files (the catalogs) that were on the stick when
     // the task began; one that is gone is a problem, not a clean return.
     // Arming again replaces what was armed; a check under way is dropped.

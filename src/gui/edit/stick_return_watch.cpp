@@ -151,13 +151,12 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
         if (!missing.empty()) {
             return missing;
         }
-        if (rekordbox.empty() && engine.empty()) {
+        if (rekordbox.empty() && engine.empty()
+            && infrastructure::media::isMountedReadOnly(mountPoint.toStdString())) {
             // Nothing to read on it: what can be checked is that it is
-            // still writable.
-            if (infrastructure::media::isMountedReadOnly(mountPoint.toStdString())) {
-                return std::vector<std::string>{MountedReadOnly};
-            }
-            return std::vector<std::string>{};
+            // still writable. The check itself is still asked otherwise
+            // (the real one finds nothing to read; a stand-in answers).
+            return std::vector<std::string>{MountedReadOnly};
         }
         return check(rekordbox, engine);
     })
