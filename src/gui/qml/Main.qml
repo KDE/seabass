@@ -251,6 +251,15 @@ ApplicationWindow {
     function quitStickName(label, capital) {
         return label.length > 0 ? "USB Stick " + label : (capital ? "The stick" : "the stick");
     }
+    // A long background save that ended during Save on quit and is told
+    // in its message: not told a second time by the bar's line behind it.
+    function dropBarLineOf(libraryId) {
+        for (const line of EditSessionRegistry.backgroundResults) {
+            if (line.libraryId === libraryId) {
+                EditSessionRegistry.dismissBackgroundResult(line.id);
+            }
+        }
+    }
     function decideQuitSaves() {
         // Save All starts its saves one after the other (#371): between
         // two of them nothing writes, and that is no end.
@@ -287,6 +296,10 @@ ApplicationWindow {
                 named.headline = window.quitStickName(label, true) + ": "
                     + ((summary.headline ?? "").length > 0 ? summary.headline : SaveSummary.wholeSaveText(summary));
                 toRead.push(named);
+                window.dropBarLineOf(id);
+            }
+            if (notSaved) {
+                window.dropBarLineOf(id);
             }
         }
         if (unsaved.length === 0 && !cancelled && discarded.length === 0) {

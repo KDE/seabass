@@ -635,7 +635,9 @@ namespace
 class HeldChange : public seabass::gui::PendingChange
 {
 public:
-    explicit HeldChange(std::atomic<bool> *release) : m_release(release) {}
+    explicit HeldChange(std::atomic<bool> *release, std::atomic<bool> *fail = nullptr) : m_release(release), m_fail(fail)
+    {
+    }
     QString id() const override { return QStringLiteral("test:held-background-save"); }
     QString description() const override { return QStringLiteral("held"); }
     QString unit() const override { return QStringLiteral("groups"); }
@@ -645,11 +647,15 @@ public:
         while (!m_release->load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        if (m_fail && m_fail->load()) {
+            return seabass::gui::ChangeOutcome::failure(QStringLiteral("The test stick stopped answering."));
+        }
         return seabass::gui::ChangeOutcome::success();
     }
 
 private:
     std::atomic<bool> *m_release;
+    std::atomic<bool> *m_fail;
 };
 
 // A change staged for Save on quit: "ok" saves, "fail" fails as a write
@@ -937,7 +943,8 @@ public:
     // to report; false makes it an import's copy; a string is that tag
     // ("sync", #371). Several sticks can hold one. False when it did not
     // start.
-    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot, const QVariant &tag = true)
+    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot, const QVariant &tag = true,
+                                        const QString &label = QString())
     {
         const QString tagName = tag.typeId() == QMetaType::Bool
             ? (tag.toBool() ? QStringLiteral("dedup") : QString())
@@ -947,13 +954,24 @@ public:
         Held &held = m_held[stickRoot];
         held.id = registry->libraryIdForPath(catalog);
         held.release = std::make_unique<std::atomic<bool>>(false);
-        held.session = registry->openSession(held.id, QStringLiteral("TESTSTICK"), catalog);
-        if (!held.session || !held.session->stage(std::make_unique<HeldChange>(held.release.get()))) {
+        held.fail = std::make_unique<std::atomic<bool>>(false);
+        held.session = registry->openSession(held.id, label.isEmpty() ? QStringLiteral("TESTSTICK") : label, catalog);
+        if (!held.session || !held.session->stage(std::make_unique<HeldChange>(held.release.get(), held.fail.get()))) {
             return false;
         }
         held.session->setBackgroundTag(tagName);
         held.session->saveInBackground();
         return held.session->writing() && held.session->writingPassively();
+    }
+    // Lets a held background save end, failing if `fail`, and leaves its
+    // session as it then is (releaseBackgroundSave() closes it).
+    Q_INVOKABLE void endBackgroundSave(const QString &stickRoot, bool fail)
+    {
+        const auto it = m_held.find(stickRoot);
+        if (it != m_held.end()) {
+            it->second.fail->store(fail);
+            it->second.release->store(true);
+        }
     }
     Q_INVOKABLE void releaseBackgroundSave(const QString &stickRoot)
     {
@@ -3362,6 +3380,7 @@ private:
         QString id;
         seabass::gui::LibraryEditSession *session = nullptr;
         std::unique_ptr<std::atomic<bool>> release;
+        std::unique_ptr<std::atomic<bool>> fail;
     };
     std::map<QString, Held> m_held;
     std::map<QString, seabass::application::PrefetchRegistry::Ticket> m_readsBeforeSave;

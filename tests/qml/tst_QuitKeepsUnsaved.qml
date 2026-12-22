@@ -32,16 +32,27 @@ TestCase {
 
     property var sticks: []
 
+    property var heldSticks: []
     property var win: null
 
     function init() {
         stickFixture.setSavesFindTheStickRoomy();
         stickFixture.letQuitChangesGo(false);
         testCase.sticks = [];
+        testCase.heldSticks = [];
     }
 
     function cleanup() {
         stickFixture.letQuitChangesGo(true);
+        for (const held of testCase.heldSticks) {
+            stickFixture.endBackgroundSave(held, false);
+            const session = sessionOf(held);
+            if (session) {
+                tryVerify(() => !session.writing, 30000, "the background save ended");
+                session.discard();
+            }
+            stickFixture.releaseBackgroundSave(held);
+        }
         for (const stick of testCase.sticks) {
             controllerFixture.releaseStickJob(stick);
             const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
@@ -104,7 +115,7 @@ TestCase {
         // Its OK throws nothing away (the old summary's OK discarded all).
         pressOk(w);
         for (const label of notSaved) {
-            verify(testCase.sticks.some(root => sessionOf(root) && sessionOf(root).stickLabel === label && sessionOf(root).dirty),
+            verify(testCase.sticks.concat(testCase.heldSticks).some(root => sessionOf(root) && sessionOf(root).stickLabel === label && sessionOf(root).dirty),
                    label + "'s changes are still there after OK");
         }
         verify(!w.quitting && !EditSessionRegistry.quitting, "OK does not close Seabass");
@@ -682,6 +693,54 @@ TestCase {
         verify(findChild(w, "quitNotSavedDialog").detailText.indexOf("USB Stick STICKB: Not saved: the save of ") >= 0,
                findChild(w, "quitNotSavedDialog").detailText);
         staysOpen(w, ["STICKA", "STICKB"], []);
+    }
+
+    // Save on quit while a long save already runs in the background on
+    // another stick: Seabass waits for both, in either order. Both saved:
+    // it closes. The background save failing: it stays open and says so
+    // once, in its message, not also on the bar behind it.
+    function test_aBackgroundSaveOnAnotherStick_data() {
+        return [
+            {tag: "background ends first, saved", backgroundFirst: true, fails: false},
+            {tag: "background ends last, saved", backgroundFirst: false, fails: false},
+            {tag: "background ends first, fails", backgroundFirst: true, fails: true},
+            {tag: "background ends last, fails", backgroundFirst: false, fails: true},
+        ];
+    }
+    function test_aBackgroundSaveOnAnotherStick(data) {
+        const a = stick("STICKA", "held");
+        const b = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.heldSticks.push(b);
+        verify(stickFixture.holdBackgroundSave(b, "sync", "STICKB"), "a sync saves STICKB in the background");
+        const idB = EditSessionRegistry.libraryIdForPath(b + "/PIONEER");
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        verify(sessionOf(a).writing && sessionOf(b).writing, "both save");
+        const ends = [() => stickFixture.endBackgroundSave(b, data.fails), () => stickFixture.letQuitChangesGo(true)];
+        if (!data.backgroundFirst) {
+            ends.reverse();
+        }
+        ends[0]();
+        tryVerify(() => !(data.backgroundFirst ? sessionOf(b) : sessionOf(a)).writing, 30000, "the first ends");
+        wait(200);
+        verify(!w.quitting && !findChild(w, "quitNotSavedDialog").opened && !findChild(w, "quitSummaryDialog").opened,
+               "nothing decided while the other still saves");
+        ends[1]();
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "both ended");
+        verify(!sessionOf(a).dirty, "STICKA saved");
+        if (!data.fails) {
+            tryVerify(() => w.quitting, 5000, "both saved: Seabass closes by itself");
+            return;
+        }
+        verify(sessionOf(b).dirty, "STICKB's changes went back whole, still staged");
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says so");
+        verify(dialog.detailText.indexOf("The test stick stopped answering.") >= 0, "its reason: " + dialog.detailText);
+        verify(!EditSessionRegistry.backgroundResults.some(r => r.libraryId === idB),
+               "said once: not also on the bar behind the message");
+        staysOpen(w, ["STICKB"], ["STICKA"]);
+        wait(200);
+        verify(!w.quitting && !findChild(w, "quitSummaryDialog").opened, "nothing said twice, Seabass stays open");
     }
 
     // A save owed (an import copying ahead takes it) on a stick another
