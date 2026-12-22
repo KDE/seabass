@@ -5416,7 +5416,8 @@ if(TARGET seabass_edit)
             # ctest's default 1500 s under any load (#208).
             set_tests_properties(original_analysis_restore_test PROPERTIES TIMEOUT 3600)
         endif()
-        # Sync Cue Points as a whole workflow on MP3s with a lead-in (#245).
+        # Analyse again, Restore, an interrupted save and a sync, each as a
+        # whole workflow on MP3s with a lead-in (#245).
         add_executable(analysis_workflows_test
             tests/onelibrary_rows_apart.cpp
             src/gui/track_import_controller.hpp
@@ -5455,7 +5456,7 @@ if(TARGET seabass_edit)
         if(TARGET seabass_audio_qt)
             target_link_libraries(analysis_workflows_test PRIVATE seabass_audio_qt)
         endif()
-        foreach(_analysis_case sync plain-sync)
+        foreach(_analysis_case restore interrupted sync plain-sync)
             add_test(NAME analysis_workflows_${_analysis_case}_test COMMAND analysis_workflows_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_analysis_case})
             set_tests_properties(analysis_workflows_${_analysis_case}_test PROPERTIES LABELS "integration"

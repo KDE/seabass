@@ -3,21 +3,26 @@
 
 // Whole workflows (#245) on MP3s with a non-zero lead-in, in all three
 // libraries of tests/fixtures/cue-offsets:
-//   sync        Sync Cue Points with Engine winning a conflict changes that
-//               one cue and nothing else.
-//   plain-sync  A sync without a question onto rekordbox and OneLibrary
-//               keeps a pad's lack of colour.
+//   restore      Analyse again and Restore original analysis leave the hand
+//                made cues, names, colours, loops and memory cues alone.
+//   interrupted  Analyse again stopped at a given write can be undone, and
+//                every cue that moved has its first place on record.
+//   sync         Sync Cue Points with Engine winning a conflict changes that
+//                one cue and nothing else.
+//   plain-sync   A sync without a question onto rekordbox and OneLibrary
+//                keeps a pad's lack of colour.
 
 #undef NDEBUG
 #include <cassert>
 
 #include <QCoreApplication>
+#include <QProcess>
 #include <QSignalSpy>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <string>
@@ -25,16 +30,22 @@
 
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 
+#include "domain/cue_origins.hpp"
 #include "domain/engine_cue_translation.hpp"
 #include "dressed_cues.hpp"
 #include "engine_change_fixture.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/original_analysis_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/sync_controller.hpp"
+#include "gui/track_import_controller.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -47,6 +58,7 @@
 namespace fs = std::filesystem;
 namespace domain = seabass::domain;
 namespace infrastructure = seabass::infrastructure;
+namespace local = seabass::infrastructure::local;
 namespace testing = seabass::testing;
 using domain::CuePoint;
 using domain::Track;
@@ -54,13 +66,21 @@ using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
+using seabass::gui::OriginalAnalysisController;
 using seabass::gui::pathToQString;
+using seabass::gui::ReanalyseTrackChange;
 using seabass::gui::SyncController;
+using seabass::gui::TrackImportController;
 
 namespace
 {
 
-// The track the cases edit, lead-in 51 ms.
+// The tracks analysed again, and the audio each gets after rekordbox
+// analysed it: the tagless encode gets one with an Info frame, so its cues
+// move later, and the other way round, so they move earlier.
+const std::vector<std::string> Files{"beats-A-notag-44100.mp3", "beats-B-noencoder-44100.mp3"};
+const char *const NewEncode[] = {"beats-D-lame-44100.mp3", "beats-A-notag-44100.mp3"};
+// The track the sync case edits, lead-in 51 ms.
 const char *const SyncFile = "beats-D-lame-44100.mp3";
 
 struct Stick
@@ -92,12 +112,13 @@ Track rowIn(const std::vector<Track> &rows, const std::string &file)
 }
 
 // The track's three rows: DeviceLibrary, OneLibrary, Engine (its cues on
-// rekordbox's timeline).
-std::vector<Track> rowsOf(const Stick &stick, const std::string &file)
+// rekordbox's timeline, or on Engine's own).
+std::vector<Track> rowsOf(const Stick &stick, const std::string &file, bool engineOwnTimeline = false)
 {
     infrastructure::rekordbox::KaitaiRekordboxReader device(pathToUtf8(stick.pioneer()));
     infrastructure::onelibrary::OneLibraryReader one(pathToUtf8(stick.pioneer()), infrastructure::ReadFor::Writing);
     infrastructure::engine::LibdjinteropEngineReader engine(pathToUtf8(stick.engine()));
+    engine.setCorrectMp3CueTiming(!engineOwnTimeline);
     return {rowIn(device.readAll(), file), rowIn(one.readAll(), file), rowIn(engine.readAll(), file)};
 }
 
@@ -185,6 +206,15 @@ Stick freshStick(const fs::path &fixture, const std::string &name, const std::ve
     fs::create_directories(stick.root.parent_path());
     fs::copy(fixture / "stick", stick.root, fs::copy_options::recursive);
     for (const std::string &file : dressed) {
+        if (file != SyncFile) {
+            // Cut or padded to the size the rows record, or Analyse again
+            // takes it for another file. The difference is one frame at most.
+            const auto recorded = fs::file_size(stick.audio(file));
+            const Stick source{fixture / "stick"};
+            const std::size_t which = file == Files[0] ? 0 : 1;
+            fs::copy_file(source.audio(NewEncode[which]), stick.audio(file), fs::copy_options::overwrite_existing);
+            fs::resize_file(stick.audio(file), recorded);
+        }
         dress(stick, file, extra);
     }
     return stick;
@@ -220,6 +250,28 @@ void save(LibraryEditSession *session)
     assert(error.empty());
 }
 
+// Analyse again of every dressed track, staged, its cues to move with the grid.
+void stageAnalyseAgain(const Stick &stick, TrackImportController &importer)
+{
+    importer.setExperimentalEnabled(true);
+    for (const std::string &file : Files) {
+        const bool started =
+            importer.analyseTrackAgain(stick.pioneerPath(), stick.enginePath(), pathToQString(stick.audio(file)));
+        assert(started);
+        (void)started;
+        waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); });
+        assert(importer.errorMessage().isEmpty());
+        for (const QVariant &left : importer.lastReanalysis().value("leftAloneTracks").toList()) {
+            std::cerr << "left alone: " << left.toMap().value("why").toString().toStdString() << "\n";
+        }
+        assert(importer.lastReanalysis().value("damagedTracks").toList().isEmpty());
+        assert(importer.lastReanalysis().value("analysed").toInt() == 1);
+        assert(importer.lastReanalysis().value("cuesToMove").toInt() > 0);
+        importer.setMoveCuesForAll(true);
+    }
+    assert(sessionOf(stick)->pendingCount() == static_cast<int>(Files.size()));
+}
+
 std::string bytesOf(const fs::path &file)
 {
     return testing::fileBytes(file);
@@ -238,6 +290,168 @@ std::map<std::string, std::string> filesUnder(const fs::path &root, const std::v
     return files;
 }
 
+void restoreCase(const fs::path &fixture)
+{
+    const Stick stick = freshStick(fixture, "analysis_workflows_restore", Files);
+    std::map<std::string, std::vector<Track>> before;
+    std::map<std::string, std::string> analysis;
+    for (const std::string &file : Files) {
+        before[file] = rowsOf(stick, file);
+        const std::string dat = before[file][0].analysisFile;
+        for (const char *extension : {"DAT", "EXT"}) {
+            const std::string name = dat.substr(1, dat.size() - 4) + extension;
+            analysis[name] = bytesOf(stick.root / pathFromUtf8(name));
+        }
+    }
+
+    TrackImportController importer;
+    OriginalAnalysisController restorer;
+    stageAnalyseAgain(stick, importer);
+    save(sessionOf(stick));
+    for (const std::string &file : Files) {
+        const std::vector<Track> after = rowsOf(stick, file);
+        // One move for every cue of the track, the same in every library: a
+        // lead-in left out of any one of them would show here.
+        assert(!after[0].cues.empty() && !before[file][0].cues.empty());
+        const double moved = after[0].cues[0].positionMs - before[file][0].cues[0].positionMs;
+        std::cout << "  " << file << ": Analyse again moved the cues by " << moved << " ms\n";
+        assert(std::abs(moved) > 2.0);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            sameCues(before[file][i], after[i], moved, file + " after Analyse again, " + Libraries[i]);
+            assert(userFieldsOf(after[i]) == userFieldsOf(before[file][i]));
+        }
+    }
+
+    for (const std::string &file : Files) {
+        const bool started = restorer.restoreOriginalAnalysisOfTrack(stick.pioneerPath(), stick.enginePath(),
+                                                                     pathToQString(stick.audio(file)));
+        assert(started);
+        (void)started;
+        waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); });
+        assert(restorer.errorMessage().isEmpty());
+        assert(restorer.lastRestore().value("staged").toInt() == 1);
+        const bool back = restorer.setMoveCuesBackForAll(true);
+        assert(back);
+        (void)back;
+    }
+    assert(sessionOf(stick)->pendingCount() == static_cast<int>(Files.size()));
+    save(sessionOf(stick));
+    for (const std::string &file : Files) {
+        const std::vector<Track> after = rowsOf(stick, file);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            sameCues(before[file][i], after[i], 0.0, file + " restored, " + Libraries[i]);
+            assert(userFieldsOf(after[i]) == userFieldsOf(before[file][i]));
+        }
+    }
+    for (const auto &[name, bytes] : analysis) {
+        if (bytesOf(stick.root / pathFromUtf8(name)) != bytes) {
+            std::cerr << name << " is not as it was before Analyse again\n";
+            assert(false);
+        }
+    }
+    std::cout << "restore OK\n";
+}
+
+// The child of the interrupted case: saves the Analyse again, and dies right
+// after the second track's DeviceLibrary cues are written.
+int dieHalfway(const Stick &stick)
+{
+    TrackImportController importer;
+    stageAnalyseAgain(stick, importer);
+    static int cueWrites = 0;
+    ReanalyseTrackChange::setStepHookForTesting([](const std::string &step) {
+        if (step.rfind("rekordbox-cues:", 0) == 0 && ++cueWrites == 2) {
+            std::_Exit(42);
+        }
+    });
+    save(sessionOf(stick));
+    std::cerr << "the save ended without reaching its second cue write\n";
+    return 1;
+}
+
+void interruptedCase(const fs::path &fixture)
+{
+    const Stick stick = freshStick(fixture, "analysis_workflows_interrupted", Files);
+    std::map<std::string, std::vector<Track>> before;
+    for (const std::string &file : Files) {
+        before[file] = rowsOf(stick, file, true);
+    }
+    const std::map<std::string, std::string> files = filesUnder(stick.root, {"PIONEER"});
+    const testing::DatabaseDump engine = testing::dumpDatabase(stick.database());
+
+    QProcess child;
+    child.setProcessChannelMode(QProcess::ForwardedChannels);
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--die"), pathToQString(stick.root)});
+    const bool ended = child.waitForFinished(120000);
+    assert(ended && child.exitStatus() == QProcess::NormalExit && child.exitCode() == 42);
+    (void)ended;
+    invalidate(stick);
+
+    int moved = 0;
+    for (const std::string &file : Files) {
+        const std::vector<Track> now = rowsOf(stick, file, true);
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            if (cuesOf(now[i]) == cuesOf(before[file][i])) {
+                continue;
+            }
+            ++moved;
+            const std::string catalog = pathToUtf8(i == 2 ? stick.engine() : stick.pioneer());
+            const std::string record = seabass::gui::cueOriginsFileOf(catalog, now[i]);
+            assert(!record.empty() && fs::exists(pathFromUtf8(record)));
+            const auto found = local::lookupCueOrigins(local::parseCueOriginsFile(bytesOf(pathFromUtf8(record))),
+                                                       seabass::gui::cueOriginsKeyOf(catalog, now[i]));
+            assert(found.status == local::CueOriginsLookup::Status::Found);
+            Track first = now[i];
+            // A OneLibrary row on DeviceLibrary's files is that row's cue
+            // list, recorded once, as DeviceLibrary's.
+            const Track &recordedAs = i == 1 && now[1].analysisFile == now[0].analysisFile ? now[0] : now[i];
+            first.cues = domain::restoredCues(found.record,
+                                              seabass::gui::cueOriginsLibraryOf(recordedAs.format, recordedAs.analysisFile),
+                                              now[i].cues)
+                             .cues;
+            sameCues(before[file][i], first, 0.0, file + " from the record, " + Libraries[i]);
+        }
+    }
+    std::cout << "  " << moved << " row(s) had moved cues when the save died\n";
+    // The first track whole, the second in DeviceLibrary only (OneLibrary's
+    // row reads its cues from the same analysis files).
+    assert(moved >= 4);
+
+    LibraryEditSession *session = sessionOf(stick);
+    auto *registry = EditSessionRegistry::instance();
+    registry->openSession(registry->libraryIdForPath(stick.pioneerPath()), QStringLiteral("STICK"), stick.pioneerPath(),
+                          QString());
+    assert(session->canUndo() && session->interruptedSave());
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->undoLastSave();
+    waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    assert(session->lastSummary().value("error").toString().isEmpty());
+    invalidate(stick);
+
+    for (const std::string &file : Files) {
+        const std::vector<Track> now = rowsOf(stick, file, true);
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            sameCues(before[file][i], now[i], 0.0, file + " after Undo, " + Libraries[i]);
+        }
+    }
+    for (const auto &[name, bytes] : filesUnder(stick.root, {"PIONEER"})) {
+        const auto was = files.find(name);
+        if (was == files.end() || was->second != bytes) {
+            std::cerr << name << " is not as it was before the save\n";
+            assert(false);
+        }
+    }
+    // Undo is a save of its own, and every save leaves the player's import
+    // record level with export.pdb. The fixture starts with an offer pending.
+    auto engineNow = testing::dumpDatabase(stick.database());
+    engineNow["Information"] = engine.at("Information");
+    const auto differences = testing::differences(engine, engineNow);
+    testing::printDifferences(differences);
+    assert(differences.empty());
+    std::cout << "interrupted OK\n";
+}
+
+// Every row of every table of exportLibrary.db but the cue table.
 std::map<std::string, std::vector<std::string>> oneLibraryBesidesCues(const Stick &stick)
 {
     namespace ol = infrastructure::onelibrary;
@@ -470,15 +684,23 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> sync|plain-sync\n";
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync\n";
         return 2;
     }
-    const std::string scope = argv[2];
+    const bool die = std::string(argv[1]) == "--die";
+    const std::string scope = die ? "child" : argv[2];
     testing::sandboxSeabassHome(testing::scratchRoot() / ("analysis_workflows_home_" + scope));
     testing::sandboxSettings(testing::scratchRoot() / ("analysis_workflows_config_" + scope));
     QCoreApplication app(argc, argv);
+    if (die) {
+        return dieHalfway(Stick{pathFromUtf8(argv[2])});
+    }
     const fs::path fixture = pathFromUtf8(argv[1]);
-    if (scope == "sync") {
+    if (scope == "restore") {
+        restoreCase(fixture);
+    } else if (scope == "interrupted") {
+        interruptedCase(fixture);
+    } else if (scope == "sync") {
         syncCase(fixture);
     } else if (scope == "plain-sync") {
         plainSyncCase(fixture);
