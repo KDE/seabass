@@ -2458,6 +2458,12 @@ std::function<void(const fs::path &, bool)> &partHook()
     return hook;
 }
 
+std::function<void(const fs::path &)> &folderHook()
+{
+    static std::function<void(const fs::path &)> hook;
+    return hook;
+}
+
 bool partNamed(sqlite3 *db, const std::string &sha)
 {
     Stmt named(db, "SELECT 1 FROM analysis_parts WHERE sha = ? LIMIT 1");
@@ -2472,6 +2478,11 @@ MetadataStore::AnalysisRun::AnalysisRun(MetadataStore &store) : m_store(store) {
 void MetadataStore::AnalysisRun::setPartHookForTests(std::function<void(const fs::path &, bool)> hook)
 {
     partHook() = std::move(hook);
+}
+
+void MetadataStore::AnalysisRun::setFolderHookForTests(std::function<void(const fs::path &)> hook)
+{
+    folderHook() = std::move(hook);
 }
 
 std::size_t MetadataStore::AnalysisRun::pending() const
@@ -2516,6 +2527,84 @@ void MetadataStore::AnalysisRun::dropUnnamedParts()
     m_writtenTimes.clear();
 }
 
+// Writes a part's file into place and answers the time it was given; throws
+// where it cannot, with nothing of it left behind.
+fs::file_time_type MetadataStore::AnalysisRun::writePart(const fs::path &path, const std::string &file)
+{
+    static std::atomic<std::uint64_t> serial{0};
+    const fs::path folder = path.parent_path();
+    const fs::path safeFolder = infrastructure::longPathSafe(folder);
+    const fs::path safePath = infrastructure::longPathSafe(path);
+    for (bool again = false;; again = true) {
+        std::error_code ec;
+        if (!m_folders.contains(folder)) {
+            if (folderHook()) {
+                folderHook()(folder);
+            }
+            fs::create_directories(safeFolder, ec);
+            if (!ec) {
+                m_folders.insert(folder);
+            }
+        }
+        // Whether to make the folder and write once more: it was there and
+        // is gone, taken away while the run went on.
+        const auto folderGone = [&] {
+            std::error_code goneEc;
+            if (again || fs::exists(safeFolder, goneEc) || goneEc) {
+                return false;
+            }
+            m_folders.erase(folder);
+            return true;
+        };
+        // Written under a name of its own (this process, this run), then
+        // renamed: two runs writing the same part never write one file.
+        fs::path temporary = path;
+        temporary += ".tmp-" + std::to_string(currentProcessId()) + "-"
+                     + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
+                     + std::to_string(serial++);
+        const fs::path safeTemporary = infrastructure::longPathSafe(temporary);
+        {
+            std::ofstream out(safeTemporary, std::ios::binary | std::ios::trunc);
+            out.write(file.data(), static_cast<std::streamsize>(file.size()));
+            out.close();
+            if (!out) {
+                fs::remove(safeTemporary, ec);
+                if (folderGone()) {
+                    continue;
+                }
+                throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
+            }
+        }
+        // Given the clock's time, and that time read back, before the
+        // rename: the file's own is the kernel's last tick, the same for
+        // two runs writing one part at one moment, and once the part is in
+        // place another run may touch it. Either would be taken for this
+        // run's own by dropUnnamedParts().
+        infrastructure::setLastWriteTime(safeTemporary, fs::file_time_type::clock::now(), ec);
+        const auto writtenTime = infrastructure::lastWriteTime(safeTemporary, ec);
+        if (partHook()) {
+            partHook()(path, false);
+        }
+        // Replaces a damaged part there: std::filesystem::rename() does on
+        // every system (MoveFileExW with MOVEFILE_REPLACE_EXISTING on
+        // Windows).
+        fs::rename(safeTemporary, safePath, ec);
+        if (ec) {
+            std::error_code removeEc;
+            fs::remove(safeTemporary, removeEc);
+            if (folderGone()) {
+                continue;
+            }
+            throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
+                                     + ec.message());
+        }
+        if (partHook()) {
+            partHook()(path, true);
+        }
+        return writtenTime;
+    }
+}
+
 void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysis &analysis,
                                      const std::string &sourceStamp)
 {
@@ -2542,7 +2631,6 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
     pending.stick = analysis.stick;
     pending.stickLabel = analysis.stickLabel;
     pending.stickFile = analysis.stickFile.empty() ? std::string() : application::normalizedPathKey(analysis.stickFile);
-    static std::atomic<std::uint64_t> serial{0};
     const auto parts = partsOf(analysis);
     for (const auto &[name, bytes] : parts) {
         // Refused by the readers already (AnalysisPartLimit): one kept
@@ -2575,47 +2663,8 @@ void MetadataStore::AnalysisRun::add(std::int64_t trackId, const BackedUpAnalysi
             pending.partFileBytes.push_back(m_checked[sha]);
             continue;
         }
-        fs::create_directories(infrastructure::longPathSafe(path.parent_path()), ec);
         const std::string file = std::to_string(bytes.size()) + "\n" + compression::compress(bytes);
-        // Written under a name of its own (this process, this run), then
-        // renamed: two runs writing the same part never write one file.
-        fs::path temporary = path;
-        temporary += ".tmp-" + std::to_string(currentProcessId()) + "-"
-                     + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-"
-                     + std::to_string(serial++);
-        const fs::path safeTemporary = infrastructure::longPathSafe(temporary);
-        {
-            std::ofstream out(safeTemporary, std::ios::binary | std::ios::trunc);
-            out.write(file.data(), static_cast<std::streamsize>(file.size()));
-            out.close();
-            if (!out) {
-                fs::remove(safeTemporary, ec);
-                throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(temporary));
-            }
-        }
-        // Given the clock's time, and that time read back, before the
-        // rename: the file's own is the kernel's last tick, the same for
-        // two runs writing one part at one moment, and once the part is in
-        // place another run may touch it. Either would be taken for this
-        // run's own by dropUnnamedParts().
-        infrastructure::setLastWriteTime(safeTemporary, fs::file_time_type::clock::now(), ec);
-        const auto writtenTime = infrastructure::lastWriteTime(safeTemporary, ec);
-        if (partHook()) {
-            partHook()(path, false);
-        }
-        // Replaces a damaged part there: std::filesystem::rename() does on
-        // every system (MoveFileExW with MOVEFILE_REPLACE_EXISTING on
-        // Windows).
-        fs::rename(safeTemporary, safePath, ec);
-        if (ec) {
-            std::error_code removeEc;
-            fs::remove(safeTemporary, removeEc);
-            throw std::runtime_error(std::string(Context) + ": cannot write " + pathToUtf8(path) + ": "
-                                     + ec.message());
-        }
-        if (partHook()) {
-            partHook()(path, true);
-        }
+        const auto writtenTime = writePart(path, file);
         m_written.push_back(path);
         m_writtenShas.push_back(sha);
         m_writtenTimes.push_back(writtenTime);

@@ -279,9 +279,13 @@ public:
         // (`moved` true), where another run may come between. Empty to
         // clear.
         static void setPartHookForTests(std::function<void(const std::filesystem::path &part, bool moved)> hook);
+        // For tests only: called with a part's folder each time the run
+        // asks the filesystem to make it. Empty to clear.
+        static void setFolderHookForTests(std::function<void(const std::filesystem::path &folder)> hook);
 
     private:
         struct Pending;
+        std::filesystem::file_time_type writePart(const std::filesystem::path &path, const std::string &file);
         void dropUnnamedParts();
         MetadataStore &m_store;
         std::vector<Pending> m_pending;
@@ -292,6 +296,9 @@ public:
         std::vector<std::filesystem::file_time_type> m_writtenTimes;
         // Each part this run has written or found whole: its file's size.
         std::map<std::string, std::uint64_t> m_checked;
+        // The part folders this run has made or found: 256 at most, for
+        // thousands of parts, and asking takes milliseconds each on Windows.
+        std::set<std::filesystem::path> m_folders;
         AnalysisIntake m_intake;
         bool m_committed = false;
     };

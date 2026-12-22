@@ -110,6 +110,7 @@
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1636,6 +1637,141 @@ void partTimeCases(const Stick &s, const domain::Track &track, const local::Back
                           + " of 40 have the tick)");
 }
 
+// A part folder and what is in it, gone. Not fs::remove_all(): a part's
+// temporary runs past MAX_PATH where the folder does not.
+void takeFolder(const fs::path &folder)
+{
+    {
+        std::error_code ec;
+        infrastructure::DirectoryReader reader(folder, ec);
+        fs::path child;
+        while (!ec && reader.next(child, ec)) {
+            fs::remove(infrastructure::longPathSafe(child));
+        }
+    }
+    fs::remove(folder);
+}
+
+// A part's folder is asked for once in a run, and made again where it goes
+// away meanwhile.
+void partFolderCases(const Stick &s, const domain::Track &track, const local::BackedUpAnalysis &kept)
+{
+    using Run = local::MetadataStore::AnalysisRun;
+    std::map<fs::path, int> asked;
+    Run::setFolderHookForTests([&](const fs::path &folder) { ++asked[folder]; });
+    const auto small = [&](int n) {
+        local::BackedUpAnalysis analysis;
+        analysis.library = kept.library;
+        analysis.anlzFiles["DAT"] = "folder case " + std::to_string(n);
+        return analysis;
+    };
+    const auto shaOf = [](const local::BackedUpAnalysis &analysis) {
+        return infrastructure::hashing::toHex(
+            infrastructure::hashing::Sha256::of(analysis.anlzFiles.at("DAT")));
+    };
+    {
+        const StoredRow row = storeTrack(s, track, "part-folders");
+        local::MetadataStore store(row.databasePath);
+        // More parts than there are folders: some share one.
+        for (int runs = 1; runs <= 2; ++runs) {
+            asked.clear();
+            Run run(store);
+            for (int n = 0; n < 300; ++n) {
+                run.add(row.id, small(runs * 1000 + n));
+            }
+            int most = 0;
+            for (const auto &[folder, times] : asked) {
+                most = std::max(most, times);
+            }
+            check(most == 1, "part folders: each is asked for once in run " + std::to_string(runs) + " (one "
+                                 + std::to_string(most) + " times)");
+        }
+    }
+    // Two parts of one folder, which goes away after the first: before the
+    // second is written, and between its write and its rename.
+    int second = 1;
+    while (shaOf(small(second)).substr(0, 2) != shaOf(small(0)).substr(0, 2)) {
+        ++second;
+    }
+    for (const bool midWrite : {false, true}) {
+        const std::string what = std::string("part folders, gone ") + (midWrite ? "before the rename: " : "before the write: ");
+        const StoredRow row = storeTrack(s, track, midWrite ? "part-folder-mid" : "part-folder-gone");
+        local::MetadataStore store(row.databasePath);
+        asked.clear();
+        fs::path first;
+        fs::path away;
+        Run::setPartHookForTests([&](const fs::path &path, bool moved) {
+            if (moved && first.empty()) {
+                first = path;
+                away = first.parent_path().parent_path() / "away.z";
+            } else if (!moved && midWrite && !first.empty() && !fs::exists(away)) {
+                fs::rename(first, away);
+                takeFolder(first.parent_path());
+            }
+        });
+        std::string threw;
+        std::size_t added = 0;
+        std::size_t recordsLeftOut = 0;
+        try {
+            Run run(store);
+            run.add(row.id, small(0));
+            if (!midWrite) {
+                fs::rename(first, away);
+                takeFolder(first.parent_path());
+            }
+            run.add(row.id, small(second));
+            fs::rename(away, first);
+            const auto intake = run.commit();
+            added = static_cast<std::size_t>(intake.filesAdded);
+            recordsLeftOut = static_cast<std::size_t>(intake.recordsLeftOut);
+        } catch (const std::exception &e) {
+            threw = e.what();
+        }
+        Run::setPartHookForTests({});
+        check(threw.empty(), what + "the run goes on: " + threw);
+        check(added == 2 && recordsLeftOut == 0, what + "both parts counted, no record left out (" + std::to_string(added)
+                                                     + ", " + std::to_string(recordsLeftOut) + ")");
+        check(!first.empty() && asked[first.parent_path()] == 2, what + "the folder is made once more");
+        for (const int n : {0, second}) {
+            const std::string sha = shaOf(small(n));
+            check(!first.empty() && fs::exists(first.parent_path() / (sha + ".z")), what + "part " + sha + " is there");
+        }
+        const auto given = store.analysisFor(row.id, kept.library);
+        check(given.status == local::MetadataStore::AnalysisLookup::Status::Found
+                  && given.analysis.anlzFiles.at("DAT") == small(second).anlzFiles.at("DAT"),
+              what + "the record reads back: " + given.error);
+    }
+    // Gone each time: written once more and no further, then reported, and
+    // nothing of it counted.
+    {
+        const StoredRow row = storeTrack(s, track, "part-folder-always");
+        local::MetadataStore store(row.databasePath);
+        asked.clear();
+        fs::path folder;
+        Run::setPartHookForTests([&](const fs::path &path, bool moved) {
+            if (!moved) {
+                folder = path.parent_path();
+                takeFolder(folder);
+            }
+        });
+        Run run(store);
+        std::string threw;
+        try {
+            run.add(row.id, small(0));
+        } catch (const std::exception &e) {
+            threw = e.what();
+        }
+        Run::setPartHookForTests({});
+        check(threw.find("cannot write") != std::string::npos, "part folders, gone each time: reported: " + threw);
+        check(asked[folder] == 2, "part folders, gone each time: tried once more and no further ("
+                                      + std::to_string(asked[folder]) + ")");
+        const auto intake = run.commit();
+        check(run.pending() == 0 && intake.filesAdded == 0 && intake.bytesAdded == 0,
+              "part folders, gone each time: nothing counted");
+    }
+    Run::setFolderHookForTests({});
+}
+
 // Seabass's own grids, from the stick's analysis ledger.
 void writeLedger(const Stick &s, const domain::Track &track, const std::string &rekordboxGrid,
                  const std::string &engineGrid)
@@ -2694,6 +2830,7 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
     if (library == local::AnalysisLibraryRekordbox) {
         historyCases(s, track, *kept);
         partTimeCases(s, track, *kept);
+        partFolderCases(s, track, *kept);
         engine1xCases(s, track);
         storeCases(s, track, *kept);
         restoreReadCases(s, *pick);
