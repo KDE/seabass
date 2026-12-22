@@ -1051,32 +1051,32 @@ QString PlaylistEditController::moveIntoTwinRefusal(const QString &title, const 
         return {};
     }
     const QString target = parentTitles.join(QLatin1Char('/'));
-    const QString taken = target.isEmpty() ? title : target + QLatin1Char('/') + title;
-    // A move staged before this one that takes that one out of the folder:
-    // Save writes it first, and decides then. Any other change touching it
-    // leaves it there, and the refusal stands. (A staged rename or delete
-    // of it never gets here: treeEditReliesOnRemoved refuses the move
-    // first.)
-    if (m_session) {
-        for (const auto &change : m_session->pendingChanges()) {
-            const auto *move = dynamic_cast<const MovePlaylistChange *>(change.get());
-            if (move == nullptr) {
-                continue;
-            }
-            QStringList moved;
-            for (const std::string &t : move->playlistTitles()) {
-                moved << QString::fromStdString(t);
-            }
-            const QStringList made = move->playlistNamesMade();
-            if (moved.join(QLatin1Char('/')) == taken && !made.isEmpty() && !made.contains(taken)) {
-                return {};
-            }
-        }
-    }
     const QString place = target.isEmpty() ? QStringLiteral("The top level")
                                            : QStringLiteral("\"%1\"").arg(target);
     const bool folder = !there.folders.isEmpty() || there.holdingOthers.contains(QLatin1String("engine"));
     const QString kind = folder ? QStringLiteral("a folder") : QStringLiteral("a playlist");
+    // The stick decides, always: a move staged before this one that takes
+    // that one out of the folder is said, but does not let this one
+    // through (it may cover other libraries, be undone, or the name be
+    // taken again before this one at Save). By titles, never a spelling:
+    // a "/" in one is no level (#324).
+    std::vector<std::string> taken = toStdTitles(parentTitles);
+    taken.push_back(title.toStdString());
+    bool vacating = false;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            const auto *move = dynamic_cast<const MovePlaylistChange *>(change.get());
+            if (move != nullptr && move->playlistTitles() == taken && !move->playlistNamesMade().isEmpty()) {
+                vacating = true;
+                break;
+            }
+        }
+    }
+    if (vacating) {
+        return QStringLiteral("Not moved: %1 still holds %2 called \"%3\" in %4 until the waiting move of it is "
+                              "saved. Save that first, then move this one again.")
+            .arg(place, kind, title, spokenNames(clash));
+    }
     return QStringLiteral("Not moved: %1 already holds %2 called \"%3\" in %4, and two of one name side by side "
                           "cannot be told apart. Rename one of them, then move it again.")
         .arg(place, kind, title, spokenNames(clash));

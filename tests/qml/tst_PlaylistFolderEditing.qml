@@ -1275,19 +1275,19 @@ TestCase {
         tryCompare(session, "pendingCount", 1, 5000);
         compare(spokenMoveAndOrder(edits), "move Solo > Box");
 
-        // Box's A moved out first, into a new folder, by a staged move:
-        // Save writes that before, so the move in is Save's to decide, and
-        // staged. A staged rename of Box's A would not let it through: a
-        // move relying on a name a waiting edit takes away is refused.
+        // Box's A moved out first, into a new folder, by a staged move: the
+        // stick still has it in Box until that is saved, so the move in is
+        // refused all the same, and the sentence says to save first.
         verify(edits.createFolder(pioneer, engine, "Crate"), edits.errorMessage);
         compare(settledEdits(edits), "");
         verify(edits.movePlaylist(pioneer, engine, ["Box", "A"], ["Crate"], ""), edits.errorMessage);
         compare(settledEdits(edits), "");
         tryCompare(session, "pendingCount", 3, 5000);
         verify(edits.movePlaylist(pioneer, engine, ["A"], ["Box"], ""), edits.errorMessage);
-        compare(settledEdits(edits), "");
-        tryCompare(session, "pendingCount", 4, 5000);
-        compare(spokenMoveAndOrder(edits), "move Solo > Box | folder | move Box/A > Crate | move A > Box");
+        compare(settledEdits(edits), "Not moved: \"Box\" still holds a playlist called \"A\" in rekordbox, OneLibrary "
+                + "and Engine DJ until the waiting move of it is saved. Save that first, then move this one again.");
+        compare(session.pendingCount, 3, "the move in is not staged");
+        compare(spokenMoveAndOrder(edits), "move Solo > Box | folder | move Box/A > Crate");
         edits.discardLeftOverEdits(pioneer, engine);
     }
 

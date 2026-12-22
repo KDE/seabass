@@ -785,8 +785,9 @@ private:
     // the top level): `there` (looked up by those titles and `title`)
     // finds a playlist or folder of that title in a library that also
     // holds the one moved (`having`), and Save would refuse the whole move
-    // for it. Empty when none does, or when a change staged before takes
-    // that one away first (Save decides then).
+    // for it. Empty when none does. A move staged before that takes that
+    // one out of the folder does not change the answer, only its words
+    // (save that first).
     QString moveIntoTwinRefusal(const QString &title, const QStringList &parentTitles, const QStringList &having,
                                 const PlaylistWhereabouts &there) const;
     // createFolder's checks and staging; `moveTitles` (empty for a plain
