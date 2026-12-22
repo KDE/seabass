@@ -659,7 +659,9 @@ class QuitChange : public seabass::gui::PendingChange
 {
 public:
     explicit QuitChange(QString mode) : m_mode(std::move(mode)) {}
-    QString id() const override { return QStringLiteral("test:quit-change"); }
+    // One per mode: a session can hold a change that skips beside one
+    // that fails.
+    QString id() const override { return QStringLiteral("test:quit-change-") + m_mode; }
     QString description() const override { return QStringLiteral("quit change"); }
     QString unit() const override { return QStringLiteral("things"); }
     QStringList formatsTouched() const override { return {}; }

@@ -371,4 +371,93 @@ TestCase {
             verify(!sessionOf(root).dirty, "saved");
         }
     }
+    // Once decided, only the results are left to read: a stateChanged
+    // meanwhile (a stick plugged in, a page's session) neither drops the
+    // next result nor closes the window under the open one.
+    function test_stateChangedWhileResultsAreShown() {
+        stick("STICKA", "skip");
+        stick("STICKB", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "the first result is shown");
+        const first = summary.headline;
+        EditSessionRegistry.stateChanged();
+        wait(200);
+        verify(!w.quitting && summary.opened && summary.headline === first, "still shown, Seabass still open");
+        summary.accept();
+        tryVerify(() => summary.opened, 5000, "the second result follows");
+        verify(summary.headline !== first && /^USB Stick STICK[AB]: /.test(summary.headline), summary.headline);
+        verify(!w.quitting, "not closed before it is read");
+        summary.accept();
+        tryVerify(() => w.quitting, 5000, "then Seabass closes");
+    }
+
+    // A change staged while a result is read: after the last OK the window
+    // asks about it, as any close does, and nothing is lost.
+    function test_aChangeStagedWhileAResultIsShown() {
+        const a = stick("STICKA", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "the result is shown");
+        verify(stickFixture.stageForQuit(a, "STICKA", "ok"), "a page stages a change meanwhile");
+        EditSessionRegistry.stateChanged();
+        wait(100);
+        summary.accept();
+        wait(200);
+        verify(!w.quitting && !EditSessionRegistry.quitting, "Seabass is still open");
+        verify(sessionOf(a).dirty, "the new change is still staged");
+        verify(findChild(w, "quitDialog").opened, "and the window asks about it");
+        findChild(w, "quitDialog").close();
+    }
+
+    // A stick that skipped a change and then was cancelled: its line says
+    // the cancel, and its result, with what it skipped, follows. (A save
+    // that fails goes back whole: nothing of it is skipped then.)
+    function test_aStickThatSkippedAndWasCancelled() {
+        const a = stick("STICKA", "skip");
+        verify(stickFixture.stageForQuit(a, "STICKA", "held"), "a change that waits");
+        verify(stickFixture.stageForQuit(a, "STICKA", "ok"), "and one the cancel does not reach");
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        verify(sessionOf(a).writing, "A saves");
+        wait(200);
+        sessionOf(a).cancelWrite();
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the save ends");
+        wait(100);
+        verify(sessionOf(a).dirty, "not all saved");
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says it");
+        verify(dialog.detailText.indexOf("USB Stick STICKA: ") >= 0, dialog.detailText);
+        dialog.accept();
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "then its result, with what it skipped");
+        verify(summary.headline.indexOf("USB Stick STICKA: ") === 0 && summary.skipped > 0,
+               summary.headline + " skipped " + summary.skipped);
+        summary.accept();
+        wait(100);
+        verify(!w.quitting, "and Seabass stays open");
+    }
+    // A save started while a result is read: the last OK does not close
+    // the window over it, and its end does not close it either.
+    function test_aSaveStartedWhileAResultIsShown() {
+        const a = stick("STICKA", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "the result is shown");
+        verify(stickFixture.stageForQuit(a, "STICKA", "held"), "a page stages a change");
+        sessionOf(a).save();
+        verify(sessionOf(a).writing, "and saves it");
+        summary.accept();
+        wait(200);
+        verify(!w.quitting && !EditSessionRegistry.quitting, "not closed while it saves");
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !sessionOf(a).writing, 30000, "the save ends");
+        wait(200);
+        verify(!w.quitting && !EditSessionRegistry.quitting, "nor when it ends");
+        verify(!sessionOf(a).dirty, "and it saved");
+    }
 }

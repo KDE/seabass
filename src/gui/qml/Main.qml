@@ -259,8 +259,12 @@ ApplicationWindow {
             }
             cancelled = cancelled || summary.cancelled === true;
             // What a stick's save has to say, named: skipped changes leave
-            // the pending list, so only their summary tells of them.
-            if (unsavedIds.indexOf(id) < 0 && !quitSummaryDialog.isClean(summary)) {
+            // the pending list, so only their summary tells of them. A
+            // stick not saved has its line; its result follows only for
+            // what that line does not say (changes it skipped, a warning).
+            const notSaved = unsavedIds.indexOf(id) >= 0;
+            if (!quitSummaryDialog.isClean(summary)
+                    && (!notSaved || (summary.skipped ?? 0) > 0 || (summary.warning ?? "").length > 0)) {
                 const named = Object.assign({}, summary);
                 named.headline = window.quitStickName(label, true) + ": "
                     + ((summary.headline ?? "").length > 0 ? summary.headline : SaveSummary.wholeSaveText(summary));
@@ -268,6 +272,10 @@ ApplicationWindow {
             }
         }
         if (unsaved.length === 0 && !cancelled && discarded.length === 0) {
+            // Decided: only the results are left to read. Nothing decides
+            // again meanwhile; what is staged or written by then is asked
+            // about by the window's own close after the last one.
+            EditSessionRegistry.quitAfterSave = false;
             window.quitAfterSummaries = true;
             if (toRead.length === 0 && last !== null) {
                 toRead.push(last);  // said as a toast when clean
@@ -336,8 +344,9 @@ ApplicationWindow {
         }
         if (window.quitAfterSummaries) {
             window.quitAfterSummaries = false;
-            EditSessionRegistry.quitAfterSave = false;
-            if (EditSessionRegistry.anyDirty) {
+            // Changes staged, a save or another write started, while the
+            // results were read: the close asks, or waits, as any close.
+            if (EditSessionRegistry.anyDirty || EditSessionRegistry.anyWriting || EditSessionRegistry.anySaveOwed) {
                 window.close();
             } else {
                 window.quitNow();
@@ -528,13 +537,14 @@ ApplicationWindow {
         showReject: false
         acceptText: "OK"
         // Then what the sticks that did save have to say.
-        onAccepted: window.showNextQuitSummary()
+        onAccepted: Qt.callLater(window.showNextQuitSummary)
     }
 
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
-        onAccepted: window.showNextQuitSummary()
+        // Once this one has closed: the next opens the same dialog.
+        onAccepted: Qt.callLater(window.showNextQuitSummary)
     }
 
     // A direct writer (backup, clone, restore, format, ...) was refused,
