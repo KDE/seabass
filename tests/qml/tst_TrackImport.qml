@@ -1906,7 +1906,10 @@ TestCase {
     // in hand and whatever it says of the last one; lines that do not fit
     // scroll, by the keyboard too.
     function test_theOpenPanelKeepsItsSize_data() {
-        return [{tag: "a small page", height: 620}, {tag: "a large page", height: 1000}];
+        // The panel is a share of the page while its lines scale with the
+        // font; Windows' 9pt Arial lines are taller, so 8 files need a
+        // page of about 1165 to fit without a scroll bar.
+        return [{tag: "a small page", height: 620}, {tag: "a large page", height: 1200}];
     }
     function test_theOpenPanelKeepsItsSize(data) {
         const page = makePage(true);
