@@ -2247,14 +2247,20 @@ void aTagIsForOnePressOnly()
     expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:tagged"))), "a change");
     session->setBackgroundTag(QStringLiteral("sync"));
     session->saveInBackground();
-    spinUntil([&] { return finished.count() > 0; });
+    if (!spinUntil([&] { return finished.count() > 0; })) {
+        expect(false, "the tagged save ends");
+        return;
+    }
     expect(finished.last().value(0).toMap().value("backgroundTag").toString() == QStringLiteral("sync"),
            "the press's save carries its tag");
     expect(session->backgroundTag().isEmpty(), "and took it off the session",
            session->backgroundTag().toStdString());
     expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:import"))), "a later change");
     session->saveInBackground();
-    spinUntil([&] { return finished.count() > 1; });
+    if (!spinUntil([&] { return finished.count() > 1; })) {
+        expect(false, "the later save ends");
+        return;
+    }
     const QString later = finished.last().value(0).toMap().value("backgroundTag").toString();
     expect(later.isEmpty(), "a later save with no tag of its own runs untagged", later.toStdString());
     for (const QVariant &l : registry->backgroundResults()) {

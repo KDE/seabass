@@ -510,7 +510,9 @@ TestCase {
         const bar = findChild(page.header, "overviewBar");
         const legend = findChild(page.header, "overviewLegend");
         verify(overview.visible && bar.visible, "the bar stays when the header folds");
-        compare(bar.height, Theme.tightSpacing);
+        // The fold animates (headerCollapse.progress): waited for, as a
+        // loaded lane can look a frame before it ends.
+        tryCompare(bar, "height", Theme.tightSpacing, 2000);
         compare(legend.visible, false);
         verify(page.header.height < fullHeader - 40, "folded " + page.header.height + ", was " + fullHeader);
         for (const name of ["checkedFigure", "conflictFigure", "stageButton", "breadcrumb"]) {

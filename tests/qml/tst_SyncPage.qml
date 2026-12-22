@@ -353,14 +353,7 @@ TestCase {
         verify(list.count > 2, "precondition: the fixture has tracks to sync, found " + list.count);
         const before = list.count;
 
-        let row = null;
-        for (let r = 0; r < list.count && row === null; ++r) {
-            const candidate = list.itemAtIndex(r);
-            if (candidate !== null && !candidate.needsDecision) {
-                row = candidate;
-            }
-        }
-        verify(row !== null, "precondition: a track ready to sync");
+        const row = readyRow(list);
         const title = row.title;
         controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
@@ -533,14 +526,7 @@ TestCase {
         tryCompare(controller, "busy", true, 5000);
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
-        let row = null;
-        for (let r = 0; r < list.count && row === null; ++r) {
-            const candidate = list.itemAtIndex(r);
-            if (candidate !== null && !candidate.needsDecision) {
-                row = candidate;
-            }
-        }
-        verify(row !== null, "precondition: a track ready to sync");
+        const row = readyRow(list);
         controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
         controller.stageSelected(false);
@@ -586,6 +572,24 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
     }
 
+    // The first row ready to sync, once the list has made its delegate: a
+    // ListView makes its rows at the next polish after the model is reset,
+    // so the lookup is tried until it finds one (#371 review).
+    function readyRow(list) {
+        let row = null;
+        tryVerify(() => {
+            for (let r = 0; r < list.count; ++r) {
+                const candidate = list.itemAtIndex(r);
+                if (candidate !== null && !candidate.needsDecision) {
+                    row = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }, 10000, "precondition: a track ready to sync");
+        return row;
+    }
+
     // A page on a copy of the fixture stick with one row staged, as a DJ
     // leaves it after the last answer (#371).
     function stagedOnAStick() {
@@ -597,14 +601,7 @@ TestCase {
         tryCompare(controller, "busy", true, 5000);
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
-        let row = null;
-        for (let r = 0; r < list.count && row === null; ++r) {
-            const candidate = list.itemAtIndex(r);
-            if (candidate !== null && !candidate.needsDecision) {
-                row = candidate;
-            }
-        }
-        verify(row !== null, "precondition: a track ready to sync");
+        const row = readyRow(list);
         controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
         controller.stageSelected(false);
@@ -678,14 +675,7 @@ TestCase {
         const controller = findChild(page, "syncController");
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
-        let row = null;
-        for (let r = 0; r < list.count && row === null; ++r) {
-            const candidate = list.itemAtIndex(r);
-            if (candidate !== null && !candidate.needsDecision) {
-                row = candidate;
-            }
-        }
-        verify(row !== null, "precondition: a track ready to sync");
+        const row = readyRow(list);
         controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
         controller.stageSelected(false);
@@ -698,7 +688,12 @@ TestCase {
         // the page goes while its save runs.
         verify(stickFixture.holdTheSaveAtItsStart(stick), "a background read the save waits for");
         let depthAtEnd = -1;
-        const atEnd = () => { depthAtEnd = view.depth; };
+        // Disconnected inside its own call: once the save has ended clean,
+        // with its page gone, the registry closes the session.
+        const atEnd = () => {
+            depthAtEnd = view.depth;
+            session.saveFinished.disconnect(atEnd);
+        };
         session.saveFinished.connect(atEnd);
         try {
             mouseClick(save);
@@ -706,11 +701,11 @@ TestCase {
             mouseClick(findChild(page, "backButton"));
             compare(view.depth, 1, "the page goes at once, the save still running");
             verify(session.writing, "and the save goes on without it");
+            compare(session.backgroundTag, "", "the tag went with the press");
         } finally {
             stickFixture.letTheSaveStart(stick);
         }
         tryVerify(() => lineFor(id) !== null, 300000, "the save ends, said on the bar");
-        session.saveFinished.disconnect(atEnd);
         compare(depthAtEnd, 1, "it ended after the page had gone");
         compare(lineFor(id).kind, "whole", lineFor(id).text);
         EditSessionRegistry.dismissBackgroundResult(lineFor(id).id);
@@ -736,14 +731,7 @@ TestCase {
         try {
             verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
             const list = listOf(page);
-            let row = null;
-            for (let r = 0; r < list.count && row === null; ++r) {
-                const candidate = list.itemAtIndex(r);
-                if (candidate !== null && !candidate.needsDecision) {
-                    row = candidate;
-                }
-            }
-            verify(row !== null, "precondition: a track ready to sync");
+            const row = readyRow(list);
             controller.setAllIncluded(false);
             controller.setIncluded(row.planIndex, true);
             verify(!controller.busy, "the page may stage");
