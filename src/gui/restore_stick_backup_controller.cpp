@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <chrono>
@@ -717,6 +718,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             m_extrasAtStop.reset();
             m_archiveRestored = archiveStamp();
         }
+        noteRestoreBegins(targetRoot, carryOnRun);
     }
     // The backup's library is free all the same, but a copy from its stick
     // would back that stick up into this very backup first.
@@ -1027,6 +1029,11 @@ void RestoreStickBackupController::onRestoreFinished()
             }
         }
         m_rerun.end(false, lateCounts, ownEnd);
+        // A refusal came before anything was written; a throw may have
+        // come after.
+        const bool refused = thrown.isEmpty() && result && !result->refusal.isEmpty();
+        settleRestoreRecord(usable && status == RestoreSummary::Status::Restored,
+                            refused || (usable && result->summary.stickUntouched));
     }
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);
@@ -1046,6 +1053,117 @@ void RestoreStickBackupController::onRestoreFinished()
         return;
     }
     applySummary(result->summary);
+    // A stick Seabass cannot tell again later gets no record: said where
+    // the restore did not end complete (#232).
+    if (result->summary.status != RestoreSummary::Status::Restored && !result->summary.stickUntouched
+        && !m_recordNoted) {
+        const QString sentence =
+            m_lastTargetIdentity.isEmpty()
+                ? tr(" Seabass cannot recognise this USB Stick again later, so it will not remind you that "
+                     "it is only partly restored.")
+                : tr(" Seabass could not note on this computer that the restore did not finish, so it "
+                     "will not remind you that the USB Stick is only partly restored.");
+        if (!m_errorMessage.isEmpty()) {
+            setErrorMessage(m_errorMessage + sentence);
+        } else if (!m_statusMessage.isEmpty()) {
+            setStatusMessage(m_statusMessage + sentence);
+        }
+    }
+}
+
+void RestoreStickBackupController::noteRestoreBegins(const QString &targetRoot, bool carryOnRun)
+{
+    m_recordBefore.reset();
+    m_recordNoted = false;
+    if (m_lastTargetIdentity.isEmpty()) {
+        return;
+    }
+    const auto before = m_unfinished.find(m_lastTargetIdentity);
+    if (before.lookup == UnfinishedRestoreStore::Lookup::Found) {
+        m_recordBefore = before.restore;
+    }
+    UnfinishedRestore record;
+    if (carryOnRun && m_recordBefore) {
+        // The same restore going on: it began when it first began.
+        record = *m_recordBefore;
+    } else {
+        const QFileInfo archive(m_archivePath);
+        record.strongId = m_lastTargetIdentity;
+        record.archivePath = archive.absoluteFilePath();
+        record.archiveSize = archive.size();
+        record.archiveModifiedMs = archive.lastModified().toMSecsSinceEpoch();
+        record.backupName = archive.completeBaseName();
+        record.exact = m_lastExact;
+        record.startedUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    }
+    const QString label = QStorageInfo(targetRoot).name();
+    record.stickLabel = label.isEmpty() ? QDir(targetRoot).dirName() : label;
+    record.stoppedUtc.clear();
+    m_recordNoted = m_unfinished.put(record);
+    if (!m_recordNoted) {
+        qWarning().noquote() << "Could not note the restore onto" << targetRoot << "in" << m_unfinished.path();
+    }
+    ++m_unfinishedRevision;
+    emit unfinishedRestoresChanged();
+}
+
+void RestoreStickBackupController::settleRestoreRecord(bool complete, bool nothingWritten)
+{
+    if (m_lastTargetIdentity.isEmpty()) {
+        return;
+    }
+    if (complete) {
+        m_unfinished.remove(m_lastTargetIdentity);
+    } else if (nothingWritten) {
+        if (m_recordBefore) {
+            m_unfinished.put(*m_recordBefore);
+        } else {
+            m_unfinished.remove(m_lastTargetIdentity);
+        }
+    } else {
+        m_unfinished.markStopped(m_lastTargetIdentity, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    }
+    ++m_unfinishedRevision;
+    emit unfinishedRestoresChanged();
+}
+
+QVariantMap RestoreStickBackupController::unfinishedRestoreFor(const QString &targetRoot) const
+{
+    const QString id = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot);
+    if (id.isEmpty()) {
+        return {};
+    }
+    const auto found = m_unfinished.find(id);
+    if (found.lookup == UnfinishedRestoreStore::Lookup::Unknown) {
+        return {{QStringLiteral("unknown"), true}};
+    }
+    if (found.lookup == UnfinishedRestoreStore::Lookup::None) {
+        return {};
+    }
+    const UnfinishedRestore &r = found.restore;
+    const QFileInfo archive(r.archivePath);
+    return {{QStringLiteral("found"), true},
+            {QStringLiteral("backupName"), r.backupName},
+            {QStringLiteral("archivePath"), r.archivePath},
+            {QStringLiteral("archiveFound"), archive.exists()},
+            {QStringLiteral("archiveChanged"),
+             archive.exists()
+                 && (archive.size() != r.archiveSize || archive.lastModified().toMSecsSinceEpoch() != r.archiveModifiedMs)},
+            {QStringLiteral("exact"), r.exact},
+            {QStringLiteral("stickLabel"), r.stickLabel},
+            {QStringLiteral("startedUtc"), r.startedUtc},
+            {QStringLiteral("stoppedUtc"), r.stoppedUtc}};
+}
+
+void RestoreStickBackupController::leaveStickAsItIs(const QString &targetRoot)
+{
+    const QString id = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot);
+    if (id.isEmpty() || busy()) {
+        return;
+    }
+    m_unfinished.remove(id);
+    ++m_unfinishedRevision;
+    emit unfinishedRestoresChanged();
 }
 
 namespace {

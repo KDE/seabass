@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// UnfinishedRestoreStore on its own, over a file of its own (#232): a
+// record written, found by the stick's strong identity and by no other,
+// replaced, stopped and removed; a file that cannot be read set aside
+// under another name and answered as Unknown, never overwritten; and no
+// record for a stick without a strong identity.
+
+#include <QDir>
+#include <QFile>
+
+#include <filesystem>
+#include <iostream>
+
+#include "gui/edit/unfinished_restores.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+using seabass::gui::UnfinishedRestore;
+using seabass::gui::UnfinishedRestoreStore;
+using Lookup = UnfinishedRestoreStore::Lookup;
+namespace fs = std::filesystem;
+
+namespace
+{
+int failures = 0;
+
+void check(bool ok, const char *what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << '\n';
+    if (!ok) {
+        ++failures;
+    }
+}
+
+UnfinishedRestore record(const QString &id, const QString &archive)
+{
+    UnfinishedRestore r;
+    r.strongId = id;
+    r.stickLabel = QStringLiteral("SHAKEDOWN8");
+    r.archivePath = archive;
+    r.archiveSize = 123456;
+    r.archiveModifiedMs = 1766400000000;
+    r.backupName = QStringLiteral("SHAKEDOWN8 before the gig");
+    r.exact = true;
+    r.startedUtc = QStringLiteral("2026-12-22T18:00:00Z");
+    return r;
+}
+}  // namespace
+
+int main()
+{
+    const fs::path scratch = seabass::testing::scratchRoot() / "unfinished-restores";
+    fs::remove_all(scratch);
+    const QString path = QString::fromStdString(seabass::pathToGenericUtf8(scratch / "sub" / "unfinished-restores.json"));
+    const UnfinishedRestoreStore store(path);
+
+    check(store.find(QStringLiteral("hw:A")).lookup == Lookup::None, "nothing kept: None");
+    check(store.find({}).lookup == Lookup::Unknown, "no strong identity: Unknown");
+    check(!store.put(record({}, QStringLiteral("/b/x.zip"))), "no strong identity: no record");
+    check(!QFile::exists(path), "and no file");
+
+    const UnfinishedRestore a = record(QStringLiteral("hw:A"), QStringLiteral("/b/A.zip"));
+    check(store.put(a), "a record is written, its directory made");
+    auto found = store.find(QStringLiteral("hw:A"));
+    check(found.lookup == Lookup::Found && found.restore == a, "and found whole");
+    check(store.find(QStringLiteral("hw:B")).lookup == Lookup::None, "another stick: None");
+
+    UnfinishedRestore b = record(QStringLiteral("hw:B"), QStringLiteral("/b/B.zip"));
+    b.exact = false;
+    check(store.put(b), "a second stick's record");
+    UnfinishedRestore a2 = a;
+    a2.archivePath = QStringLiteral("/b/A-2.zip");
+    check(store.put(a2), "a new restore of the first stick");
+    check(store.find(QStringLiteral("hw:A")).restore == a2, "replaces its record");
+    check(store.find(QStringLiteral("hw:B")).restore == b, "and leaves the other");
+
+    check(store.markStopped(QStringLiteral("hw:A"), QStringLiteral("2026-12-22T18:05:00Z")), "stopped");
+    check(store.find(QStringLiteral("hw:A")).restore.stoppedUtc == QStringLiteral("2026-12-22T18:05:00Z"),
+          "the stop time is kept");
+
+    check(store.remove(QStringLiteral("hw:A")), "removed");
+    check(store.find(QStringLiteral("hw:A")).lookup == Lookup::None, "gone");
+    check(store.find(QStringLiteral("hw:B")).lookup == Lookup::Found, "the other stays");
+    check(store.remove(QStringLiteral("hw:B")) && !QFile::exists(path), "the last one gone: no file");
+
+    // A file that cannot be read may name a half-restored stick: set aside,
+    // logged, and the lookup that met it says it does not know.
+    {
+        QFile damaged(path);
+        damaged.open(QIODevice::WriteOnly);
+        damaged.write("{\"restores\": [ {\"strongId\": \"hw:A\", \"archi");
+    }
+    check(store.find(QStringLiteral("hw:A")).lookup == Lookup::Unknown, "a damaged file: Unknown");
+    const QString aside = store.setAsidePath();
+    check(!aside.isEmpty() && QFile::exists(aside), "set aside under another name");
+    check(!QFile::exists(path), "not left in place");
+    {
+        QFile kept(aside);
+        kept.open(QIODevice::ReadOnly);
+        check(kept.readAll().startsWith("{\"restores\": [ {\"strongId\": \"hw:A\""), "kept as it was");
+    }
+    check(store.put(b) && store.find(QStringLiteral("hw:B")).lookup == Lookup::Found,
+          "a new record after it goes into a new file");
+    {
+        QFile kept(aside);
+        check(kept.exists() && kept.size() > 0, "the damaged one is not overwritten");
+    }
+
+    // A file of the wrong shape is no list either.
+    {
+        QFile wrong(path);
+        wrong.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        wrong.write("[1, 2, 3]");
+    }
+    check(store.find(QStringLiteral("hw:B")).lookup == Lookup::Unknown, "a file of the wrong shape: Unknown");
+    check(store.setAsidePath() != aside && QFile::exists(store.setAsidePath()), "set aside as well");
+
+    fs::remove_all(scratch);
+    if (failures) {
+        std::cout << failures << " FAILED\n";
+        return 1;
+    }
+    return 0;
+}

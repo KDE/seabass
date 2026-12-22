@@ -33,6 +33,7 @@
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
@@ -459,6 +460,100 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
     restoreArchiveReadForTesting = {};
 }
 
+// The record of a restore that did not finish (#232, review MUST 3):
+// noted before the first write, kept when the run is cut off, gone once a
+// restore of that stick ends complete or the user leaves the stick as it
+// is. A stick with no strong identity gets no record, and the page says so.
+void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
+{
+    const std::string what = std::string(withIdentity ? "record" : "record, no identity")
+                             + (leaveItAfterwards ? ", left as it is: " : ": ");
+    Fixture f(false);
+    if (!withIdentity) {
+        f.targetId.clear();
+    }
+    seabass::gui::UnfinishedRestoreStore store;
+    RestoreStickBackupController page;
+    page.rerunForTesting().watchForTesting().setCheck(
+        [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+    int runs = 0;
+    bool wasBusy = false;
+    QObject::connect(&page, &RestoreStickBackupController::busyChanged, &page, [&] {
+        if (page.busy() && !wasBusy) {
+            ++runs;
+        }
+        wasBusy = page.busy();
+    });
+
+    std::atomic<bool> pulled = false;
+    std::atomic<bool> notedBeforeWrite = false;
+    const QString mount = f.mount();
+    const fs::path target = f.target;
+    const fs::path away = f.away;
+    const QString id = QStringLiteral("uuid-T");
+    RestoreStickBackupController::setRestoreProgressHookForTesting(
+        [&, mount, target, away](const RestoreProgress &progress, CancellationToken &) {
+            if (progress.phase != RestoreProgress::Phase::Writing || pulled.exchange(true)) {
+                return;
+            }
+            const auto at = seabass::gui::UnfinishedRestoreStore(store.path()).find(id);
+            notedBeforeWrite = at.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::Found
+                               && at.restore.stoppedUtc.isEmpty();
+            fs::rename(target, away);
+            QMetaObject::invokeMethod(
+                qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
+        });
+
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(mount);
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    runs = 0;
+    page.restore(mount, true);
+    spinUntil([&] { return runs == 1 && !page.busy(); });
+    RestoreStickBackupController::setRestoreProgressHookForTesting({});
+    spinABit();
+    expect(pulled && runs == 1, what + "the first run ran and was cut off");
+
+    if (!withIdentity) {
+        expect(!notedBeforeWrite && store.find(id).lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None,
+               what + "nothing is noted");
+        const QString shown = page.statusMessage() + page.errorMessage();
+        expect(shown.contains(QStringLiteral("cannot recognise this USB Stick")),
+               what + "the page says it will not be remembered", shown.toStdString());
+        return;
+    }
+    expect(notedBeforeWrite.load(), what + "noted before the first write");
+    const auto kept = store.find(id);
+    expect(kept.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::Found && !kept.restore.stoppedUtc.isEmpty()
+               && kept.restore.backupName == QStringLiteral("SOURCE") && kept.restore.exact,
+           what + "kept after the cut, with when it stopped, the backup and the mode");
+
+    f.putBack();
+    spinUntil([&] { return page.canCarryOn(); }, 500);
+    const QVariantMap shown = page.unfinishedRestoreFor(mount);
+    expect(shown.value(QStringLiteral("found")).toBool()
+               && shown.value(QStringLiteral("backupName")).toString() == QStringLiteral("SOURCE")
+               && shown.value(QStringLiteral("archiveFound")).toBool()
+               && !shown.value(QStringLiteral("archiveChanged")).toBool(),
+           what + "the page is told which backup did not finish");
+
+    if (leaveItAfterwards) {
+        page.dropRerun();
+        page.leaveStickAsItIs(mount);
+        expect(store.find(id).lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None
+                   && page.unfinishedRestoreFor(mount).isEmpty(),
+               what + "leaving the stick as it is forgets the record");
+        return;
+    }
+    expect(page.canCarryOn(), what + "back, Carry On is offered");
+    if (page.canCarryOn()) {
+        page.carryOn();
+        spinUntil([&] { return runs == 2 && !page.busy(); });
+        expect(store.find(id).lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None,
+               what + "gone once the restore finished");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -480,6 +575,9 @@ int main(int argc, char **argv)
     }
     aLatePullAfterFailedIoIsWaitedFor(true);
     aLatePullAfterFailedIoIsWaitedFor(false);
+    theRecordFollowsTheRestore(true, false);
+    theRecordFollowsTheRestore(true, true);
+    theRecordFollowsTheRestore(false, false);
 
     fs::remove_all(sandbox, ec);
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;

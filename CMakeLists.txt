@@ -1578,6 +1578,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/rekordbox_baseline_ledger.cpp
         src/gui/edit/staged_edits_store.hpp
         src/gui/edit/staged_edits_store.cpp
+        src/gui/edit/unfinished_restores.hpp
+        src/gui/edit/unfinished_restores.cpp
         src/gui/sleep_inhibitor.hpp
         src/gui/sleep_inhibitor.cpp
         src/gui/edit/format_write_session.hpp
@@ -4783,6 +4785,12 @@ if(TARGET seabass_edit)
     target_include_directories(staged_edits_store_test PRIVATE src)
     target_link_libraries(staged_edits_store_test PRIVATE seabass_edit Qt6::Core)
     add_test(NAME staged_edits_store_test COMMAND staged_edits_store_test)
+
+    # The record of restores that did not end complete (#232).
+    add_executable(unfinished_restores_test tests/unfinished_restores_test.cpp)
+    target_include_directories(unfinished_restores_test PRIVATE src)
+    target_link_libraries(unfinished_restores_test PRIVATE seabass_edit Qt6::Core)
+    add_test(NAME unfinished_restores_test COMMAND unfinished_restores_test)
 
     # The backup advisor's forget() against a step queued, running, or
     # waiting on the cue pass, through its fingerprint reader seam.

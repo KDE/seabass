@@ -28,6 +28,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 
 namespace seabass::gui
 {
@@ -79,6 +80,9 @@ class RestoreStickBackupController : public QObject
     // The restore stopped when its stick was pulled, and Seabass waits
     // for that stick to come back to offer Carry On.
     Q_PROPERTY(bool waitingForStick READ waitingForStick NOTIFY carryOnChanged)
+    // Bumped whenever the record of unfinished restores changes, so a
+    // binding on unfinishedRestoreFor() reads it again.
+    Q_PROPERTY(int unfinishedRevision READ unfinishedRevision NOTIFY unfinishedRestoresChanged)
 
 public:
     explicit RestoreStickBackupController(QObject *parent = nullptr);
@@ -173,6 +177,19 @@ public:
     bool rerunPending() const { return m_rerun.pending(); }
     bool rerunHeardAPull() const { return m_rerun.waiting() || m_rerun.carryOnOffered(); }
     void dropRerun();
+
+    // The record of a restore onto the stick at `targetRoot` that did not
+    // end complete (#232): found, backupName, archivePath, archiveFound,
+    // archiveChanged (the file there now is not the one restored), exact,
+    // startedUtc, stoppedUtc. {unknown: true} when the record could not be
+    // read (set aside); empty when there is none or the stick has no
+    // strong identity.
+    Q_INVOKABLE QVariantMap unfinishedRestoreFor(const QString &targetRoot) const;
+    // "Leave the stick as it is": forgets the record, so nothing warns any
+    // more that the stick is only partly restored.
+    Q_INVOKABLE void leaveStickAsItIs(const QString &targetRoot);
+    int unfinishedRevision() const { return m_unfinishedRevision; }
+    void setUnfinishedStoreForTesting(const QString &path) { m_unfinished = UnfinishedRestoreStore(path); }
     PulledTaskRerun &rerunForTesting() { return m_rerun; }
 
     // A finished restore's summary into result, the status or error line
@@ -222,6 +239,7 @@ signals:
     // a cancelled or partly-failed restore has still written files.
     void stickContentsChanged(const QString &targetRoot);
     void carryOnChanged();
+    void unfinishedRestoresChanged();
     // carryOn() found library files a player changed since the restore
     // stopped (paths relative to the stick): restoring again puts the
     // backup's over them. carryOnAnyway() goes on; doing nothing keeps
@@ -309,6 +327,16 @@ private:
     // The target's strong identity when the restore began: Carry On goes
     // only onto that very stick.
     QString m_lastTargetIdentity;
+    // The record of unfinished restores (#232), and this stick's record
+    // before the run began: put back when the run wrote nothing.
+    UnfinishedRestoreStore m_unfinished;
+    std::optional<UnfinishedRestore> m_recordBefore;
+    bool m_recordNoted = false;
+    int m_unfinishedRevision = 0;
+    void noteRestoreBegins(const QString &targetRoot, bool carryOnRun);
+    // After the run: removed when it ended complete, put back as it was
+    // when it wrote nothing, otherwise kept with its stop time.
+    void settleRestoreRecord(bool complete, bool nothingWritten);
     // The archive the restore that stopped read ("path|size|mtime"), taken
     // when it began, before a pull could stop it (review MUST 5): another
     // or a changed archive takes the offer away. Carry On writes this
