@@ -132,6 +132,10 @@ Page {
     // separately-stored DetectedStick path, so it needs hasRekordbox
     // (the path it reads from) rather than a path of its own.
     readonly property bool hasOneLibrary: root.hasRekordbox && scanController.hasOneLibrary(root.rekordboxPath)
+    // How many libraries the stick has: with one, a row's memberships (the
+    // library shown) are every library's.
+    readonly property int librariesOnStick: (root.hasRekordbox ? 1 : 0) + (root.hasOneLibrary ? 1 : 0)
+        + (root.hasEngine ? 1 : 0)
 
     // Deliberately a plain property, not bound to appSettingsController.
     // preferredFormat (unlike every other page's FormatToggle). That
@@ -3226,11 +3230,14 @@ Page {
             return root.playlistEditController.pendingRevision >= 0
                 && root.playlistEditController.isAdditionStaged(playlist, filePath);
         }
-        // The playlist holds the track already (#410): adding it would add
-        // nothing. By the row's memberships, so as the library shown has
-        // them; one the track is staged out of takes it again.
+        // The playlist holds the track already in every library (#410):
+        // adding it would add nothing. The row's memberships are the
+        // library shown only, so this is known only of a stick with one
+        // library; with more, another may lack it, and Add to fills it
+        // there. One the track is staged out of takes it again.
         function holds(playlist) {
-            return row !== null && row.playlistNames !== undefined && row.playlistNames !== null
+            return root.librariesOnStick === 1
+                && row !== null && row.playlistNames !== undefined && row.playlistNames !== null
                 && row.playlistNames.indexOf(playlist) >= 0
                 && !(root.playlistEditController.pendingRevision >= 0
                      && root.playlistEditController.isRemovalStaged(playlist, filePath));

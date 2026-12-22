@@ -1895,18 +1895,37 @@ TestCase {
         cleanupExperimental();
     }
 
-    // #410: a playlist that holds the track already is in "Add to..." all
-    // the same, greyed and not to be picked, saying why. One the track is
-    // staged out of takes it again. Membership is the shown library's.
+    // #410: the row knows the memberships of the library shown only. With
+    // other libraries on the stick a playlist that holds the track here
+    // may lack it there, and "Add to..." is how it gets filled: the entry
+    // stays as it is. With one library, what the row says is all of it:
+    // a playlist holding the track is listed greyed, not to be picked,
+    // saying why, and one the track is staged out of takes it again.
     function test_aPlaylistHoldingTheTrackIsGreyedInAddTo() {
         const page = makeEditingPage();
         const fake = page.playlistEditController;
         fake.newPlaylists = ["Peak", "Chill", "Warm"];
         const menu = findChild(page, "trackMenu");
         const addTo = findChild(page, "addToMenu");
+        const last = findChild(page, "addToLastPlaylistItem");
         const row = createTemporaryObject(fakeRowComponent, testCase, {playlistNames: ["Peak", "Chill"]});
         page.shownPlaylist = "";
+        fake.lastAddPlaylist = "Peak";
+        verify(page.hasRekordbox && page.hasEngine, "rekordbox and Engine DJ on the stick");
         page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        compare(addTo.count, 3);
+        compare(addTo.itemAt(0).text, "Peak", "in the library shown, maybe not in the other");
+        compare(addTo.itemAt(0).enabled, true, "so it can still be filled");
+        compare(addTo.itemAt(1).enabled, true);
+        compare(last.text, "Add to \"Peak\"");
+        compare(last.enabled, true);
+        menu.close();
+        tryCompare(menu, "visible", false);
+
+        page.enginePath = "";  // rekordbox alone: the row says it all
+        // Up and to the left, so the submenu is whole in the screenshot.
+        page.openTrackMenu(row, Qt.point(160, 140));
         tryCompare(menu, "opened", true);
         compare(addTo.count, 3);
         compare(addTo.itemAt(0).text, "Peak (already in it)");
@@ -1915,6 +1934,8 @@ TestCase {
         compare(addTo.itemAt(1).enabled, false);
         compare(addTo.itemAt(2).text, "Warm");
         compare(addTo.itemAt(2).enabled, true);
+        compare(last.text, "Add to \"Peak\" (already in it)");
+        compare(last.enabled, false);
         menu.itemAt(menu.count - 1).triggered();
         tryCompare(addTo, "opened", true);
         waitForRendering(page);
