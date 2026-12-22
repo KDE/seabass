@@ -547,6 +547,12 @@ TestCase {
         SignalSpy { signalName: "deleteWithTracksPlanned" }
     }
     // The files `format`'s library on the stick lists in `playlist`.
+    // The same, spelled with slashes as the fixture spells a path it planted;
+    // the rows spell it the way the OS does.
+    function plantedFilesOf(stick, format, playlist) {
+        return playlistFilesOf(stick, format, playlist).map(f => f.replace(/\\/g, "/"));
+    }
+
     function playlistFilesOf(stick, format, playlist) {
         const scan = createTemporaryObject(scanControllerComponent, testCase);
         scan.scan(format, format === "engine" ? stick + "/Engine Library" : stick + "/PIONEER",
@@ -669,7 +675,7 @@ TestCase {
         verify(engines.length > 0, "Engine's Own in Crate");
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
-        compare(JSON.stringify(playlistFilesOf(stick, "engine", "Crate/Own")), JSON.stringify([engines]), "precondition");
+        compare(JSON.stringify(plantedFilesOf(stick, "engine", "Crate/Own")), JSON.stringify([engines]), "precondition");
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
         verify(session !== null);
         const browse = createTemporaryObject(askingEditComponent, testCase);
@@ -705,7 +711,7 @@ TestCase {
         for (const library of ["rekordbox", "onelibrary"]) {
             verify(stickFixture.playlistsIn(t.stick, library).indexOf("Crate/Own") < 0, "gone from " + library);
         }
-        compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
+        compare(JSON.stringify(plantedFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
                 "Engine's stays with its track");
         t.browse.discardLeftOverEdits(t.pioneer, t.engine);
     }
@@ -894,7 +900,7 @@ TestCase {
         const summary = saveAndWait(session);
         compare(summary.error, "", JSON.stringify(summary));
         verify(stickFixture.playlistsIn(t.stick, "rekordbox").indexOf("Crate/Own") < 0, "rekordbox's is gone");
-        compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
+        compare(JSON.stringify(plantedFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
                 "Engine's stays with its track");
         browse.discardLeftOverEdits(t.pioneer, t.engine);
     }
