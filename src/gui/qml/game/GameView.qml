@@ -575,7 +575,7 @@ FocusScope {
                     horizontalAlignment: TextInput.AlignHCenter
                     color: "#eef4f7"
                     font.pointSize: Theme.fontLarge
-                    maxLength: 12
+                    maximumLength: 12
                     focus: root.mode === "entry"
                     onVisibleChanged: if (visible) { text = ""; forceActiveFocus() }
                     onAccepted: root.submitName(text)
