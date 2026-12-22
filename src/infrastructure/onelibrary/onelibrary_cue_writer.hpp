@@ -717,6 +717,10 @@ public:
     // nodes hold the title asked for (refused, never guessed), and
     // std::runtime_error when there is no such playlist.
     bool renamePlaylist(const domain::PlaylistPath &path, const std::string &name);
+    // The same for the playlist or folder of this id: where its titles
+    // may not name one node (a second playlist of that name beside it).
+    // Throws as the others; std::runtime_error when there is no such row.
+    bool renamePlaylistById(int64_t id, const std::string &name);
     // Moves the playlist or folder `id` (with everything under it) into
     // the folder newParentId (0: the top level), before the node beforeId
     // there, or last. The same parent is a reorder. One transaction sets

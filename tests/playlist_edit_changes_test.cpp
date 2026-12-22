@@ -3309,6 +3309,7 @@ int main(int argc, char **argv)
             assert(false);
         }
         assert(playlistWhereabouts(pioneerQ, libraryQ, "G26/Zed").having == all);
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "F26/Zed").having.isEmpty());
         {
             const auto pairs = infrastructure::local::readPlaylistTracksChildren(stick, &error);
             assert(pairs && pairs->size() == 3);
@@ -3329,6 +3330,43 @@ int main(int argc, char **argv)
         assert(bytesOf(oneLibraryDb) == oneLibraryBytes && "case 26: Undo puts exportLibrary.db back byte for byte");
         assert(bytesOf(pairsPath) == pairsBytes && "case 26: Undo puts the pairing file back");
         assert(pdbChildren("F26") == before && oneLibraryChildren("F26") == before);
+        // Engine too: its "F26" holds its playlists again, "G26" is gone.
+        if (playlistWhereabouts(pioneerQ, libraryQ, "F26/Zed").having != all
+            || playlistWhereabouts(pioneerQ, libraryQ, "F26/Alpha").having != all
+            || !playlistWhereabouts(pioneerQ, libraryQ, "G26/Zed").having.isEmpty()
+            || !playlistWhereabouts(pioneerQ, libraryQ, "G26").having.isEmpty()) {
+            std::cerr << "case 26: Undo puts the folder back under its old name in every library, Engine too\n";
+            assert(false);
+        }
+        assert(infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"F26"}) == engineF26
+               && "case 26: Engine's own row, not a new one");
+
+        // The folder holds a playlist of the child's new name already: the
+        // child keeps its name, said; the folder is renamed.
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            uint32_t f = 0;
+            for (const auto &n : rows.playlistTree()) {
+                f = n.parentId == 0 && n.name == "F26" ? n.id : f;
+            }
+            rows.createPlaylist(f, "H26 tracks", false);
+            assert(rows.commit());
+        }
+        const auto kept =
+            save(std::make_shared<RenameFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"F26"}, "H26", all));
+        assert(kept.appliedIds.size() == 1);
+        const std::vector<std::string> pdbKept{"F26 tracks", "Zed", "Alpha", "H26 tracks"};
+        const std::vector<std::string> oneLibraryRenamed{"H26 tracks", "Zed", "Alpha"};
+        if (pdbChildren("H26") != pdbKept || oneLibraryChildren("H26") != oneLibraryRenamed) {
+            std::cerr << "case 26: rekordbox's child keeps its name beside the taken one, OneLibrary's is renamed\n";
+            assert(false);
+        }
+        if (!kept.notes.join(QLatin1Char(' ')).contains(
+                QStringLiteral("In rekordbox \"F26 tracks\" keeps its name inside the renamed folder: the folder "
+                               "holds a playlist \"H26 tracks\" already."))) {
+            std::cerr << "case 26: said (got \"" << kept.notes.join(QLatin1Char(' ')).toStdString() << "\")\n";
+            assert(false);
+        }
     }
     std::cout << "case 26 (a folder rename takes its paired child along, refuses whole, and goes back on Undo) OK\n";
 

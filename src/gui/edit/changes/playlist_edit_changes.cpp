@@ -3721,6 +3721,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     // A folder rename: the libraries whose paired "<old> tracks" child
     // keeps its name, the new one taken in the folder already.
     QStringList leftAloneTracksChild;
+    // ... and those where its rename wrote nothing.
+    QStringList childKeptItsName;
     const std::string oldChildName = m_titles.empty() ? std::string() : domain::playlistTracksChildName(m_titles.back());
     const std::string newChildName = domain::playlistTracksChildName(m_newName);
     const auto check = [&](const std::string &library, const char *id, const std::vector<std::string> &titles,
@@ -3907,11 +3909,14 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             if (rows.renamePlaylist(pdbPlan.pdbId, m_newName, /*titleMayHoldSlash=*/true)) {
-                if (pdbPlan.tracksChildId != 0
-                    && rows.renamePlaylist(static_cast<std::uint32_t>(pdbPlan.tracksChildId), newChildName,
-                                           /*titleMayHoldSlash=*/true)) {
-                    ctx.log().record("playlist-rename: rekordbox: \"" + oldChildName + "\" renamed \"" + newChildName
-                                     + "\" with its folder");
+                if (pdbPlan.tracksChildId != 0) {
+                    if (rows.renamePlaylist(static_cast<std::uint32_t>(pdbPlan.tracksChildId), newChildName,
+                                            /*titleMayHoldSlash=*/true)) {
+                        ctx.log().record("playlist-rename: rekordbox: \"" + oldChildName + "\" renamed \""
+                                         + newChildName + "\" with its folder");
+                    } else {
+                        childKeptItsName << QStringLiteral("rekordbox");
+                    }
                 }
                 rows.endEdit();
                 session.noteItemApplied();
@@ -3925,14 +3930,15 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             }
             if (sharedOneLibraryWriter(ctx, pioneer).renamePlaylist(*path, m_newName)) {
                 ++done;
+                // By the row the pairing names: a second "<old> tracks"
+                // beside it would make its titles name two (#405).
                 if (oneLibraryPlan.tracksChildId != 0) {
-                    std::vector<std::string> childTitles = oneLibraryPlan.titles;
-                    childTitles.back() = m_newName;
-                    childTitles.push_back(oldChildName);
-                    const auto childPath = domain::PlaylistPath::of(childTitles);
-                    if (childPath && sharedOneLibraryWriter(ctx, pioneer).renamePlaylist(*childPath, newChildName)) {
+                    if (sharedOneLibraryWriter(ctx, pioneer).renamePlaylistById(oneLibraryPlan.tracksChildId,
+                                                                                newChildName)) {
                         ctx.log().record("playlist-rename: OneLibrary: \"" + oldChildName + "\" renamed \""
                                          + newChildName + "\" with its folder");
+                    } else {
+                        childKeptItsName << QStringLiteral("onelibrary");
                     }
                 }
             }
@@ -3997,6 +4003,13 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                 : QStringLiteral("\"%1\" was not renamed in %2: there it is a folder, not a playlist, "
                                                  "and it keeps its name."))
                           .arg(QString::fromStdString(m_playlist), spokenLibraries(folders)));
+    }
+    if (!childKeptItsName.isEmpty()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("In %1 \"%2\" keeps its name inside the renamed folder: Seabass could not rename "
+                                     "it \"%3\". Rename it in Browse.")
+                          .arg(spokenLibraries(childKeptItsName), QString::fromStdString(oldChildName),
+                               QString::fromStdString(newChildName)));
     }
     if (!leftAloneTracksChild.isEmpty()) {
         noteLeftAlone(ctx, id(),

@@ -590,6 +590,10 @@ private:
     // along (Rename::inside); the renamed one itself and a playlist only
     // spelled as if inside are left to the other checks. Empty when none is.
     QString oldNameRefusal(const QStringList &shown) const;
+    // Why a move or a new folder into `target` is refused: Browse shows
+    // it by the name a staged rename gives it (or inside such a folder),
+    // and the stick has it under the old name until Save. Empty when not.
+    QString renamedTargetRefusal(const QString &target) const;
     // The same for its titles as shown; nothing when they do not spell
     // `shown` (or none were given).
     std::optional<domain::PlaylistPath> stickTitlesOf(const QString &shown, const QStringList &titles) const;

@@ -2914,6 +2914,14 @@ bool OneLibraryCueWriter::renamePlaylist(const domain::PlaylistPath &path, const
     return renamePlaylistRow(*id, name, path.shown());
 }
 
+bool OneLibraryCueWriter::renamePlaylistById(int64_t id, const std::string &name)
+{
+    if (name.empty()) {
+        throw std::invalid_argument("onelibrary: a playlist needs a name");
+    }
+    return renamePlaylistRow(id, name, "#" + std::to_string(id));
+}
+
 bool OneLibraryCueWriter::renamePlaylistRow(int64_t id, const std::string &name, const std::string &shown)
 {
     SqlCipherDb &db = writeConnection();

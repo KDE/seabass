@@ -2698,6 +2698,7 @@ TestCase {
         compare(picked.length, 2);
         compare(stickFixture.plantPlaylist(stick, "Box/Only", pioneerOnly, 1, ["Box", "Only"]).length, 1);
         compare(stickFixture.plantPlaylist(stick, "Box/Zed", pioneerOnly, 1, ["Box", "Zed"]).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Loose", all, 1).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -2720,7 +2721,23 @@ TestCase {
         edits.deletePlaylist(pioneer, engine, "Box/Zed", ["Box", "Zed"]);
         compare(settledEdits(edits), "\"Box/Zed\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
                 "Save it is \"Crate/Zed\". Edit it there, or Save first.", "a delete by the old path");
+        edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Box/Only", picked[1], "Picked's", -1);
+        compare(settledEdits(edits), "\"Box/Only\" is in \"Box\", which waits to be renamed \"Crate\": until you " +
+                "Save it is \"Crate/Only\". Edit it there, or Save first.", "an add where missing by the old path");
         compare(session.pendingCount, 1, "nothing staged by the old path");
+
+        // Made where missing, moved into or given a new folder by the new
+        // name: the stick has no "Crate" until Save.
+        edits.addToPlaylistMakingItWhereMissing(pioneer, engine, "Crate/Only", picked[1], "Picked's", -1);
+        compare(settledEdits(edits), "\"Crate/Only\" is in \"Crate\", which is \"Box\" until you Save. Save " +
+                "first, then add to it.", "an add where missing by the new path");
+        edits.movePlaylist(pioneer, engine, ["Loose"], ["Crate"], "");
+        compare(settledEdits(edits), "\"Crate\" is the new name of \"Box\", given when you Save. Save first, then " +
+                "try again.", "a move into the renamed folder");
+        edits.createFolder(pioneer, engine, "Inner", ["Crate"]);
+        compare(settledEdits(edits), "\"Crate\" is the new name of \"Box\", given when you Save. Save first, then " +
+                "try again.", "a new folder in the renamed folder");
+        compare(session.pendingCount, 1, "nothing staged into the new name");
 
         // A rename inside the renamed folder waits for Save, as for a
         // renamed playlist (0291d80fe).
@@ -2776,6 +2793,55 @@ TestCase {
         const inEngine = stickFixture.playlistsIn(stick, "engine");
         verify(inEngine.indexOf("Mix") >= 0 && inEngine.indexOf("Max") < 0,
                "Engine's playlist keeps its name: " + JSON.stringify(inEngine));
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // #405 review: a folder inside a folder renamed, with a folder inside
+    // it: the playlist two levels down is edited by its new path, never
+    // by its old one, in every library.
+    function test_aNestedFolderIsRenamedWithWhatItHolds() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const files = stickFixture.plantPlaylist(stick, "Outer/Box/Sub/Leaf", all, 2, ["Outer", "Box", "Sub", "Leaf"]);
+        compare(files.length, 2);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const count = (library, path) => library === "engine" ? stickFixture.enginePlaylistTrackIds(stick, path).length
+            : stickFixture.playlistTrackCountIn(stick, library, path);
+        const before = all.map(library => count(library, "Outer/Box/Sub/Leaf"));
+
+        verify(edits.renameFolder(pioneer, engine, ["Outer", "Box"], "Crate"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        edits.removeFromPlaylist(pioneer, engine, "Outer/Box/Sub/Leaf", files[0], "T", ["Outer", "Box", "Sub", "Leaf"]);
+        compare(settledEdits(edits), "\"Outer/Box/Sub/Leaf\" is in \"Outer/Box\", which waits to be renamed " +
+                "\"Outer/Crate\": until you Save it is \"Outer/Crate/Sub/Leaf\". Edit it there, or Save first.");
+        edits.deleteFolder(pioneer, engine, ["Outer", "Box", "Sub"], []);
+        verify(edits.errorMessage.indexOf("which waits to be renamed \"Outer/Crate\"") > 0, edits.errorMessage);
+        compare(session.pendingCount, 1, "nothing staged by the old path");
+
+        edits.removeFromPlaylist(pioneer, engine, "Outer/Crate/Sub/Leaf", files[0], "T",
+                                 ["Outer", "Crate", "Sub", "Leaf"]);
+        compare(settledEdits(edits), "", "a remove by the new path");
+        compare(session.pendingCount, 2);
+        saved(session);
+        for (const library of all) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Outer/Crate/Sub/Leaf") >= 0,
+                   "renamed two levels up in " + library);
+            // The fixture's Engine spells the files differently: it holds
+            // none of them, so the remove is checked where they are.
+            if (library !== "engine") {
+                verify(before[all.indexOf(library)] === 2, "planted in " + library);
+                compare(count(library, "Outer/Crate/Sub/Leaf"), 1, "the remove landed in " + library);
+            }
+            compare(stickFixture.playlistsIn(stick, library).filter(p => p.indexOf("Outer/Box") === 0).join(","), "",
+                    "nothing left under the old name in " + library);
+        }
         edits.discardLeftOverEdits(pioneer, engine);
     }
 }

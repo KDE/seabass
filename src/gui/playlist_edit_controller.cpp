@@ -952,6 +952,12 @@ QString PlaylistEditController::moveTargetRefusal(const QString &target, const P
     if (target.isEmpty()) {
         return {};  // the top level takes anything
     }
+    // A folder Browse shows by the name a staged rename gives it, or one
+    // inside it: the stick has it under the old name until Save, so the
+    // tree edit waits for that (#405).
+    if (const QString refusal = renamedTargetRefusal(target); !refusal.isEmpty()) {
+        return refusal;
+    }
     // What the person made it as in this session decides, on every
     // library: Engine DJ cannot tell an empty folder from an empty
     // playlist by the row itself.
@@ -1866,6 +1872,13 @@ QString PlaylistEditController::whereMissingRefusal(const QString &playlist) con
                                   "menu), then add to it.")
                 .arg(r.from, r.to);
         }
+        // Inside a renamed folder by its new name: the import would make
+        // it where the stick has no such folder yet (#405).
+        if (m_staged.count(r.id) > 0 && within(playlist, r.to) && playlist != r.to) {
+            return QStringLiteral("\"%1\" is in \"%2\", which is \"%3\" until you Save. Save first, then add "
+                                  "to it.")
+                .arg(playlist, r.to, r.path);
+        }
     }
     // The import makes it where it is missing, as the stick is now: an
     // add looked up beside it would find it only where it is already.
@@ -1946,7 +1959,7 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
     const QString moveFrom = pathListedAs(moveFromListed, moveFromTitles);
     const QString shown = shownForEdit();
     setErrorMessage({});
-    if (const QString refusal = oldNameRefusal({moveFrom}); !refusal.isEmpty()) {
+    if (const QString refusal = oldNameRefusal({playlist, moveFrom}); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
@@ -3504,6 +3517,23 @@ bool PlaylistEditController::madeAs(const QString &path, bool folder) const
 {
     const auto it = m_madeAsFolder.find(path);
     return it != m_madeAsFolder.end() && it->second == folder;
+}
+
+QString PlaylistEditController::renamedTargetRefusal(const QString &target) const
+{
+    for (const Rename &r : m_renames) {
+        if (m_staged.count(r.id) == 0 || !r.gives(target)) {
+            continue;
+        }
+        if (target == r.to) {
+            return QStringLiteral("\"%1\" is the new name of \"%2\", given when you Save. Save first, then try "
+                                  "again.")
+                .arg(target, r.path);
+        }
+        return QStringLiteral("\"%1\" is in \"%2\", which is \"%3\" until you Save. Save first, then try again.")
+            .arg(target, r.to, r.path);
+    }
+    return {};
 }
 
 QString PlaylistEditController::oldNameRefusal(const QStringList &shown) const
