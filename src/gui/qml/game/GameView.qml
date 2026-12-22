@@ -907,8 +907,10 @@ FocusScope {
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
                       body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once.") },
-                    { head: qsTr("The kraken"),
-                      body: qsTr("A kraken waits at the end of every level. A harpoon hurts it five times as much as a bubble, so save them for the fight.") }
+                    { head: qsTr("Bosses"),
+                      body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest and the kraken in the Deep. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
+                    { head: qsTr("Treasure cave"),
+                      body: qsTr("Every level hides a cave in the sea floor, just behind a rock. Dive into it for a room full of pearls and a chest, but the air in there runs out: swim back out through the light on the left before the bar on top is empty.") }
                 ] : []
                 delegate: Column {
                     required property var modelData
