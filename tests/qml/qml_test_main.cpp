@@ -687,8 +687,12 @@ public:
                 std::filesystem::rename(file.parent_path(), away, ec);
             }
             first = false;
-            std::ifstream in(file, std::ios::binary);
-            const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+            std::string bytes;
+            {
+                // Closed before the write: Windows replaces no open file.
+                std::ifstream in(file, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
             if (!seabass::infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(file), bytes + "the change\n")) {
                 return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the file"));
             }
