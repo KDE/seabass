@@ -6,7 +6,11 @@ import QtQuick
 import QtQuick.Controls
 import SeabassGui
 
-// Closing the window while a full stick backup or a restore runs (#342).
+// Closing the window while a full stick backup or a restore runs (#342),
+// or a long save in the background: Sync, Sync after rekordbox export,
+// beat grids and waveforms (#371). For those, Stop and close stops the
+// save after the item in hand; what it wrote is kept, and the rest it did
+// not write is dropped on the way out without asking again.
 // The job goes on when its page is left, so the window asks, with three
 // answers, and no process keeps running hidden after the window:
 // - Close when done: the window closes by itself once the job has ended
@@ -25,15 +29,29 @@ Item {
     id: guard
     // The jobs (StickJobs); a test hands in its own.
     property var jobs: StickJobs
+    // The long saves running in the background (EditSessionRegistry
+    // .longBackgroundSaves); a test hands in its own.
+    property var saves: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry.longBackgroundSaves : []
+    property var registry: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry : null
+    readonly property var savesNow: (guard.saves || []).filter(s => s !== null && s.writing === true)
+    readonly property bool savesRunning: guard.savesNow.length > 0
+    readonly property bool stickJobsRunning: guard.jobs !== null && guard.jobs.running === true
+    // The saves Stop and close stopped: what they did not write goes once
+    // they have ended.
+    property var stoppedSaves: []
     property bool closeWhenEnded: false
     signal closeRequested()
 
-    readonly property bool jobsRunning: guard.jobs !== null && guard.jobs.running === true
-    readonly property string kind: guard.jobs !== null ? (guard.jobs.runningKind || "") : ""
+    readonly property bool jobsRunning: guard.stickJobsRunning || guard.savesRunning
+    readonly property var firstSave: guard.savesRunning ? guard.savesNow[0] : null
+    readonly property string kind: guard.stickJobsRunning ? (guard.jobs.runningKind || "")
+        : guard.firstSave !== null ? (guard.firstSave.backgroundSaveTag || "save") : ""
+    readonly property bool saving: !guard.stickJobsRunning && guard.firstSave !== null
     // What ran when Stop and close was pressed, for the line while it stops.
     property string stoppedKind: ""
-    readonly property string name: guard.jobs !== null && (guard.jobs.runningName || "").length > 0
-        ? guard.jobs.runningName : "a USB stick"
+    readonly property string name: guard.saving
+        ? ((guard.firstSave.stickLabel || "").length > 0 ? "USB Stick " + guard.firstSave.stickLabel : "")
+        : guard.jobs !== null && (guard.jobs.runningName || "").length > 0 ? guard.jobs.runningName : "a USB stick"
     readonly property bool restoring: guard.kind === "restore"
 
     // Asked by the window's close handling: true when a job runs and the
@@ -42,7 +60,7 @@ Item {
         if (!guard.jobsRunning) {
             return false;
         }
-        if (guard.jobs.stopping === true || stoppingDialog.opened) {
+        if ((guard.stickJobsRunning && guard.jobs.stopping === true) || stoppingDialog.opened) {
             guard.closeWhenEnded = true;
             stoppingDialog.open();
             return true;
@@ -54,6 +72,9 @@ Item {
     }
 
     function headlineText() {
+        if (guard.saving) {
+            return guard.registry !== null ? guard.registry.backgroundSaveCloseQuestion(guard.kind, guard.name) : "";
+        }
         switch (guard.kind) {
         case "restore":
             return "Seabass is restoring a backup to " + guard.name + ". Close the window when the restore is "
@@ -80,10 +101,14 @@ Item {
         id: askDialog
         objectName: "stickJobCloseDialog"
         severity: SeabassDialog.Question
-        title: guard.restoring ? "A restore is running"
+        title: guard.saving ? "A save is running"
+            : guard.restoring ? "A restore is running"
             : guard.kind === "pending" ? "A backup waits for an answer" : "A backup is running"
         headline: guard.headlineText()
-        detailText: guard.restoring
+        detailText: guard.saving
+            ? "Stop and close stops after the item in hand. What was saved is kept; the changes not written yet are "
+              + "dropped."
+            : guard.restoring
             ? "Stop and close stops after the file in hand. The files already restored are complete; restore "
               + "again later to finish."
             : guard.kind === "pending"
@@ -113,7 +138,13 @@ Item {
         onAlternateRequested: {
             guard.closeWhenEnded = true;
             guard.stoppedKind = guard.kind;
-            guard.jobs.stopAll();
+            for (const save of guard.savesNow) {
+                save.cancelWrite();
+            }
+            guard.stoppedSaves = guard.stoppedSaves.concat(guard.savesNow);
+            if (guard.stickJobsRunning) {
+                guard.jobs.stopAll();
+            }
             stoppingDialog.open();
             guard.closeIfEnded();
         }
@@ -129,6 +160,9 @@ Item {
         title: guard.notice.length > 0 ? "Backup stopped" : "Stopping"
         headline: guard.notice.length > 0 ? guard.notice : "Stopping..."
         detailText: guard.notice.length > 0 ? "The window closes in a moment."
+            : guard.stoppedKind.length > 0 && guard.registry !== null
+              && guard.registry.backgroundSavePage(guard.stoppedKind).length > 0
+            ? "What was saved is kept. The window closes by itself once the item in hand is done."
             : guard.restoring
             ? "The window closes by itself once the file in hand is done."
             : guard.stoppedKind === "decide"
@@ -157,6 +191,16 @@ Item {
         }
         const close = guard.closeWhenEnded;
         guard.closeWhenEnded = false;
+        // What a stopped save did not write goes, as promised, only when
+        // the window closes.
+        if (close) {
+            for (const save of guard.stoppedSaves) {
+                if (save !== null && save.dirty === true) {
+                    save.discard();
+                }
+            }
+        }
+        guard.stoppedSaves = [];
         guard.jobs.closeWhenDone = false;
         askDialog.close();
         if (close && guard.notice.length > 0) {

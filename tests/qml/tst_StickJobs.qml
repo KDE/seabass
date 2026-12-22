@@ -436,6 +436,74 @@ TestCase {
     }
     Component { id: guardComponent; StickJobCloseGuard {} }
     Component { id: spyComponent; SignalSpy {} }
+    // A long save in the background (#371), as the registry lists it.
+    Component {
+        id: fakeSaveComponent
+        QtObject {
+            property string backgroundSaveTag: "sync"
+            property string stickLabel: "BLUE"
+            property bool writing: true
+            property bool dirty: true
+            property bool cancelRequested: false
+            property int discards: 0
+            function cancelWrite() { cancelRequested = true; }
+            function discard() { dirty = false; ++discards; }
+        }
+    }
+    function syncGuard(save) {
+        const jobs = createTemporaryObject(fakeJobsComponent, testCase, {running: false, runningKind: ""});
+        const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs, saves: [save]});
+        const closes = createTemporaryObject(spyComponent, testCase, {target: guard, signalName: "closeRequested"});
+        return {guard: guard, closes: closes, dialog: findChild(guard, "stickJobCloseDialog")};
+    }
+    // Closing while a Sync saves in the background: asked in its own words;
+    // Close when done closes once the save has ended, not before.
+    function test_p_closeDuringSync_whenDone() {
+        const save = createTemporaryObject(fakeSaveComponent, testCase);
+        const g = syncGuard(save);
+        verify(g.guard.ask(), "a Sync saves: the window stays");
+        tryCompare(g.dialog, "opened", true, 5000);
+        compare(g.dialog.headline, "Seabass is syncing cue points on USB Stick BLUE. Close the window when the sync is "
+                + "done, or stop it now?");
+        findChild(g.dialog, "closeWhenDoneButton").clicked();
+        wait(100);
+        compare(g.closes.count, 0, "not while it saves");
+        save.dirty = false;
+        save.writing = false;
+        tryCompare(g.closes, "count", 1, 5000);
+        compare(save.discards, 0, "a whole save leaves nothing to drop");
+    }
+    // Stop and close stops the save after the item in hand, then drops the
+    // rest it did not write, without asking again, and closes.
+    function test_p_closeDuringSync_stopAndClose() {
+        const save = createTemporaryObject(fakeSaveComponent, testCase);
+        const g = syncGuard(save);
+        verify(g.guard.ask());
+        tryCompare(g.dialog, "opened", true, 5000);
+        verify(g.dialog.detailText.indexOf("stops after the item in hand") >= 0, g.dialog.detailText);
+        findChild(g.dialog, "stopAndCloseButton").clicked();
+        compare(save.cancelRequested, true, "the save is stopped");
+        const stopping = findChild(g.guard, "stickJobStoppingDialog");
+        tryCompare(stopping, "opened", true, 5000);
+        compare(g.closes.count, 0, "not while it stops");
+        save.writing = false;
+        tryCompare(g.closes, "count", 1, 5000);
+        compare(save.discards, 1, "the rest is dropped on the way out");
+    }
+    // Keep working: nothing changes, and the save's end closes nothing.
+    function test_p_closeDuringSync_keepWorking() {
+        const save = createTemporaryObject(fakeSaveComponent, testCase);
+        const g = syncGuard(save);
+        verify(g.guard.ask());
+        tryCompare(g.dialog, "opened", true, 5000);
+        findChild(g.dialog, "keepWorkingButton").clicked();
+        compare(save.cancelRequested, false);
+        save.writing = false;
+        wait(200);
+        compare(g.closes.count, 0, "the window stays");
+        compare(save.discards, 0, "and the rest stays staged");
+    }
+
     function test_g_aRestoreIsAskedAboutInItsOwnWords() {
         const jobs = createTemporaryObject(fakeJobsComponent, testCase);
         const guard = createTemporaryObject(guardComponent, testCase, {jobs: jobs});

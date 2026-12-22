@@ -714,6 +714,26 @@ QString EditSessionRegistry::backgroundSavePage(const QString &tag) const
     return {};
 }
 
+QString EditSessionRegistry::backgroundSaveCloseQuestion(const QString &tag, const QString &name) const
+{
+    const QString doing = backgroundSaveDoing(tag);
+    const QString stick = name.isEmpty() ? QStringLiteral("the stick") : name;
+    return QStringLiteral("Seabass is ") + (doing.isEmpty() ? QStringLiteral("saving changes to") : doing)
+        + QLatin1Char(' ') + stick + QStringLiteral(". Close the window when ") + backgroundSaveNoun(tag)
+        + QStringLiteral(" is done, or stop it now?");
+}
+
+QVariantList EditSessionRegistry::longBackgroundSaves() const
+{
+    QVariantList saves;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->writing() && barReportsSave(session->runningBackgroundTag())) {
+            saves.append(QVariant::fromValue(static_cast<QObject *>(session)));
+        }
+    }
+    return saves;
+}
+
 bool EditSessionRegistry::barReportsSave(const QString &tag)
 {
     return tag == QLatin1String("sync") || tag == QLatin1String("rekordbox-export-sync")
@@ -2138,4 +2158,5 @@ void EditSessionRegistry::acknowledgeStickReturned()
 }
 
 }  // namespace seabass::gui
+
 

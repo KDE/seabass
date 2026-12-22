@@ -122,9 +122,11 @@ ApplicationWindow {
             return;
         }
         // A full stick backup or a restore goes on without its page
-        // (#342): asked whether to close when it is done, stop it, or
-        // keep working. Before the writes below, where a restore counts.
-        if (StickJobs.running) {
+        // (#342), and so does a long save in the background (Sync, Sync
+        // after rekordbox export, beat grids, #371): asked whether to close
+        // when it is done, stop it, or keep working. Before the writes
+        // below, where a restore and those saves count.
+        if (StickJobs.running || stickJobCloseGuard.savesRunning) {
             close.accepted = false;
             stickJobCloseGuard.ask();
             return;
@@ -309,7 +311,8 @@ ApplicationWindow {
         onCloseRequested: window.close()
     }
 
-    // Closing while a full stick backup or a restore runs (#342).
+    // Closing while a full stick backup or a restore runs (#342), or a long
+    // save in the background (#371).
     StickJobCloseGuard {
         id: stickJobCloseGuard
         onCloseRequested: window.close()

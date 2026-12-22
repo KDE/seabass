@@ -1727,6 +1727,15 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
     expect(registry->backgroundSaveSummary(QStringLiteral("sync"), QString())
                == QStringLiteral("Syncing cue points on the stick. Do not remove the stick."),
            "a stick with no name");
+    expect(registry->backgroundSaveCloseQuestion(QStringLiteral("sync"), blue)
+               == QStringLiteral("Seabass is syncing cue points on USB Stick BLUE. Close the window when the sync is "
+                                 "done, or stop it now?"),
+           "the close question of a Sync", registry->backgroundSaveCloseQuestion(QStringLiteral("sync"), blue).toStdString());
+    expect(registry->backgroundSaveCloseQuestion(QStringLiteral("beat-grids"), blue)
+               == QStringLiteral("Seabass is copying beat grids and waveforms on USB Stick BLUE. Close the window when "
+                                 "the copy of beat grids and waveforms is done, or stop it now?"),
+           "the close question of beat grids",
+           registry->backgroundSaveCloseQuestion(QStringLiteral("beat-grids"), blue).toStdString());
     expect(registry->backgroundSaveStopping(QStringLiteral("sync")) == QStringLiteral("Stopping after this item..."),
            "a Sync stops after the item in hand");
     expect(registry->backgroundSaveStopping(QStringLiteral("dedup")) == QStringLiteral("Stopping after this group..."),
@@ -1827,6 +1836,7 @@ void aLongSaveLeavesItsResultOnTheBar()
         session->saveInBackground();
         spinUntil([&] { return finished.count() > 0; });
         expect(results().isEmpty(), "a clean-up keeps its own report");
+        expect(registry->longBackgroundSaves().isEmpty(), "and its own close question");
         session->setBackgroundTag({});
         closeSessions({&f.stickB});
     }
@@ -1842,6 +1852,8 @@ void aLongSaveLeavesItsResultOnTheBar()
         session->saveInBackground();
         expect(spinUntil([] { return heldSaveEntered.load(); }), "the save writes");
         expect(results().isEmpty(), "no line while it runs");
+        expect(registry->longBackgroundSaves().size() == 1, "the window's close asks about it",
+               std::to_string(registry->longBackgroundSaves().size()));
         session->cancelWrite();
         letHeldSaveGo = true;
         spinUntil([&] { return finished.count() > 0; });

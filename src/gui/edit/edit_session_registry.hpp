@@ -206,6 +206,14 @@ public:
     Q_INVOKABLE QString backgroundSaveSummary(const QString &tag, const QString &name) const;
     Q_INVOKABLE QString backgroundSaveStopping(const QString &tag) const;
     Q_INVOKABLE QString backgroundSavePage(const QString &tag) const;
+    // What the window asks when it is closed while such a save runs
+    // (StickJobCloseGuard): "Seabass is syncing cue points on USB Stick X.
+    // Close the window when the sync is done, or stop it now?"
+    Q_INVOKABLE QString backgroundSaveCloseQuestion(const QString &tag, const QString &name) const;
+    // The sessions running one of those long saves now (barReportsSave),
+    // for the window's close question.
+    Q_PROPERTY(QVariantList longBackgroundSaves READ longBackgroundSaves NOTIFY stateChanged)
+    QVariantList longBackgroundSaves() const;
     // The long saves whose end the bar says (Sync, Sync after rekordbox
     // export, beat grids): not "dedup", which has its own report.
     static bool barReportsSave(const QString &tag);
