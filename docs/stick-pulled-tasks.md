@@ -21,7 +21,7 @@ must be confirmed against the code in the slice that wires that task.
 
 | Task (use case) | Writes to the stick | Class | State |
 | --- | --- | --- | --- |
-| Save staged edits (`LibraryEditSession`) | yes | A while waiting for a read (#229 carries on); B once a change has written | A done in #229. Dialog self-close: slice 1 (this change). B: later |
+| Save staged edits (`LibraryEditSession`) | yes | A while waiting for a read (#229 carries on); B once a change has written | A done in #229. Dialog self-close: slice 1. B (S5): the next Save, from the Save button, Ctrl+S, the unsaved-changes dialog or the banner's Carry On, asks first, then puts back what the cut-off save wrote from its backups, checks the stick (`stickProblemsBeforeCarryingOn`), and only then saves what is staged; any step that does not go leaves the changes staged and says why |
 | Backup stick (`backup_stick`) | no, writes the archive | R for the stick; the archive write is B on the backup side | provisional |
 | Restore stick backup (`restore_stick_backup`) | yes, bulk | A before the first file is written, B after | provisional |
 | Format USB stick (`format_usb_stick`) | yes | B always once started; never auto-continue a format | provisional |

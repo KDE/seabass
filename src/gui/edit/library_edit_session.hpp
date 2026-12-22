@@ -90,6 +90,10 @@ class LibraryEditSession : public QObject
     // The last save to this stick never finished (pulled mid-save, or
     // Seabass stopped): Undo Last Save puts back what it had written.
     Q_PROPERTY(bool interruptedSave READ interruptedSave NOTIFY canUndoChanged)
+    // Save first puts back what that interrupted save wrote, from its
+    // backups, checks the stick, and only then saves what is staged
+    // (#232): a page asks before it, and says so.
+    Q_PROPERTY(bool saveFinishesInterruptedFirst READ saveFinishesInterruptedFirst NOTIFY canUndoChanged)
     Q_PROPERTY(bool stickPresent READ stickPresent NOTIFY stickPresenceChanged)
     Q_PROPERTY(QString stickIdentityStrength READ stickIdentityStrength NOTIFY stickPresenceChanged)
     // {written, total, unit, cancelled, error} of the last save.
@@ -185,6 +189,7 @@ public:
     // drops this session (EditSessionRegistry::closeSession).
     const std::vector<UndoableBackup> &lastSaveBackups() const { return m_lastBackups; }
     bool interruptedSave() const { return m_interruptedSave; }
+    bool saveFinishesInterruptedFirst() const;
     bool stickPresent() const { return m_stickPresent; }
     QString stickIdentityStrength() const { return m_stickIdentityStrength; }
     // The returned stick is known to be the very one that was pulled: its
@@ -370,6 +375,15 @@ private:
     // Starts the worker that writes `changes` (all of m_changes, or one
     // half of them: see m_savingHalf). The refusals are asked before.
     void startSave(std::vector<std::shared_ptr<PendingChange>> changes);
+    // save() past its refusals: the halves, then startSave().
+    void beginSave();
+    // Save after an interrupted save (#232): the restore, the check, then
+    // beginSave(); any step that does not go ends the save with the
+    // changes still staged (endCarryOn()).
+    void startCarryOn();
+    void checkBeforeCarryingOn();
+    void carryOnChecked(quint64 generation, const std::vector<std::string> &problems);
+    void endCarryOn(const QString &error, bool cancelled, bool restored);
     // The changes of m_changes that reshape the playlist tree (true) or do
     // not (false), in their order.
     std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;
@@ -407,6 +421,12 @@ private:
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;
+    // Where a Save after an interrupted save is (startCarryOn()).
+    enum class CarryOn { None, Restoring, Checking, Saving };
+    CarryOn m_carryOn = CarryOn::None;
+    // Which answer of the check (or its time limit) is still awaited.
+    quint64 m_carryOnGeneration = 0;
+    static constexpr int kCarryOnCheckLimit = 60000;
     // Offers Undo for a save a pulled stick left unfinished, found by the
     // note the save leaves in the stick's backups folder.
     void adoptInterruptedSave();

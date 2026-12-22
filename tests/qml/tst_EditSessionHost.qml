@@ -42,6 +42,7 @@ TestCase {
             signal saveFinished(var summary)
             signal lockRefused(var holder)
             property bool interruptedSave: false
+            property bool saveFinishesInterruptedFirst: false
             function save() { calls.push("save"); }
             function saveInBackground() { calls.push("saveInBackground"); }
             signal writeRefused(string message)
@@ -691,6 +692,39 @@ TestCase {
         button.clicked();
         compare(session.calls.slice(-2).join(","), "discard,undoLastSave");
         compare(session.dirty, false);
+    }
+
+    // #232 S5: after an interrupted save that left part of itself on the
+    // stick, Save first puts that back, checks, then saves what is staged.
+    // Every Save asks first, saying so; the banner offers it as Carry On,
+    // with the same question. Nothing is written before the answer.
+    function test_saveAfterAnInterruptedSaveAsksFirstAndIsOfferedAsCarryOn() {
+        const t = makeEditingHost(2);
+        const host = t.host;
+        const session = t.session;
+        session.interruptedSave = true;
+        session.saveFinishesInterruptedFirst = true;
+        const banner = findByObjectName(host, "interruptedSaveBanner");
+        tryCompare(banner, "visible", true);
+        compare(host.asksBeforeSave, true, "every Save asks first");
+        compare(findByObjectName(host, "saveOverlay").asksFirst, true);
+        const carryOn = findByObjectName(host, "carryOnSaveButton");
+        verify(carryOn !== null);
+        compare(carryOn.visible, true);
+        const confirm = findByObjectName(host, "saveConfirmDialog");
+        carryOn.clicked();
+        tryVerify(() => confirm.opened, 5000, "Carry On asks first");
+        verify(confirm.headline.indexOf("first puts back") >= 0, confirm.headline);
+        verify(confirm.headline.indexOf("checks the stick") >= 0, confirm.headline);
+        compare(session.calls.indexOf("save"), -1, "nothing is written before the answer");
+        mouseClick(findChild(confirm, "confirmSaveButton"));
+        tryCompare(confirm, "opened", false);
+        compare(session.calls[session.calls.length - 1], "save");
+
+        // Changes another page staged are not this page's to carry on.
+        session.editorOwner = "other";
+        compare(carryOn.visible, false);
+        compare(host.asksBeforeSave, false);
     }
 
     function test_closesTheSessionOnDestruction() {

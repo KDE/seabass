@@ -95,7 +95,15 @@ Item {
     property string saveConfirmDetail: ""
     property string saveConfirmTitle: "Save?"
     property string saveConfirmAccept: "Save"
-    readonly property bool asksBeforeSave: host.saveConfirmText.length > 0 && host.ownsStagedChanges
+    // The last save was cut off and part of it is on the stick: Save first
+    // puts that back from its backup, checks the stick, then saves what is
+    // staged (#232). Asked first, every time, with the same question.
+    readonly property bool saveFinishesInterruptedFirst: !!host.session
+        && host.session.saveFinishesInterruptedFirst === true && host.ownsStagedChanges
+    readonly property string interruptedFirstText: "The last save to this stick did not finish. Seabass first puts back "
+        + "what it had written, from the backup it made, checks the stick, and then saves your changes."
+    readonly property bool asksBeforeSave: (host.saveConfirmText.length > 0 || host.saveFinishesInterruptedFirst)
+        && host.ownsStagedChanges
     signal saveBlockedClicked()
     // How much room the floating Save button takes out of the bottom of
     // the page, gap included. A list gives itself this much bottomMargin so
@@ -435,6 +443,19 @@ Item {
                     + (host.dirty ? " The " + host.plural(host.session.pendingCount, "change still staged is", "changes still staged are")
                                     + " the rest of "
                                     + "that save; undoing discards them." : "")
+                    + (host.saveFinishesInterruptedFirst ? " Carry On puts back what it had written, checks the stick, "
+                                    + "and then saves them." : "")
+            }
+            // Save after the interrupted one, offered where it is explained:
+            // the same question as the Save button asks.
+            Button {
+                objectName: "carryOnSaveButton"
+                visible: host.saveFinishesInterruptedFirst
+                text: "Carry On"
+                onClicked: {
+                    saveConfirmDialog.leaving = false;
+                    saveConfirmDialog.open();
+                }
             }
             // What is pending after an interrupted save is the rest of that
             // save. The undo needs it gone, and says so on the button rather
@@ -587,7 +608,9 @@ Item {
         severity: SeabassDialog.Warning
         destructive: true
         title: host.saveConfirmTitle
-        headline: host.saveConfirmText
+        headline: host.saveFinishesInterruptedFirst
+            ? host.interruptedFirstText + (host.saveConfirmText.length > 0 ? " " + host.saveConfirmText : "")
+            : host.saveConfirmText
         detailText: host.saveConfirmDetail
         acceptText: host.saveConfirmAccept
         acceptObjectName: "confirmSaveButton"

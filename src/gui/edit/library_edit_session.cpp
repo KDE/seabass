@@ -12,6 +12,7 @@
 #include "gui/main_thread_shared.hpp"
 
 #include <QPointer>
+#include <QTimer>
 #include <QUrl>
 #include <QtConcurrent>
 
@@ -846,7 +847,20 @@ void LibraryEditSession::save()
         refuse(refusal);
         return;
     }
+    // The last save was cut off (a pulled stick) and could not go back:
+    // part of it is on the stick, all of it is still staged. Saved on top,
+    // the changes would land twice where they had landed, and the formats
+    // would disagree (#232). So first back to before it, then a check of
+    // the stick, then the changes (startCarryOn()).
+    if (!undoing && saveFinishesInterruptedFirst()) {
+        startCarryOn();
+        return;
+    }
+    beginSave();
+}
 
+void LibraryEditSession::beginSave()
+{
     m_savingUnit = m_changes.front()->unit();
     m_savingVerb = m_changes.front()->verb();
     m_savingOwner = m_changes.front()->owner();
@@ -1516,9 +1530,11 @@ void LibraryEditSession::onSaveFinished()
     m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
                                    [&](const auto &c) { return applied.count(c->id()) > 0; }),
                     m_changes.end());
-    if (m_savingUndo) {
+    if (m_savingUndo && m_carryOn == CarryOn::None) {
         // One that was cancelled or failed is offered again, by its
-        // button: it is no edit left to save or discard.
+        // button: it is no edit left to save or discard. (Not the restore
+        // Save runs first after an interrupted save: the changes staged
+        // are the user's, and wait for it.)
         m_changes.clear();
     }
     clearOwnerIfClean();
@@ -1744,6 +1760,30 @@ void LibraryEditSession::onSaveFinished()
         const std::string log = infrastructure::backup::operationLogForStickRoot(root.toStdString());
         summary[QStringLiteral("logUrl")] = QUrl::fromLocalFile(QString::fromStdString(log)).toString(QUrl::FullyEncoded);
     }
+    if (m_carryOn == CarryOn::Restoring) {
+        // The first step of a Save after an interrupted save: what that
+        // save wrote is back as it was before it. The changes are saved
+        // only once the stick has been looked at (checkBeforeCarryingOn()).
+        const bool restored = finished && !result.cancelled && undoRan;
+        if (restored && !m_cancelRequested) {
+            checkBeforeCarryingOn();
+            return;
+        }
+        const QString why = result.error.trimmed();
+        endCarryOn(why.isEmpty()
+                       ? QString()
+                       : QStringLiteral("Seabass could not first put back what the interrupted save had written: %1")
+                             .arg(why),
+                   result.cancelled || m_cancelRequested, restored);
+        return;
+    }
+    if (m_carryOn == CarryOn::Saving) {
+        m_carryOn = CarryOn::None;
+        const QString notes = summary.value(QStringLiteral("notes")).toString();
+        summary[QStringLiteral("notes")] =
+            QStringLiteral("Seabass first put back what the interrupted save had written, from its backup.")
+            + (notes.isEmpty() ? QString() : QLatin1Char('\n') + notes);
+    }
     m_lastSummary = summary;
 
     // Cleared before writing turns false, so nothing sees a passive save
@@ -1768,6 +1808,150 @@ void LibraryEditSession::onSaveFinished()
     if (std::exchange(m_discardAfterWrite, false) || dedupLeftOut > 0) {
         // Discard Changes while the save waited for its stick (#229); the
         // groups a cancelled clean-up did not reach (above).
+        discard();
+    }
+    releaseLockIfUnneeded();
+}
+
+bool LibraryEditSession::saveFinishesInterruptedFirst() const
+{
+    return m_interruptedSave && !m_lastBackups.empty();
+}
+
+void LibraryEditSession::startCarryOn()
+{
+    // The same restore Undo Last Save runs, while the changes stay staged
+    // as they are: m_changes is not touched, and the restore is the only
+    // change of this first step. Said as the user's save throughout.
+    m_carryOn = CarryOn::Restoring;
+    ++m_carryOnGeneration;
+    m_savingUnit = m_changes.front()->unit();
+    m_savingVerb = m_changes.front()->verb();
+    m_savingOwner = m_changes.front()->owner();
+    m_savingUndo = true;
+    m_writeCancel = application::CancellationToken();
+    m_cancelRequested = false;
+    m_savingHalf = SaveHalf::None;
+    m_barFrom = 0;
+    m_barTo = 0;
+    qCInfo(lcSave) << "session: the last save was interrupted, putting back what it wrote before saving";
+    startSave({std::make_shared<RestoreBackupsChange>(m_lastBackups)});
+}
+
+void LibraryEditSession::checkBeforeCarryingOn()
+{
+    // Still writing, and still holding what the save holds: nothing gets
+    // in between the restore and the changes.
+    m_carryOn = CarryOn::Checking;
+    const quint64 generation = ++m_carryOnGeneration;
+    setWriteProgress(QStringLiteral("Checking the stick before saving your changes"), 0, 0);
+    const std::string rekordbox = m_rekordboxPath.toStdString();
+    const std::string engine = m_enginePath.toStdString();
+    QtConcurrent::run([rekordbox, engine]() -> std::vector<std::string> {
+        try {
+            return stickProblemsBeforeCarryingOn(rekordbox, engine);
+        } catch (const std::exception &e) {
+            return {std::string("the stick could not be checked (") + e.what() + ")"};
+        } catch (...) {
+            return {std::string("the stick could not be checked")};
+        }
+    }).then(this, [this, generation](const std::vector<std::string> &problems) {
+        carryOnChecked(generation, problems);
+    });
+    // A stick that hangs the read is no stick to save to: no answer in
+    // time counts as one that could not be checked.
+    QTimer::singleShot(kCarryOnCheckLimit, this, [this, generation] {
+        carryOnChecked(generation, {std::string("the stick could not be checked in time")});
+    });
+}
+
+void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<std::string> &problems)
+{
+    if (m_carryOn != CarryOn::Checking || generation != m_carryOnGeneration) {
+        return;
+    }
+    // The other of the two answers (the check, the time limit) is late.
+    ++m_carryOnGeneration;
+    if (m_cancelRequested) {
+        endCarryOn(QString(), true, true);
+        return;
+    }
+    if (!problems.empty()) {
+        QStringList found;
+        for (const std::string &problem : problems) {
+            found << QString::fromStdString(problem);
+        }
+        endCarryOn(QStringLiteral("Seabass put back what the interrupted save had written, but then found that %1. "
+                                  "Run Check and Repair on the stick, or restore it from a backup")
+                       .arg(found.join(QStringLiteral("; "))),
+                   false, true);
+        return;
+    }
+    // Asked again: the stick may have gone, or another task taken it,
+    // while it was looked at.
+    if (const QString refusal = saveRefusal(m_changes); !refusal.isEmpty()) {
+        QString why = refusal.trimmed();
+        while (why.endsWith(QLatin1Char('.'))) {
+            why.chop(1);
+        }
+        endCarryOn(why, false, true);
+        return;
+    }
+    m_carryOn = CarryOn::Saving;
+    m_sourceReads.reset();
+    beginSave();
+}
+
+void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool restored)
+{
+    m_carryOn = CarryOn::None;
+    ++m_carryOnGeneration;
+    // Said as the user's save that did not happen: nothing of theirs is
+    // written, all of it is still staged.
+    QString said = error;
+    if (!said.isEmpty()) {
+        while (said.endsWith(QLatin1Char('.'))) {
+            said.chop(1);
+        }
+        said += QStringLiteral(". Your changes were not saved and are still staged.");
+    }
+    QVariantMap summary = {{"written", 0},
+                           {"total", pendingUnits()},
+                           {"skipped", 0},
+                           {"unit", m_savingUnit},
+                           {"verb", m_savingVerb},
+                           {"owner", m_savingOwner},
+                           {"undo", false},
+                           {"cancelled", cancelled},
+                           {"error", said},
+                           {"rolledBack", false},
+                           {"notes", restored ? QStringLiteral("Seabass put back what the interrupted save had written, "
+                                                               "from its backup. Your changes are still staged.")
+                                              : QString()},
+                           {"passive", m_writingPassively},
+                           {"backgroundTag", m_writingPassively ? m_savingTag : QString()},
+                           {"backgroundStrongId", m_writingPassively ? m_savingStrongId : QString()}};
+    if (const QString root = stickRoot(); !root.isEmpty()) {
+        const std::string log = infrastructure::backup::operationLogForStickRoot(root.toStdString());
+        summary[QStringLiteral("logUrl")] = QUrl::fromLocalFile(QString::fromStdString(log)).toString(QUrl::FullyEncoded);
+    }
+    m_savingUndo = false;
+    m_lastSummary = summary;
+    m_writingPassively = false;
+    m_savingTag.clear();
+    m_savingStrongId.clear();
+    m_sourceReads.reset();
+    setWriting(false);
+    m_lastSkippedIds.clear();
+    m_lastFoundDoneIds.clear();
+    m_lastReorderedIds.clear();
+    emit pendingChanged();
+    emit stateChanged();
+    m_registry->sessionStateChanged();
+    m_heldStickLocks.reset();
+    qCInfo(lcSave) << "session: emitting saveFinished (the changes after an interrupted save were not saved)";
+    emit saveFinished(m_lastSummary);
+    if (std::exchange(m_discardAfterWrite, false)) {
         discard();
     }
     releaseLockIfUnneeded();
