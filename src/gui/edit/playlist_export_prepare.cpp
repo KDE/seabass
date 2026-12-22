@@ -562,7 +562,7 @@ std::string catalogFilesStamp(const std::string &libraryPath)
         }
         const auto modified = fs::last_write_time(infrastructure::longPathSafe(file), ec);
         stamp += pathToUtf8(file.filename()) + " " + std::to_string(size) + " "
-                 + (ec ? std::string("?") : std::to_string(modified.time_since_epoch().count())) + "\n";
+                 + (ec ? std::string("?") : std::to_string(static_cast<long long>(modified.time_since_epoch().count()))) + "\n";
     }
     return stamp;
 }
