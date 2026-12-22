@@ -79,12 +79,20 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         // The job's purpose goes with every library of the hold, for the
         // wording: the first is the stick the job has, any other one it
         // reads from (a restore's archive), "<purpose>-source".
-        const QString purposeHere =
-            purpose.isEmpty() ? QString() : (index == 0 ? purpose : purpose + QStringLiteral("-source"));
+        // A backup's other library is the stick its archive is written to
+        // (#371), "backup-archive", named as that stick, not as the one
+        // backed up.
+        const bool archiveStick = purpose == QLatin1String("backup") && index > 0;
+        const QString purposeHere = purpose.isEmpty() ? QString()
+            : index == 0                              ? purpose
+            : archiveStick                            ? QStringLiteral("backup-archive")
+                                                      : purpose + QStringLiteral("-source");
         const QString rootHere = index == 0 ? jobRoot : sourceRoot;
+        const QString placeHere = index < writePaths.size() && !writePaths[index].isEmpty() ? writePaths[index] : rootHere;
+        const QString labelHere = archiveStick ? pathToQString(pathFromQString(placeHere).filename()) : stickLabel;
         if (auto refusal = kind == Kind::Shared
-                ? registry->enterSharedHold(id, stickLabel)
-                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly, purposeHere, rootHere)) {
+                ? registry->enterSharedHold(id, labelHere)
+                : registry->enterDirectWrite(id, labelHere, kind, !readOnly, purposeHere, rootHere)) {
             // Nothing ran: the locks taken so far wrote nothing either.
             releaseNothingWritten();
             m_refusedLibraryId = id;
@@ -101,13 +109,11 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                 activity = QStringLiteral("clone-source");
             }
             QStringList places = m_activityPlaces;
-            const QString place = index < writePaths.size() && !writePaths[index].isEmpty() ? writePaths[index]
-                                                                                           : rootHere;
-            if (!place.isEmpty()) {
-                places.prepend(place);
+            if (!placeHere.isEmpty()) {
+                places.prepend(placeHere);
             }
             const QString label = index < m_activityLabels.size() ? m_activityLabels[index]
-                : index == 0                                      ? stickLabel
+                : index == 0 || archiveStick                      ? labelHere
                                                                   : QString();
             if (const quint64 token = registry->noteHoldActivity(id, activity, places, label)) {
                 m_notes.emplace_back(id, token);
@@ -117,6 +123,14 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             m_readOnly.push_back(id);
         } else if (!hadMark && kind != Kind::Shared) {
             m_markAdded.push_back(id);
+        }
+    }
+    // A hold of no library at all (a format of a blank drive) is noted by
+    // the places setActivity() named, so Eject still names it (#371).
+    if (m_held.isEmpty() && !m_activity.isEmpty() && !m_activityPlaces.isEmpty()) {
+        if (const quint64 token = registry->noteHoldActivity(QString(), m_activity, m_activityPlaces,
+                                                             m_activityLabels.value(0, stickLabel))) {
+            m_notes.emplace_back(QString(), token);
         }
     }
     // A write to a stick another backup or restore has is refused, also one

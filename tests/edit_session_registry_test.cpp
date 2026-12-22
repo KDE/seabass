@@ -2874,6 +2874,38 @@ int main(int argc, char **argv)
         }
         assert(registry->ejectRefusal(root).isEmpty());
 
+        // A format of a blank drive holds no library: it is noted by its
+        // whole disk, so Eject of a partition of that disk mounted meanwhile
+        // still says what runs; another drive is free.
+        {
+            seabass::gui::MediaController media;
+            seabass::application::DetectedStick blank;
+            blank.devicePath = "/dev/seabass-fmt1";
+            blank.mountPoint = seabass::pathToUtf8(stick);
+            blank.label = "BLANK";
+            blank.mounted = true;
+            seabass::application::DetectedStick elsewhere;
+            elsewhere.devicePath = "/dev/seabass-fmtother1";
+            elsewhere.mountPoint = seabass::pathToUtf8(other);
+            elsewhere.label = "OTHER";
+            elsewhere.mounted = true;
+            media.sticksModel()->setSticks({blank, elsewhere});
+            registry->setMediaController(&media);
+            {
+                Hold format;
+                format.setActivity(QStringLiteral("format"), {QStringLiteral("/dev/seabass-fmt")},
+                                   {QStringLiteral("BLANK")});
+                assert(!format.acquire({QString()}, QStringLiteral("BLANK")).has_value());
+                expectEject(root, QStringLiteral("Seabass is formatting BLANK right now. Eject it when the format is "
+                                                 "done."),
+                            "blank format");
+                assert(registry->ejectRefusal(otherRoot).isEmpty() && "another drive is free");
+                assert(registry->heldLibraries() > 0 && "the row is asked again");
+            }
+            assert(registry->ejectRefusal(root).isEmpty() && "free once the format is done");
+            registry->setMediaController(nullptr);
+        }
+
         // A hold handed over (a write that outlives its page) keeps the stick.
         {
             Hold page;

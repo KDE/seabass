@@ -203,6 +203,11 @@ private:
     // task only reads it.
     bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive);
     bool archiveOnStick() const;
+    // Another listed stick the archive is written to, as {root, library
+    // id}; empty when the archive is on this stick or on the computer
+    // (#371). Held with this stick, so that stick does not save and is not
+    // ejected while the backup writes to it.
+    std::pair<QString, QString> archiveStick() const;
 
     struct PreviewResult;
     struct RunResult;

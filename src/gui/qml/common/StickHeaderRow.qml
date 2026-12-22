@@ -36,7 +36,8 @@ Rectangle {
     // null: no backup or restore is then ever seen on the stick.
     property var editRegistry: null
     // A backup or a restore has this stick (#342): "backup", "restore"
-    // (onto it) or "restore-source" (from it), and the badge says so.
+    // (onto it), "restore-source" (from it) or "backup-archive" (another
+    // stick's backup is written to it, #371), and the badge says so.
     // Eject waits for it, saying why (EditSessionRegistry.jobRefusal).
     readonly property string stickJob: {
         const reg = root.editRegistry;
@@ -387,9 +388,10 @@ Rectangle {
                             StatusBadge {
                                 objectName: "stickJobBadge"
                                 visible: root.stickJob.length > 0
-                                label: root.stickJob === "backup" ? "Backing up" : root.stickJob === "restore-source" ? "Restoring from it" : "Restoring"
+                                label: root.stickJob === "backup" ? "Backing up" : root.stickJob === "backup-archive" ? "Backup going here"
+                                    : root.stickJob === "restore-source" ? "Restoring from it" : "Restoring"
                                 badgeColor: Theme.accent
-                                iconName: root.stickJob === "backup" ? "backup" : "document-revert"
+                                iconName: root.stickJob.startsWith("backup") ? "backup" : "document-revert"
                             }
                             StatusBadge {
                                 objectName: "okToUnplugBadge"

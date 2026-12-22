@@ -380,7 +380,9 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
             return;
         }
     }
-    m_writeHold.setActivity(QStringLiteral("format"), mountPoints);
+    // Its mount points and the whole disk, so Eject and the other tasks see
+    // it also on a blank drive with no library and nothing mounted (#371).
+    m_writeHold.setActivity(QStringLiteral("format"), QStringList(mountPoints) << wholeDiskPath);
     if (auto refusal = m_writeHold.acquire({libraryId}, volumeLabel, [this, wholeDiskPath, filesystem, volumeLabel] {
             format(wholeDiskPath, filesystem, volumeLabel);
         })) {

@@ -173,12 +173,17 @@ public:
     // The sentence ejectRefusal() says for a hold of `activity`
     // (DirectWriteHold::setActivity) on the stick named `name`.
     static QString holdEjectSentence(const QString &activity, const QString &name);
+    // What a save that runs in the background with `tag` does, as the
+    // middle of a sentence ("syncing cue points on"), for every refusal
+    // it causes (#371); empty for a tag of none of the long saves.
+    static QString backgroundSaveDoing(const QString &tag);
     int heldLibraries() const;
     // What a DirectWriteHold that holds `libraryId` is doing, and where
     // (paths on the stick, or none), for ejectRefusal() (#371). One note
     // per hold, so two holds side by side on one library are each named
     // for as long as each lasts. The token for forgetHoldActivity(), or 0
-    // when the library is not held.
+    // when the library is not held. An empty `libraryId` notes a hold of
+    // no library (a format of a blank drive) by its places alone.
     quint64 noteHoldActivity(const QString &libraryId, const QString &activity, const QStringList &places,
                              const QString &stickLabel);
     // The hold that noted `token` goes (DirectWriteHold, before it lets
@@ -621,6 +626,9 @@ private:
     std::map<int, SourceReads> m_saveReads;
     int m_nextSaveRead = 0;
     quint64 m_nextHoldNote = 0;  // see noteHoldActivity()
+    // Notes of holds that hold no library (a format of a blank drive): only
+    // their places say where they work (#371).
+    std::vector<DirectHolds::HoldNote> m_looseNotes;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;

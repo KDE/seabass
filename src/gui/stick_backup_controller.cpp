@@ -29,6 +29,7 @@
 #include <filesystem>
 
 #include "gui/edit/archive_location.hpp"
+#include "application/path_key.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/stick_events.hpp"
@@ -619,11 +620,34 @@ bool StickBackupController::archiveOnStick() const
     return archiveDirIsOnStick(QFileInfo(m_archivePath).absolutePath(), m_stickRoot);
 }
 
+std::pair<QString, QString> StickBackupController::archiveStick() const
+{
+    if (archiveOnStick()) {
+        return {};
+    }
+    auto *registry = EditSessionRegistry::instance();
+    const QString root = registry->listedStickRootHolding(QFileInfo(m_archivePath).absolutePath());
+    if (root.isEmpty() || application::samePath(root.toStdString(), m_stickRoot.toStdString())) {
+        return {};
+    }
+    const QString id = registry->libraryIdForPath(root);
+    return id.isEmpty() ? std::pair<QString, QString>{} : std::pair<QString, QString>{root, id};
+}
+
 bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
+    // The stick the archive goes to, if another one (#371): verify,
+    // compact, keep and discard work on the archive there.
+    const auto [archiveRoot, archiveId] = archiveStick();
+    QStringList ids{libraryId};
+    QStringList places;
+    if (!archiveId.isEmpty() && archiveId != libraryId) {
+        ids << archiveId;
+        places = QStringList{QString(), archiveRoot};
+    }
     // Latches a pulled write only when the archive is on this stick.
-    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, std::move(retry), {}, {}, kind,
+    if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, std::move(retry), places, {}, kind,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
@@ -645,8 +669,20 @@ void StickBackupController::backUp()
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     // The stick is the backup's until the run ends (#402): no cache or
     // journal rollback of this process writes to it, and it is not ejected.
-    if (auto refusal = m_writeHold.acquire({libraryId}, m_stickLabel, [this] { backUp(); }, {m_stickRoot},
-                                          {m_stickIdAtRead}, DirectWriteHold::Kind::ExclusiveOfWrites,
+    // The stick the archive is written to, if another one (#371): held
+    // with this one, as "backup-archive", so it neither saves nor ejects
+    // meanwhile.
+    const auto [archiveRoot, archiveId] = archiveStick();
+    QStringList ids{libraryId};
+    QStringList places{m_stickRoot};
+    QStringList strongIds{m_stickIdAtRead};
+    if (!archiveId.isEmpty() && archiveId != libraryId) {
+        ids << archiveId;
+        places << archiveRoot;
+        strongIds << QString();
+    }
+    if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, [this] { backUp(); }, places,
+                                          strongIds, DirectWriteHold::Kind::ExclusiveOfWrites,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId},
                                           QStringLiteral("backup"), m_stickRoot)) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {

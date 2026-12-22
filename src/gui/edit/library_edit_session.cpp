@@ -789,6 +789,12 @@ QString LibraryEditSession::writeRefusalText() const
                               "Try again when it is done, or press Cancel on the bar at the bottom of the window.")
             .arg(stickName());
     }
+    if (const QString doing = m_writingPassively ? EditSessionRegistry::backgroundSaveDoing(m_savingTag) : QString();
+        !doing.isEmpty()) {
+        return QStringLiteral("Not changed: Seabass is %1 %2 and writes one change at a time. Try again when it is "
+                              "done, or press Cancel on the bar at the bottom of the window.")
+            .arg(doing, stickName());
+    }
     if (m_writingPassively) {
         return QStringLiteral("Not changed: Seabass is copying tracks to %1 and writes one change at a time. Try "
                               "again when the copy is done, or cancel the copy.")

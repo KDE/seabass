@@ -1420,6 +1420,207 @@ void aBackupKeepsOnlyItsStickFromSaving()
     closeSessions({&f.stickA, &f.stickB});
 }
 
+// A change held inside its save until the test lets it go: a long save
+// that is writing, as a Sync's is (#371).
+std::atomic<bool> heldSaveEntered{false};
+std::atomic<bool> letHeldSaveGo{false};
+class HeldSaveChange : public seabass::gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:held-save"); }
+    QString description() const override { return QStringLiteral("held save"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        heldSaveEntered = true;
+        while (!letHeldSaveGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+};
+
+// A save of `stick` started in the background as the Sync page will start
+// it (#371): tagged `tag`, held writing until letHeldSaveGo. The session,
+// or null when it did not start writing.
+seabass::gui::LibraryEditSession *startHeldBackgroundSave(const fs::path &stick, const char *label, const QString &tag)
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(stick), QString::fromLatin1(label), pathToQString(stick / "PIONEER"));
+    heldSaveEntered = false;
+    letHeldSaveGo = false;
+    if (!session->stage(std::make_unique<HeldSaveChange>())) {
+        return nullptr;
+    }
+    session->setBackgroundTag(tag);
+    session->saveInBackground();
+    if (!spinUntil([] { return heldSaveEntered.load(); })) {
+        return nullptr;
+    }
+    return session;
+}
+
+// A backup whose archive goes onto another stick touches that stick too
+// (#371): the stick it writes the backup to does not save, and is not
+// ejected, until the backup is done. A third stick saves all along.
+void aBackupKeepsTheStickItWritesToFromSaving()
+{
+    Fixture f;
+    const fs::path stickC = f.root / "STICKC";
+    makeStick(stickC);
+    std::error_code ec;
+    fs::create_directories(stickC / "Seabass Backups", ec);
+    listTheSticks({f.stickA, f.stickB, stickC});
+    StickJobs *jobs = StickJobs::instance();
+    auto *backup = qobject_cast<StickBackupController *>(jobs->openBackup(f.pioneer(f.stickA), {}));
+    {
+        int previews = 0;
+        const auto connection =
+            QObject::connect(backup, &StickBackupController::previewChanged, [&previews] { ++previews; });
+        backup->configure(QStringLiteral("STICKA"), f.pioneer(f.stickA), QString(),
+                          pathToQString(stickC / "Seabass Backups"));
+        spinUntil([&] { return previews > 0 && !backup->previewing(); });
+        QObject::disconnect(connection);
+    }
+    backup->backUp();
+    expect(spinUntil([] { return held.load(); }), "the backup of stick A onto stick C runs");
+    const QString saveC = QStringLiteral("Seabass is writing a backup to STICKC right now. Your changes stay staged; "
+                                         "press Save when the backup is done, or cancel the backup.");
+    const auto [errorC, writtenC] = stageAndSave(stickC, "STICKC", QStringLiteral("test:save-c"));
+    expect(errorC == saveC && writtenC == 0, "stick C, which the backup goes to, does not save", errorC.toStdString());
+    expect(padlockOf(stickC) == saveC, "its padlock says why", padlockOf(stickC).toStdString());
+    const QString ejectC = EditSessionRegistry::instance()->ejectRefusal(pathToQString(stickC));
+    expect(ejectC
+               == QStringLiteral("Seabass is writing a backup to STICKC right now. Eject it when the backup is done, "
+                                 "or cancel the backup."),
+           "nor is it ejected", ejectC.toStdString());
+    const auto [errorB, writtenB] = stageAndSave(f.stickB, "STICKB", QStringLiteral("test:save-b"));
+    expect(errorB.isEmpty() && writtenB == 1, "stick B, untouched, saves", errorB.toStdString());
+    expect(EditSessionRegistry::instance()->ejectRefusal(pathToQString(f.stickB)).isEmpty(), "and may go");
+    letGo = true;
+    spinUntil([&] { return !backup->busy() && !jobs->running(); });
+    expect(EditSessionRegistry::instance()->ejectRefusal(pathToQString(stickC)).isEmpty(),
+           "the backup done, stick C may go");
+    closeSessions({&stickC});  // what the refused save left staged goes first
+    const auto [errorAfter, writtenAfter] = stageAndSave(stickC, "STICKC", QStringLiteral("test:save-c2"));
+    expect(errorAfter.isEmpty() && writtenAfter == 1, "and saves", errorAfter.toStdString());
+    jobs->takeUnseen(backup);
+    jobs->close(backup);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    closeSessions({&f.stickA, &f.stickB, &stickC});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+
+// Per stick, not one job for the whole window (#371): a save of stick B in
+// the background goes through while stick A is backed up, and while a
+// backup of stick A is refused by a Sync saving A, a backup of stick B
+// starts beside it.
+void aBackgroundSaveWaitsOnlyForItsOwnStick()
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    StickJobs *jobs = StickJobs::instance();
+    {
+        Fixture f;
+        StickBackupController *backup = f.open(f.stickA, "STICKA");
+        backup->backUp();
+        expect(spinUntil([] { return held.load(); }), "the backup of stick A runs");
+        seabass::gui::LibraryEditSession *session =
+            registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:bg-b"))), "a change on B");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+        session->saveInBackground();
+        spinUntil([&] { return finished.count() > 0; });
+        const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+        expect(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1,
+               "B's Sync saves in the background beside A's backup", summary.value("error").toString().toStdString());
+        letGo = true;
+        spinUntil([&] { return !backup->busy() && !jobs->running(); });
+        jobs->takeUnseen(backup);
+        jobs->close(backup);
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+        closeSessions({&f.stickA, &f.stickB});
+    }
+    {
+        Fixture f;
+        letGo = true;
+        seabass::gui::LibraryEditSession *syncA = startHeldBackgroundSave(f.stickA, "STICKA", QStringLiteral("sync"));
+        expect(syncA != nullptr, "a Sync of stick A saves in the background");
+        const QString busy = QStringLiteral("Seabass is syncing cue points on STICKA right now. Wait for it, or press "
+                                            "Cancel on the bar at the bottom of the window.");
+        QSignalSpy refused(registry, &EditSessionRegistry::directWriteRefused);
+        StickBackupController *backupA = f.open(f.stickA, "STICKA");
+        backupA->backUp();
+        spinABit();
+        expect(!backupA->busy() && !jobs->running(), "a backup of stick A does not start");
+        const QString said = refused.isEmpty() ? QString() : refused.front().at(1).toString();
+        expect(said == busy + QStringLiteral(" Nothing was written."), "refused naming the Sync", said.toStdString());
+        const QString eject = registry->ejectRefusal(pathToQString(f.stickA));
+        expect(eject
+                   == QStringLiteral("USB Stick STICKA is not ejected: Seabass is syncing cue points on it. Eject it "
+                                     "when it is done, or press Cancel on the bar at the bottom of the window first."),
+               "Eject of stick A says what runs", eject.toStdString());
+        QSignalSpy writeRefused(syncA, &seabass::gui::LibraryEditSession::writeRefused);
+        expect(!syncA->stage(std::make_unique<NothingChange>(QStringLiteral("test:more-a"))), "nothing more is staged");
+        const QString notChanged = writeRefused.isEmpty() ? QString() : writeRefused.front().at(0).toString();
+        expect(notChanged
+                   == QStringLiteral("Not changed: Seabass is syncing cue points on USB Stick STICKA and writes one "
+                                     "change at a time. Try again when it is done, or press Cancel on the bar at the "
+                                     "bottom of the window."),
+               "a stage on stick A says why", notChanged.toStdString());
+        const QString closing = registry->passiveWriteCloseText();
+        expect(closing
+                   == QStringLiteral("Seabass is syncing cue points on USB Stick STICKA. The window stays open until "
+                                     "it is done. Close it then, or press Cancel on the bar at the bottom of the "
+                                     "window first."),
+               "closing the window says what runs", closing.toStdString());
+        jobs->close(backupA);
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+        letGo = false;
+        held = false;
+        StickBackupController *backupB = f.open(f.stickB, "STICKB");
+        backupB->backUp();
+        expect(spinUntil([] { return held.load(); }), "a backup of stick B starts beside A's Sync");
+        expect(registry->ejectRefusal(pathToQString(f.stickA)).startsWith(QStringLiteral("USB Stick STICKA")),
+               "A still waits for its own Sync");
+        letGo = true;
+        spinUntil([&] { return !backupB->busy() && !jobs->running(); });
+        jobs->takeUnseen(backupB);
+        jobs->close(backupB);
+        letHeldSaveGo = true;
+        spinUntil([&] { return !syncA->writing(); });
+        spinUntil([jobs] { return jobs->countForTesting() == 0; });
+        closeSessions({&f.stickA, &f.stickB});
+    }
+    {
+        // The two other long saves say what they are.
+        Fixture f;
+        struct Tagged
+        {
+            const char *tag;
+            const char *doing;
+        };
+        for (const Tagged &t : {Tagged{"rekordbox-export-sync", "syncing the rekordbox export to Engine DJ on"},
+                                Tagged{"beat-grids", "copying beat grids and waveforms on"}}) {
+            seabass::gui::LibraryEditSession *session =
+                startHeldBackgroundSave(f.stickA, "STICKA", QString::fromLatin1(t.tag));
+            expect(session != nullptr, std::string(t.tag) + " saves in the background");
+            const QString eject = registry->ejectRefusal(pathToQString(f.stickA));
+            const QString want = QStringLiteral("USB Stick STICKA is not ejected: Seabass is %1 it. Eject it when it "
+                                                "is done, or press Cancel on the bar at the bottom of the window first.")
+                                     .arg(QString::fromLatin1(t.doing));
+            expect(eject == want, std::string(t.tag) + ": Eject says what runs", eject.toStdString());
+            letHeldSaveGo = true;
+            spinUntil([&] { return session && !session->writing(); });
+            closeSessions({&f.stickA});  // once per open
+        }
+    }
+    expect(registry->holdingActivity().isEmpty() && !jobs->running(), "nothing is left held",
+           registry->holdingActivity().toStdString());
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -1524,6 +1725,8 @@ int main(int argc, char **argv)
     aJobWaitsForAnImport();
     aRestoreKeepsOnlyItsStickFromSaving();
     aBackupKeepsOnlyItsStickFromSaving();
+    aBackupKeepsTheStickItWritesToFromSaving();
+    aBackgroundSaveWaitsOnlyForItsOwnStick();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();

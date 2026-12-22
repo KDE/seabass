@@ -670,6 +670,9 @@ TestCase {
              reason: "Seabass is restoring a backup to JOBSTICK right now. Eject it when the restore is done."},
             {tag: "restore from it", job: "restore-source", badge: "Restoring from it",
              reason: "Seabass is restoring a backup from JOBSTICK right now. Eject it when the restore is done."},
+            // Another stick's backup is written to this one (#371).
+            {tag: "backup written here", job: "backup-archive", badge: "Backup going here",
+             reason: "Seabass is writing a backup to JOBSTICK right now. Eject it when the backup is done, or cancel the backup."},
         ];
     }
     function test_zz_aStickJobIsSaidOnTheRowAndEjectWaits(data) {

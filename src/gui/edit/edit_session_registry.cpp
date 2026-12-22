@@ -134,7 +134,9 @@ namespace
 // and the window do not wait for a backup that can take an hour.
 bool countsAsWrite(const QString &purpose)
 {
-    return purpose != QLatin1String("backup");
+    // Neither reading a stick for its backup nor writing that backup's
+    // archive onto another stick writes a library (#371).
+    return purpose != QLatin1String("backup") && purpose != QLatin1String("backup-archive");
 }
 
 }  // namespace
@@ -395,10 +397,10 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
         }
         const QString label = session->stickLabel();
         const QString name = label.isEmpty() ? QStringLiteral("The stick") : QStringLiteral("USB Stick ") + label;
-        if (session->writingPassively() && session->runningBackgroundTag() == QLatin1String("dedup")) {
-            return QStringLiteral("%1 is not ejected: Seabass is cleaning up duplicates on it. Eject it when it is "
-                                  "done, or press Cancel on the bar at the bottom of the window first.")
-                .arg(name);
+        if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+            return QStringLiteral("%1 is not ejected: Seabass is %2 it. Eject it when it is done, or press Cancel on "
+                                  "the bar at the bottom of the window first.")
+                .arg(name, doing);
         }
         if (session->writingPassively()) {
             return QStringLiteral("%1 is not ejected: Seabass is copying tracks to it. Eject it when the copy is "
@@ -417,14 +419,43 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     // Places are compared as written (pathIsAtOrUnder is lexical), which
     // holds since every root comes from the same mount list.
     const QString mountedId = m_mediaController ? m_mediaController->libraryIdForMountPoint(mountPoint) : QString();
+    // The device the stick at this mount point is on, for a hold that names
+    // its drive by device (a format: the whole disk, "/dev/sdb" for
+    // "/dev/sdb1").
+    QString device;
+    if (m_mediaController) {
+        for (const application::DetectedStick &stick : m_mediaController->sticksModel()->sticks()) {
+            if (!stick.mountPoint.empty() && application::samePath(stick.mountPoint, mount)) {
+                device = QString::fromStdString(stick.devicePath);
+                break;
+            }
+        }
+    }
     const auto onThisStick = [&](const QStringList &places, const QString &id) {
         if (places.isEmpty()) {
             return !mountedId.isEmpty() && id == mountedId;
         }
         return std::any_of(places.begin(), places.end(), [&](const QString &place) {
-            return !place.isEmpty() && application::pathIsAtOrUnder(place.toStdString(), mount);
+            if (place.isEmpty()) {
+                return false;
+            }
+            // The device itself, or a partition of it: "/dev/sdb1",
+            // "/dev/nvme0n1p1", "/dev/disk4s1".
+            if (!device.isEmpty() && (device == place
+                                      || (device.startsWith(place) && device.size() > place.size()
+                                          && (device.at(place.size()).isDigit() || device.at(place.size()) == u'p'
+                                              || device.at(place.size()) == u's')))) {
+                return true;
+            }
+            return application::pathIsAtOrUnder(place.toStdString(), mount);
         });
     };
+    for (const auto &note : m_looseNotes) {
+        if (onThisStick(note.places, QString())) {
+            const QString name = note.label.isEmpty() ? jobStickName(mountPoint) : note.label;
+            return holdEjectSentence(note.activity, name);
+        }
+    }
     for (const auto &[id, holds] : m_directHolds) {
         if (!holds.any()) {
             continue;
@@ -505,7 +536,7 @@ QString EditSessionRegistry::holdEjectSentence(const QString &activity, const QS
 
 int EditSessionRegistry::heldLibraries() const
 {
-    int held = 0;
+    int held = static_cast<int>(m_looseNotes.size());
     for (const auto &[id, holds] : m_directHolds) {
         held += holds.any() ? 1 : 0;
     }
@@ -515,8 +546,17 @@ int EditSessionRegistry::heldLibraries() const
 quint64 EditSessionRegistry::noteHoldActivity(const QString &libraryId, const QString &activity,
                                               const QStringList &places, const QString &stickLabel)
 {
+    if (libraryId.isEmpty()) {
+        if (places.isEmpty()) {
+            return 0;
+        }
+        const quint64 token = ++m_nextHoldNote;
+        m_looseNotes.push_back({token, activity, places, stickLabel});
+        emit holdsChanged();
+        return token;
+    }
     const auto it = m_directHolds.find(libraryId);
-    if (libraryId.isEmpty() || it == m_directHolds.end() || !it->second.any()) {
+    if (it == m_directHolds.end() || !it->second.any()) {
         return 0;
     }
     const quint64 token = ++m_nextHoldNote;
@@ -527,8 +567,18 @@ quint64 EditSessionRegistry::noteHoldActivity(const QString &libraryId, const QS
 
 void EditSessionRegistry::forgetHoldActivity(const QString &libraryId, quint64 token)
 {
+    if (token == 0) {
+        return;
+    }
+    if (libraryId.isEmpty()) {
+        m_looseNotes.erase(std::remove_if(m_looseNotes.begin(), m_looseNotes.end(),
+                                          [token](const auto &note) { return note.token == token; }),
+                           m_looseNotes.end());
+        emit holdsChanged();
+        return;
+    }
     const auto it = m_directHolds.find(libraryId);
-    if (token == 0 || it == m_directHolds.end()) {
+    if (it == m_directHolds.end()) {
         return;
     }
     auto &notes = it->second.notes;
@@ -563,11 +613,10 @@ QString EditSessionRegistry::passiveWriteCloseText() const
 {
     for (const auto &[id, session] : m_sessions) {
         if (session->writing() && session->writingPassively()) {
-            if (session->runningBackgroundTag() == QLatin1String("dedup")) {
-                return QStringLiteral("Seabass is cleaning up duplicates on %1. The window stays open until it is "
-                                      "done. Close it then, or press Cancel on the bar at the bottom of the window "
-                                      "first.")
-                    .arg(session->stickName());
+            if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+                return QStringLiteral("Seabass is %1 %2. The window stays open until it is done. Close it then, or "
+                                      "press Cancel on the bar at the bottom of the window first.")
+                    .arg(doing, session->stickName());
             }
             return QStringLiteral("Seabass is copying tracks to %1. The window stays open until the copy is done. "
                                   "Close it then, or cancel the copy first.")
@@ -1023,18 +1072,40 @@ QString EditSessionRegistry::heldInProcessSentence(const QString &libraryId, con
         return jobSentence(it->second.purpose, name);
     }
     const bool writing = (it != m_directHolds.end() && it->second.writes > 0) || (session && session->writing());
-    if (session && session->writing() && session->runningBackgroundTag() == QLatin1String("dedup")) {
-        return QStringLiteral("Seabass is cleaning up duplicates on %1 right now. Wait for it, or press Cancel on the "
-                              "bar at the bottom of the window.")
-            .arg(name);
+    if (session && session->writing()) {
+        if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+            return QStringLiteral("Seabass is %1 %2 right now. Wait for it, or press Cancel on the bar at the bottom "
+                                  "of the window.")
+                .arg(doing, name);
+        }
     }
     return (writing ? QStringLiteral("Another Seabass task is writing to %1 right now.")
                     : QStringLiteral("A recording from %1 is being saved as FLAC right now."))
         .arg(name);
 }
 
+QString EditSessionRegistry::backgroundSaveDoing(const QString &tag)
+{
+    if (tag == QLatin1String("dedup")) {
+        return QStringLiteral("cleaning up duplicates on");
+    }
+    if (tag == QLatin1String("sync")) {
+        return QStringLiteral("syncing cue points on");
+    }
+    if (tag == QLatin1String("rekordbox-export-sync")) {
+        return QStringLiteral("syncing the rekordbox export to Engine DJ on");
+    }
+    if (tag == QLatin1String("beat-grids")) {
+        return QStringLiteral("copying beat grids and waveforms on");
+    }
+    return {};
+}
+
 QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &name)
 {
+    if (purpose == QLatin1String("backup-archive")) {
+        return QStringLiteral("Seabass is writing a backup to %1 right now.").arg(name);
+    }
     if (purpose == QLatin1String("restore")) {
         return QStringLiteral("Seabass is restoring a backup to %1 right now.").arg(name);
     }
@@ -1059,14 +1130,14 @@ QString jobDoneWhen(const QString &purpose)
     if (purpose == QLatin1String("copy")) {
         return QStringLiteral("when the copy is done, or cancel the copy.");
     }
-    return purpose == QLatin1String("backup") ? QStringLiteral("when the backup is done, or cancel the backup.")
+    return purpose.startsWith(QLatin1String("backup")) ? QStringLiteral("when the backup is done, or cancel the backup.")
                                               : QStringLiteral("when the restore is done.");
 }
 }  // namespace
 
 QString EditSessionRegistry::jobNextStep(const QString &purpose)
 {
-    if (purpose == QLatin1String("backup") || purpose.startsWith(QLatin1String("restore"))) {
+    if (purpose.startsWith(QLatin1String("backup")) || purpose.startsWith(QLatin1String("restore"))) {
         return QStringLiteral(" Nothing was written. Try again ") + jobDoneWhen(purpose);
     }
     return QStringLiteral(" Nothing was written.");
