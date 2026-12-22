@@ -84,7 +84,9 @@ public:
     explicit OtherProgram(fs::path file) : m_file(std::move(file))
     {
         infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
-            const bool refused = m_open && path == pathToUtf8(m_file);
+            // As a path, not by spelling: a save may write it with either
+            // slash on Windows.
+            const bool refused = m_open && pathFromUtf8(path) == m_file;
             m_asked += refused ? 1 : 0;
 #if defined(_WIN32)
             return false;  // the open file refuses by itself
