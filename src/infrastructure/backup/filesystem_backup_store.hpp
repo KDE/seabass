@@ -249,9 +249,17 @@ public:
     // For an undo that restores several records and must not start on the
     // first unless every one of them is there.
     bool isRestorable(const std::string &id) const;
+    // The identity written into the record `id` when it was made
+    // (BackupRecord::identity); empty when it has none (made before 1.1)
+    // or is not there.
+    std::string identityOf(const std::string &id) const;
     bool remove(const std::string &id) override;
 
 private:
+    // remove() for a record the store made and clears away again before
+    // anyone was given its name (a pre-restore copy made again, or rolled
+    // back): its name may be made again (nameTakenBefore() in the .cpp).
+    bool removeUnnamed(const std::string &id);
     // Paths on the stick are stored relative to it, so a backup still
     // restores after the stick comes back at a different mount point or
     // drive letter. See CurrentManifestFormatVersion in the .cpp.

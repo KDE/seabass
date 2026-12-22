@@ -1008,8 +1008,10 @@ int main()
         assert(result.appliedIds == QStringList{QStringLiteral("cleanup:moves")}
                && "the follow-up is the save's own step, not a change the page staged");
         bool engineBackedUp = false;
+        // (contains: the second run makes its record in the same second as
+        // the first, and a name is never made twice, so it may carry -1.)
         for (const UndoableBackup &backup : result.backups) {
-            engineBackedUp = engineBackedUp || backup.id.endsWith(QStringLiteral("-engine-import-counter"));
+            engineBackedUp = engineBackedUp || backup.id.contains(QStringLiteral("-engine-import-counter"));
         }
         assert(engineBackedUp && "and it is backed up with the save, so Undo Last Save puts it back too");
     }

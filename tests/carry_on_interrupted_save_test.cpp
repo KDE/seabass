@@ -43,6 +43,11 @@
 // - case 12: a check that does not answer in time ends the save.
 // - case 13: Save All from the quit dialog: refused unless asked, carried
 //   on when the dialog said so.
+// - case 18: Undo Last Save restores the very records its save made: one
+//   gone refuses with nothing restored; one whose name another record
+//   took since refuses too; a record name is never made twice by one
+//   Seabass; a record made before 1.1 (no identity) is undone by its
+//   name, as before.
 // - case 14: a database file that could not be seen when the save ended is
 //   named as one Seabass cannot tell about; one it saw is not.
 // - case 17: a restore cut off as well, after a save that spelled its files
@@ -946,6 +951,113 @@ int main(int argc, char **argv)
         check(error.empty(), "case 17: what the restore wrote is not something else's change: " + error);
         check(stick.lines() == std::vector<int>{1, 1, 1}, "case 17: the line once in each (lines " + said(stick.lines()) + ")");
         std::cout << "case 17 (the restore cut off too, its files spelled another way) done\n";
+    }
+
+    // ---- 18. Undo restores the records its save made, known by identity --------------------------------
+    {
+        const auto backupsOf = [](const Stick &stick) { return stick.root / "Seabass" / "backups"; };
+        const auto recordsOf = [&](const Stick &stick) {
+            std::vector<fs::path> out;
+            std::error_code ec;
+            for (const auto &entry : fs::directory_iterator(backupsOf(stick), ec)) {
+                if (entry.is_directory()) {
+                    out.push_back(entry.path());
+                }
+            }
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto plainSave = [&](LibraryEditSession *session, const Stick &stick, const QString &id) {
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick.files(), false, Line, id));
+            session->save();
+            return finishOne(finished);
+        };
+        // 15a. A record of the last save is gone: nothing is restored.
+        {
+            Stick stick(scratch / "eighteen-a");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18a"), stick);
+            const QVariantMap saved = plainSave(session, stick, QStringLiteral("test:18a"));
+            check(saved.value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1}, "case 18a: saved");
+            for (const fs::path &record : recordsOf(stick)) {
+                fs::remove_all(record);
+            }
+            const QVariantMap undone = undo(session);
+            const QString error = undone.value("error").toString();
+            check(error.contains(QStringLiteral("are no longer on the stick as the last save made them"))
+                      && error.contains(QStringLiteral("Nothing was restored, and the stick stays as it is now. To put "
+                                                       "back files from an older backup, use Manage Backups.")),
+                  "case 18a: Undo says what, why and what next: " + error.toStdString());
+            check(stick.lines() == std::vector<int>{1, 1, 1}, "case 18a: and restores nothing");
+            session->discard();
+            std::cout << "case 18a (a record gone: nothing restored) done\n";
+        }
+        // 15b. Another record took the name of the last save's record: it
+        // is not taken for it.
+        {
+            Stick stick(scratch / "eighteen-b");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18b"), stick);
+            const QVariantMap saved = plainSave(session, stick, QStringLiteral("test:18b"));
+            check(saved.value("error").toString().isEmpty(), "case 18b: saved");
+            const std::vector<fs::path> made = recordsOf(stick);
+            check(!made.empty(), "case 18b: the save made a record");
+            // Another record (as another Seabass would make one), under the
+            // name of the save's own: it holds the stand-ins as they are now.
+            infrastructure::backup::FilesystemBackupStore store(pathToUtf8(backupsOf(stick)));
+            const auto other = store.backup(stick.files(), "other");
+            fs::remove_all(made.front());
+            fs::rename(pathFromUtf8(other.path), made.front());
+            const QVariantMap undone = undo(session);
+            const QString error = undone.value("error").toString();
+            check(error.contains(QStringLiteral("another backup was made under the same name since")),
+                  "case 18b: Undo refuses, saying why: " + error.toStdString());
+            check(stick.lines() == std::vector<int>{1, 1, 1}, "case 18b: and restores nothing (lines " + said(stick.lines()) + ")");
+            session->discard();
+            std::cout << "case 18b (another record under the same name: refused) done\n";
+        }
+        // 15c. A record name is never made twice by one Seabass, even in
+        // the same second once the first record is gone.
+        {
+            Stick stick(scratch / "eighteen-c");
+            infrastructure::backup::FilesystemBackupStore store(pathToUtf8(backupsOf(stick)));
+            bool sameSecond = false;
+            for (int attempt = 0; attempt < 5 && !sameSecond; ++attempt) {
+                const auto first = store.backup(stick.files(), "twice");
+                store.remove(first.id);
+                const auto second = store.backup(stick.files(), "twice");
+                sameSecond = first.id.substr(0, 15) == second.id.substr(0, 15);
+                check(second.id != first.id, "case 18c: a new name, not " + first.id);
+                check(!second.identity.empty() && second.identity != first.identity, "case 18c: and its own identity");
+                store.remove(second.id);
+            }
+            check(sameSecond, "case 18c: two records were made within one second");
+            std::cout << "case 18c (a record name is never made twice) done\n";
+        }
+        // 15d. A record made before 1.1, with no identity, taken up from an
+        // interrupted save's note: undone by its name, as before.
+        {
+            Stick stick(scratch / "eighteen-d");
+            LibraryEditSession *first = open(QStringLiteral("lib-s5-18d"), stick);
+            check(pullMidSave(first, stick), "case 18d: the pull leaves an interrupted save");
+            first->discard();
+            registry.closeSession(QStringLiteral("lib-s5-18d"));
+            pulled = false;
+            int stripped = 0;
+            for (const fs::path &record : recordsOf(stick)) {
+                stripped += fs::remove(record / ".identity") ? 1 : 0;
+            }
+            check(stripped > 0, "case 18d: the records lose their identity, as one made before 1.1 has none");
+            LibraryEditSession *later = open(QStringLiteral("lib-s5-18d-later"), stick);
+            later->setStickPresent(false, QStringLiteral("hardware"));
+            later->setStickPresent(true, QStringLiteral("hardware"));
+            check(later->canUndo(), "case 18d: a later session takes the interrupted save up");
+            const QVariantMap undone = undo(later);
+            check(undone.value("error").toString().isEmpty() && stick.asBefore(),
+                  "case 18d: and undoes it by name (lines " + said(stick.lines()) + ") "
+                      + undone.value("error").toString().toStdString());
+            std::cout << "case 18d (a record without identity: undone as before) done\n";
+        }
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

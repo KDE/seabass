@@ -166,23 +166,39 @@ void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
+    // Every record there, and each the very one the save made: a record
+    // that went (deleted to free room, or in Manage Backups) may have
+    // left its name to a later one, which is not this save's way back.
+    // Known by the identity written into it; a record made before 1.1
+    // has none, and is taken by its name as before.
     QStringList missing;
+    QStringList replaced;
     for (const UndoableBackup &backup : m_backups) {
         infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
         if (!store.isRestorable(backup.id.toStdString())) {
             missing << backup.id;
+        } else if (!backup.identity.isEmpty()
+                   && store.identityOf(backup.id.toStdString()) != backup.identity.toStdString()) {
+            replaced << backup.id;
         }
     }
-    if (!missing.isEmpty()) {
-        ctx.log().record("undo: refused, " + std::to_string(missing.size()) + " of "
-                         + std::to_string(m_backups.size()) + " backup(s) are gone: "
-                         + missing.join(QStringLiteral(", ")).toStdString());
+    if (!missing.isEmpty() || !replaced.isEmpty()) {
+        ctx.log().record("undo: refused, " + std::to_string(missing.size() + replaced.size()) + " of "
+                         + std::to_string(m_backups.size()) + " backup(s) are gone"
+                         + (missing.isEmpty() ? std::string() : ": " + missing.join(QStringLiteral(", ")).toStdString())
+                         + (replaced.isEmpty() ? std::string()
+                                               : " (another backup now has the name of "
+                                                     + replaced.join(QStringLiteral(", ")).toStdString() + ")"));
+        const QStringList gone = missing + replaced;
         return ChangeOutcome::failure(
-            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and they are no longer on the stick (%3). "
-                           "Nothing was restored.")
-                .arg(missing.size())
+            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and they are no longer on the stick as the "
+                           "last save made them (%3)%4. Nothing was restored, and the stick stays as it is now. To "
+                           "put back files from an older backup, use Manage Backups.")
+                .arg(gone.size())
                 .arg(m_backups.size())
-                .arg(missing.join(QStringLiteral(", "))));
+                .arg(gone.join(QStringLiteral(", ")))
+                .arg(replaced.isEmpty() ? QString()
+                                        : QStringLiteral(": another backup was made under the same name since")));
     }
 
     // Everything the restores are about to overwrite, so a failure part-way

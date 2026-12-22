@@ -26,6 +26,12 @@ struct UndoableBackup
     // what it puts back only while that is a stick root (infrastructure::paths::makeFolderOnStick, #308).
     // Empty: derived from the spelling of backupDir, "<root>/Seabass/backups", or not known to be on a stick.
     QString stickRoot;
+    // The record's identity as the save that made it knew it
+    // (application::BackupRecord::identity): Undo Last Save restores the
+    // record only while it still has it, so a record of the same name made
+    // later is never taken for it. Empty for a record made before 1.1,
+    // which has none: restored by its name, as before.
+    QString identity;
 };
 
 }  // namespace seabass::gui

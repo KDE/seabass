@@ -176,8 +176,9 @@ void LibraryEditSession::adoptInterruptedSave()
         // went is not one to restore from; the save wrote nothing it
         // covers yet, since it is made before the files it holds change.
         if (store.isRestorable(id)) {
+            // Taken up as it is now: what Undo then restores is this record.
             found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id),
-                             QString::fromStdString(stickRootString())});
+                             QString::fromStdString(stickRootString()), QString::fromStdString(store.identityOf(id))});
         }
     }
     if (found.empty()) {

@@ -29,6 +29,8 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <random>
 #include <fstream>
 #include <set>
 #include <exception>
@@ -59,6 +61,12 @@ namespace
 // they never collide with a real backed-up file's basename.
 constexpr const char *ManifestFileName = ".manifest";
 constexpr const char *DescriptionFileName = ".description";
+// A random token, written into a record before its manifest: what Undo
+// Last Save checks a record by, since a name can be taken again by a
+// record made later (identityOf()). Seabass 1.0.x reads only the manifest
+// and the archive, so a record with this file restores there as before;
+// a record without it was made before 1.1.
+constexpr const char *IdentityFileName = ".identity";
 constexpr const char *OriginKey = "ORIGIN";
 // One line per file the record holds as absent; see recordAbsent().
 constexpr const char *AbsentKey = "ABSENT";
@@ -72,6 +80,46 @@ constexpr const char *MovedKey = "MOVED";
 std::string timestampNow()
 {
     return utcTimestamp(std::chrono::system_clock::now(), "%Y%m%dT%H%M%S");
+}
+
+// A new record's identity: 128 random bits as hex.
+std::string newIdentity()
+{
+    static std::mutex mutex;
+    static std::mt19937_64 engine{[] {
+        std::random_device device;
+        return (static_cast<std::uint64_t>(device()) << 32) ^ device()
+               ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    }()};
+    std::lock_guard lock(mutex);
+    char out[33];
+    std::snprintf(out, sizeof(out), "%016llx%016llx", static_cast<unsigned long long>(engine()),
+                  static_cast<unsigned long long>(engine()));
+    return out;
+}
+
+// Every record folder this process removed once it was a record (released
+// to free room, pruned, deleted in Manage Backups or Free Up Space): never
+// made again under the same name, so an undo that still names it finds it
+// missing rather than another record in its place. Another process may
+// still take such a name: the identity check covers that
+// (RestoreBackupsChange). A copy the store clears away before anyone has
+// its name (removeUnnamed()) leaves its name free.
+std::mutex releasedNamesMutex;
+std::set<std::string> &releasedNames()
+{
+    static std::set<std::string> released;
+    return released;
+}
+bool nameTakenBefore(const std::string &dir)
+{
+    std::lock_guard lock(releasedNamesMutex);
+    return releasedNames().count(dir) != 0;
+}
+void noteNameReleased(const std::string &dir)
+{
+    std::lock_guard lock(releasedNamesMutex);
+    releasedNames().insert(dir);
 }
 
 std::string sanitize(const std::string &label)
@@ -88,7 +136,7 @@ std::uint64_t directorySize(const fs::path &dir)
     std::error_code ec;
     for (const auto &entry : fs::recursive_directory_iterator(dir, ec)) {
         if (entry.is_regular_file() && entry.path().filename() != ManifestFileName &&
-            entry.path().filename() != DescriptionFileName) {
+            entry.path().filename() != DescriptionFileName && entry.path().filename() != IdentityFileName) {
             // A failed file_size() returns uintmax_t(-1); adding it
             // makes the record about 16 exabytes, and the caller that
             // frees space then stops after one backup believing it has
@@ -743,10 +791,12 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
     // records inside one second, so a directory that already exists is
     // never reused: two records landing in one directory would overwrite
     // each other's contents, defeating the point of backing up first.
+    // Nor is the name of a record this process made and that is gone
+    // since: an undo may still name it (nameTakenBefore()).
     std::string baseId = timestampNow() + "-" + sanitize(label);
     std::string id = baseId;
     fs::path dir = m_baseDirectory / pathFromUtf8(id);
-    for (int suffix = 1; fs::exists(dir); ++suffix) {
+    for (int suffix = 1; fs::exists(dir) || nameTakenBefore(pathToUtf8(dir)); ++suffix) {
         id = baseId + "-" + std::to_string(suffix);
         dir = m_baseDirectory / pathFromUtf8(id);
     }
@@ -771,7 +821,13 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
     // any failure loses nothing that was ever complete.
     std::vector<std::pair<std::string, std::string>> written;
     std::uint64_t archiveBytes = 0;
+    const std::string identity = newIdentity();
     try {
+        // Before the manifest, which makes the record one: a record
+        // listed has its identity.
+        if (!writeFileDurablyAtomic(pathToUtf8(dir / IdentityFileName), identity + "\n")) {
+            throw std::runtime_error("could not write the identity of backup " + id + " under " + pathToUtf8(m_baseDirectory));
+        }
         std::tie(written, archiveBytes) = writeArchiveEntries(dir, filePaths, mayLeaveOut);
         Manifest manifest;
         manifest.version = ManifestFormatVersion;
@@ -793,6 +849,7 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
 
     BackupRecord record;
     record.id = id;
+    record.identity = identity;
     record.path = pathToUtf8(dir);
     record.label = label;
     record.origin = origin;
@@ -1233,6 +1290,7 @@ BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const st
 
     BackupRecord record;
     record.id = id;
+    record.identity = identityOf(id);
     record.path = pathToUtf8(dir);
     record.sizeBytes = archiveBytes;
     for (const auto &[entryName, recorded] : manifest.entries) {
@@ -1399,7 +1457,7 @@ FilesystemBackupStore::DirectoryState &FilesystemBackupStore::stateFor(const fs:
             continue;
         }
         const std::string name = pathToUtf8(entry.path().filename());
-        if (name != ManifestFileName && name != DescriptionFileName) {
+        if (name != ManifestFileName && name != DescriptionFileName && name != IdentityFileName) {
             std::error_code sizeEc;  // see directorySize(): -1 would make this 16 EB
             const std::uintmax_t bytes = entry.file_size(sizeEc);
             if (!sizeEc) {
@@ -1445,6 +1503,7 @@ std::vector<BackupRecord> FilesystemBackupStore::list()
         size_t dash = record.id.find('-');
         record.label = dash == std::string::npos ? "" : record.id.substr(dash + 1);
         record.description = infrastructure::readWholeFile(entry.path() / DescriptionFileName).value_or(std::string());
+        record.identity = identityOf(record.id);
         record.sizeBytes = directorySize(entry.path());
         const Manifest manifest = readManifest(entry.path());
         // A manifest that is there and cannot be read says nothing about
@@ -1518,6 +1577,7 @@ application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
         // wrong.
         std::error_code ec;
         const auto removal = removeTree(pathFromUtf8(record.path), m_baseDirectory);
+        noteNameReleased(record.path);
         if (!removal.ok() || existsAsWindowsSaysIt(longPathSafe(pathFromUtf8(record.path)), ec) || ec) {
             tellRecordStayed(record.id, removal);
             result.failed++;
@@ -1558,6 +1618,7 @@ std::uint64_t FilesystemBackupStore::releaseAutomaticBackups(std::uint64_t bytes
             continue;
         }
         const auto removal = removeTree(pathFromUtf8(automatic[i].path), m_baseDirectory);
+        noteNameReleased(automatic[i].path);
         if (removal.ok()) {
             freed += automatic[i].sizeBytes;
             if (released) {
@@ -1579,6 +1640,15 @@ void FilesystemBackupStore::setDescription(const std::string &id, const std::str
     }
     std::ofstream out(dir / DescriptionFileName, std::ios::trunc);
     out << description;
+}
+
+std::string FilesystemBackupStore::identityOf(const std::string &id) const
+{
+    std::string text = infrastructure::readWholeFile(recordDirFor(m_baseDirectory, id) / IdentityFileName).value_or(std::string());
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {
+        text.pop_back();
+    }
+    return text;
 }
 
 bool FilesystemBackupStore::isRestorable(const std::string &id) const
@@ -1848,7 +1918,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             if (std::any_of(copy.filePaths.begin(), copy.filePaths.end(), [&](const std::string &recorded) {
                     return isLeftOut(pathToUtf8(resolveRecordedPath(recorded)));
                 })) {
-                if (!remove(copy.id)) {
+                if (!removeUnnamed(copy.id)) {
                     throw std::runtime_error("the copy " + copy.id + " holds the log of a damaged database and could not be removed");
                 }
                 std::vector<std::string> sidecars;
@@ -1865,7 +1935,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
                 copy = makeRecord(currentPaths, "pre-restore", {}, BackupOrigin::UserRequested, damaged);
             }
             if (copy.filePaths.empty() && moves.empty()) {
-                remove(copy.id); // every file was left out
+                removeUnnamed(copy.id); // every file was left out
             } else {
                 m_lastPreRestoreId = copy.id;
             }
@@ -1994,7 +2064,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // a stick that has just run out of room it would be the thing
         // taking the room. Once a file has been put back it stays: it is
         // the last safe state if the caller's rollback fails too.
-        remove(*m_lastPreRestoreId);
+        removeUnnamed(*m_lastPreRestoreId);
         m_lastPreRestoreId.reset();
     }
     return restored;
@@ -2116,6 +2186,15 @@ std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std
 }
 
 bool FilesystemBackupStore::remove(const std::string &id)
+{
+    const bool removed = removeUnnamed(id);
+    if (removed) {
+        noteNameReleased(pathToUtf8(recordDirFor(m_baseDirectory, id)));
+    }
+    return removed;
+}
+
+bool FilesystemBackupStore::removeUnnamed(const std::string &id)
 {
     fs::path dir = recordDirFor(m_baseDirectory, id);
     if (dir.empty()) {

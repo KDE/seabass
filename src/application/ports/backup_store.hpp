@@ -26,6 +26,10 @@ enum class BackupOrigin
 struct BackupRecord
 {
     std::string id;         // directory name, sorts chronologically (e.g. "20260826T193000-hot-cues")
+    // What this record is, apart from its name: a random token written
+    // into the record when it is made (FilesystemBackupStore::identityOf).
+    // Empty for a record made by a Seabass before 1.1, which has none.
+    std::string identity;
     std::string path;       // full path to the backup directory
     std::string label;
     std::string description;  // user-editable free text, empty unless set via setDescription()
