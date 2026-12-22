@@ -70,6 +70,12 @@ a time outside the copy's window (two seconds of slack for FAT), a file now a
 folder or the other way round, or a place that cannot be looked at. A file
 that is shorter than sent is accepted: a pull cuts writes, and unflushed
 bytes never arrive. A path that existed before the run is never in the record.
+A folder has no time to check, so OK removes only paths the page showed: one
+of the record that came back since the list was shown refuses it all. The
+list is read in a worker, never on the GUI thread. The offer stays until the
+run again has the write hold, so a lock held elsewhere at OK leaves it for
+later. A refusal or a removal cut short keeps the record: the stick counts as
+written, and coming back offers Carry On again, never a run by itself.
 
 ## Slice 1 behaviour
 

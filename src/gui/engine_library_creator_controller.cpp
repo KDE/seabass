@@ -135,7 +135,7 @@ void EngineLibraryCreatorController::cancelWrite()
 
 bool EngineLibraryCreatorController::canCarryOn() const
 {
-    return m_rerun.carryOnOffered() && !m_busy;
+    return m_rerun.carryOnOffered() && !m_busy && !m_carryOnLooking;
 }
 
 bool EngineLibraryCreatorController::sameStickAsRead() const
@@ -145,34 +145,48 @@ bool EngineLibraryCreatorController::sameStickAsRead() const
     return !now.isEmpty() && now == m_strongIdAtRead;
 }
 
-// The same stick first, then what the stopped copy left, looked at here
-// on the GUI thread: a few looks at the folders it made, no more.
+// The same stick first, then what the stopped copy left, looked at in a
+// worker: a stick that answers slowly must not hold the page up.
 void EngineLibraryCreatorController::carryOn()
 {
     if (!canCarryOn()) {
         return;
     }
     if (!sameStickAsRead()) {
-        setErrorMessage(QStringLiteral("This USB stick is not the one the library was being created on. Put that "
+        setErrorMessage(QStringLiteral("This USB Stick is not the one the library was being created on. Put that "
                                        "stick in to carry on."));
         return;
     }
-    const infrastructure::engine::MadeOnTargetFound found = infrastructure::engine::findMadeOnTarget(m_madeOnStick);
-    if (!found.refusal.empty()) {
-        setErrorMessage(QString::fromStdString(found.refusal));
-        return;
-    }
-    if (found.present.empty()) {
-        m_rerun.takeCarryOn();
-        startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, {});
-        return;
-    }
-    setErrorMessage({});
-    m_carryOnRemoves.clear();
-    for (const std::string &place : found.present) {
-        m_carryOnRemoves.append(pathToQString(pathFromUtf8(place)));
-    }
+    m_carryOnLooking = true;
+    const quint64 record = m_madeOnStickGeneration;
     emit carryOnChanged();
+    QtConcurrent::run([made = m_madeOnStick] { return infrastructure::engine::findMadeOnTarget(made); })
+        .then(this, [this, record](const infrastructure::engine::MadeOnTargetFound &found) {
+            m_carryOnLooking = false;
+            // Only for the offer it was asked for: a run, another record,
+            // the offer gone or another stick since, and it says nothing.
+            if (!canCarryOn() || record != m_madeOnStickGeneration || !sameStickAsRead()) {
+                emit carryOnChanged();
+                return;
+            }
+            if (!found.refusal.empty()) {
+                emit carryOnChanged();
+                setErrorMessage(QString::fromStdString(found.refusal));
+                return;
+            }
+            if (found.present.empty()) {
+                // The offer goes only once the run has the hold (begin()).
+                startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, {}, {});
+                emit carryOnChanged();
+                return;
+            }
+            setErrorMessage({});
+            m_carryOnRemoves.clear();
+            for (const std::string &place : found.present) {
+                m_carryOnRemoves.append(pathToQString(pathFromUtf8(place)));
+            }
+            emit carryOnChanged();
+        });
 }
 
 void EngineLibraryCreatorController::confirmCarryOn()
@@ -183,15 +197,20 @@ void EngineLibraryCreatorController::confirmCarryOn()
     if (!sameStickAsRead()) {
         m_carryOnRemoves.clear();
         emit carryOnChanged();
-        setErrorMessage(QStringLiteral("This USB stick is not the one the library was being created on. Put that "
+        setErrorMessage(QStringLiteral("This USB Stick is not the one the library was being created on. Put that "
                                        "stick in to carry on."));
         return;
     }
     // Looked at once more in the worker, under the hold, right before
-    // anything goes: what is listed here is only what was there a moment ago.
-    std::vector<infrastructure::engine::MadeOnTarget> removeFirst = m_madeOnStick;
-    m_rerun.takeCarryOn();
-    startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, std::move(removeFirst));
+    // anything goes, and only what the page showed may go: what is listed
+    // here is only what was there a moment ago. The offer and the list
+    // stay until the run has the hold (begin()).
+    std::vector<std::string> shown;
+    shown.reserve(m_carryOnRemoves.size());
+    for (const QString &place : std::as_const(m_carryOnRemoves)) {
+        shown.push_back(pathToUtf8(pathFromQString(place)));
+    }
+    startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, m_madeOnStick, std::move(shown));
 }
 
 void EngineLibraryCreatorController::keepCarryOnForLater()
@@ -217,12 +236,13 @@ void EngineLibraryCreatorController::readStick(const QString &rekordboxPath)
 void EngineLibraryCreatorController::create(const QString &rekordboxPath, int schemaGeneration,
                                             const QString &stickLabel)
 {
-    startCreate(rekordboxPath, schemaGeneration, stickLabel, {});
+    startCreate(rekordboxPath, schemaGeneration, stickLabel, {}, {});
 }
 
 void EngineLibraryCreatorController::startCreate(const QString &rekordboxPath, int schemaGeneration,
                                                  const QString &stickLabel,
-                                                 std::vector<infrastructure::engine::MadeOnTarget> removeFirst)
+                                                 std::vector<infrastructure::engine::MadeOnTarget> removeFirst,
+                                                 std::vector<std::string> shown)
 {
     if (m_busy) {
         return;
@@ -267,21 +287,17 @@ void EngineLibraryCreatorController::startCreate(const QString &rekordboxPath, i
     analysis.waveforms = application::SyncAnalysisPolicy::copyWaveforms();
     m_watcher.setFuture(QtConcurrent::run(
         [keepAwake, rekordboxPath, schemaGeneration, analysis, reporter = makeReporter(), cancel = m_cancel,
-         run = runForTesting(), removeFirst = std::move(removeFirst)]() {
+         run = runForTesting(), removeFirst = std::move(removeFirst), shown = std::move(shown)]() {
             // What a stopped copy left goes first, and only as it left it:
             // anything else there, and nothing is removed and nothing runs.
+            // A refusal or a removal cut short leaves the stick written:
+            // the record stays, for a Carry on later, never a run by itself.
             if (!removeFirst.empty()) {
-                const auto found = infrastructure::engine::findMadeOnTarget(removeFirst);
-                if (!found.refusal.empty()) {
-                    EngineLibraryCreationTaskResult refused;
-                    refused.errorMessage = QString::fromStdString(found.refusal);
-                    return refused;
-                }
-                if (const std::string left = infrastructure::engine::removeMadeOnTarget(removeFirst);
+                if (const std::string left = infrastructure::engine::removeMadeOnTarget(removeFirst, shown);
                     !left.empty()) {
                     EngineLibraryCreationTaskResult stopped;
                     stopped.errorMessage = QString::fromStdString(left);
-                    stopped.stickWritten = true;  // some of it may be gone: Carry on again later
+                    stopped.stickWritten = true;
                     stopped.madeOnStick = removeFirst;
                     return stopped;
                 }
@@ -314,6 +330,7 @@ void EngineLibraryCreatorController::onCreateFinished()
     } else {
         m_madeOnStick.clear();
     }
+    ++m_madeOnStickGeneration;
     m_carryOnRemoves.clear();
     setBusy(false);
     emit cancellableChanged();

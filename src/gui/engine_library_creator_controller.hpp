@@ -159,10 +159,16 @@ private:
     // What the last copy that was stopped made on the stick, and what of it
     // the page was shown (#232).
     std::vector<infrastructure::engine::MadeOnTarget> m_madeOnStick;
+    // Counts each new m_madeOnStick, so a look at the stick that ends
+    // after another run answers nothing.
+    quint64 m_madeOnStickGeneration = 0;
+    // carryOn() is looking at the stick in a worker: no second press.
+    bool m_carryOnLooking = false;
     // create(), with what a stopped copy left removed first, in the worker
     // and under the hold (#232).
+    // Only paths in `shown` (what the page listed) may go.
     void startCreate(const QString &rekordboxPath, int schemaGeneration, const QString &stickLabel,
-                     std::vector<infrastructure::engine::MadeOnTarget> removeFirst);
+                     std::vector<infrastructure::engine::MadeOnTarget> removeFirst, std::vector<std::string> shown);
     // The stick at the page's path is the one read, by its strong identity.
     bool sameStickAsRead() const;
     QStringList m_carryOnRemoves;

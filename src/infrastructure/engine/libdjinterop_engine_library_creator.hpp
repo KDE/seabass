@@ -149,10 +149,11 @@ struct MadeOnTargetFound
 MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made);
 
 // Looks again (findMadeOnTarget) and, only when all of it is as the copy
-// left it, removes what is there: files, then folders deepest first, each
-// folder only while it is empty. Answers empty when it is all gone, or
-// the refusal, or what went wrong and what is still there.
-std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made);
+// left it and every path there now is in `shown` (the list the user said
+// OK to), removes it: files, then folders deepest first, each folder only
+// while it is empty. Answers empty when it is all gone, or the refusal,
+// or what went wrong and what is still there.
+std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made, const std::vector<std::string> &shown);
 
 struct EngineLibraryCreationResult
 {

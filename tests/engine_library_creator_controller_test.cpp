@@ -221,7 +221,7 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
     const fs::path database = library / "Database2" / "m.db";
     const auto pathOf = [](const fs::path &place) { return seabass::gui::pathToQString(place); };
 
-    enum class Then { Clean, AppearedBeforeCarryOn, AppearedBeforeOk, AnotherStick };
+    enum class Then { Clean, AppearedBeforeCarryOn, AppearedBeforeOk, AnotherStick, FolderBackBeforeOk, LockedAtOk };
     struct Way {
         const char *what;
         Then then;
@@ -229,9 +229,12 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
     for (const Way way : {Way{"carry on, clean: ", Then::Clean},
                           Way{"carry on, a file appeared in the Engine folder in between: ", Then::AppearedBeforeCarryOn},
                           Way{"carry on, a file appeared between the list and the OK: ", Then::AppearedBeforeOk},
-                          Way{"carry on, another stick there: ", Then::AnotherStick}}) {
+                          Way{"carry on, another stick there: ", Then::AnotherStick},
+                          Way{"carry on, a folder not shown came back before the OK: ", Then::FolderBackBeforeOk},
+                          Way{"carry on, the lock is taken at the OK: ", Then::LockedAtOk}}) {
         const std::string what = way.what;
         fs::remove_all(library);
+        const fs::path extra = library / "Extra";  // made by the copy, already taken back
         std::atomic<int> runs{0};
         std::atomic<bool> libraryThereAtRunAgain{true};
         EngineLibraryCreatorController::setRunForTesting([&, root](const QString &) {
@@ -249,7 +252,8 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
             { std::ofstream(database, std::ios::binary) << std::string(60, 'd'); }
             file.doneAt = fs::file_time_type::clock::now();
             result.madeOnStick = {{seabass::pathToUtf8(library), true, 0, {}, {}},
-                                  {seabass::pathToUtf8(library / "Database2"), true, 0, {}, {}}, file};
+                                  {seabass::pathToUtf8(library / "Database2"), true, 0, {}, {}},
+                                  {seabass::pathToUtf8(extra), true, 0, {}, {}}, file};
             QMetaObject::invokeMethod(
                 qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
                 Qt::QueuedConnection);
@@ -276,6 +280,8 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
             setStick("two");
         }
         controller.carryOn();
+        waitUntil([&] { return !controller.errorMessage().isEmpty() || !controller.carryOnRemoves().isEmpty(); },
+                  3000);
         processFor(100);
         if (way.then == Then::AppearedBeforeCarryOn || way.then == Then::AnotherStick) {
             const QString message = controller.errorMessage();
@@ -293,17 +299,48 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
         check(removes.contains(pathOf(database)) && removes.contains(pathOf(library)),
               what + "the list names what goes: " + removes.join(QStringLiteral(", ")).toStdString());
         check(fs::exists(database) && runs == 1, what + "nothing is removed before the OK");
+        check(!removes.contains(pathOf(extra)), what + "a folder not there is not listed");
         if (way.then == Then::AppearedBeforeOk) {
             std::ofstream(library / "notes.txt") << "mine";
         }
-        controller.confirmCarryOn();
-        if (way.then == Then::AppearedBeforeOk) {
-            waitUntil([&] { return controller.errorMessage().contains(QStringLiteral("notes.txt")); }, 3000);
+        if (way.then == Then::FolderBackBeforeOk) {
+            fs::create_directory(extra);
+        }
+        if (way.then == Then::LockedAtOk) {
+            // Held in this process: the registry says so itself, the
+            // controller only must not go on.
+            DirectWriteHold other;
+            const QString id = EditSessionRegistry::instance()->libraryIdForPath(rekordbox);
+            check(!other.acquire({id}, QStringLiteral("other")).has_value(), what + "another task holds the lock");
+            controller.confirmCarryOn();
             processFor(200);
-            check(controller.errorMessage().contains(QStringLiteral("notes.txt")),
+            check(!controller.busy() && runs == 1 && fs::exists(database), what + "refused, nothing removed");
+            check(controller.canCarryOn() && !controller.carryOnRemoves().isEmpty(),
+                  what + "the offer and the list stay for when the lock is free");
+            other.release();
+            controller.confirmCarryOn();
+            check(waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000) && !libraryThereAtRunAgain,
+                  what + "once it is free, the OK carries on");
+            continue;
+        }
+        controller.confirmCarryOn();
+        if (way.then == Then::AppearedBeforeOk || way.then == Then::FolderBackBeforeOk) {
+            const QString named = way.then == Then::AppearedBeforeOk ? QStringLiteral("notes.txt")
+                                                                     : QStringLiteral("Extra");
+            waitUntil([&] { return controller.errorMessage().contains(named); }, 3000);
+            processFor(200);
+            check(controller.errorMessage().contains(named),
                   what + "the page says what is there: \"" + controller.errorMessage().toStdString() + "\"");
-            check(fs::exists(database) && fs::exists(library / "notes.txt") && runs == 1,
+            check(fs::exists(database) && fs::exists(library / "Database2") && runs == 1,
                   what + "nothing is removed, nothing runs");
+            // The leftovers are still there: another pull and return must
+            // not start the create by itself, it offers Carry On again.
+            seabass::gui::StickEvents::instance().announceStickGone(root);
+            processFor(100);
+            seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"),
+                                                                    QStringLiteral("one"));
+            check(waitUntil([&] { return controller.canCarryOn(); }, 3000) && runs == 1,
+                  what + "after a refusal the record is kept: back again, Carry On, no run by itself");
             controller.rerunForTesting().cancel();
             continue;
         }

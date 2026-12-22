@@ -1464,13 +1464,13 @@ int main()
             assert((found.present == std::vector<std::string>{pathToUtf8(database), pathToUtf8(library / "Database2"),
                                                                pathToUtf8(library)})
                    && "files first, then folders deepest first; a file that never arrived is not there");
-            assert(removeMadeOnTarget(made).empty());
+            assert(removeMadeOnTarget(made, findMadeOnTarget(made).present).empty());
             assert(!fs::exists(library) && fs::exists(stick / "PIONEER") && "only what the copy made is gone");
         }
         {
             const auto made = leave(40);
             assert(findMadeOnTarget(made).refusal.empty() && "a file cut short by the pull is as the copy left it");
-            assert(removeMadeOnTarget(made).empty() && !fs::exists(library));
+            assert(removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && !fs::exists(library));
         }
         {
             const auto made = leave(100);
@@ -1478,7 +1478,7 @@ int main()
             const auto found = findMadeOnTarget(made);
             assert(found.refusal.find("notes.txt") != std::string::npos
                    && "a file appeared in the Engine folder in between: named");
-            const std::string said = removeMadeOnTarget(made);
+            const std::string said = removeMadeOnTarget(made, findMadeOnTarget(made).present);
             assert(said.find("notes.txt") != std::string::npos && untouched() && fs::exists(library / "notes.txt")
                    && "a file appeared in the Engine folder in between: nothing is removed");
         }
@@ -1486,26 +1486,54 @@ int main()
             const auto made = leave(100);
             { std::ofstream(library / "Database2" / "stray.db") << "x"; }
             assert(findMadeOnTarget(made).refusal.find("stray.db") != std::string::npos);
-            assert(!removeMadeOnTarget(made).empty() && untouched() && "a new file deeper down: nothing removed");
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "a new file deeper down: nothing removed");
         }
         {
             const auto made = leave(100);
             { std::ofstream(database, std::ios::binary | std::ios::app) << "more"; }
             assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
-            assert(!removeMadeOnTarget(made).empty() && untouched() && "bigger than sent: nothing removed");
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "bigger than sent: nothing removed");
         }
         for (const auto shift : {-std::chrono::hours(1), std::chrono::hours(1)}) {
             const auto made = leave(100);
             fs::last_write_time(database, made[2].openedAt + shift);
             assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
-            assert(!removeMadeOnTarget(made).empty() && untouched() && "a time outside the copy: nothing removed");
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "a time outside the copy: nothing removed");
         }
         {
             const auto made = leave(100);
             fs::remove(database);
             fs::create_directory(database);
             assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
-            assert(!removeMadeOnTarget(made).empty() && fs::is_directory(database) && "a folder for a file: refused");
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && fs::is_directory(database) && "a folder for a file: refused");
+        }
+        {
+            const auto made = leave(100);
+            fs::remove(database);
+            fs::create_symlink(stick / "PIONEER", database);
+            assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && fs::is_symlink(database) && fs::exists(stick / "PIONEER")
+                   && "a link in place of a file: refused, nothing followed");
+        }
+        {
+            const auto made = leave(100);
+            fs::create_directory_symlink(stick / "PIONEER", library / "link");
+            assert(findMadeOnTarget(made).refusal.find("link") != std::string::npos);
+            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "a link inside a made folder: refused");
+        }
+        {
+            // Only what the user was shown may go: a folder of the copy's
+            // that is there again, but was not in the list, refuses it all.
+            auto made = leave(100);
+            const fs::path extra = library / "Extra";
+            made.push_back({pathToUtf8(extra), true, 0, {}, {}});
+            const auto shown = findMadeOnTarget(made).present;
+            fs::create_directory(extra);
+            const std::string said = removeMadeOnTarget(made, shown);
+            assert(said.find("Extra") != std::string::npos && untouched() && fs::exists(extra)
+                   && "a path not shown: nothing is removed");
+            fs::remove(extra);
+            assert(removeMadeOnTarget(made, shown).empty() && !fs::exists(library) && "as shown: removed");
         }
         fs::remove_all(stick);
         std::cout << "case (#232 S4b: a Carry On removes only what the copy left, as it left it) OK\n";

@@ -1774,6 +1774,14 @@ std::string madeOnTargetRefused(const std::string &why)
            + ". Something else may have written to the stick since the copy stopped. Look at the stick, remove "
              "what is not wanted yourself, then create the library again.";
 }
+
+// A place that cannot be looked at says nothing about what is there: the
+// stick may have gone again, or be failing.
+std::string madeOnTargetUnreadable(const std::string &why)
+{
+    return "Seabass removed nothing: " + why
+           + ". Put the USB Stick in again, then Carry On. If this comes back, check the stick.";
+}
 }  // namespace
 
 MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
@@ -1793,6 +1801,11 @@ MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
         found.refusal = madeOnTargetRefused(why);
         return found;
     };
+    const auto unreadable = [&](const std::string &why) {
+        found.present.clear();
+        found.refusal = madeOnTargetUnreadable(why);
+        return found;
+    };
     std::vector<std::string> files;
     std::vector<std::string> folders;
     for (const MadeOnTarget &entry : made) {
@@ -1803,7 +1816,7 @@ MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
             continue;  // taken back, or it never reached the stick
         }
         if (error || status.type() == fs::file_type::none || status.type() == fs::file_type::unknown) {
-            return refuse(entry.path + " could not be looked at" + (error ? " (" + error.message() + ")" : ""));
+            return unreadable(entry.path + " could not be looked at" + (error ? " (" + error.message() + ")" : ""));
         }
         if (entry.folder) {
             if (status.type() != fs::file_type::directory) {
@@ -1816,7 +1829,7 @@ MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
                 }
             }
             if (error) {
-                return refuse("what is in " + entry.path + " could not be read (" + error.message() + ")");
+                return unreadable("what is in " + entry.path + " could not be read (" + error.message() + ")");
             }
             folders.push_back(entry.path);
             continue;
@@ -1826,14 +1839,14 @@ MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
         }
         const std::uintmax_t size = fs::file_size(place, error);
         if (error) {
-            return refuse("the size of " + entry.path + " is not known (" + error.message() + ")");
+            return unreadable("the size of " + entry.path + " is not known (" + error.message() + ")");
         }
         if (size > entry.bytesSent) {
             return refuse(entry.path + " is bigger than the copy made it");
         }
         const fs::file_time_type changed = fs::last_write_time(place, error);
         if (error) {
-            return refuse("the time of " + entry.path + " is not known (" + error.message() + ")");
+            return unreadable("the time of " + entry.path + " is not known (" + error.message() + ")");
         }
         if (changed < entry.openedAt - MadeOnTargetSlack || changed > entry.doneAt + MadeOnTargetSlack) {
             return refuse(entry.path + " was changed after the copy stopped");
@@ -1847,11 +1860,18 @@ MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
     return found;
 }
 
-std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made)
+std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made, const std::vector<std::string> &shown)
 {
     const MadeOnTargetFound found = findMadeOnTarget(made);
     if (!found.refusal.empty()) {
         return found.refusal;
+    }
+    // A folder has no time to check, so one that came back since the list
+    // was shown would pass findMadeOnTarget: only what was shown goes.
+    for (const std::string &place : found.present) {
+        if (std::find(shown.begin(), shown.end(), place) == shown.end()) {
+            return madeOnTargetRefused(place + " is there now, and was not in the list you said OK to");
+        }
     }
     std::string left;
     for (const std::string &place : found.present) {
