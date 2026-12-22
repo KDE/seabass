@@ -283,8 +283,11 @@ GameStore::GameStore(QObject *parent)
     reload();
 }
 
-void GameStore::setDirectory(const QString &directory)
+void GameStore::setDirectory(const QString &requested)
 {
+    // An empty folder means the default one: the view passes "" when no
+    // caller chose a folder, and losing every save to that is the worst case.
+    const QString directory = requested.isEmpty() ? defaultGameDirectory() : requested;
     if (directory == m_directory) {
         return;
     }

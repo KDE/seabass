@@ -140,6 +140,12 @@ void mutedAndStoreTests(const QString &dir)
     check(again.submitScore(QStringLiteral("ann"), 10) == 1, "submitScore returns the place");
     again.setMuted(false);
     check(!loadMuted(dir), "unmuting is stored");
+
+    GameStore unset;
+    unset.setDirectory(dir);
+    unset.setDirectory(QString());
+    check(!unset.directory().isEmpty() && unset.directory() == defaultGameDirectory(),
+          "an empty folder falls back to the default one, so the game still saves");
 }
 
 void difficultyTests(const QString &dir)
