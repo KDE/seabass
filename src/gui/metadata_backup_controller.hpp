@@ -304,7 +304,10 @@ public:
     ~MetadataBackupController() override;
 
     // A scan outstanding (see AsyncRequest) or a save running.
-    bool busy() const { return m_scan.busy() || m_recount.busy() || m_saving; }
+    bool busy() const
+    {
+        return m_scan.busy() || m_recount.busy() || m_saving || m_scanWaitsForStick || m_saveWaitsForStick;
+    }
     bool refreshing() const { return m_refreshingAfterSave && m_scan.busy() && !m_saving; }
     int progressCurrent() const { return m_progressCurrent; }
     int progressTotal() const { return m_progressTotal; }
@@ -593,6 +596,16 @@ private:
         QString stickLabel;
     };
     std::optional<ScanRequest> m_scanAfterSave;
+    // A save of the stick this page reads is running (#371): the read of
+    // it, or the Save that reads it again, waits until that save is over,
+    // however it ends. Shown as the page's own busy state.
+    bool m_scanWaitsForStick = false;
+    std::optional<ContinuedBar> m_scanWaitsForStickBar;
+    bool m_saveWaitsForStick = false;
+    bool stickBeingSaved(const QString &libraryPath) const;
+    void onStickWritesChanged();
+    void launchScan(std::optional<ContinuedBar> continuing);
+    void stopWaitingForStick();
 
     // Last, so it is destroyed first: its destructor cancels the scan and
     // lets its worker go before anything the endings touch is gone.

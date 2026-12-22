@@ -33,10 +33,12 @@
 // count of analyses to keep) and the Save (rows, analyses, read again).
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <QElapsedTimer>
 #include <QSettings>
 #include <QVariantMap>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -53,6 +55,9 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "fixture_copy.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/metadata_backup_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
@@ -64,6 +69,7 @@
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -187,6 +193,29 @@ bool shiftOneBeat(const fs::path &dat)
     return shifted;
 }
 
+// A save of the stick held inside its apply() until let go (#371); it
+// fails when `fails` is set, as a save that meets a pulled stick does.
+std::atomic<bool> saveEntered{false};
+std::atomic<bool> saveGo{false};
+std::atomic<bool> saveFails{false};
+class HeldSaveChange : public gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:held-save"); }
+    QString description() const override { return QStringLiteral("held save"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    gui::ChangeOutcome apply(gui::SaveContext &) override
+    {
+        saveEntered = true;
+        while (!saveGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return saveFails ? gui::ChangeOutcome::failure(QStringLiteral("the test save fails"))
+                         : gui::ChangeOutcome::success();
+    }
+};
+
 struct Run
 {
     MetadataBackupController &controller;
@@ -228,6 +257,7 @@ struct Run
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     QCoreApplication app(argc, argv);
     if (argc != 3) {
         std::cerr << "usage: metadata_backup_controller_test <tests/fixtures/anonymized_library> <scratch dir>\n";
@@ -691,6 +721,142 @@ int main(int argc, char **argv)
               "7: an Engine 1.x library reaches the run's result");
     }
 
+
+    // 8. A save of the stick (#371): the read of it and the Save, which
+    //    reads it again, wait for that save to end, however it ends. The
+    //    wait ends too on Cancel, when another stick is picked, when the
+    //    page closes and when the stick is pulled.
+    {
+        auto *registry = gui::EditSessionRegistry::instance();
+        gui::LibraryEditSession *session =
+            registry->openSession(registry->libraryIdForPath(gui::pathToQString(root)), QStringLiteral("FIX149"), libraryPath);
+        check(session != nullptr, "8: the stick has an edit session");
+        const auto holdASave = [&](bool fails) {
+            saveEntered = false;
+            saveGo = false;
+            saveFails = fails;
+            session->stage(std::make_unique<HeldSaveChange>());
+            session->save();
+            return waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing();
+        };
+        const auto letTheSaveGo = [&] {
+            saveGo = true;
+            waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+            if (session->dirty()) {
+                session->discard();
+            }
+        };
+        const auto settle = [] {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 400) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+        };
+        const QString id = QStringLiteral("library-149");
+        const QString label = QStringLiteral("FIX149");
+
+        // 8a. Read while saved: waits, then reads.
+        check(holdASave(false), "8a: the stick is being saved");
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        settle();
+        check(controller.busy() && !controller.hasScanned() && !controller.scanCancelled(),
+              "8a: the read waits for the save, and the page says it is busy");
+        letTheSaveGo();
+        waitFor([&] { return controller.hasScanned() || controller.scanCancelled(); }, 900, "the read after the save");
+        check(controller.hasScanned(), "8a: read once the save is over: " + controller.errorMessage().toStdString());
+
+        // 8b. A save that fails: the read still runs after it.
+        check(holdASave(true), "8b: the stick is being saved");
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        settle();
+        check(controller.busy() && !controller.hasScanned(), "8b: the read waits");
+        letTheSaveGo();
+        waitFor([&] { return controller.hasScanned() || controller.scanCancelled(); }, 900, "the read after a failed save");
+        check(controller.hasScanned(), "8b: read after a failed save too");
+
+        // 8c. Cancel ends the wait, and nothing is read afterwards.
+        check(holdASave(false), "8c: the stick is being saved");
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        settle();
+        controller.cancel();
+        check(!controller.busy() && controller.scanCancelled(), "8c: Cancel ends the wait");
+        letTheSaveGo();
+        settle();
+        check(!controller.hasScanned() && !controller.busy(), "8c: and nothing is read after the save");
+
+        // 8d. Another stick picked meanwhile: that is the one wanted.
+        check(holdASave(false), "8d: the stick is being saved");
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        settle();
+        controller.discardStagingAndSelectStick(QStringLiteral("/nonexistent/OTHER/PIONEER"), QStringLiteral("other"),
+                                                QStringLiteral("OTHER"));
+        waitFor([&] { return !controller.busy(); }, 60, "the other stick's read");
+        letTheSaveGo();
+        settle();
+        check(controller.sourceLibraryPath() == QStringLiteral("/nonexistent/OTHER/PIONEER") && !controller.hasScanned()
+                  && !controller.busy(),
+              "8d: the stick left is not read after its save");
+
+        // 8e. The page closes during the wait: nothing is left behind.
+        check(holdASave(false), "8e: the stick is being saved");
+        {
+            QPointer<MetadataBackupController> page(new MetadataBackupController);
+            page->discardStagingAndSelectStick(libraryPath, id, label);
+            settle();
+            check(page->busy() && !page->hasScanned(), "8e: the other page's read waits");
+            delete page.data();
+        }
+        letTheSaveGo();
+        settle();
+        check(true, "8e: closed during the wait, nothing runs after the save");
+
+        // 8f. Pulled during the save: the wait ends, nothing is read.
+        check(holdASave(false), "8f: the stick is being saved");
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        settle();
+        const fs::path away = scratch / "stick-away";
+        std::error_code pullEc;
+        fs::rename(root, away, pullEc);
+        check(!pullEc, "8f: the stick taken away: " + pullEc.message());
+        letTheSaveGo();
+        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        check(!controller.hasScanned() && controller.scanCancelled(), "8f: nothing read from a stick that is gone");
+        fs::rename(away, root, pullEc);
+        check(!pullEc, "8f: and put back");
+
+        // 8g. The Save reads the stick again: it waits too.
+        {
+            local::MetadataStore store;
+            const auto all = store.readAll();
+            check(!all.empty(), "8g: the store has rows");
+            if (!all.empty()) {
+                store.removeTracks({std::stoll(all.front().sourceId)});
+            }
+        }
+        run.scan();
+        controller.stageAllForAdd();
+        check(controller.pendingCount() > 0, "8g: a row to back up");
+        const int before = local::MetadataStore().trackCount();
+        check(holdASave(false), "8g: the stick is being saved");
+        bool completed = false;
+        const auto connection =
+            QObject::connect(&controller, &MetadataBackupController::saveCompleted, [&] { completed = true; });
+        controller.save();
+        settle();
+        check(controller.busy() && !completed && controller.lastRun().isEmpty()
+                  && local::MetadataStore().trackCount() == before,
+              "8g: the Save waits for the stick's save, nothing stored yet");
+        letTheSaveGo();
+        waitFor([&] { return completed && !controller.busy(); }, 900, "the Save after the stick's save");
+        QObject::disconnect(connection);
+        const QVariantMap stored = controller.lastRun();
+        const int written = stored.value(QStringLiteral("tracksAdded")).toInt() + stored.value(QStringLiteral("tracksUpdated")).toInt();
+        check(written > 0 && controller.errorMessage().isEmpty(),
+              "8g: then the Save runs and stores (" + std::to_string(written) + " rows added or updated: "
+                  + controller.errorMessage().toStdString() + ")");
+        registry->closeSession(session->libraryId());
+    }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
               << " analyses to keep " << firstScan << " ms, Save keeping them " << firstSave
               << " ms (with the read after it), scan with nothing to keep " << rescan << " ms" << std::endl;
