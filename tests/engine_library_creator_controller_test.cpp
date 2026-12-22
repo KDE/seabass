@@ -15,6 +15,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QDir>
 #include <QSignalSpy>
 
 #include <atomic>
@@ -248,12 +249,17 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
             }
             // The copy got as far as part of the database, then the stick went.
             fs::create_directories(library / "Database2");
-            MadeOnTarget file{seabass::pathToUtf8(database), false, 100, fs::file_time_type::clock::now(), {}};
+            // The record spells paths natively, as the copy does: on
+            // Windows backslashes, while the page shows forward slashes.
+            const auto native = [](const fs::path &place) {
+                return QDir::toNativeSeparators(QString::fromStdString(seabass::pathToUtf8(place))).toStdString();
+            };
+            MadeOnTarget file{native(database), false, 100, fs::file_time_type::clock::now(), {}};
             { std::ofstream(database, std::ios::binary) << std::string(60, 'd'); }
             file.doneAt = fs::file_time_type::clock::now();
-            result.madeOnStick = {{seabass::pathToUtf8(library), true, 0, {}, {}},
-                                  {seabass::pathToUtf8(library / "Database2"), true, 0, {}, {}},
-                                  {seabass::pathToUtf8(extra), true, 0, {}, {}}, file};
+            result.madeOnStick = {{native(library), true, 0, {}, {}},
+                                  {native(library / "Database2"), true, 0, {}, {}},
+                                  {native(extra), true, 0, {}, {}}, file};
             QMetaObject::invokeMethod(
                 qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
                 Qt::QueuedConnection);

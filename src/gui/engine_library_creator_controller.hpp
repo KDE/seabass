@@ -171,7 +171,10 @@ private:
                      std::vector<infrastructure::engine::MadeOnTarget> removeFirst, std::vector<std::string> shown);
     // The stick at the page's path is the one read, by its strong identity.
     bool sameStickAsRead() const;
+    // What the page lists, for showing; m_carryOnShown is the same paths
+    // as the record spells them, for the OK.
     QStringList m_carryOnRemoves;
+    std::vector<std::string> m_carryOnShown;
     int m_scanCurrent = 0;
     int m_scanTotal = 0;
     // Scan, then create, then copy-to-stick share one continuous bar

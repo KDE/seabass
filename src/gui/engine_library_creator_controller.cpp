@@ -85,6 +85,7 @@ EngineLibraryCreatorController::EngineLibraryCreatorController(QObject *parent) 
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, [this] {
         if (!m_rerun.carryOnOffered()) {
             m_carryOnRemoves.clear();
+            m_carryOnShown.clear();
         }
         emit carryOnChanged();
     });
@@ -182,9 +183,13 @@ void EngineLibraryCreatorController::carryOn()
             }
             setErrorMessage({});
             m_carryOnRemoves.clear();
+            m_carryOnShown.clear();
             for (const std::string &place : found.present) {
                 m_carryOnRemoves.append(pathToQString(pathFromUtf8(place)));
             }
+            // The OK hands on the record's own spelling (native on Windows),
+            // never one rebuilt from what the page shows.
+            m_carryOnShown = found.present;
             emit carryOnChanged();
         });
 }
@@ -196,6 +201,7 @@ void EngineLibraryCreatorController::confirmCarryOn()
     }
     if (!sameStickAsRead()) {
         m_carryOnRemoves.clear();
+        m_carryOnShown.clear();
         emit carryOnChanged();
         setErrorMessage(QStringLiteral("This USB Stick is not the one the library was being created on. Put that "
                                        "stick in to carry on."));
@@ -205,12 +211,7 @@ void EngineLibraryCreatorController::confirmCarryOn()
     // anything goes, and only what the page showed may go: what is listed
     // here is only what was there a moment ago. The offer and the list
     // stay until the run has the hold (begin()).
-    std::vector<std::string> shown;
-    shown.reserve(m_carryOnRemoves.size());
-    for (const QString &place : std::as_const(m_carryOnRemoves)) {
-        shown.push_back(pathToUtf8(pathFromQString(place)));
-    }
-    startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, m_madeOnStick, std::move(shown));
+    startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, m_madeOnStick, m_carryOnShown);
 }
 
 void EngineLibraryCreatorController::keepCarryOnForLater()
@@ -219,6 +220,7 @@ void EngineLibraryCreatorController::keepCarryOnForLater()
         return;
     }
     m_carryOnRemoves.clear();
+    m_carryOnShown.clear();
     emit carryOnChanged();
 }
 
@@ -332,6 +334,7 @@ void EngineLibraryCreatorController::onCreateFinished()
     }
     ++m_madeOnStickGeneration;
     m_carryOnRemoves.clear();
+    m_carryOnShown.clear();
     setBusy(false);
     emit cancellableChanged();
     emit carryOnChanged();
