@@ -107,7 +107,7 @@ function fishFrame(phase) {
     for (const p of [[22, 6], [22, 7], [22, 8], [23, 9]]) {
         px[p[1]][p[0]] = "r"
     }
-    // Sunglasses: a dark lens over the eye with a glint, the temple running back to the gill.
+    // Sunglasses: a dark lens with a glint, the temple running back toward the gill.
     for (const p of [[21, 5], [22, 5], [23, 5]]) {
         px[p[1]][p[0]] = "s"
     }
