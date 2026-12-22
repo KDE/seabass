@@ -1770,6 +1770,67 @@ int main(int argc, char **argv)
         std::cout << "case 13 (differingIsConflict) done\n";
     }
 
+    // 13a. mayReplaceGrid off (#236): no grid the row plays is written over,
+    // the ledger's included, with or without differingIsConflict; an equal
+    // one is no difference, an empty one is filled, and an answer goes over
+    // it. A row not analysed yet that holds another grid is not completed.
+    {
+        const Copy copy = freshCopy("may-not-replace");
+        const TrackData record = TrackData::from_blob(perf(copy.mdb, kAnalysed, "trackData"));
+        const double lengthMs = static_cast<double>(record.samples) / record.sample_rate * 1000.0;
+        RekordboxAnalysis first;
+        first.beats = constantGrid(37.0, 60000.0 / 121.0, lengthMs);
+        RekordboxAnalysis second;
+        second.beats = constantGrid(43.0, 60000.0 / 121.0, lengthMs);
+        const std::string id = std::to_string(kAnalysed);
+        auto writer = unshiftedWriter(pathToUtf8(copy.root));
+        AnalysisImportOptions over;
+        over.waveforms = false;
+        over.overwriteEngineEdits = true;
+        const auto ours = writer.importAnalysis(id, first, over);
+        check(ours.grid.outcome == Outcome::Written, "13a. Seabass's grid on Engine");
+        for (const bool conflict : {true, false}) {
+            AnalysisImportOptions o;
+            o.waveforms = false;
+            o.differingIsConflict = conflict;
+            o.ownGridFingerprint = ours.grid.gridFingerprint;
+            o.mayReplaceGrid = false;
+            const auto before = performanceRows(copy.mdb);
+            check(writer.importAnalysis(id, second, o).grid.outcome == Outcome::DiffersFromEngine
+                      && performanceRows(copy.mdb) == before,
+                  "13a. the ledger's grid stays without leave to replace it");
+            check(writer.importAnalysis(id, first, o).grid.outcome == Outcome::AlreadySame, "13a. an equal grid is the same");
+            o.previewOnly = true;
+            o.mayReplaceGrid = true;
+            check(writer.importAnalysis(id, second, o).grid.outcome == Outcome::Written, "13a. with leave it is written");
+        }
+        over.mayReplaceGrid = false;
+        check(writer.importAnalysis(id, second, over).grid.outcome == Outcome::Written, "13a. an answer goes over it");
+
+        const std::string bare = std::to_string(kUnanalysed);
+        application::BeatGridWriteOptions fill;
+        fill.unanalysed = application::UnanalysedRowGrid::Fill;
+        fill.fileSampleRateHz = 48000.0;
+        fill.fileDurationMs = 200000.0;
+        RekordboxAnalysis whole;
+        whole.beats = constantGrid(120.0, 480.0, 200000.0);
+        whole.threeBandPreview = synthetic(1200, 3, 32);
+        whole.scrollEntries = 30000;
+        check(writer.writeBeatGrid(bare, whole.beats, fill).outcome == Outcome::Written, "13a. a bare row given a grid");
+        AnalysisImportOptions complete;
+        complete.fileSampleRateHz = 48000.0;
+        complete.overwritePlayerWaveforms = true;
+        complete.mayReplaceGrid = false;
+        RekordboxAnalysis other = whole;
+        other.beats = constantGrid(160.0, 480.0, 200000.0);
+        const auto before = performanceRows(copy.mdb);
+        const auto kept = writer.importAnalysis(bare, other, complete);
+        check(!kept.completedRow && kept.grid.outcome == Outcome::RowNotAnalysed && performanceRows(copy.mdb) == before,
+              "13a. a bare row with another grid is not completed");
+        check(writer.importAnalysis(bare, whole, complete).completedRow, "13a. with the same grid it is");
+        std::cout << "case 13a (mayReplaceGrid) done\n";
+    }
+
     // 13b. Equal grids on an MP3 with a lead-in: compared on Engine's
     // timeline, through the same shift the write takes.
     {

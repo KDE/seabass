@@ -26,13 +26,19 @@ namespace
 {
 
 // #236: "with rekordbox's beat grid, 3 cue points move, the largest by
-// 12 ms".
+// 12 ms; 1 is on no beat and stays".
 QString cueMoveSummary(const domain::CueGridMoveEdit &e)
 {
     const long ms = std::lround(e.largestMoveMs);
-    return e.cuesMoving == 1
+    const QString moves = e.cuesMoving == 1
         ? QStringLiteral("with rekordbox's beat grid, 1 cue point moves, by %1 ms").arg(ms)
         : QStringLiteral("with rekordbox's beat grid, %1 cue points move, the largest by %2 ms").arg(e.cuesMoving).arg(ms);
+    if (e.cuesStaying == 0) {
+        return moves;
+    }
+    return moves
+        + (e.cuesStaying == 1 ? QStringLiteral("; 1 is on no beat and stays")
+                              : QStringLiteral("; %1 are on no beat and stay").arg(e.cuesStaying));
 }
 
 using domain::AnalysisEdit;

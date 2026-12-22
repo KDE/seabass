@@ -285,6 +285,7 @@ AnalysisImportOptions analysisImportOptionsFor(const BeatGridCopyItem &item,
     write.waveformFollowsKeptGrid = options.waveformFollowsKeptGrid;
     write.differingIsConflict = options.differingIsConflict;
     write.respectLock = options.respectLock;
+    write.mayReplaceGrid = options.mayReplaceGrid;
     write.previewOnly = options.previewOnly;
     write.skipOverviewFile = options.skipOverviewFile;
     write.zeroLoudness = options.zeroLoudness;

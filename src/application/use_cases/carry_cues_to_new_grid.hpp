@@ -105,6 +105,25 @@ struct CueGridPlan
 CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                              const std::vector<double> &newBeats);
 
+// What another grid means for a track's cues, whether they lie on a beat or
+// not (#236: whether that grid may go in while the cues stay). Measured at
+// each cue and each loop's end: how far the beats beside it move, the one it
+// is on or, on none, the one before and the one after.
+enum class GridAtCues {
+    // The old grid has fewer than two beats: nothing to compare.
+    NoOldGrid,
+    // The grids do not line up (beatOffset's rule: another tempo, a grid part
+    // of a beat out), or not at one of these places. Without a cue only the
+    // grids themselves are compared.
+    TooDifferent,
+    // No beat beside a cue moves by CueMoveMinimumMs.
+    Same,
+    // One does.
+    Moves,
+};
+GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
+                      const std::vector<double> &newBeats);
+
 // One move from `oldMs` to `newMs` as an amount (earlier and later
 // alike), and as it is stored: rekordbox's analysis files keep whole ms,
 // each position cut to the whole ms below it (storedCueMs()), so a move of 9.3 ms from

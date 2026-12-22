@@ -1083,6 +1083,7 @@ bool SyncController::stageAnalysisOnly(int index, const SyncAnalysisStaging &sta
     track.engineTrackId = plan.match.trackB.sourceId;
     track.engineFilePath = plan.match.trackB.filePath;
     track.analysisDigest = m_model.analysisDigest(index);
+    track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
     // Exactly the parts the row said: a switch on since that it did not
     // preview, or a part already the same, is not written.
     auto change = std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), m_rekordboxPath, m_enginePath,
@@ -1728,6 +1729,7 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
             track.engineTrackId = target.sourceId;
             track.engineFilePath = target.filePath;
             track.analysisDigest = m_model.analysisDigest(index);
+            track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
             if (source.format == "onelibrary") {
                 // Its id is not export.pdb's: its analysis is read from the
                 // file its row names, and a row naming none is left alone.

@@ -389,11 +389,13 @@ SeabassAnalysisRecord SeabassAnalysisRecord::read(const std::string &stickRoot)
         return record;
     }
     for (const auto &[key, entry] : ledger) {
-        if (entry.rekordboxGrid.empty() || entry.engineGrid.empty()) {
+        if (entry.engineGrid.empty()) {
             continue;
         }
-        record.rekordboxGridOf.emplace(key, entry.rekordboxGrid);
         record.engineGridOf.emplace(key, entry.engineGrid);
+        if (!entry.rekordboxGrid.empty()) {
+            record.rekordboxGridOf.emplace(key, entry.rekordboxGrid);
+        }
     }
     record.readable = true;
     return record;
@@ -429,12 +431,16 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
                                      infrastructure::engine::LibdjinteropEngineCueWriter &writer)
 {
     SeabassGridCheck check;
-    if (!record.readable || ledgerKey.empty() || engineTrackId.empty() || rekordbox.analysisFile.size() < 2) {
+    if (ledgerKey.empty() || engineTrackId.empty() || rekordbox.analysisFile.size() < 2) {
+        return check;
+    }
+    if (!record.readable) {
+        check.state = SeabassGridCheck::State::Unknown;
         return check;
     }
     const auto engineGrid = record.engineGridOf.find(ledgerKey);
     const auto rekordboxGrid = record.rekordboxGridOf.find(ledgerKey);
-    if (engineGrid == record.engineGridOf.end() || rekordboxGrid == record.rekordboxGridOf.end()) {
+    if (engineGrid == record.engineGridOf.end()) {
         return check;
     }
     try {
@@ -444,11 +450,14 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
         if (check.engineGrid.empty() || check.engineGrid != engineGrid->second) {
             return check;
         }
+        // Engine's is Seabass's: from here on, what cannot be told is Unknown.
+        check.state = SeabassGridCheck::State::Unknown;
         check.datGrid = analysisFileGridOf(stickRoot, rekordbox);
     } catch (const std::exception &) {
+        check.state = SeabassGridCheck::State::Unknown;
         return check;
     }
-    if (check.datGrid.empty()) {
+    if (check.datGrid.empty() || rekordboxGrid == record.rekordboxGridOf.end()) {
         return check;
     }
     check.seabassEngineGrid = engineGrid->second;
@@ -802,6 +811,7 @@ SyncAnalysisChange::SyncAnalysisChange(QString owner, QString rekordboxPath, QSt
     m_options.overwritePlayerWaveforms = false;
     m_options.skipOverviewFile = false;
     m_options.zeroLoudness = false;
+    m_options.mayReplaceGrid = m_track.gridPermission != Track::GridPermission::None;
     // differingIsConflict stays as the workflow asks: Sync after Rekordbox
     // Export sets it (#136), Sync Cue Points does not, its rows being the
     // user's own choice of what to copy.
@@ -818,6 +828,8 @@ void SyncAnalysisChange::answerWithRekordboxs(bool lockedWhenAsked)
     m_options.respectLock = !lockedWhenAsked;
     m_options.overwritePlayerWaveforms = m_options.waveforms;
     m_options.differingIsConflict = false;
+    m_track.gridPermission = Track::GridPermission::Answered;
+    m_options.mayReplaceGrid = true;
     m_answer = true;
     m_countsAsUnit = true;
 }
@@ -1002,6 +1014,9 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     // #236: the grid on Engine is Seabass's own, and the page settled the
     // track's cues with rekordbox's: that grid is no player's.
     const auto &over = m_track.overSeabassGrid;
+    if (over.has_value() != (m_track.gridPermission == Track::GridPermission::Settled)) {
+        throw std::logic_error("the grid's permission and what it was given on do not go together");
+    }
     std::map<std::string, std::string> own;
     int cuesMoved = 0;
     if (over) {

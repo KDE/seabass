@@ -90,6 +90,10 @@ struct ReplacedAnalysis
     // Those whose analysis file still holds Seabass's own grid, rounded to
     // whole ms there: a sync copies no grid for them.
     std::set<std::string> stillSeabass;
+    // Those whose grid on Engine is not Seabass's analysis: as before #236,
+    // the grid ledger says whether Seabass copied it (GridPermission::
+    // CopiedBefore). A track in none of these gets no permission.
+    std::set<std::string> notSeabass;
 };
 
 struct RekordboxExportSyncAnalysis
@@ -277,10 +281,12 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
     std::set<std::string> seen;
     std::map<std::string, int> perEngineRow;
     // #236: the keys of the rows (not a conflict's) that bring each track
-    // into the save, by rekordbox track id; and the tracks whose cues the
-    // save writes to Engine, which then are rekordbox's own and never move.
+    // into the save, by rekordbox track id; and the tracks, by path key,
+    // with a cue row or a cue conflict, either way. Those cues were settled
+    // when the page was read, for the places they have now: a move of
+    // Engine's beside them would leave the two libraries apart.
     std::map<std::string, std::vector<std::string>> rowKeys;
-    std::set<std::string> cuesWritten;
+    std::set<std::string> cueRows;
     const auto add = [&](const domain::Track &rekordbox, const domain::Track &engine, const std::string &pathKey) {
         if (rekordbox.sourceId.empty() || engine.sourceId.empty() || rekordbox.filePath.empty() || pathKey.empty()
             || !seen.insert(rekordbox.sourceId).second) {
@@ -304,15 +310,23 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
     }
     for (const auto &e : proposal.cuesToEngine) {
         addEdit(e);
-        if (e.plan.direction == SyncPlan::Direction::ToB) {
-            cuesWritten.insert(e.plan.match.trackA.sourceId);
-        }
+        cueRows.insert(e.pathKey);
+    }
+    for (const auto &e : proposal.cuesToRekordbox) {
+        cueRows.insert(e.pathKey);
     }
     for (const auto &conflict : proposal.conflicts) {
         for (const auto &e : conflict.rekordboxChoice) {
             addEdit(e);
-            if (const auto *c = std::get_if<CueEdit>(&e); c && c->plan.direction == SyncPlan::Direction::ToB) {
-                cuesWritten.insert(c->plan.match.trackA.sourceId);
+        }
+        if (!conflict.header.cueItems.empty()) {
+            cueRows.insert(conflict.pathKey);
+        }
+        for (const auto *choice : {&conflict.rekordboxChoice, &conflict.engineChoice}) {
+            for (const auto &e : *choice) {
+                if (const auto *c = std::get_if<CueEdit>(&e)) {
+                    cueRows.insert(c->pathKey);
+                }
             }
         }
     }
@@ -373,14 +387,16 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
     using Outcome = application::BeatGridWriteResult::Outcome;
     using Waveform = application::AnalysisImportResult::Waveform;
     using Part = domain::AnalysisEdit::Part;
-    // #236: rekordbox's grid may go over the one Seabass left on Engine
-    // unasked only when this save settles the track's cues, which were set
-    // against Seabass's: there are none, none would move (each on a beat is
-    // on rekordbox's too; one on no beat of Seabass's was not set by it), or
-    // a move row takes them along. Empty then, the track in `settled`; else
-    // what the grid's conflict adds to say why it is asked.
-    const auto settleReplacedGrid = [&](const Pair &pair, const application::RekordboxAnalysis &analysis,
-                                        const SeabassGridCheck &seabass, bool answeredBefore) -> std::string {
+    // #236: the one place that decides whether rekordbox's grid may go over
+    // the one Seabass left on Engine: settled, the track in `settled`, or a
+    // question, and then what its conflict adds to say why. Settled only when
+    // this save settles the track's cues, which were set against Seabass's
+    // grid: there are none, the grid does not move at any of them
+    // (application::gridAtCues()), or a move row takes them along. In doubt,
+    // and with `mustAsk`, a question.
+    const std::string cuesStay = " With rekordbox's, Engine's cue points stay where they are and may be off the beat.";
+    const auto decideReplacedGrid = [&](const Pair &pair, const application::RekordboxAnalysis &analysis,
+                                        const SeabassGridCheck &seabass, bool mustAsk) -> std::string {
         const std::string replacedText =
             std::string(" Seabass analysed this track, and a rekordbox Export has replaced that analysis since: Engine's "
                         "beat grid is Seabass's")
@@ -390,13 +406,19 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         over.engineGrid = seabass.engineGrid;
         over.datGrid = seabass.datGrid;
         const std::string &id = pair.rekordbox.sourceId;
+        const auto settledUnlessAsked = [&]() -> std::string {
+            if (mustAsk) {
+                return replacedText;
+            }
+            replaced.settled.emplace(id, std::move(over));
+            return {};
+        };
         if (domain::unreadAmong({&pair.engine}) != nullptr || pair.engine.cueRateUnverified) {
             return replacedText + " Seabass could not read those cue points whole, so it cannot tell whether they are "
                                   "on rekordbox's beats.";
         }
-        if (pair.engine.cues.empty() && !answeredBefore) {
-            replaced.settled.emplace(id, std::move(over));
-            return {};
+        if (pair.engine.cues.empty()) {
+            return settledUnlessAsked();
         }
         // Engine's beats where the cues are: the reader puts an MP3's cues on
         // rekordbox's timeline, and gives the grid as Engine has it (#50).
@@ -413,26 +435,23 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         for (const domain::Beat &beat : analysis.beats) {
             newBeats.push_back(beat.timeMs);
         }
-        const application::CueGridPlan plan = application::planCueGridMoves(pair.engine.cues, engineBeats, newBeats);
-        using Verdict = application::CueGridPlan::Verdict;
-        if (plan.verdict == Verdict::NoOldGrid) {
+        using application::GridAtCues;
+        switch (application::gridAtCues(pair.engine.cues, engineBeats, newBeats)) {
+        case GridAtCues::NoOldGrid:
             return replacedText + " Seabass could not read that beat grid, so it cannot tell whether they are on "
                                   "rekordbox's beats.";
-        }
-        if (plan.verdict == Verdict::GridChangedTooMuch) {
+        case GridAtCues::TooDifferent:
             return replacedText + " The two beat grids differ too much to tell which beat a cue point was on: with "
                                   "rekordbox's, Engine's cue points stay where they are and may be off the beat.";
+        case GridAtCues::Same:
+            return settledUnlessAsked();
+        case GridAtCues::Moves:
+            break;
         }
-        const std::string cuesStay = " With rekordbox's, Engine's cue points stay where they are and may be off the beat.";
-        if (plan.verdict == Verdict::NothingMoves) {
-            if (answeredBefore) {
-                return replacedText;
-            }
-            replaced.settled.emplace(id, std::move(over));
-            return {};
-        }
+        const application::CueGridPlan plan = application::planCueGridMoves(pair.engine.cues, engineBeats, newBeats);
         const auto keys = rowKeys.find(id);
-        if (answeredBefore || cuesWritten.count(id) || keys == rowKeys.end()) {
+        if (mustAsk || plan.verdict != application::CueGridPlan::Verdict::Moves || cueRows.count(pair.pathKey)
+            || keys == rowKeys.end()) {
             return replacedText + cuesStay;
         }
         domain::CueGridMoveEdit move;
@@ -456,6 +475,13 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         move.pathKey = pair.pathKey;
         move.largestMoveMs = application::largestCueMoveMs(plan);
         move.cuesMoving = static_cast<int>(plan.moves.size());
+        for (std::size_t i = 0; i < pair.engine.cues.size(); ++i) {
+            const bool moves = std::any_of(plan.moves.begin(), plan.moves.end(),
+                                           [i](const application::CueGridMove &m) { return m.cueIndex == i; });
+            if (!moves && application::gridAtCues({pair.engine.cues[i]}, engineBeats, newBeats) == GridAtCues::Moves) {
+                ++move.cuesStaying;
+            }
+        }
         move.engineGrid = seabass.engineGrid;
         over.move = SyncAnalysisChange::Track::OverSeabassGrid::CueMove{std::move(engineBeats), move.largestMoveMs};
         replaced.settled.emplace(id, std::move(over));
@@ -501,12 +527,25 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                 replaced.stillSeabass.insert(pair.rekordbox.sourceId);
             } else if (seabass.state == SeabassGridCheck::State::Replaced) {
                 ++replaced.count;
-                if (outcome.result.grid.outcome == Outcome::Written) {
-                    seabassReason = settleReplacedGrid(pair, analysis, seabass, answeredBefore(Part::Grid));
-                    if (!seabassReason.empty()) {
-                        outcome = application::importAnalysisItem(item, analysis, writer, ledger, options, facts);
-                    }
+                const bool locked = outcome.result.grid.outcome == Outcome::DiffersFromEngine;
+                if (locked || outcome.result.grid.outcome == Outcome::Written) {
+                    seabassReason = decideReplacedGrid(pair, analysis, seabass, answeredBefore(Part::Grid) || locked);
                 }
+                if (locked) {
+                    seabassReason += " It is locked on Engine.";
+                } else if (!seabassReason.empty()) {
+                    application::AnalysisCopyOptions ask = options;
+                    ask.mayReplaceGrid = false;
+                    outcome = application::importAnalysisItem(item, analysis, writer, ledger, ask, facts);
+                }
+            } else if (seabass.state == SeabassGridCheck::State::Unknown) {
+                seabassReason = " Seabass could not read its own record of this track's analysis, so it cannot tell whether "
+                                "Engine's beat grid is Seabass's.";
+                if (!pair.engine.cues.empty()) {
+                    seabassReason += cuesStay;
+                }
+            } else {
+                replaced.notSeabass.insert(pair.rekordbox.sourceId);
             }
             if (asked(Part::Grid) || asked(Part::Waveform)) {
                 engineNow = infrastructure::engine::readTrackAnalysis(enginePath.toStdString(), pair.engine.sourceId);
@@ -520,6 +559,11 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                      productName(domain::product_names::kEngineDj).toUtf8().constData(), item.engineTrackId.c_str(), e.what());
             uncompared[pair.rekordbox.sourceId] =
                 pair.rekordbox.title.empty() ? pair.rekordbox.filename : pair.rekordbox.title;
+            // Nor is a move offered that the save would skip.
+            replaced.settled.erase(pair.rekordbox.sourceId);
+            std::erase_if(proposal.cueMovesToEngine, [&](const domain::CueGridMoveEdit &move) {
+                return move.rekordbox.sourceId == pair.rekordbox.sourceId;
+            });
             continue;
         }
         for (const Part part : {Part::Grid, Part::Waveform}) {
@@ -1240,7 +1284,9 @@ QString RekordboxExportSyncController::introText() const
                                                     "rekordbox Export since.")
                                    : QStringLiteral("%1 tracks Seabass analysed have had their analysis replaced by "
                                                     "a rekordbox Export since.")
-                                         .arg(replaced.count));
+                                         .arg(replaced.count))
+            + QStringLiteral(" Where rekordbox's beat grid would leave Engine's cue points off the beat, the rows and "
+                             "conflicts below ask what to do.");
     }
     return text;
 }
@@ -1982,8 +2028,8 @@ void RekordboxExportSyncController::stageSelected()
         : std::vector<SyncAnalysisChange::Track>{};
     // #236: the tracks whose grid goes over Seabass's own on Engine. With a
     // move row, only while it is ticked: the move rides in the rider, which
-    // writes the grid with it. Unticked, the rider leaves the grid alone as
-    // one that differs.
+    // writes the grid with it. Unticked, or not decided by the page at all,
+    // the rider has no permission and leaves the grid alone.
     {
         std::set<std::string> movesTicked;
         for (std::size_t i : cueMoves) {
@@ -1993,12 +2039,18 @@ void RekordboxExportSyncController::stageSelected()
         for (std::size_t i : cuesToEngine) {
             cuesFromRekordbox.insert(std::get<CueEdit>(*rows[i].edit).plan.match.trackA.sourceId);
         }
+        using Permission = SyncAnalysisChange::Track::GridPermission;
         for (auto &track : analysisTracks) {
+            if (analysis.replacedAnalysis.notSeabass.count(track.rekordbox.sourceId)) {
+                track.gridPermission = Permission::CopiedBefore;
+                continue;
+            }
             const auto settled = analysis.replacedAnalysis.settled.find(track.rekordbox.sourceId);
             if (settled == analysis.replacedAnalysis.settled.end()
                 || (settled->second.move && !movesTicked.count(track.rekordbox.sourceId))) {
                 continue;
             }
+            track.gridPermission = Permission::Settled;
             track.overSeabassGrid = settled->second;
             track.overSeabassGrid->cuesFromRekordbox = cuesFromRekordbox.count(track.rekordbox.sourceId) > 0;
         }

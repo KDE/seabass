@@ -316,12 +316,30 @@ public:
         // changed in rekordbox since is left alone, never written with
         // what the preview did not show. Empty for none.
         std::string analysisDigest;
-        // #236, Sync after rekordbox Export: the grid on Engine is the one
-        // Seabass left there, and rekordbox's goes over it unasked, since
-        // this save settles the track's cues too. Without it the grid is
-        // like any other of Engine's. The track is left alone, nothing of
-        // it written, when a grid or Engine's cues are no longer what the
-        // page read.
+        // By what right a grid Engine has may be replaced (#236). Given by
+        // the page that staged the track, never worked out here: with None,
+        // whatever the ledger or a missing record says, a grid that differs
+        // stays (AnalysisImportOptions::mayReplaceGrid). An empty one is
+        // filled in any case.
+        enum class GridPermission {
+            None,
+            // This save settles the track's cues with it (overSeabassGrid).
+            Settled,
+            // The user answered the grid's conflict with rekordbox's.
+            Answered,
+            // The user ticked the grid's own row (Sync Cue Points). Nothing
+            // is said of the cues: they stay where they are.
+            Chosen,
+            // Not Seabass's analysis: the grid ledger decides, as it did
+            // before #236. A grid it knows, which Seabass copied from
+            // rekordbox, is replaced without a look at the cues.
+            CopiedBefore,
+        };
+        GridPermission gridPermission = GridPermission::None;
+        // With GridPermission::Settled: the grid on Engine is the one
+        // Seabass left there, and what the page read of the track. It is
+        // left alone, nothing of it written, when a grid or Engine's cues
+        // are no longer that.
         struct OverSeabassGrid
         {
             // The row as the page read it: its cues on rekordbox's timeline.
@@ -550,7 +568,8 @@ std::string keptEngineAnalysisFileOf(const std::string &stickRoot, const std::st
 
 // #236: Seabass's own analysis of the stick's tracks, as Track import and
 // Analyse again record it: the analysis ledger's grids by ledger key (the
-// beat grid ledger never has them), and every rekordbox grid a kept record
+// beat grid ledger has Analyse again's too, and there it reads like a grid
+// copied from rekordbox), and every rekordbox grid a kept record
 // says is Seabass's. Read once per preview; the kept records, a file each,
 // only when a track asks for them. `readable` is false when the ledger
 // cannot be read, and keptGrids() is null when a kept record cannot be:
@@ -578,13 +597,14 @@ private:
 //   it). Engine's grid is Seabass's, not the player's: rekordbox's goes over
 //   it without a question, but only when the same save settles the track's
 //   cues (Track::overSeabassGrid).
-// - NotSeabass: anything else, a grid on Engine changed in any way since (a
-//   player's, the DJ's) and a file or record that cannot be read included:
-//   as before, a difference is the user's to settle.
+// - Unknown: a file or record that would tell cannot be read, or the record
+//   has only Engine's half. The grid is the user's to settle.
+// - NotSeabass: no record of the track, or a grid on Engine that is not the
+//   one recorded (a player's, the DJ's, one copied from rekordbox since).
 // `datGrid` and `engineGrid` are the fingerprints read, when read.
 struct SeabassGridCheck
 {
-    enum class State { NotSeabass, Unchanged, Replaced };
+    enum class State { NotSeabass, Unknown, Unchanged, Replaced };
     State state = State::NotSeabass;
     std::string datGrid;
     std::string engineGrid;
@@ -595,9 +615,10 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
                                      const domain::Track &rekordbox, const std::string &ledgerKey,
                                      const std::string &engineTrackId,
                                      infrastructure::engine::LibdjinteropEngineCueWriter &writer);
-// What the copy of a track's analysis is given for that state: Unchanged
+// What the preview of a track's copy is given for that state: Unchanged
 // asks for no grid; Replaced names Engine's grid as the track's own (the
-// beat grid ledger's place, for this track alone). Otherwise `options` and
+// beat grid ledger's place, for this track alone), to see whether the grid
+// would go in; Unknown may replace no grid. NotSeabass: `options` and
 // `ledger` unchanged.
 template<typename Options>
 void adjustForSeabassGrid(const SeabassGridCheck &check, const std::string &ledgerKey, Options &options,
@@ -608,6 +629,8 @@ void adjustForSeabassGrid(const SeabassGridCheck &check, const std::string &ledg
     } else if (check.state == SeabassGridCheck::State::Replaced) {
         own = {{ledgerKey, check.seabassEngineGrid}};
         ledger = &own;
+    } else if (check.state == SeabassGridCheck::State::Unknown) {
+        options.mayReplaceGrid = false;
     }
 }
 

@@ -217,6 +217,8 @@ struct AnalysisCopyOptions
     // As AnalysisImportOptions::differingIsConflict and respectLock.
     bool differingIsConflict = false;
     bool respectLock = false;
+    // As AnalysisImportOptions::mayReplaceGrid.
+    bool mayReplaceGrid = true;
     // As BeatGridCopyOptions::previewOnly, for both parts: what would be
     // written or completed is counted apart from what was.
     bool previewOnly = false;

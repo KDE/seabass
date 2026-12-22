@@ -1515,9 +1515,13 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
                 const auto [grid, barBreaks] = convertedGrid(beats, existing->sample_rate, existing->samples);
                 const bool olderLeadIn = writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, existing->sample_rate,
                                                                 existing->samples);
-                if (options.differingIsConflict && !overwriteEdits && !options.overwriteEngineEdits
-                    && !(existing->is_beatgrid_set == 1 && olderLeadIn)
-                    && gridDiffersFromEngines(*existing, locked, grid, options.ownGridFingerprint)) {
+                // Without leave to replace a grid, whose it is decides nothing.
+                const bool keepsGrid = !options.mayReplaceGrid && !options.overwriteEngineEdits
+                    && gridDiffersFromEngines(*existing, locked, grid, std::nullopt);
+                if (keepsGrid
+                    || (options.differingIsConflict && !overwriteEdits && !options.overwriteEngineEdits
+                        && !(existing->is_beatgrid_set == 1 && olderLeadIn)
+                        && gridDiffersFromEngines(*existing, locked, grid, options.ownGridFingerprint))) {
                     result.grid.outcome = Outcome::DiffersFromEngine;
                 } else {
                     // An empty grid on Engine's side never wins (#136): it is
@@ -1749,6 +1753,12 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
         return result;
     }
     const auto [grid, barBreaks] = convertedGrid(beats, rate, samples);
+    // A grid that may not be replaced stays, and the row with it: left for
+    // the player, as RowNotAnalysed says.
+    if (!options.mayReplaceGrid && !overwriteEdits && existing
+        && gridDiffersFromEngines(*existing, locked, grid, std::nullopt)) {
+        return result;
+    }
     // rekordbox's tempo; with none, a row Engine marked analysed takes the
     // grid's own, so its old tempo never sits beside rekordbox's grid. A
     // row the player never analysed keeps its own, as before.

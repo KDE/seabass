@@ -5545,6 +5545,11 @@ if(TARGET seabass_edit)
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(export_sync_seabass_analysis_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        # The same, the tracks analysed again after the import.
+        add_test(NAME export_sync_seabass_analysis_again_test COMMAND export_sync_seabass_analysis_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library analyse-again)
+        set_tests_properties(export_sync_seabass_analysis_again_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
         # Restore original analysis of one track, from its row's menu, and
         # the kept original read back for the zoomed waveform.

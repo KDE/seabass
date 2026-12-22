@@ -493,6 +493,48 @@ int main()
         std::cout << "case 17 (fewer than eight beats agree on every one; a number below 0 is no beat) OK\n";
     }
 
+    // 18. What a grid means for the cues (#236), on a beat or between two:
+    //     the same only where no beat beside any of them, a loop's end
+    //     included, moves by a millisecond.
+    {
+        using application::GridAtCues;
+        using application::gridAtCues;
+        const std::vector<double> old = grid(1100.0, 500.0, 40);
+        std::vector<double> tail = old;
+        for (std::size_t i = 20; i < tail.size(); ++i) {
+            tail[i] += 6.0;  // beats 20 on, from 11100
+        }
+        assert(gridAtCues({hot(1, 2100.0), hot(2, 2300.0)}, old, tail) == GridAtCues::Same);
+        assert(gridAtCues({hot(1, 11100.0)}, old, tail) == GridAtCues::Moves);
+        assert(gridAtCues({hot(1, 10800.0)}, old, tail) == GridAtCues::Moves);  // between beats 19 and 20
+        assert(gridAtCues({loop(5100.0, 7100.0)}, old, tail) == GridAtCues::Same);
+        assert(gridAtCues({loop(5100.0, 13100.0)}, old, tail) == GridAtCues::Moves);
+        assert(gridAtCues({hot(1, 2300.0)}, old, grid(1100.9, 500.0, 40)) == GridAtCues::Same);
+        assert(gridAtCues({hot(1, 2300.0)}, old, grid(1101.1, 500.0, 40)) == GridAtCues::Moves);
+        // Before the first beat and after the last, the one there is.
+        assert(gridAtCues({hot(1, 200.0)}, old, tail) == GridAtCues::Same);
+        assert(gridAtCues({hot(1, 30000.0)}, old, tail) == GridAtCues::Moves);
+        // Another tempo a little out: the same at the start, not later.
+        std::vector<double> drifting;
+        for (std::size_t i = 0; i < old.size(); ++i) {
+            drifting.push_back(old[i] + 0.2 * static_cast<double>(i));
+        }
+        assert(gridAtCues({hot(1, 2100.0)}, old, drifting) == GridAtCues::Same);
+        assert(gridAtCues({hot(1, 2100.0), hot(2, 16100.0)}, old, drifting) == GridAtCues::Moves);
+        // Too different, with a cue 8 ms off the beat, on none, or without.
+        const std::vector<double> apart = grid(1300.0, 500.0, 40);
+        assert(gridAtCues({hot(1, 2108.0)}, old, apart) == GridAtCues::TooDifferent);
+        assert(gridAtCues({hot(1, 2300.0)}, old, apart) == GridAtCues::TooDifferent);
+        assert(gridAtCues({}, old, apart) == GridAtCues::TooDifferent);
+        // The grids line up, but not at this cue's beat.
+        std::vector<double> astray = old;
+        astray[4] += 200.0;
+        assert(gridAtCues({hot(1, 3320.0)}, astray, old) == GridAtCues::TooDifferent);  // beside beat 4, at 3300
+        assert(gridAtCues({hot(1, 9100.0)}, astray, old) == GridAtCues::Same);
+        assert(gridAtCues({hot(1, 2100.0)}, {}, old) == GridAtCues::NoOldGrid);
+        std::cout << "case 18 (a grid the same, moved or too different at each cue, on a beat or not) OK\n";
+    }
+
     std::cout << "carry_cues_to_new_grid_test: all cases passed\n";
     return 0;
 }

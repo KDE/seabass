@@ -204,6 +204,51 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
     return plan;
 }
 
+GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
+                      const std::vector<double> &newBeats)
+{
+    if (oldBeats.size() < 2) {
+        return GridAtCues::NoOldGrid;
+    }
+    const std::optional<std::ptrdiff_t> offset = beatOffset(oldBeats, newBeats);
+    if (!offset) {
+        return GridAtCues::TooDifferent;
+    }
+    std::vector<double> places;
+    for (const domain::CuePoint &cue : cues) {
+        places.push_back(cue.positionMs);
+        if (cue.isLoop) {
+            places.push_back(cue.loopEndMs);
+        }
+    }
+    GridAtCues result = GridAtCues::Same;
+    for (const double ms : places) {
+        std::vector<std::size_t> beside;
+        if (const auto on = beatAt(oldBeats, ms)) {
+            beside.push_back(*on);
+        } else {
+            const auto after = static_cast<std::size_t>(std::lower_bound(oldBeats.begin(), oldBeats.end(), ms)
+                                                        - oldBeats.begin());
+            if (after > 0) {
+                beside.push_back(after - 1);
+            }
+            if (after < oldBeats.size()) {
+                beside.push_back(after);
+            }
+        }
+        for (const std::size_t beat : beside) {
+            const auto same = sameBeat(oldBeats, newBeats, beat, offset);
+            if (!same) {
+                return GridAtCues::TooDifferent;
+            }
+            if (std::abs(newBeats[*same] - oldBeats[beat]) >= CueMoveMinimumMs) {
+                result = GridAtCues::Moves;
+            }
+        }
+    }
+    return result;
+}
+
 double cueMoveMs(double oldMs, double newMs)
 {
     return std::max(std::abs(newMs - oldMs), std::abs(domain::storedCueMs(newMs) - domain::storedCueMs(oldMs)));
