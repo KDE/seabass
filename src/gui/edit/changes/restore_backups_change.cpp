@@ -159,18 +159,30 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
     return files;
 }
 
-QString RestoreBackupsChange::recordsGoneWords()
-{
-    return QStringLiteral("they are no longer on the stick as the last save made them");
-}
-
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
 }
 
+namespace
+{
+std::function<void()> &beforeRecordsCheckForTesting()
+{
+    static std::function<void()> hook;
+    return hook;
+}
+}  // namespace
+
+void RestoreBackupsChange::setBeforeRecordsCheckForTesting(std::function<void()> hook)
+{
+    beforeRecordsCheckForTesting() = std::move(hook);
+}
+
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
+    if (const auto &hook = beforeRecordsCheckForTesting()) {
+        hook();
+    }
     // Every record there, and each the very one the save made: a record
     // that went (released to free room, pruned, deleted by Free Up Space)
     // may have left its name to a later one, which is not this save's way
@@ -194,7 +206,26 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
         }
     }
+    // Not there because the stick, or its backups folder, is not there: a
+    // pull, not a record gone. Looked at after the records, as the stick
+    // may go in between.
+    if (!missing.isEmpty()) {
+        bool folderGone = false;
+        for (const UndoableBackup &backup : m_backups) {
+            std::error_code ec;
+            folderGone = folderGone || !std::filesystem::is_directory(pathFromUtf8(backup.backupDir.toStdString()), ec)
+                         || (!backup.stickRoot.isEmpty() && !std::filesystem::is_directory(pathFromUtf8(backup.stickRoot.toStdString()), ec));
+        }
+        if (folderGone) {
+            ctx.log().record("undo: refused, the stick or its backups folder is not there");
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::StickGone);
+            return ChangeOutcome::failure(QStringLiteral(
+                "The stick is not there, so Undo Last Save could not read its backups. Nothing was restored: plug the "
+                "stick back in and press Undo Last Save again."));
+        }
+    }
     if (!missing.isEmpty() || !replaced.isEmpty() || !unrecognised.isEmpty()) {
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::RecordsGone);
         const QStringList gone = missing + replaced + unrecognised;
         ctx.log().record("undo: refused, " + std::to_string(gone.size()) + " of " + std::to_string(m_backups.size())
                          + " backup(s) are not as the save made them"
@@ -218,12 +249,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                            .arg(one ? QString() : QStringLiteral("s"));
         }
         return ChangeOutcome::failure(
-            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and %3 (%4)%5. Nothing was restored, and the "
-                           "stick stays as it is now. If you have a full backup of this stick from before the save, "
-                           "you can restore it in Manage Backups.")
+            QStringLiteral("Undo Last Save needs %1 of its %2 backup(s), and they are no longer on the stick as the "
+                           "last save made them (%3)%4. Nothing was restored, and the stick stays as it is now. If you "
+                           "have a full backup of this stick from before the save, you can restore it in Manage "
+                           "Backups. The offer to undo goes once your next save has finished.")
                 .arg(gone.size())
                 .arg(m_backups.size())
-                .arg(recordsGoneWords())
                 .arg(gone.join(QStringLiteral(", ")))
                 .arg(reasons.isEmpty() ? QString() : QStringLiteral(": ") + reasons.join(QStringLiteral(", and "))));
     }

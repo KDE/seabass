@@ -783,6 +783,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     if (result.error.isEmpty() && !result.cancelled) {
         result.bytesReleased = ctx.releaseAutomaticBackupsIfTight();
     }
+    result.undoRecordsGone = ctx.undoRefusal() == SaveContext::UndoRefusal::RecordsGone;
+    result.undoStickGone = ctx.undoRefusal() == SaveContext::UndoRefusal::StickGone;
 
     if (!ctx.saveFailed() && !finish.error) {
         result.notes = ctx.summaryNotes();

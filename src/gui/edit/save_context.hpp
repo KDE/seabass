@@ -515,6 +515,11 @@ public:
     // loop when a change failed, or when a finish hook's commit did.
     void markSaveFailed() { m_saveFailed = true; }
     bool saveFailed() const { return m_saveFailed; }
+    // Why an undo refused before writing (RestoreBackupsChange::apply()),
+    // carried into SaveLoopResult.
+    enum class UndoRefusal { None, RecordsGone, StickGone };
+    void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
+    UndoRefusal undoRefusal() const { return m_undoRefusal; }
     // Closes every writer, then puts every file this save wrote back as it
     // was before the save: the copy the first change to protect it took. A
     // scratch copy is not among them; it never reached the stick, or, when
@@ -873,6 +878,7 @@ private:
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
+    UndoRefusal m_undoRefusal = UndoRefusal::None;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     // Engine databases this save may write in place. Noted when the save

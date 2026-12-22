@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -30,10 +31,9 @@ class RestoreBackupsChange : public PendingChange
 {
 public:
     explicit RestoreBackupsChange(std::vector<UndoableBackup> backups);
-    // Part of the words apply() refuses with when a record it needs is gone
-    // or not the one its save made: Carry On's put-back knows that refusal
-    // by them (LibraryEditSession::onSaveFinished()).
-    static QString recordsGoneWords();
+    // Test seam, process-wide: runs as apply() starts, before the records
+    // are looked at (a pull just then).
+    static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
 
     QString id() const override { return QStringLiteral("undo:last-save"); }
     QString description() const override;

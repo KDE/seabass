@@ -21,6 +21,11 @@ namespace seabass::gui
 
 struct SaveLoopResult
 {
+    // Undo Last Save (or Carry On's put-back) refused because a record it
+    // needs is gone or not the one its save made, the stick there; or
+    // because the stick was not there to read them (SaveContext::undoRefusal).
+    bool undoRecordsGone = false;
+    bool undoStickGone = false;
     // In order; a change here is settled: fully on the stick, or skipped.
     // Either way it leaves the pending list, since there is nothing left of
     // it to retry.

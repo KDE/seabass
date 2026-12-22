@@ -1951,17 +1951,26 @@ void LibraryEditSession::onSaveFinished()
             return;
         }
         const QString why = result.error.trimmed();
-        if (!restored && why.contains(RestoreBackupsChange::recordsGoneWords())) {
-            // A record of the cut-off save is gone, or not the one it made:
-            // nothing was put back, and pressing Carry On again would meet
-            // the same. As when the note no longer names them (NoteOther):
-            // what Undo takes back is what stood before that save, and the
-            // next Save saves over it.
+        if (!restored && result.undoRecordsGone) {
+            // A record of the cut-off save is gone, or not the one it made,
+            // with the stick there: nothing was put back, and Carry On again
+            // would meet the same. The next Save saves over it. The cut-off
+            // save is still on the stick, half written: its undo keeps every
+            // record, and refuses for the one gone, rather than taking back
+            // the first half alone and calling it done.
             m_cutOff.reset();
-            m_lastBackups = std::exchange(m_carryOnKept, {});
-            m_interruptedSave = false;
+            m_carryOnKept.clear();
             emit canUndoChanged();
             endCarryOn(carryOnBackupGoneText(), result.cancelled || m_cancelRequested, false);
+            return;
+        }
+        if (!restored && result.undoStickGone) {
+            // A pull, not a record gone: Carry On is still offered once the
+            // stick is back.
+            endCarryOn(QStringLiteral("Seabass could not first put back what the save that did not finish had written, "
+                                      "because the stick was not there. Check that the stick is plugged in and press "
+                                      "Carry On again, or discard your changes"),
+                       result.cancelled || m_cancelRequested, false);
             return;
         }
         endCarryOn(why.isEmpty()
@@ -2146,11 +2155,19 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         beginSave();
         return;
     case CarryOnComparison::Found::NoteOther:
+        // The stick's note names another save's records now: another save
+        // has written this stick since (another Seabass, here or on another
+        // computer). The note is written whole (temp file and rename), and
+        // one that cannot be read or a stick that is not there reads as no
+        // note (NoteGone), so this is not a pull. Putting back, or undoing
+        // any part of that save, could write over the newer work: neither
+        // is offered. The staged changes stay; Save saves them.
         m_cutOff.reset();
-        m_lastBackups = std::exchange(m_carryOnKept, {});
+        m_carryOnKept.clear();
+        m_lastBackups.clear();
         m_interruptedSave = false;
         emit canUndoChanged();
-        endCarryOn(carryOnBackupGoneText(), false, false);
+        endCarryOn(changedSinceText(), false, false);
         return;
     case CarryOnComparison::Found::Changed:
         // Kept: nothing was written, and the user decides.
@@ -2239,6 +2256,12 @@ void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<st
                                    "its backup.");
     m_sourceReads.reset();
     beginSave();
+}
+
+QString LibraryEditSession::changedSinceText()
+{
+    return QStringLiteral("Another save has changed this stick since the save that did not finish, so Seabass neither "
+                          "puts back nor undoes what that save wrote. Save again to save your changes, or discard them");
 }
 
 QString LibraryEditSession::carryOnBackupGoneText()

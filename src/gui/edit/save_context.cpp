@@ -435,6 +435,14 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         for (const UndoableBackup &backup : m_backups) {
             thisSave.insert(backup.id.toStdString());
         }
+        // Carry On's put-back, gone through: the records it restored from
+        // are no longer needed and may be released. The note stops naming
+        // them first, so a pull in between does not leave it naming a
+        // record that is gone (the next session would refuse a good undo).
+        if (m_noteStands && !m_undoRecords.empty() && !m_spareOfThisClick.empty()) {
+            m_undoRecords.clear();
+            noteSaveInProgress();
+        }
         std::vector<std::string> released;
         const std::uint64_t freed = archiveStore().releaseAutomaticBackups(headroom - space.freeBytes, thisSave, &released);
         // A record that goes is an undo that is gone, so the stick says so,
@@ -1210,7 +1218,14 @@ void SaveContext::discardBackupsTakenThisSave()
         // failed on its own lock, and said so only in the stick log.
         int removed = 0;
         std::vector<std::string> stayed;
-        for (const auto &[label, id] : m_recordByLabel) {
+        // The note first stops naming them, then they go: a pull in between
+        // leaves records nobody needs, never a note naming one that is gone
+        // (whose undo would then refuse). Those that stay are said below.
+        const std::map<std::string, std::string> toRemove = std::exchange(m_recordByLabel, {});
+        m_backedUp.clear();
+        m_backups.clear();
+        noteSaveInProgress();
+        for (const auto &[label, id] : toRemove) {
             // remove() ANSWERS, it does not throw: FilesystemBackupStore
             // works in error_code overloads throughout. Counting calls
             // rather than removals is how a leftover survives under a log
@@ -1222,12 +1237,6 @@ void SaveContext::discardBackupsTakenThisSave()
                 stayed.push_back(id);
             }
         }
-        m_recordByLabel.clear();
-        m_backedUp.clear();
-        m_backups.clear();
-        // The note named those records; with them gone it would promise an
-        // undo of a save that changed nothing.
-        noteSaveInProgress();
         if (hasStick() && removed > 0) {
             log().record("save: everything went back as it was before the save, so " + std::to_string(removed)
                          + " backup record(s) this save had taken were removed");
