@@ -1088,6 +1088,19 @@ QString keptChangedAfterStopSentence(const std::vector<std::string> &kept)
         .arg(namedList(kept));
 }
 
+QString keptWithChangedDatabaseSentence(const std::vector<std::string> &kept)
+{
+    return (kept.size() == 1
+                ? QStringLiteral("Kept 1 file not in the backup because a file of the same database changed after the "
+                                 "restore stopped, and a database is kept with its log: %1. Remove it by hand if "
+                                 "it should go.")
+                : QStringLiteral("Kept %1 files not in the backup because a file of the same database changed after "
+                                 "the restore stopped, and a database is kept with its log: %2. Remove them by hand "
+                                 "if they should go.")
+                      .arg(kept.size()))
+        .arg(namedList(kept));
+}
+
 bool libraryIssueOnly(const RestoreSummary &s)
 {
     return s.rejected.empty() && s.writeErrors.empty() && s.partial.empty() && s.warnings.empty()
@@ -1389,6 +1402,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
     map["keptAddedAfterStop"] = toVariantList(s.keptAddedAfterStop);
     map["keptChangedAfterStop"] = toVariantList(s.keptChangedAfterStop);
+    map["keptWithChangedDatabase"] = toVariantList(s.keptWithChangedDatabase);
     // The overlay's heading: "finished" only over a stick that holds the
     // whole backup now; one stopped or missing files is not (delta NIT).
     const bool stopped = s.status == RestoreSummary::Status::Cancelled || s.status == RestoreSummary::Status::Failed;
@@ -1434,6 +1448,9 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     }
     if (!s.keptChangedAfterStop.empty()) {
         notesAfter += QLatin1Char(' ') + keptChangedAfterStopSentence(s.keptChangedAfterStop);
+    }
+    if (!s.keptWithChangedDatabase.empty()) {
+        notesAfter += QLatin1Char(' ') + keptWithChangedDatabaseSentence(s.keptWithChangedDatabase);
     }
     switch (s.status) {
     case RestoreSummary::Status::Restored:

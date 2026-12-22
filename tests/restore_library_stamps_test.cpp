@@ -6,7 +6,8 @@
 // which of them a player changed before the person carries on. A file is
 // fine as it was before the restore or as the backup has it; a database by
 // its fingerprint, since size and mtime cannot tell it from itself one
-// commit later.
+// commit later, and by its time too, since a checkpointed commit can leave
+// the fingerprint as it was.
 
 #include <filesystem>
 #include <iostream>
@@ -84,12 +85,21 @@ int main()
 
     const fs::path db = root / "Engine Library" / "Database2" / "m.db";
     createEngineDb(db);
+    // The database's time matters too (follow-up review of fef9f452e): the
+    // restore keeps the backup's time, so the start's state goes with the
+    // start's time and the backup's state with the backup's.
+    const auto setDbTime = [&](std::int64_t when) {
+        fs::last_write_time(db, seabass::infrastructure::stick_backup::fromUnixSeconds(when));
+    };
+    setDbTime(start);
     RestoreFileStamp dbStamp;
     dbStamp.relative = "Engine Library/Database2/m.db";
     dbStamp.presentAtStart = true;
     dbStamp.database = true;
     dbStamp.startFingerprint = fingerprintOf(db);
     dbStamp.backupFingerprint = "not-this-one";
+    dbStamp.startMtimeUnix = start;
+    dbStamp.backupMtimeUnix = backup;
     stamps.push_back(dbStamp);
     expect(!dbStamp.startFingerprint.empty(), "the fixture database has a fingerprint");
 
@@ -101,7 +111,20 @@ int main()
     }
     expect(changed == expected, "as before, as the backup, or gone is fine; anything else is named (got: " + got + ")");
 
+    // A player's write checkpointed into the main file and its log
+    // removed can leave the fingerprint as it was; the time then differs.
+    // Any other time counts, earlier ones too: an XDJ-RX2 stamps its files
+    // 2017-01-01.
+    for (const std::int64_t other : {start + 3600, std::int64_t(1'483'228'800), backup}) {
+        setDbTime(other);
+        changed = filesChangedSinceRestore(root, stamps);
+        expect(changed.size() == 4 && changed.back() == "Engine Library/Database2/m.db",
+               "the start's database with another time is named (" + std::to_string(other) + ")");
+    }
+    setDbTime(start);
+
     appendEngineDbRow(db, "Contents/written-by-a-player.mp3");
+    setDbTime(backup);
     changed = filesChangedSinceRestore(root, stamps);
     expect(changed.size() == 4 && changed.back() == "Engine Library/Database2/m.db",
            "a database a player wrote to is named");
@@ -109,6 +132,10 @@ int main()
     stamps.back().finishedFingerprint = fingerprintOf(db);
     changed = filesChangedSinceRestore(root, stamps);
     expect(changed == expected, "a database as the restore itself left it is not");
+    setDbTime(start);
+    changed = filesChangedSinceRestore(root, stamps);
+    expect(changed.size() == 4 && changed.back() == "Engine Library/Database2/m.db",
+           "a database as the restore left it but with another time is named");
 
     // Cut while the restore placed the database (review SHOULD): the
     // main file as before, or as in the backup, with its -wal set aside
@@ -122,10 +149,12 @@ int main()
     withLog.walSalt2 = 9;
     stamps.back().finishedFingerprint.clear();
     stamps.back().startFingerprint = withLog.toHex();
+    setDbTime(start);
     changed = filesChangedSinceRestore(root, stamps);
     expect(changed == expected, "the main file as before, its -wal set aside, is not a player's change");
     stamps.back().startFingerprint = "not-this-one";
     stamps.back().backupFingerprint = withLog.toHex();
+    setDbTime(backup);
     changed = filesChangedSinceRestore(root, stamps);
     expect(changed == expected, "the backup's main file placed, its -wal not yet, is not a player's change");
     auto otherCounter = withLog;

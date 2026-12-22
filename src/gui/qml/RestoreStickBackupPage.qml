@@ -752,16 +752,22 @@ Page {
                     color: Theme.warnIcon
                     text: root.unfinishedNoteText
                 }
+                // Also for a list that cannot be read: Back Up and Clone ask about this stick until
+                // it is known again, and this is where the person says it is fine as it is.
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: root.unfinishedRestore.found === true
+                    visible: root.unfinishedRestore.found === true || root.unfinishedRestore.unknown === true
                     spacing: 8
                     Label {
+                        objectName: "leaveStickAsItIsText"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
-                        text: "Or keep the stick as it is now: Seabass stops reminding you, and the files the "
-                            + "restore did not put back stay missing."
+                        text: root.unfinishedRestore.unknown === true
+                            ? "If you know this stick is fine as it is, Seabass stops asking about it, also "
+                              + "before a backup or a clone."
+                            : "Or keep the stick as it is now: Seabass stops reminding you, and the files the "
+                              + "restore did not put back stay missing."
                     }
                     Button {
                         objectName: "leaveStickAsItIsButton"
@@ -1197,10 +1203,14 @@ Page {
     }
     // What a restore cut off by a pull offers once its stick is back
     // (#232), said in the form and in the report that covers it.
-    readonly property string carryOnText: (root.controller.carryOnAdvice || "").length > 0
+    // Carry On relies on the confirmation given before the restore began,
+    // so the page says what it overwrites, with the check's advice too.
+    readonly property string carryOnReplaces: "Files of the backup that were changed on the stick since are replaced "
+        + "by the backup's version."
+    readonly property string carryOnText: ((root.controller.carryOnAdvice || "").length > 0
         ? root.controller.carryOnAdvice
         : "The USB Stick is back and checked. Carry On restores the same backup onto it again and "
-          + "reads every file, so one the pull cut short is written again."
+          + "reads every file, so one the pull cut short is written again.") + " " + root.carryOnReplaces
     readonly property string carryOnSubject: root.controller.carryOnSubject || ""
 
     readonly property bool failedWithoutReport: root.restoreStarted && !root.restoring && !root.hasResult

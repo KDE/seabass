@@ -335,6 +335,10 @@ struct RestoreSummary
     // Exact with removableExtraStamps: files that were there when the
     // earlier run stopped but have changed since. Kept, never removed.
     std::vector<std::string> keptChangedAfterStop;
+    // Exact with removableExtras: files of a database (the file and its
+    // -wal, -shm, -journal) that would have gone but are kept because
+    // another file of the same database is kept as new or changed.
+    std::vector<std::string> keptWithChangedDatabase;
     std::uint64_t bytesWritten = 0;
     std::vector<std::pair<std::string, std::string>> rejected;
     std::vector<std::string> writeErrors;

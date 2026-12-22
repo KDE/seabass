@@ -1824,6 +1824,36 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
             removable.push_back(extra);
         }
+        // A database and its -wal and -journal are one: a player's
+        // new cues may sit in a log beside an unchanged database, and
+        // either half alone is useless. One of them kept keeps them all,
+        // named apart (follow-up review of fef9f452e).
+        std::set<std::string> keptWithDatabase;
+        {
+            const auto databaseOf = [](const std::string &key) {
+                for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+                    const std::size_t n = std::char_traits<char>::length(suffix);
+                    if (key.size() > n && key.compare(key.size() - n, n, suffix) == 0) {
+                        return key.substr(0, key.size() - n);
+                    }
+                }
+                return key;
+            };
+            std::set<std::string> databasesKept;
+            for (const std::string &path : kept) {
+                databasesKept.insert(databaseOf(normalizedPathKey(path)));
+            }
+            std::vector<std::string> stillRemovable;
+            for (const std::string &path : removable) {
+                if (databasesKept.count(databaseOf(normalizedPathKey(path))) != 0) {
+                    kept.push_back(path);
+                    keptWithDatabase.insert(path);
+                } else {
+                    stillRemovable.push_back(path);
+                }
+            }
+            removable = std::move(stillRemovable);
+        }
         // Every folder that holds a kept path, found by walking each kept
         // path's parents once: a set lookup per folder afterwards.
         std::set<std::string> foldersHoldingKept;
@@ -1844,8 +1874,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (holdsAKeptPath(path)) {
                 continue;
             }
+            if (keptWithDatabase.count(path) != 0) {
+                summary.keptWithChangedDatabase.push_back(path);
+                continue;
+            }
             (changed.count(path) != 0 ? summary.keptChangedAfterStop : summary.keptAddedAfterStop).push_back(path);
         }
+        std::sort(summary.keptWithChangedDatabase.begin(), summary.keptWithChangedDatabase.end());
         std::sort(summary.keptAddedAfterStop.begin(), summary.keptAddedAfterStop.end());
         std::sort(summary.keptChangedAfterStop.begin(), summary.keptChangedAfterStop.end());
         extras = std::move(removable);

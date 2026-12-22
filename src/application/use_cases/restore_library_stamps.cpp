@@ -67,15 +67,29 @@ std::vector<std::string> filesChangedSinceRestore(const fs::path &targetRoot, co
             const std::optional<infrastructure::stick_backup::DbSetFingerprint> live =
                 infrastructure::stick_backup::fingerprintDbSet(path);
             const std::string hex = live ? live->toHex() : std::string();
+            // The fingerprint can miss a commit that was checkpointed and
+            // its log removed (sqlite_db_set.hpp says so), so the main
+            // file's time must fit the same state: the start's time for
+            // the start, the backup's for the backup and for what the
+            // restore made of it (it keeps the backup's time). Compared
+            // for a difference, never for "newer": a player may stamp its
+            // writes with any date (follow-up review of fef9f452e).
+            const fs::file_time_type time = fs::last_write_time(path, ec);
+            const std::optional<std::int64_t> mtime =
+                ec ? std::nullopt : std::optional<std::int64_t>(infrastructure::stick_backup::toUnixSeconds(time));
+            const bool startTime = mtime && stamp.presentAtStart && mtimeMatchesRecorded(stamp.startMtimeUnix, *mtime);
+            const bool backupTime = mtime && mtimeMatchesRecorded(stamp.backupMtimeUnix, *mtime);
             bool known = !hex.empty()
-                && (hex == stamp.startFingerprint || hex == stamp.backupFingerprint || hex == stamp.finishedFingerprint);
+                && ((startTime && hex == stamp.startFingerprint)
+                    || (backupTime && (hex == stamp.backupFingerprint || hex == stamp.finishedFingerprint)));
             // Cut while the restore placed the set (review SHOULD): the
             // old -wal set aside, or the backup's main file placed and its
             // -wal not yet. A main file as before or as in the backup with
             // no log beside it is that; a player writing makes a log, or
-            // changes the main file's counter.
+            // changes the main file's counter or time.
             if (!known && live && !live->hasWal && !live->hasJournal) {
-                known = sameMainFile(hex, stamp.startFingerprint) || sameMainFile(hex, stamp.backupFingerprint);
+                known = (startTime && sameMainFile(hex, stamp.startFingerprint))
+                    || (backupTime && sameMainFile(hex, stamp.backupFingerprint));
             }
             if (!known) {
                 changed.push_back(stamp.relative);

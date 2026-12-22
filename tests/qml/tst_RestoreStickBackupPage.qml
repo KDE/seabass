@@ -495,8 +495,11 @@ TestCase {
         controller.canCarryOn = true;
         tryCompare(row, "visible", true);
         verify(findChild(page, "carryOnText").text.indexOf("back and checked") >= 0);
+        const replaces = "Files of the backup that were changed on the stick since are replaced by the backup's version.";
+        verify(findChild(page, "carryOnText").text.indexOf(replaces) >= 0, "the plain text says what is replaced");
         controller.carryOnAdvice = "It is back, but export.pdb could not be read. Run Check and Repair on it.";
-        compare(findChild(page, "carryOnText").text, controller.carryOnAdvice, "the advice replaces the plain text");
+        compare(findChild(page, "carryOnText").text, controller.carryOnAdvice + " " + replaces,
+                "the advice replaces the plain text, and still says what is replaced");
         // The row says where Carry On writes and how (review NIT).
         compare(findChild(page, "carryOnSubject").visible, false, "no subject: no line");
         controller.carryOnSubject = "Onto /media/X, Exact restore.";
@@ -576,12 +579,20 @@ TestCase {
         compare(controller.leaveCalls, ["/media/STICK"], "the record of this stick is forgotten");
         tryCompare(note, "visible", false);
 
-        // A record that cannot be read: said, with nothing to forget.
+        // A list that cannot be read: said, and the stick can be left as it
+        // is here too, or Back Up and Clone keep asking about it (follow-up
+        // review of fef9f452e).
         controller.unfinished = {"/media/STICK": {unknown: true}};
         controller.unfinishedRevision += 1;
         tryCompare(note, "visible", true);
         verify(findChild(page, "unfinishedNoteText").text.indexOf("cannot tell") >= 0);
-        compare(leave.visible, false);
+        tryCompare(leave, "visible", true);
+        verify(findChild(page, "leaveStickAsItIsText").text.indexOf("stops asking") >= 0);
+        verify(waitForPolish(page.Window.window));
+        tryVerify(() => leave.width > 0 && leave.height > 0, 2000, "the button is laid out");
+        mouseClick(leave);
+        compare(controller.leaveCalls, ["/media/STICK", "/media/STICK"], "the stick is taken as known");
+        tryCompare(note, "visible", false);
     }
 
     // The real order (#232 S6b review MUST 1): a pulled restore ends in a

@@ -179,6 +179,12 @@ struct Fixture
             // On the stick, not in the backup: Exact removes it.
             writeFile(target / "Contents" / "old-extra.mp3", std::string(1000, 'x'));
             writeFile(target / "Contents" / "changed-extra.mp3", std::string(1000, 'y'));
+            // Two databases not in the backup (follow-up review item 2):
+            // one gets a new log after the stop, one a changed log.
+            writeFile(target / "Extra Library" / "m.db", std::string(4096, 'm'));
+            writeFile(target / "Extra Library" / "s.db", std::string(4096, 's'));
+            writeFile(target / "Extra Library" / "s.db-shm", std::string(512, 'h'));
+            writeFile(target / "Extra Library" / "s.db-wal", std::string(512, 'w'));
         }
         writeFile(source / "Contents" / "a.mp3", std::string(400'000, 'a'));
         writeFile(source / "Contents" / "Sub" / "b.mp3", std::string(300'000, 'b'));
@@ -379,6 +385,11 @@ void aPulledRestoreOffersCarryOn(Case c)
         // There at the stop, but changed since (delta review SHOULD 1):
         // kept as well, and named apart.
         writeFile(f.target / "Contents" / "changed-extra.mp3", std::string(2000, 'Y'));
+        // A player's new cues in a log beside an unchanged database, and a
+        // changed log beside an unchanged database and -shm (follow-up
+        // review item 2): each database stays whole.
+        writeFile(f.target / "Extra Library" / "m.db-wal", std::string(800, 'W'));
+        writeFile(f.target / "Extra Library" / "s.db-wal", std::string(900, 'V'));
     }
     if (c == Case::PlayerChangedAFile) {
         // A player rewrote the library meanwhile: neither as before the
@@ -562,15 +573,32 @@ void aPulledRestoreOffersCarryOn(Case c)
                    && page.statusMessage().contains(QStringLiteral("Contents/added-later.mp3"))
                    && page.statusMessage().contains(QStringLiteral("Contents/New Folder/c.mp3")),
                what + "the page names them", page.statusMessage().toStdString());
-        expect(page.result().value(QStringLiteral("keptAddedAfterStop")).toList().size() == 2,
-               what + "the report lists them");
+        expect(page.result().value(QStringLiteral("keptAddedAfterStop")).toList().size() == 3,
+               what + "the report lists them (and the new log)");
         expect(fs::exists(f.target / "Contents" / "changed-extra.mp3")
                    && fs::file_size(f.target / "Contents" / "changed-extra.mp3") == 2000,
                what + "an extra changed after the stop stays");
         expect(page.statusMessage().contains(QStringLiteral("changed after the restore stopped: Contents/changed-extra.mp3")),
                what + "the page names the changed extra", page.statusMessage().toStdString());
-        expect(page.result().value(QStringLiteral("keptChangedAfterStop")).toList().size() == 1,
-               what + "the report lists the changed extra apart");
+        expect(page.result().value(QStringLiteral("keptChangedAfterStop")).toList().size() == 2,
+               what + "the report lists the changed extras apart (the file and the log)");
+        // Follow-up review item 2: a database and its -wal and -journal
+        // are one. Any of them new or changed keeps all of them. An -shm
+        // is never in a backup nor an extra (the tree walk leaves it out),
+        // so it stays where it is and is not named.
+        const fs::path lib = f.target / "Extra Library";
+        expect(fs::exists(lib / "m.db") && fs::exists(lib / "m.db-wal"),
+               what + "a new log keeps its unchanged database");
+        expect(fs::exists(lib / "s.db") && fs::exists(lib / "s.db-shm") && fs::exists(lib / "s.db-wal")
+                   && fs::file_size(lib / "s.db-wal") == 900,
+               what + "a changed log keeps its database and -shm");
+        expect(page.statusMessage().contains(QStringLiteral("a database is kept with its log"))
+                   && page.statusMessage().contains(QStringLiteral("Extra Library/m.db"))
+                   && page.statusMessage().contains(QStringLiteral("Extra Library/s.db."))
+                   && !page.statusMessage().contains(QStringLiteral("s.db-shm")),
+               what + "the page names the database files kept with a changed one", page.statusMessage().toStdString());
+        expect(page.result().value(QStringLiteral("keptWithChangedDatabase")).toList().size() == 2,
+               what + "the report lists them apart");
     }
     expect(!page.canCarryOn() && !page.rerunForTesting().waiting(), what + "nothing is offered any more");
 }
