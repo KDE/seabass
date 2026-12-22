@@ -405,10 +405,10 @@ TestCase {
         EditSessionRegistry.stateChanged();
         wait(100);
         summary.accept();
-        wait(200);
+        // The window's close runs once the result has closed.
+        tryVerify(() => findChild(w, "quitDialog").opened, 5000, "the window asks about it");
         verify(!w.quitting && !EditSessionRegistry.quitting, "Seabass is still open");
         verify(sessionOf(a).dirty, "the new change is still staged");
-        verify(findChild(w, "quitDialog").opened, "and the window asks about it");
         findChild(w, "quitDialog").close();
     }
 
@@ -437,6 +437,7 @@ TestCase {
         verify(summary.headline.indexOf("USB Stick STICKA: ") === 0 && summary.skipped > 0,
                summary.headline + " skipped " + summary.skipped);
         summary.accept();
+        tryVerify(() => !summary.visible, 5000, "the result closes");
         wait(100);
         verify(!w.quitting, "and Seabass stays open");
     }
@@ -452,6 +453,7 @@ TestCase {
         sessionOf(a).save();
         verify(sessionOf(a).writing, "and saves it");
         summary.accept();
+        tryVerify(() => !summary.visible, 5000, "the result closes");
         wait(200);
         verify(!w.quitting && !EditSessionRegistry.quitting, "not closed while it saves");
         stickFixture.letQuitChangesGo(true);
@@ -459,5 +461,97 @@ TestCase {
         wait(200);
         verify(!w.quitting && !EditSessionRegistry.quitting, "nor when it ends");
         verify(!sessionOf(a).dirty, "and it saved");
+    }
+    // Escape on the message goes through reject(): the results queued
+    // behind it still show.
+    function test_escapeOnTheMessageStillShowsTheResults() {
+        stick("STICKA", "fail");
+        stick("STICKB", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "the window says it");
+        dialog.reject();
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "STICKB's result follows all the same");
+        verify(summary.headline.indexOf("USB Stick STICKB: ") === 0, summary.headline);
+        summary.reject();
+        wait(200);
+        verify(!summary.opened && !w.quitting, "one close shows nothing twice, and Seabass stays open");
+    }
+
+    // While the results are read Seabass is on its way out: new work (an
+    // import's queue, which reads this) holds back. If the window stays
+    // after all, it may start again.
+    function test_newWorkHoldsBackWhileResultsAreRead() {
+        const a = stick("STICKA", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "the result is shown");
+        compare(EditSessionRegistry.quitting, true, "new work holds back while it is read");
+        verify(!w.quitting, "but the window still asks if anything comes up");
+        verify(stickFixture.stageForQuit(a, "STICKA", "ok"), "a page stages a change meanwhile");
+        summary.accept();
+        tryVerify(() => findChild(w, "quitDialog").opened, 5000, "the window asks about it");
+        compare(EditSessionRegistry.quitting, false, "and new work may start again");
+        findChild(w, "quitDialog").close();
+    }
+
+    // Close pressed while a result is read: the results are read to the
+    // end first.
+    function test_closeWhileAResultIsShown() {
+        stick("STICKA", "skip");
+        stick("STICKB", "skip");
+        const w = openWindow();
+        saveOnQuit(w);
+        const summary = findChild(w, "quitSummaryDialog");
+        tryVerify(() => summary.opened, 5000, "the first result is shown");
+        w.show();
+        w.close();
+        wait(100);
+        verify(w.visible && !w.quitting && summary.opened, "not closed with a result unread");
+        summary.accept();
+        tryVerify(() => summary.opened, 5000, "the second follows");
+        summary.accept();
+        tryVerify(() => w.quitting, 5000, "then Seabass closes");
+    }
+
+    // Close pressed again while an import still owes its Save: once that
+    // save starts writing, the quit question goes, since Discard Changes
+    // could not take it back.
+    function test_closeAgainWhileASaveIsOwed() {
+        const a = stick("STICKA", "ok");
+        verify(stickFixture.holdSavesForQuit(a));
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        wait(100);
+        verify(EditSessionRegistry.anySaveOwed, "owed");
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks again");
+        stickFixture.letQuitChangesGo(false);
+        verify(stickFixture.stageForQuit(a, "STICKA", "held"), "a change that keeps the save writing");
+        stickFixture.runHeldSave(a);
+        tryVerify(() => sessionOf(a).writing, 5000, "the owed save writes");
+        tryVerify(() => !question.opened, 5000, "the question goes");
+        verify(!w.quitting, "Seabass stays open");
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !sessionOf(a).writing, 30000, "the save ends");
+    }
+
+    // A reason that says to discard keeps "try again" from its own stick
+    // only.
+    function test_tryAgainPerStick() {
+        stick("STICKA", "faildiscard");
+        stick("STICKB", "fail");
+        const w = openWindow();
+        saveOnQuit(w);
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000);
+        verify(dialog.detailText.indexOf("To try again for USB Stick STICKB, close the window and choose Save.") >= 0,
+               dialog.detailText);
+        verify(dialog.detailText.indexOf("To try again, close") < 0, dialog.detailText);
+        dialog.close();
     }
 }

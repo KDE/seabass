@@ -675,6 +675,10 @@ public:
         if (m_mode == QLatin1String("fail")) {
             return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the test change"));
         }
+        if (m_mode == QLatin1String("faildiscard")) {
+            return seabass::gui::ChangeOutcome::failure(
+                QStringLiteral("the stick is not the one these changes were made on: discard them and open it again"));
+        }
         if (m_mode.endsWith(QLatin1String("skip"))) {
             return seabass::gui::ChangeOutcome::skip();
         }

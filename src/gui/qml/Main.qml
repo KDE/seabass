@@ -123,6 +123,12 @@ ApplicationWindow {
         if (window.quitting) {
             return;
         }
+        // Save on quit's results are still being read: they are shown to
+        // the end, and then the window closes by itself.
+        if (window.quitAfterSummaries) {
+            close.accepted = false;
+            return;
+        }
         // A full stick backup or a restore goes on without its page
         // (#342), and so does a long save in the background (Sync, Sync
         // after rekordbox export, beat grids, #371): asked whether to close
@@ -225,6 +231,16 @@ ApplicationWindow {
     // closes once they are shown.
     property var quitSummaryQueue: []
     property bool quitAfterSummaries: false
+    // A message or result of Save on quit is up: its end (OK, Escape, a
+    // clean result said as a toast) shows the next, once.
+    property bool quitResultUp: false
+    function quitResultEnded() {
+        if (!window.quitResultUp) {
+            return;
+        }
+        window.quitResultUp = false;
+        Qt.callLater(window.showNextQuitSummary);
+    }
     // Decided once the event that ended a save is over: a page's own
     // handler of that end still sees Save on quit (and leaves the result
     // to the window), a session that discards after its end has done so,
@@ -276,6 +292,9 @@ ApplicationWindow {
             // again meanwhile; what is staged or written by then is asked
             // about by the window's own close after the last one.
             EditSessionRegistry.quitAfterSave = false;
+            // Holds back new work meanwhile (an import's queue), as a
+            // window on its way out does; cleared if the window stays.
+            EditSessionRegistry.quitting = true;
             window.quitAfterSummaries = true;
             if (toRead.length === 0 && last !== null) {
                 toRead.push(last);  // said as a toast when clean
@@ -295,7 +314,9 @@ ApplicationWindow {
             return;
         }
         const lines = [];
-        let asksToDiscard = false;
+        // The sticks a Save can be tried again for: not one whose reason
+        // says to discard.
+        const retry = [];
         let saysStaged = false;
         for (const one of unsaved) {
             const summary = results[one.libraryId];
@@ -307,7 +328,9 @@ ApplicationWindow {
             } else if ((one.owedSaveDropped ?? "").length > 0) {
                 why = "it was not saved: " + one.owedSaveDropped;
             }
-            asksToDiscard = asksToDiscard || /\bdiscard/i.test(why);
+            if (!/\bdiscard/i.test(why)) {
+                retry.push(window.quitStickName(one.stickLabel, false));
+            }
             saysStaged = saysStaged || /still staged/i.test(why);
             lines.push(window.quitStickName(one.stickLabel, true) + ": " + why + (/[.!?]$/.test(why) ? "" : "."));
         }
@@ -326,10 +349,13 @@ ApplicationWindow {
         } else {
             quitNotSavedDialog.headline = "Seabass is still open: the changes to " + named + " were not saved.";
             next = (saysStaged ? "" : (unsaved.length === 1 ? "They are still staged. " : "They are all still staged. "))
-                + (asksToDiscard ? "" : "To try again, close the window and choose Save. ")
+                + (retry.length === 0 ? ""
+                   : retry.length === unsaved.length ? "To try again, close the window and choose Save. "
+                   : "To try again for " + retry.join(" and ") + ", close the window and choose Save. ")
                 + "To close Seabass without them, close the window and choose Discard Changes.";
         }
         quitNotSavedDialog.detailText = lines.join("\n") + "\n\n" + next;
+        window.quitResultUp = true;
         quitNotSavedDialog.open();
     }
     // The next result to show, or, once all are shown, the close that
@@ -339,14 +365,17 @@ ApplicationWindow {
         if (window.quitSummaryQueue.length > 0) {
             const next = window.quitSummaryQueue[0];
             window.quitSummaryQueue = window.quitSummaryQueue.slice(1);
+            window.quitResultUp = true;
             quitSummaryDialog.show(next);
             return;
         }
         if (window.quitAfterSummaries) {
             window.quitAfterSummaries = false;
             // Changes staged, a save or another write started, while the
-            // results were read: the close asks, or waits, as any close.
+            // results were read: the close asks, or waits, as any close,
+            // and new work may start again if the window stays.
             if (EditSessionRegistry.anyDirty || EditSessionRegistry.anyWriting || EditSessionRegistry.anySaveOwed) {
+                EditSessionRegistry.quitting = false;
                 window.close();
             } else {
                 window.quitNow();
@@ -536,15 +565,18 @@ ApplicationWindow {
         title: "Not everything was saved"
         showReject: false
         acceptText: "OK"
-        // Then what the sticks that did save have to say.
-        onAccepted: Qt.callLater(window.showNextQuitSummary)
+        // Then what the sticks that did save have to say: after OK or
+        // Escape alike.
+        onClosed: window.quitResultEnded()
     }
 
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
-        // Once this one has closed: the next opens the same dialog.
-        onAccepted: Qt.callLater(window.showNextQuitSummary)
+        // Once this one has closed: the next opens the same dialog. A clean
+        // result said as a toast never opens, and ends as accepted.
+        onAccepted: if (!quitSummaryDialog.visible) window.quitResultEnded()
+        onClosed: window.quitResultEnded()
     }
 
     // A direct writer (backup, clone, restore, format, ...) was refused,
@@ -559,6 +591,13 @@ ApplicationWindow {
         function onStateChanged() {
             if (EditSessionRegistry.quitAfterSave && !window.quitSavesStarting) {
                 window.quitSavesEnded();
+            }
+            // A save that was owed starts behind the quit question: its
+            // answers no longer hold (Discard Changes cannot take back what
+            // is being written), so it goes, and the window says why.
+            if (quitDialog.opened && EditSessionRegistry.anyWriting) {
+                quitDialog.close();
+                windowToast.show("A save started, so Seabass stays open. Close the window again once it is done.");
             }
         }
         function onSaveFinished(libraryId, summary) {
