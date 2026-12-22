@@ -488,6 +488,7 @@ public:
     // The source file, and for a track from another stick that stick's
     // PIONEER folder, analysis file, cover and Engine Library folder.
     QStringList sourcePaths() const override;
+    QStringList libraryReadPaths() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().

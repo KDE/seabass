@@ -1728,11 +1728,13 @@ QString EditSessionRegistry::copyFromRefusal(const QString &libraryId, const QSt
             name = QStringLiteral("this stick");
         }
         if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
-            return QStringLiteral("Seabass is %1 %2 right now. Copy from it when that is done, or press Cancel on the "
-                                  "bar at the bottom of the window.")
+            return QStringLiteral("Seabass is %1 %2 right now. A copy now would take a half-written library. Copy from "
+                                  "it when that is done, or press Cancel on the bar at the bottom of the window.")
                 .arg(doing, name);
         }
-        return QStringLiteral("Seabass is saving changes to %1 right now. Copy from it when the save is done.").arg(name);
+        return QStringLiteral("Seabass is saving changes to %1 right now. A copy now would take a half-written "
+                              "library. Copy from it when the save is done.")
+            .arg(name);
     }
     if (m_archiveReads.empty()) {
         return {};
@@ -1819,6 +1821,97 @@ QString EditSessionRegistry::saveReadingRefusal(const QString &targetRoot) const
             return QStringLiteral("Not started: Seabass is saving changes that copy tracks from %1 right now. "
                                   "Restore a backup onto it when the save is done.")
                 .arg(jobStickName(targetRoot));
+        }
+    }
+    return {};
+}
+
+std::shared_ptr<void> EditSessionRegistry::holdLibraryReads(const QStringList &paths, const QString &readerRoot,
+                                                            const QString &readerId, const QString &readerLabel)
+{
+    if (paths.isEmpty()) {
+        return {};
+    }
+    const int key = ++m_nextLibraryRead;
+    m_libraryReads[key] = LibraryReads{paths, readerRoot, readerId, readerLabel};
+    QPointer<EditSessionRegistry> self(this);
+    return std::shared_ptr<void>(nullptr, [self, key](void *) {
+        if (self) {
+            self->m_libraryReads.erase(key);
+        }
+    });
+}
+
+namespace
+{
+bool onRoot(const QString &path, const QString &root)
+{
+    return !path.isEmpty() && !root.isEmpty() && application::pathIsAtOrUnder(path.toStdString(), root.toStdString());
+}
+}  // namespace
+
+QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, const QString &ownRoot) const
+{
+    for (const QString &path : paths) {
+        if (path.isEmpty() || onRoot(path, ownRoot)) {
+            continue;
+        }
+        for (const auto &[id, session] : m_sessions) {
+            const QString root = session->stickRoot();
+            if (!session->writing() || root.isEmpty() || root == ownRoot || !onRoot(path, root)) {
+                continue;
+            }
+            QString name = stickNameFor(id, session->stickLabel());
+            if (name.isEmpty()) {
+                name = QStringLiteral("the other stick");
+            }
+            if (const QString doing = backgroundSaveDoing(session->runningBackgroundTag()); !doing.isEmpty()) {
+                return QStringLiteral("Not saved: these changes copy tracks with their cue points and analysis from "
+                                      "%1, and Seabass is %2 it right now. A copy now would take a half-written "
+                                      "library. Nothing was written: save again when that is done, or press Cancel "
+                                      "on the bar at the bottom of the window.")
+                    .arg(name, doing);
+            }
+            return QStringLiteral("Not saved: these changes copy tracks with their cue points and analysis from %1, "
+                                  "and Seabass is saving changes to it right now. A copy now would take a "
+                                  "half-written library. Nothing was written: save again when that save is done.")
+                .arg(name);
+        }
+    }
+    return {};
+}
+
+QString EditSessionRegistry::libraryReadRefusal(const QString &root) const
+{
+    if (root.isEmpty()) {
+        return {};
+    }
+    for (const auto &[key, reads] : m_libraryReads) {
+        if (reads.readerRoot == root) {
+            continue;
+        }
+        for (const QString &path : reads.paths) {
+            if (!onRoot(path, root)) {
+                continue;
+            }
+            QString reader = stickNameFor(reads.readerId, reads.readerLabel);
+            if (reader.isEmpty()) {
+                reader = QStringLiteral("another stick");
+            }
+            QString name;
+            for (const auto &[id, session] : m_sessions) {
+                if (session->stickRoot() == root) {
+                    name = stickNameFor(id, session->stickLabel());
+                    break;
+                }
+            }
+            if (name.isEmpty()) {
+                name = jobStickName(root);
+            }
+            return QStringLiteral("Not saved: Seabass is saving changes to %1 right now that copy tracks from %2, and "
+                                  "a write to %2 now would change what that save copies. Nothing was written: save "
+                                  "again when that save is done.")
+                .arg(reader, name);
         }
     }
     return {};

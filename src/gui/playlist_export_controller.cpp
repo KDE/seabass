@@ -297,6 +297,20 @@ bool PlaylistExportController::start()
     if (!attachSession()) {
         return false;
     }
+    // The stick exported from, while a save writes it: what the export
+    // reads now, and what its Save copies, would be its library halfway
+    // written (#371). The target's Save asks again (saveRefusal).
+    {
+        auto *registry = EditSessionRegistry::instance();
+        const QString source = m_request.sourceRekordboxPath.isEmpty() ? m_request.sourceEnginePath
+                                                                       : m_request.sourceRekordboxPath;
+        const QString refusal = registry->copyFromRefusal(
+            registry->libraryIdForPath(source), stickRootOf(m_request.sourceRekordboxPath, m_request.sourceEnginePath));
+        if (!refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return false;
+        }
+    }
     if (othersPending()) {
         // The export's own batch goes too: it shares its owner with the
         // edit, so a Save on the other page would write both together.

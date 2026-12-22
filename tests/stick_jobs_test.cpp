@@ -2319,6 +2319,214 @@ std::string bytesOf(const fs::path &file)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+// A change that reads another stick's library when it is saved, as an
+// exported track does (#371), held inside its apply() until let go when it
+// has a gate.
+struct ReadGate
+{
+    std::atomic<bool> entered{false};
+    std::atomic<bool> go{false};
+};
+class ReadsLibraryChange : public seabass::gui::PendingChange
+{
+public:
+    ReadsLibraryChange(QString id, QStringList reads, std::shared_ptr<ReadGate> gate = {})
+        : m_id(std::move(id)), m_reads(std::move(reads)), m_gate(std::move(gate))
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("copy with its analysis"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList sourcePaths() const override { return m_reads; }
+    QStringList libraryReadPaths() const override { return m_reads; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        if (m_gate) {
+            m_gate->entered = true;
+            while (!m_gate->go) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+    QStringList m_reads;
+    std::shared_ptr<ReadGate> m_gate;
+};
+
+QVariantMap lastSaveSummary(QSignalSpy &finished, int count)
+{
+    spinUntil([&] { return finished.count() >= count; });
+    return finished.count() >= count ? finished.at(count - 1).at(0).toMap() : QVariantMap();
+}
+
+// A save copying tracks with their analysis from stick A (Export Playlist,
+// #371) is refused while A is being saved, in the background or not: the
+// tracks would take A's library halfway written. The export itself is
+// refused at the start too (copyFromRefusal, with why). The changes stay
+// staged and are saved once A's save is over.
+void aSaveCopyingFromAStickBeingSavedIsRefused()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *a =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), pathToQString(f.stickA / "PIONEER"));
+    seabass::gui::LibraryEditSession *b =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    auto gate = std::make_shared<ReadGate>();
+    expect(a->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:a-saves"), QStringList{}, gate)),
+           "a change of A is staged");
+    a->setBackgroundTag(QStringLiteral("sync"));
+    a->saveInBackground();
+    expect(spinUntil([&] { return gate->entered.load(); }), "A's sync saves in the background");
+
+    expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                         QStringList{pathToQString(f.stickA / "PIONEER")})),
+           "B's export from A is staged");
+    QSignalSpy finished(b, &seabass::gui::LibraryEditSession::saveFinished);
+    b->save();
+    const QString error = lastSaveSummary(finished, 1).value("error").toString();
+    const QString expected = QStringLiteral(
+        "Not saved: these changes copy tracks with their cue points and analysis from STICKA, and Seabass is "
+        "syncing cue points on it right now. A copy now would take a half-written library. Nothing was written: "
+        "save again when that is done, or press Cancel on the bar at the bottom of the window.");
+    expect(error == expected, "B's save is refused, saying why", error.toStdString());
+    expect(!b->writing() && b->pendingCount() == 1, "nothing of B is written, the export stays staged");
+    b->setBackgroundTag(QStringLiteral("sync"));
+    b->saveInBackground();
+    expect(lastSaveSummary(finished, 2).value("error").toString() == expected && !b->writing(),
+           "and so is a background save of it");
+    const QString copy = registry->copyFromRefusal(libraryIdOf(f.stickA), pathToQString(f.stickA));
+    expect(copy == QStringLiteral("Seabass is syncing cue points on STICKA right now. A copy now would take a "
+                                  "half-written library. Copy from it when that is done, or press Cancel on the bar "
+                                  "at the bottom of the window."),
+           "the export is refused at its start, with why", copy.toStdString());
+
+    gate->go = true;
+    expect(spinUntil([&] { return !a->writing(); }), "A's save ends");
+    b->save();
+    const QVariantMap saved = lastSaveSummary(finished, 3);
+    expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1,
+           "then B's export is saved", saved.value("error").toString().toStdString());
+    for (const QVariant &l : registry->backgroundResults()) {
+        registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+    }
+    closeSessions({&f.stickA, &f.stickB});
+}
+
+// Two saves copying from each other's stick, pressed right after each
+// other (#371): the second is refused, its changes stay staged, the first
+// saves whole, and then the second may be saved. No save waits for the
+// other, so neither can hang.
+void twoSavesCopyingFromEachOtherDoNotBothRun()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *a =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), pathToQString(f.stickA / "PIONEER"));
+    seabass::gui::LibraryEditSession *b =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    auto gateA = std::make_shared<ReadGate>();
+    auto gateB = std::make_shared<ReadGate>();
+    expect(a->stage(std::make_unique<ReadsLibraryChange>(
+               QStringLiteral("test:a-from-b"), QStringList{pathToQString(f.stickB / "PIONEER")}, gateA)),
+           "A's export from B is staged");
+    expect(b->stage(std::make_unique<ReadsLibraryChange>(
+               QStringLiteral("test:b-from-a"), QStringList{pathToQString(f.stickA / "PIONEER")}, gateB)),
+           "B's export from A is staged");
+    QSignalSpy finishedA(a, &seabass::gui::LibraryEditSession::saveFinished);
+    QSignalSpy finishedB(b, &seabass::gui::LibraryEditSession::saveFinished);
+    a->save();
+    b->save();
+    expect(a->writing(), "A's save runs");
+    const QString error = lastSaveSummary(finishedB, 1).value("error").toString();
+    expect(error.startsWith(QStringLiteral("Not saved: ")) && !b->writing() && b->pendingCount() == 1,
+           "B's is refused and stays staged", error.toStdString());
+    expect(spinUntil([&] { return gateA->entered.load(); }), "A's save reads B");
+    gateA->go = true;
+    const QVariantMap savedA = lastSaveSummary(finishedA, 1);
+    expect(savedA.value("error").toString().isEmpty() && savedA.value("written").toInt() == 1, "A's save is whole",
+           savedA.value("error").toString().toStdString());
+    gateB->go = true;
+    b->save();
+    const QVariantMap savedB = lastSaveSummary(finishedB, 2);
+    expect(savedB.value("error").toString().isEmpty() && savedB.value("written").toInt() == 1,
+           "then B's is saved", savedB.value("error").toString().toStdString());
+    closeSessions({&f.stickA, &f.stickB});
+}
+
+// What does not hold a save back (#371): a change reading its own stick's
+// library (a folder of the same stick imported) never refuses its own
+// save, and a plain import reading only a stick's audio files neither
+// refuses that stick's save nor is refused by it: only a track exported
+// with its analysis (a stick source) reads a library.
+void readsThatDoNotHoldASaveBack()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *a =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), pathToQString(f.stickA / "PIONEER"));
+    seabass::gui::LibraryEditSession *b =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    QSignalSpy finishedA(a, &seabass::gui::LibraryEditSession::saveFinished);
+    QSignalSpy finishedB(b, &seabass::gui::LibraryEditSession::saveFinished);
+
+    auto own = std::make_shared<ReadGate>();
+    expect(a->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:a-from-a"),
+                                                         QStringList{pathToQString(f.stickA / "PIONEER")}, own)),
+           "a change of A reading A is staged");
+    a->save();
+    expect(a->writing(), "A's save reading its own library is not refused",
+           finishedA.isEmpty() ? std::string() : finishedA.last().at(0).toMap().value("error").toString().toStdString());
+    expect(registry->libraryReadRefusal(pathToQString(f.stickA)).isEmpty(), "nor does it refuse A to itself");
+    own->go = true;
+    const QVariantMap ownSaved = lastSaveSummary(finishedA, 1);
+    expect(ownSaved.value("error").toString().isEmpty(), "and it is saved",
+           ownSaved.value("error").toString().toStdString());
+
+    seabass::domain::ImportedTrack track;
+    track.stickPath = "/Contents/From A/a.mp3";
+    track.title = "a";
+    track.sampleRateHz = 44100;
+    track.fileSizeBytes = 300'000;
+    seabass::gui::ImportTrackChange plain(seabass::pathToUtf8(f.stickA / "Contents" / "a.mp3"), pathToQString(f.stickB),
+                                          pathToQString(f.stickB / "PIONEER"), QString(), track,
+                                          QStringList{QStringLiteral("rekordbox")}, 1);
+    expect(plain.sourcePaths().size() == 1 && plain.libraryReadPaths().isEmpty(),
+           "a plain import reads the audio file alone, no library",
+           plain.libraryReadPaths().join(QStringLiteral(" | ")).toStdString());
+    seabass::gui::ImportTrackChange exported(seabass::pathToUtf8(f.stickA / "Contents" / "a.mp3"),
+                                             pathToQString(f.stickB), pathToQString(f.stickB / "PIONEER"), QString(),
+                                             track, QStringList{QStringLiteral("rekordbox")}, 1);
+    seabass::gui::StickTrackSource source;
+    source.pioneerRoot = seabass::pathToUtf8(f.stickA / "PIONEER");
+    exported.setStickSource(source);
+    expect(exported.libraryReadPaths() == QStringList{pathToQString(f.stickA / "PIONEER")},
+           "an exported track reads the other stick's library",
+           exported.libraryReadPaths().join(QStringLiteral(" | ")).toStdString());
+
+    copyEntered = false;
+    letCopyGo = false;
+    copyFails = false;
+    expect(b->stage(std::make_unique<HeldCopyChange>(f.stickA / "Contents" / "a.mp3")),
+           "B's import of an audio file on A is staged");
+    b->save();
+    expect(spinUntil([] { return copyEntered.load(); }), "B's save copies the file from A");
+    expect(a->stage(std::make_unique<NothingChange>(QStringLiteral("test:a-meanwhile"))), "a change of A");
+    a->save();
+    const QVariantMap meanwhile = lastSaveSummary(finishedA, 2);
+    expect(meanwhile.value("error").toString().isEmpty(), "A's save is not refused by the copy of a file",
+           meanwhile.value("error").toString().toStdString());
+    letCopyGo = true;
+    const QVariantMap imported = lastSaveSummary(finishedB, 1);
+    expect(imported.value("error").toString().isEmpty(), "and B's import is saved",
+           imported.value("error").toString().toStdString());
+    closeSessions({&f.stickA, &f.stickB});
+}
+
 // A tag is for one press of Save (#371 review): the save takes it, and a
 // later save from a page that sets none (an import) runs untagged, not
 // under the name of the page that was left during its save.
@@ -2553,6 +2761,9 @@ int main(int argc, char **argv)
     aFailedSaveCopyingFromALetsARestoreStart();
     aTagIsForOnePressOnly();
     eachBeatGridActionIsSaidAsWhatItDoes();
+    aSaveCopyingFromAStickBeingSavedIsRefused();
+    twoSavesCopyingFromEachOtherDoNotBothRun();
+    readsThatDoNotHoldASaveBack();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

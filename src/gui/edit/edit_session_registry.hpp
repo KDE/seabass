@@ -494,6 +494,19 @@ public:
     // save reads from it (holdSaveReadingFrom). What, why and what next;
     // empty when none does.
     QString saveReadingRefusal(const QString &targetRoot) const;
+    // A save of the stick at `readerRoot` reads the libraries at `paths`
+    // (PendingChange::libraryReadPaths) for as long as the returned token
+    // is held (#371). Set and let go on the GUI thread, by the session.
+    std::shared_ptr<void> holdLibraryReads(const QStringList &paths, const QString &readerRoot,
+                                           const QString &readerId, const QString &readerLabel);
+    // Why a save of the stick at `ownRoot` whose changes read the
+    // libraries at `paths` may not start now: a session saves the stick
+    // one of them is on. Places on the own stick never refuse. What, why
+    // and what next; empty when nothing stands in the way.
+    QString librarySourceRefusal(const QStringList &paths, const QString &ownRoot) const;
+    // Why a save of the stick at `root` may not start now: another save
+    // reads its library (holdLibraryReads). Empty when none does.
+    QString libraryReadRefusal(const QString &root) const;
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has
@@ -682,6 +695,15 @@ private:
         SourceReader reader = SourceReader::Save;
     };
     std::map<int, SourceReads> m_saveReads;
+    struct LibraryReads
+    {
+        QStringList paths;
+        QString readerRoot;
+        QString readerId;
+        QString readerLabel;
+    };
+    std::map<int, LibraryReads> m_libraryReads;
+    int m_nextLibraryRead = 0;
     int m_nextSaveRead = 0;
     quint64 m_nextHoldNote = 0;  // see noteHoldActivity()
     // Notes of holds that hold no library (a format of a blank drive): only

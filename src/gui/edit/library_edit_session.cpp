@@ -903,10 +903,27 @@ void LibraryEditSession::save()
                                   "wrote and saves your changes again"));
             return;
         }
+        holdLibraryReads();
         startCarryOn();
         return;
     }
+    holdLibraryReads();
     beginSave();
+    if (!m_writing) {
+        m_libraryReads.reset();
+    }
+}
+
+void LibraryEditSession::holdLibraryReads()
+{
+    // Taken before writing is set, both on this thread: no other save's
+    // refusal runs in between.
+    QStringList reads;
+    for (const auto &change : m_changes) {
+        reads.append(change->libraryReadPaths());
+    }
+    m_libraryReads = reads.isEmpty() ? nullptr
+                                     : m_registry->holdLibraryReads(reads, stickRoot(), m_libraryId, m_stickLabel);
 }
 
 void LibraryEditSession::beginSave()
@@ -1011,6 +1028,21 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
                 }
             }
         }
+    }
+    // Nor while another stick these changes copy from is being saved: the
+    // tracks would take its library halfway written (#371). And not while
+    // a save of another stick copies from this one: what it copies would
+    // change under it. Both asked and held on this thread, so of two
+    // saves copying from each other one is refused.
+    if (refusal.isEmpty()) {
+        QStringList reads;
+        for (const auto &change : changes) {
+            reads.append(change->libraryReadPaths());
+        }
+        refusal = m_registry->librarySourceRefusal(reads, stickRoot());
+    }
+    if (refusal.isEmpty()) {
+        refusal = m_registry->libraryReadRefusal(stickRoot());
     }
     return refusal;
 }
@@ -2477,6 +2509,9 @@ void LibraryEditSession::setWriting(bool writing)
         return;
     }
     m_writing = writing;
+    if (!writing) {
+        m_libraryReads.reset();
+    }
     emit stateChanged();
     m_registry->sessionStateChanged();
 }

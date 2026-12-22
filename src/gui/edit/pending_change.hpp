@@ -213,6 +213,13 @@ public:
     // and so is the change itself in apply(). Empty for a change that only
     // reads its own library.
     virtual QStringList sourcePaths() const { return {}; }
+    // Of those, the ones in another stick's library: its rekordbox or
+    // Engine folder, its analysis files and covers, as Export Playlist's
+    // tracks read them when they are saved (#371). Not the audio files:
+    // no save of a library rewrites those. A save that reads a stick's
+    // library is refused while that stick is being saved, and the
+    // stick's own save while this one reads it (saveRefusal).
+    virtual QStringList libraryReadPaths() const { return {}; }
 
     // Every file this change will overwrite, if it can say so before it
     // runs. The save loop backs all of them up in one pass BEFORE the

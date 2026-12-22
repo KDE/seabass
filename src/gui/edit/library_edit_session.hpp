@@ -404,6 +404,9 @@ private:
     // Starts the worker that writes `changes` (all of m_changes, or one
     // half of them: see m_savingHalf). The refusals are asked before.
     void startSave(std::vector<std::shared_ptr<PendingChange>> changes);
+    // Marks the other sticks' libraries the staged changes read as read
+    // by this save (m_libraryReads), until it stops writing.
+    void holdLibraryReads();
     // save() past its refusals: the halves, then startSave().
     void beginSave();
     // Save after an interrupted save (#232): the comparison of the stick
@@ -502,6 +505,9 @@ private:
     // (PendingChange::sourcePaths), marked in the registry, so a restore
     // onto one of those sticks waits for the save (#342).
     std::shared_ptr<void> m_sourceReads;
+    // The other sticks' libraries this save reads (libraryReadPaths), from
+    // the moment it passes its refusals until it stops writing (#371).
+    std::shared_ptr<void> m_libraryReads;
     bool m_writingPassively = false;
     QString m_backgroundTag;
     QString m_savingTag;

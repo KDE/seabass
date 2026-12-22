@@ -174,6 +174,32 @@ private:
     std::vector<std::string> m_creates;
 };
 
+// A save of another stick that copies tracks with their analysis from
+// `library` (an export, #371), held in its apply() until readGo.
+std::atomic<bool> readEntered{false};
+std::atomic<bool> readGo{false};
+class ReadsLibraryChange : public PendingChange
+{
+public:
+    explicit ReadsLibraryChange(QString library) : m_library(std::move(library)) {}
+    QString id() const override { return QStringLiteral("test:reads-library"); }
+    QString description() const override { return QStringLiteral("copy with its analysis"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList libraryReadPaths() const override { return {m_library}; }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        readEntered = true;
+        while (!readGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_library;
+};
+
 struct Stick
 {
     fs::path root;
@@ -787,6 +813,79 @@ int main(int argc, char **argv)
                   "case 15: no failed line for it: " + m.value("text").toString().toStdString());
         }
         std::cout << "case 15 (a background save cut off by a pull) done\n";
+    }
+
+    // ---- 16. a save of the stick while another save copies from it (#371) ------------------------------
+    // Every way a save of the stick starts is refused while a save of
+    // another stick reads its library: Save, Save in the background, Save
+    // All, Undo Last Save and Carry On. Nothing is written, what is staged
+    // stays, and each goes through once that save is over.
+    {
+        registry.discardAll();
+        Stick stick(scratch / "sixteen");
+        Stick other(scratch / "sixteen-b");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-sixteen"), stick);
+        LibraryEditSession *reader = open(QStringLiteral("lib-s5-sixteen-b"), other);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        QSignalSpy readerFinished(reader, &LibraryEditSession::saveFinished);
+        const auto readerReads = [&] {
+            readEntered = false;
+            readGo = false;
+            reader->stage(std::make_unique<ReadsLibraryChange>(pathToQString(stick.pioneer)));
+            reader->save();
+            for (int i = 0; i < 6000 && !readEntered; ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            }
+            return readEntered.load();
+        };
+        const auto readerDone = [&] {
+            readGo = true;
+            return finishOne(readerFinished).value("error").toString().isEmpty();
+        };
+        const std::string why = "that copy tracks from";
+        const auto refused = [&](const std::string &how) {
+            const std::string error = finishOne(finished).value("error").toString().toStdString();
+            check(error.find(why) != std::string::npos && error.find("Nothing was written") != std::string::npos,
+                  "case 16: " + how + " is refused, saying why: " + error);
+            check(!session->writing(), "case 16: " + how + ": nothing runs");
+        };
+
+        check(readerReads(), "case 16: the other stick's save reads this one");
+        check(session->stage(std::make_unique<LineChange>(stick.files(), false)), "case 16: a change staged");
+        session->save();
+        refused("Save");
+        session->setBackgroundTag(QStringLiteral("sync"));
+        session->saveInBackground();
+        refused("a background save");
+        registry.saveAll(false);
+        refused("Save All");
+        check(stick.asBefore() && session->pendingCount() == 1, "case 16: nothing written, the change stays staged");
+        check(readerDone(), "case 16: the other save ends whole");
+        session->save();
+        check(finishOne(finished).value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+              "case 16: then the save goes through (lines " + said(stick.lines()) + ")");
+
+        check(readerReads(), "case 16: the other stick's save reads this one again");
+        session->undoLastSave();
+        refused("Undo Last Save");
+        check(stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(), "case 16: the save is still there to undo");
+        check(readerDone(), "case 16: the other save ends");
+        check(undo(session).value("error").toString().isEmpty() && stick.asBefore(), "case 16: then Undo goes through");
+
+        check(pullMidSave(session, stick), "case 16: a pull leaves an interrupted save");
+        finished.clear();  // Undo's and the cut-off save's own endings
+        pulled = false;
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        check(readerReads(), "case 16: the other stick's save reads this one once more");
+        session->confirmCarryOn();
+        session->save();
+        refused("Carry On");
+        check(stick.lines() == std::vector<int>{1, 0, 0} && session->saveFinishesInterruptedFirst(),
+              "case 16: nothing put back, Carry On still offered (lines " + said(stick.lines()) + ")");
+        check(readerDone(), "case 16: the other save ends");
+        check(carryOn(session).value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+              "case 16: then Carry On goes through (lines " + said(stick.lines()) + ")");
+        std::cout << "case 16 (a save of the stick while another save copies from it) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

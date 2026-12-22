@@ -736,6 +736,23 @@ QStringList ImportTrackChange::sourcePaths() const
     return paths;
 }
 
+QStringList ImportTrackChange::libraryReadPaths() const
+{
+    // Only a track exported from another stick reads that stick's
+    // library; an import of files reads their audio and tags alone.
+    if (!m_stickSource) {
+        return {};
+    }
+    QStringList paths;
+    for (const std::string *path : {&m_stickSource->pioneerRoot, &m_stickSource->analysisFile,
+                                    &m_stickSource->artworkFile, &m_stickSource->engineLibraryDir}) {
+        if (!path->empty()) {
+            paths.append(pathToQString(pathFromUtf8(*path)));
+        }
+    }
+    return paths;
+}
+
 namespace
 {
 // Why a track is not imported now: a restore is replacing the stick it is
