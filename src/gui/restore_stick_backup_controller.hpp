@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -75,6 +76,9 @@ class RestoreStickBackupController : public QObject
     // What the check found on the stick when it came back, when Carry On
     // writes over it (damaged files); empty when it came back clean.
     Q_PROPERTY(QString carryOnAdvice READ carryOnAdvice NOTIFY carryOnChanged)
+    // The restore stopped when its stick was pulled, and Seabass waits
+    // for that stick to come back to offer Carry On.
+    Q_PROPERTY(bool waitingForStick READ waitingForStick NOTIFY carryOnChanged)
 
 public:
     explicit RestoreStickBackupController(QObject *parent = nullptr);
@@ -164,6 +168,7 @@ public:
     Q_INVOKABLE void carryOnAnyway();
     QString carryOnAdvice() const { return m_rerun.carryOnOffered() ? m_carryOnAdvice : QString(); }
     bool canCarryOn() const { return m_rerun.carryOnOffered() && !busy() && !m_checkingPlayerChanges; }
+    bool waitingForStick() const { return m_rerun.waiting() && !m_rerun.carryOnOffered() && !busy(); }
     // For StickJobs: a closed page offers nothing (as StickBackupController).
     bool rerunPending() const { return m_rerun.pending(); }
     bool rerunHeardAPull() const { return m_rerun.waiting() || m_rerun.carryOnOffered(); }
@@ -312,6 +317,15 @@ private:
     std::vector<application::RestoreFileStamp> m_lastStamps;
     bool m_checkingPlayerChanges = false;
     QFutureWatcher<QStringList> m_playerCheckWatcher;
+    // Set by startCarryOn() for the restore() it calls, and consumed there.
+    bool m_carryOnAsked = false;
+    // The run going now is a Carry On.
+    bool m_runIsCarryOn = false;
+    // Exact: what was on the stick and not in the backup when the restore
+    // that stopped began (review MUST 2). Every Carry On of it removes no
+    // more than these, however often it is pulled again; unset when that
+    // run stopped before it looked, and then a Carry On removes nothing.
+    std::optional<std::vector<std::string>> m_extrasAtStop;
 
     // The archive (and drive) being analyzed, under docs/async-requests.md:
     // another archive or drive supersedes it, choosing another archive

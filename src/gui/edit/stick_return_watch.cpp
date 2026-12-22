@@ -64,14 +64,19 @@ void StickReturnWatch::arm(const QString &mountPoint, const QString &strongId, c
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
     m_mustStillBeThere = mustStillBeThere;
+    emit armedChanged();
 }
 
 void StickReturnWatch::disarm()
 {
     ++*m_run;
+    const bool wasArmed = m_armed;
     m_armed = false;
     m_checking = false;
     m_timer.stop();
+    if (wasArmed) {
+        emit armedChanged();
+    }
 }
 
 void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &identityStrength,

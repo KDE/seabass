@@ -98,6 +98,7 @@ enum class Case
     StoppedByTheUser,
     PlayerChangedAFile,
     AnotherStickAtCarryOn,
+    ExactKeepsFilesAddedAfterTheStop,
 };
 
 std::string nameOf(Case c)
@@ -117,6 +118,8 @@ std::string nameOf(Case c)
         return "a player changed a file: ";
     case Case::AnotherStickAtCarryOn:
         return "another stick at Carry On: ";
+    case Case::ExactKeepsFilesAddedAfterTheStop:
+        return "Exact, files added after the stop: ";
     }
     return {};
 }
@@ -132,9 +135,13 @@ struct Fixture
     // What the probe says the stick at the target is.
     QString targetId = QStringLiteral("uuid-T");
 
-    explicit Fixture(bool archiveOnAStick)
+    explicit Fixture(bool archiveOnAStick, bool withExtra = false)
     {
         fs::remove_all(root);
+        if (withExtra) {
+            // On the stick, not in the backup: Exact removes it.
+            writeFile(target / "Contents" / "old-extra.mp3", std::string(1000, 'x'));
+        }
         writeFile(source / "Contents" / "a.mp3", std::string(400'000, 'a'));
         writeFile(source / "Contents" / "Sub" / "b.mp3", std::string(300'000, 'b'));
         writeFile(source / "PIONEER" / "rekordbox" / "export.pdb", std::string(8192, 'p'));
@@ -195,7 +202,8 @@ bool restoredWhole(const Fixture &f)
 void aPulledRestoreOffersCarryOn(Case c)
 {
     const std::string what = nameOf(c);
-    Fixture f(c == Case::ArchiveOnAnotherStick);
+    const bool exact = c == Case::ExactKeepsFilesAddedAfterTheStop;
+    Fixture f(c == Case::ArchiveOnAnotherStick, exact);
     RestoreStickBackupController page;
     page.rerunForTesting().watchForTesting().setCheck([c](const std::string &, const std::string &) {
         return c == Case::BackWithDamage ? std::vector<std::string>{"export.pdb could not be read"}
@@ -240,7 +248,7 @@ void aPulledRestoreOffersCarryOn(Case c)
     spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
     // The analysis was busy too; count restore runs only.
     runs = 0;
-    page.restore(mount, false);
+    page.restore(mount, exact);
     spinUntil([&] { return runs == 1 && !page.busy(); });
     RestoreStickBackupController::setRestoreProgressHookForTesting({});
     // A pull heard late still counts: let the settle window see it.
@@ -256,6 +264,10 @@ void aPulledRestoreOffersCarryOn(Case c)
         return;
     }
     expect(page.rerunForTesting().waiting() && !page.canCarryOn(), what + "it waits for the stick, no offer yet");
+    expect(page.waitingForStick(), what + "the page is told it waits");
+    // Closing the report while it waits (review MUST 1): the wait stays.
+    page.clearResult();
+    expect(page.rerunForTesting().waiting() && page.waitingForStick(), what + "Close keeps the wait");
 
     f.putBack();
     spinUntil([&] { return page.canCarryOn() || !page.rerunForTesting().waiting(); }, 500);
@@ -267,6 +279,9 @@ void aPulledRestoreOffersCarryOn(Case c)
         return;
     }
     expect(page.canCarryOn() && runs == 1, what + "back: Carry On is offered and nothing runs by itself");
+    expect(!page.waitingForStick(), what + "offered, no longer waiting");
+    page.clearResult();
+    expect(page.canCarryOn(), what + "Close keeps the offer");
     if (c == Case::BackWithDamage) {
         expect(page.carryOnAdvice().contains(QStringLiteral("export.pdb could not be read"))
                    && page.carryOnAdvice().contains(QStringLiteral("Check and Repair")),
@@ -286,6 +301,12 @@ void aPulledRestoreOffersCarryOn(Case c)
                what + "Carry On refuses, nothing runs", page.errorMessage().toStdString());
         return;
     }
+    if (exact) {
+        // Put on the stick after the restore stopped (review MUST 2):
+        // not the restore's to remove, Exact or not.
+        writeFile(f.target / "Contents" / "added-later.mp3", std::string(1000, 'n'));
+        writeFile(f.target / "Contents" / "New Folder" / "c.mp3", std::string(1000, 'c'));
+    }
     if (c == Case::PlayerChangedAFile) {
         // A player rewrote the library meanwhile: neither as before the
         // restore nor as in the backup. (A file only a player made is not
@@ -303,6 +324,18 @@ void aPulledRestoreOffersCarryOn(Case c)
     expect(runs == 2 && !outcomes.isEmpty() && outcomes.back() == QStringLiteral("done"),
            what + "Carry On restored again, to the end", outcomes.join(QLatin1Char(',')).toStdString());
     expect(restoredWhole(f), what + "the stick holds the backup's files");
+    if (exact) {
+        expect(!fs::exists(f.target / "Contents" / "old-extra.mp3"), what + "the extra from before the stop is removed");
+        expect(fs::exists(f.target / "Contents" / "added-later.mp3")
+                   && fs::exists(f.target / "Contents" / "New Folder" / "c.mp3"),
+               what + "files added after the stop stay");
+        expect(page.statusMessage().contains(QStringLiteral("added after the restore stopped"))
+                   && page.statusMessage().contains(QStringLiteral("Contents/added-later.mp3"))
+                   && page.statusMessage().contains(QStringLiteral("Contents/New Folder/c.mp3")),
+               what + "the page names them", page.statusMessage().toStdString());
+        expect(page.result().value(QStringLiteral("keptAddedAfterStop")).toList().size() == 2,
+               what + "the report lists them");
+    }
     expect(!page.canCarryOn() && !page.rerunForTesting().waiting(), what + "nothing is offered any more");
 }
 
@@ -320,7 +353,8 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
 
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
-                         Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn}) {
+                         Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
+                         Case::ExactKeepsFilesAddedAfterTheStop}) {
         aPulledRestoreOffersCarryOn(c);
     }
 

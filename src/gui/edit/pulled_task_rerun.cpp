@@ -50,6 +50,7 @@ PulledTaskRerun::PulledTaskRerun(QObject *parent) : QObject(parent), m_watch(thi
     connect(&StickEvents::instance(), &StickEvents::stickGone, this, &PulledTaskRerun::onStickGone);
     connect(&m_watch, &StickReturnWatch::cameBackClean, this, &PulledTaskRerun::onCameBackClean);
     connect(&m_watch, &StickReturnWatch::cameBackWithProblems, this, &PulledTaskRerun::onCameBackWithProblems);
+    connect(&m_watch, &StickReturnWatch::armedChanged, this, &PulledTaskRerun::waitingChanged);
     // The library compared is read the same way at begin() and when the
     // stick is back: from the mount, off the GUI thread under the watch's
     // time limit, so not through the registry and its media controller.

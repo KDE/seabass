@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -102,6 +103,14 @@ struct RestoreOptions
     // reads on it is restored onto only when this very stick comes back
     // to its place (#229).
     std::string targetIdentity;
+    // Exact only. Set: of the files and folders on the target that are not
+    // in the backup, only these may be removed (stick-relative, as an
+    // earlier run's RestoreSummary::extrasFound gave them). Carrying on
+    // after a pull passes what was on the stick when the restore stopped:
+    // whatever was put on it since is not the restore's to remove, and is
+    // kept and listed in RestoreSummary::keptAddedAfterStop. Unset: every
+    // extra goes, as Exact says.
+    std::optional<std::set<std::string>> removableExtras;
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
     // The label the target stick carries. A Denon player mounts a stick
@@ -280,6 +289,15 @@ struct RestoreSummary
     std::size_t filesHeldBack = 0;
     std::size_t directoriesCreated = 0;
     std::size_t extrasRemoved = 0;
+    // Exact: the files and folders on the target that are not in the
+    // backup, as this run found them before writing anything. Unset when
+    // the run stopped before it looked, or in Overlay.
+    std::optional<std::vector<std::string>> extrasFound;
+    // Exact with RestoreOptions::removableExtras: what was kept because it
+    // was not on the target when the earlier run stopped. A folder that
+    // holds a kept file is named by that file, not by itself. Not a
+    // warning: keeping them is what the person would want.
+    std::vector<std::string> keptAddedAfterStop;
     std::uint64_t bytesWritten = 0;
     std::vector<std::pair<std::string, std::string>> rejected;
     std::vector<std::string> writeErrors;

@@ -86,6 +86,8 @@ signals:
     // The same stick came back, but the check found `problems` (or could
     // not finish in time: then that is the one problem).
     void cameBackWithProblems(const QStringList &problems);
+    // armed() changed: a page that says "waiting for the stick" follows it.
+    void armedChanged();
 
 private:
     void finish(const std::vector<std::string> &problems);

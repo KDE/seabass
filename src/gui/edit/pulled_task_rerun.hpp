@@ -123,6 +123,8 @@ signals:
     // setDamageStillOffersCarryOn()): "Carry on" is offered, and `message`
     // says what was found, for the page to show beside it.
     void backWithAdvice(const QString &message);
+    // waiting() changed.
+    void waitingChanged();
 
 private:
     struct Tracked {

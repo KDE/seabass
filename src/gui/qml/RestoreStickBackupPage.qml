@@ -642,6 +642,14 @@ Page {
                 color: Theme.danger
                 text: root.controller.errorMessage
             }
+            Label {
+                objectName: "carryOnWaitingLabel"
+                Layout.fillWidth: true
+                visible: root.controller.waitingForStick === true
+                wrapMode: Text.WordWrap
+                text: "The USB Stick is only partly restored. Plug it back in: Seabass checks it and then offers "
+                    + "Carry On, which restores the rest."
+            }
             RowLayout {
                 objectName: "carryOnRow"
                 Layout.fillWidth: true
@@ -651,10 +659,7 @@ Page {
                     objectName: "carryOnText"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: (root.controller.carryOnAdvice || "").length > 0
-                        ? root.controller.carryOnAdvice
-                        : "The USB Stick is back and checked. Carry On restores the same backup onto it again and "
-                          + "reads every file, so one the pull cut short is written again."
+                    text: root.carryOnText
                 }
                 Button {
                     objectName: "carryOnButton"
@@ -1087,6 +1092,13 @@ Page {
             root.backupAdvisor.reassessAll();
         }
     }
+    // What a restore cut off by a pull offers once its stick is back
+    // (#232), said in the form and in the report that covers it.
+    readonly property string carryOnText: (root.controller.carryOnAdvice || "").length > 0
+        ? root.controller.carryOnAdvice
+        : "The USB Stick is back and checked. Carry On restores the same backup onto it again and "
+          + "reads every file, so one the pull cut short is written again."
+
     readonly property bool failedWithoutReport: root.restoreStarted && !root.restoring && !root.hasResult
         && root.controller.errorMessage.length > 0
 
@@ -1177,6 +1189,35 @@ Page {
             text: root.controller.errorMessage
         }
 
+        // A restore the pull cut off: the report says that Seabass waits
+        // for the stick, and offers Carry On here once it is back, since
+        // this report covers the form (#232).
+        Label {
+            objectName: "overlayWaitingLabel"
+            Layout.fillWidth: true
+            visible: !root.restoring && root.controller.waitingForStick === true
+            wrapMode: Text.WordWrap
+            text: "The USB Stick is only partly restored. Plug it back in: Seabass checks it and then offers "
+                + "Carry On here, which restores the rest."
+        }
+        RowLayout {
+            objectName: "overlayCarryOnRow"
+            Layout.fillWidth: true
+            visible: !root.restoring && root.controller.canCarryOn === true
+            spacing: Theme.rowSpacing
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: root.carryOnText
+            }
+            Button {
+                objectName: "overlayCarryOnButton"
+                text: "Carry On"
+                highlighted: true
+                onClicked: root.controller.carryOn()
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             visible: !root.restoring
@@ -1205,9 +1246,11 @@ Page {
                 // view to ignore, so it says "Close"; with them open it
                 // is the way to leave them be.
                 text: resultFrame.libraryIssueOnly && resultFrame.findingsShown ? "Ignore" : "Close"
-                highlighted: true
+                // Carry On is the way forward when it is offered.
+                highlighted: root.controller.canCarryOn !== true
                 ToolTip.visible: hovered
-                ToolTip.text: "Clear this report and look for drives again. Files already restored are kept and skipped next time."
+                ToolTip.text: "Clear this report and look for drives again. Files already restored are kept and skipped next time. "
+                    + "A Carry On offered or waited for stays on the page."
                 onClicked: {
                     // The chosen drive is kept through the refresh (see
                     // reconcileDriveChoice) and analysed again whatever

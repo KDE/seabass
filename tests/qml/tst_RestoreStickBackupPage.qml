@@ -65,14 +65,16 @@ TestCase {
             function restore(mountPoint, exact, checkEveryFile) { lastRestore = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; }
             function restoreAnyway(mountPoint, exact, checkEveryFile) {}
             function retryLockedAction() {}
-            function cancel() {}
+            function cancel() { cancelCalls += 1; }
             function clearResult() { result = ({}); errorMessage = ""; statusMessage = ""; clearCalls += 1; }
             property var mountCalls: []
             property bool listing: false
             signal driveMounted(string mountPoint)
             function mount(devicePath) { mountCalls = mountCalls.concat([devicePath]); }
             property bool canCarryOn: false
+            property bool waitingForStick: false
             property string carryOnAdvice: ""
+            property int cancelCalls: 0
             property int carryOnCalls: 0
             property int carryOnAnywayCalls: 0
             signal playerChangedFiles(var files)
@@ -503,6 +505,58 @@ TestCase {
         compare(controller.carryOnAnywayCalls, 1, "accepted: the restore carries on");
         controller.canCarryOn = false;
         tryCompare(row, "visible", false);
+    }
+
+    // The real order (#232 S6b review MUST 1): a pulled restore ends in a
+    // report that covers the form, and the stick comes back while it is on
+    // screen. The wait and Carry On are said in the report itself, clicked
+    // there like a user would, and Close leaves the offer standing.
+    function test_carryOnFromTheReportOfAPulledRestore() {
+        const controller = createTemporaryObject(liveDisksControllerComponent, testCase,
+                                                 {disks: [makeDisk({})], nextDisks: [makeDisk({})]});
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controller: controller, appSettingsController: fakeAppSettings()});
+        findChild(page, "confirmDialog").accepted();
+        verify(controller.lastRestore !== null);
+        controller.restoring = true;
+        controller.busy = true;
+        controller.restoring = false;
+        controller.busy = false;
+        controller.result = {filesWritten: 300, filesUnchanged: 0, directoriesCreated: 40, extrasRemoved: 0, rejected: [],
+                             writeErrors: [{path: "Contents/a.mp3", message: "No such device"}], warnings: [],
+                             missingTracks: [], databaseChecked: false};
+        controller.errorMessage = "The USB Stick was pulled out. The restore stopped after 300 files.";
+        controller.waitingForStick = true;
+        const overlay = findChild(page, "restoreOverlay");
+        tryCompare(overlay, "visible", true);
+        const waiting = findChild(overlay, "overlayWaitingLabel");
+        verify(waiting !== null, "the report says it waits for the stick");
+        tryCompare(waiting, "visible", true);
+        const overlayButton = findChild(overlay, "overlayCarryOnButton");
+        verify(overlayButton !== null, "Carry On lives in the report");
+        compare(overlayButton.visible, false, "not before the stick is back");
+
+        compare(findChild(page, "carryOnWaitingLabel").visible, true, "the form under it says it too");
+        controller.waitingForStick = false;
+        controller.canCarryOn = true;
+        tryCompare(waiting, "visible", false);
+        tryCompare(overlayButton, "visible", true);
+        verify(waitForPolish(page.Window.window));
+        tryVerify(() => overlayButton.width > 0 && overlayButton.height > 0, 2000, "laid out");
+        mouseClick(overlayButton);
+        compare(controller.carryOnCalls, 1, "a click on the report's Carry On reaches the controller");
+
+        // Close: the report goes, the offer stays and the form shows it.
+        const close = findChild(overlay, "closeReportButton");
+        mouseClick(close);
+        tryCompare(overlay, "visible", false);
+        compare(controller.cancelCalls, 0, "Close stops nothing");
+        const formButton = findChild(page, "carryOnButton");
+        tryCompare(formButton, "visible", true);
+        verify(waitForPolish(page.Window.window));
+        tryVerify(() => formButton.width > 0 && formButton.height > 0, 2000, "laid out");
+        mouseClick(formButton);
+        compare(controller.carryOnCalls, 2, "and Carry On is still there under it");
     }
 
     // A blank target with nothing at stake: no typing required.

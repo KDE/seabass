@@ -1672,6 +1672,41 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                      extras.end());
     }
 
+    if (options.exact) {
+        summary.extrasFound = extras;
+    }
+    if (options.exact && options.removableExtras) {
+        // Only what was on the stick when the earlier run stopped goes;
+        // what was put on it since stays, and so does a folder that holds
+        // any of it.
+        std::set<std::string> removableKeys;
+        for (const std::string &path : *options.removableExtras) {
+            removableKeys.insert(normalizedPathKey(path));
+        }
+        std::vector<std::string> kept;
+        std::vector<std::string> removable;
+        for (const std::string &extra : extras) {
+            (removableKeys.count(normalizedPathKey(extra)) != 0 ? removable : kept).push_back(extra);
+        }
+        std::vector<std::string> keptKeys;
+        for (const std::string &path : kept) {
+            keptKeys.push_back(normalizedPathKey(path));
+        }
+        const auto holdsAKeptPath = [&keptKeys](const std::string &folder) {
+            const std::string prefix = normalizedPathKey(folder) + "/";
+            return std::any_of(keptKeys.begin(), keptKeys.end(),
+                               [&prefix](const std::string &key) { return key.compare(0, prefix.size(), prefix) == 0; });
+        };
+        removable.erase(std::remove_if(removable.begin(), removable.end(), holdsAKeptPath), removable.end());
+        for (const std::string &path : kept) {
+            if (!holdsAKeptPath(path)) {
+                summary.keptAddedAfterStop.push_back(path);
+            }
+        }
+        std::sort(summary.keptAddedAfterStop.begin(), summary.keptAddedAfterStop.end());
+        extras = std::move(removable);
+    }
+
     // Every file this run wrote, flushed together once it is done
     // (flushWrittenFiles()): what it reports as restored is on the drive,
     // the cancel and drive-gone paths included, and a restore of ten

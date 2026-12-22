@@ -175,6 +175,7 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
         emit carryOnChanged();
     });
     connect(this, &RestoreStickBackupController::busyChanged, this, &RestoreStickBackupController::carryOnChanged);
+    connect(&m_rerun, &PulledTaskRerun::waitingChanged, this, &RestoreStickBackupController::carryOnChanged);
     connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, [this](const QString &message) {
         setErrorMessage(message);
         emit actionFeedback(message, true, QString());
@@ -622,6 +623,8 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // swapped sticks, and skip the one check that would have caught it.
     const bool confirmed = m_targetChangeConfirmed;
     m_targetChangeConfirmed = false;
+    const bool carryOnRun = m_carryOnAsked;
+    m_carryOnAsked = false;
 
     if (busy() || m_archivePath.isEmpty() || targetRoot.isEmpty()) {
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true,
@@ -705,6 +708,10 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         m_lastExact = exact;
         m_lastTargetIdentity = EditSessionRegistry::instance()->strongStickIdentityAt(targetRoot);
         m_lastStamps.clear();
+        m_runIsCarryOn = carryOnRun;
+        if (!carryOnRun) {
+            m_extrasAtStop.reset();
+        }
     }
     // The backup's library is free all the same, but a copy from its stick
     // would back that stick up into this very backup first.
@@ -735,6 +742,10 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.checkEveryFile = checkEveryFile;
     options.cancel = m_cancel;
     options.targetIdentity = m_lastTargetIdentity.toStdString();
+    if (carryOnRun && exact) {
+        const std::vector<std::string> atStop = m_extrasAtStop.value_or(std::vector<std::string>{});
+        options.removableExtras = std::set<std::string>(atStop.begin(), atStop.end());
+    }
     // The check reads the target the restore has just written, which every
     // other reader keeps off until the restore is done (#342).
     options.libraryCheck = [check = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary)](
@@ -830,8 +841,9 @@ void RestoreStickBackupController::clearResult()
     emit resultChanged();
     setErrorMessage({});
     setStatusMessage({});
-    // Start Over: what stopped is not carried on.
-    m_rerun.cancel();
+    // Closing the report keeps a Carry On offered or waited for: the
+    // stick is still only partly restored, and the form shows the offer
+    // again. Picking another backup or drive, or leaving the page, drops it.
 }
 
 void RestoreStickBackupController::dropRerun()
@@ -923,6 +935,7 @@ void RestoreStickBackupController::startCarryOn()
         infrastructure::system::readStickHardwareInfo(target.toStdString(), std::string()).stickIdentifier);
     // Every file is read and compared: one the pull cut short has the
     // backup's size but not all its bytes.
+    m_carryOnAsked = true;
     restore(target, m_lastExact, true);
 }
 
@@ -933,6 +946,24 @@ namespace
 // rows pointing at files that are not on the drive. Mirrors
 // TransferResultFrame.libraryIssueOnly, which decides the report's colours
 // and the overlay's "Ignore" from the result map.
+// Exact carried on after a pull: what it kept, named, the list kept short.
+QString keptAddedAfterStopSentence(const std::vector<std::string> &kept)
+{
+    constexpr std::size_t named = 5;
+    QStringList names;
+    for (std::size_t i = 0; i < kept.size() && i < named; ++i) {
+        names << QString::fromStdString(kept[i]);
+    }
+    QString list = names.join(QStringLiteral(", "));
+    if (kept.size() > named) {
+        list += QStringLiteral(" and %1 more").arg(kept.size() - named);
+    }
+    return (kept.size() == 1 ? QStringLiteral("Kept 1 file not in the backup: %1. It was added after the restore stopped.")
+                             : QStringLiteral("Kept %1 files not in the backup: %2. They were added after the restore stopped.")
+                                   .arg(kept.size()))
+        .arg(list);
+}
+
 bool libraryIssueOnly(const RestoreSummary &s)
 {
     return s.rejected.empty() && s.writeErrors.empty() && s.partial.empty() && s.warnings.empty()
@@ -970,6 +1001,9 @@ void RestoreStickBackupController::onRestoreFinished()
                             || !(driveRemoved || m_rerun.pulledWhileRunning());
         if (usable) {
             m_lastStamps = result->summary.libraryStamps;
+            if (!m_runIsCarryOn && result->summary.extrasFound) {
+                m_extrasAtStop = result->summary.extrasFound;
+            }
         }
         m_rerun.end(false, driveRemoved, ownEnd);
     }
@@ -1003,6 +1037,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     map["filesHeldBack"] = static_cast<qlonglong>(s.filesHeldBack);
     map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
     map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
+    map["keptAddedAfterStop"] = toVariantList(s.keptAddedAfterStop);
     map["bytesWritten"] = static_cast<qlonglong>(s.bytesWritten);
     QVariantList rejected;
     for (const auto &[name, reason] : s.rejected) {
@@ -1038,6 +1073,9 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
         if (!sentence.empty()) {
             notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
         }
+    }
+    if (!s.keptAddedAfterStop.empty()) {
+        notesAfter += QLatin1Char(' ') + keptAddedAfterStopSentence(s.keptAddedAfterStop);
     }
     switch (s.status) {
     case RestoreSummary::Status::Restored:
