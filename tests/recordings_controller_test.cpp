@@ -737,7 +737,7 @@ int main(int argc, char **argv)
         assert(keep.keep(formFor(stickB / "Sessions" / "B1.wav")));
         std::cout << "ok: and once it has ended, B keeps again\n";
 
-        // Stick A is taken out (Main.qml asks cancelFor()): B's job waits on.
+        // Stick A's work is cancelled (cancelFor()): B's job waits on.
         keep.cancelFor(rootA);
         assert(keep.hasWorkFor(rootB) && !keep.queuedFor(rootB).isEmpty());
         release = true;

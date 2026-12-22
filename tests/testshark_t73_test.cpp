@@ -150,6 +150,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using seabass::pathToGenericUtf8;
@@ -3620,6 +3621,7 @@ void testCreateBoth()
     PhaseReporter reporter;
     const auto result = createOn(root, true, true, &reporter);
     assert(result.errorMessage.isEmpty() && !result.cancelled && result.tracksCreated > 0);
+    assert(result.stickWritten && "the library went onto the stick (#232)");
     // One bar: the plan counts the tracks to give rekordbox's analysis.
     assert(std::find(reporter.phases.begin(), reporter.phases.end(), "Copying rekordbox's analysis")
            != reporter.phases.end());
@@ -3779,6 +3781,7 @@ void testCreateCancelAndFailure()
         const auto result = createOn(root, true, true, &reporter, cancel);
         assert(result.cancelled && result.errorMessage.isEmpty());
         assert(!fs::exists(root / "Engine Library") && "nothing created on the stick");
+        assert(!result.stickWritten && "cancelled before the copy: the stick is as it was (#232)");
         assert(!fs::exists(seabass::infrastructure::paths::stickBeatGridLedger(root)));
         assert(scratchBuilds().empty() && "the scratch library is gone");
     }
@@ -3796,9 +3799,27 @@ void testCreateCancelAndFailure()
         };
         const auto result = createOn(root, true, true, &reporter);
         assert(!result.errorMessage.isEmpty() && "a write that fails fails the creation");
+        assert(!result.stickWritten && "failed in scratch: the stick is as it was, so it may run again (#232)");
         assert(!fs::exists(root / "Engine Library") && "nothing created on the stick");
         assert(!fs::exists(seabass::infrastructure::paths::stickBeatGridLedger(root)));
         assert(scratchBuilds().empty());
+    }
+    // #232: a failure once the copy to the stick began counts as written,
+    // so a pull then never makes it run again by itself. The read of the
+    // scratch database stops early (#296), which fails the copy.
+    {
+        const fs::path root = makeRekordboxOnlyStick("t73_create_copy_fails");
+        const fs::path target = root / "Engine Library";
+        const testing::ReadStops stops([&](const fs::path &read) -> std::optional<std::size_t> {
+            if (read.filename() == "m.db" && pathToUtf8(read).find(pathToUtf8(target)) == std::string::npos) {
+                return 4096;
+            }
+            return std::nullopt;
+        });
+        const auto result = createOn(root, true, true);
+        assert(!result.errorMessage.isEmpty() && "the copy failed");
+        assert(result.stickWritten && "a failure in the copy counts as written (#232)");
+        assert(!fs::exists(target) && "the copy took back what it had made");
     }
     std::cout << "create cancel and failure: no library, no ledger, no scratch left OK\n";
 }

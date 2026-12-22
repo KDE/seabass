@@ -770,8 +770,9 @@ ApplicationWindow {
         id: recordingsKeepCtrl
     }
     // A stick taken out while a recording on it is kept, or waits to be:
-    // that stick's work is stopped, as the person would, and its strip
-    // says so. Another stick's work goes on.
+    // that stick's work is stopped and its strip says so; when that very
+    // stick comes back, what it stopped runs again (#232). Another stick's
+    // work goes on.
     Connections {
         target: mediaCtrl.sticks
         function onCountsChanged() {
@@ -780,7 +781,7 @@ ApplicationWindow {
                 .concat(keep.queued ?? []);
             const gone = new Set(jobs.filter(job => !mediaCtrl.pathIsPresent(job.wavPath)).map(job => job.stickRoot));
             for (const stickRoot of gone) {
-                keep.cancelFor(stickRoot);
+                keep.stickPulledFor(stickRoot);
             }
         }
     }

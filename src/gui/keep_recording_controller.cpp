@@ -809,10 +809,14 @@ void KeepRecordingController::startNext()
             ++next;
             continue;
         }
-        // Behind a job whose stick was pulled, it found the stick gone: it
-        // runs again with that job (#232).
-        if (!m_rerunJobs.empty() && m_rerunJobs.front().stickRoot == next->stickRoot) {
-            m_rerunJobs.push_back(*next);
+        // Behind a job whose stick was pulled, it was refused on that
+        // stick (mostly: found it gone): it runs again with that job, once
+        // (#232). The hold is taken again then, so a refusal for another
+        // reason is refused again.
+        if (!next->reran && !m_rerunJobs.empty() && m_rerunJobs.front().stickRoot == next->stickRoot) {
+            Job aside = *next;
+            aside.rerunIfState = QStringLiteral("failed");
+            m_rerunJobs.push_back(std::move(aside));
         }
         const QVariantMap outcome = notStartedOutcome(*next, QStringLiteral("failed"), refusalText(*refusal, root));
         m_outcomes.insert(next->wavKey, outcome);
@@ -843,6 +847,7 @@ void KeepRecordingController::startNext()
     }
     m_running = std::move(*next);
     m_queue.erase(next);
+    m_cancelledByPull = false;
     // Its stick, watched for a pull until the job ends (#232).
     m_rerunJobs.clear();
     m_rerun.begin(tr("Keeping the recording %1").arg(m_running->recording),
@@ -984,6 +989,26 @@ void KeepRecordingController::cancelFor(const QString &stickRoot)
     }
 }
 
+void KeepRecordingController::stickPulledFor(const QString &stickRoot)
+{
+    const QString key = stickKey(stickRoot);
+    if (m_running && m_running->stickRoot == key) {
+        // Stopped, and may run again (#232). The jobs of the stick behind
+        // it stay: once it ends they are refused on the stick that went
+        // and run again with it.
+        if (!m_cancel.cancelled()) {
+            m_cancelledByPull = true;
+            m_cancel.cancel();
+            emit busyChanged();  // cancelRequested
+            bumpRevision();
+        }
+        return;
+    }
+    // Nothing of it in hand: what waits for it is dropped; a wait for it
+    // to come back stays.
+    dropQueued([&key](const Job &job) { return job.stickRoot == key; });
+}
+
 void KeepRecordingController::onJobFinished()
 {
     if (!m_running) {
@@ -1002,12 +1027,18 @@ void KeepRecordingController::onJobFinished()
     // pulled and comes back (#232). The FLAC folder is never on the
     // recording's stick, so the stick itself was only read. Kept or
     // cancelled: never again by itself.
-    const bool failedLeavingNothing =
-        result.status == KeepRecordingResult::Status::Failed && result.leftBehind.empty();
-    if (failedLeavingNothing) {
-        m_rerunJobs.push_back(job);
+    // Stopped by a pull (stickPulledFor()) counts as failed here; a job
+    // that runs again already never runs a third time.
+    const bool pulledCancel = m_cancelledByPull && result.status == KeepRecordingResult::Status::Cancelled;
+    m_cancelledByPull = false;
+    const bool runsAgain = !job.reran
+        && (result.status == KeepRecordingResult::Status::Failed || pulledCancel) && result.leftBehind.empty();
+    if (runsAgain) {
+        Job aside = job;
+        aside.rerunIfState = stateKey(result.status);
+        m_rerunJobs.push_back(std::move(aside));
     }
-    m_rerun.end(failedLeavingNothing);
+    m_rerun.end(runsAgain);
 
     const QString folder = QDir::toNativeSeparators(QString::fromStdString(job.request.folder));
     const bool kept = result.status == KeepRecordingResult::Status::Kept;
@@ -1067,13 +1098,13 @@ void KeepRecordingController::rerunPulledJobs()
         // Only while its failure is still what its row says: kept, queued
         // or running again by the user's hand in the meantime, it is not
         // run twice.
-        if (m_outcomes.value(job.wavKey).value("state").toString() != QStringLiteral("failed")) {
+        if (m_outcomes.value(job.wavKey).value("state").toString() != job.rerunIfState) {
             continue;
         }
-        // Its failed row goes: it runs again.
+        // Its row goes: it runs again.
         for (qsizetype i = m_finishedJobs.size() - 1; i >= 0; --i) {
             const QVariantMap row = m_finishedJobs.at(i).toMap();
-            if (row.value("state").toString() == QStringLiteral("failed")
+            if (row.value("state").toString() == job.rerunIfState
                 && row.value("stickRoot").toString() == job.stickRoot && row.value("wavPath").toString() == job.wavPath) {
                 m_finishedJobs.removeAt(i);
                 break;
@@ -1086,6 +1117,7 @@ void KeepRecordingController::rerunPulledJobs()
                                           {"fileName", QString::fromStdString(job.request.fileName)},
                                           {"folder", QDir::toNativeSeparators(QString::fromStdString(job.request.folder))},
                                       });
+        job.reran = true;
         m_queue.push_back(std::move(job));
         queued = true;
     }

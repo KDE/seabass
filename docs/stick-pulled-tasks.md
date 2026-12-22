@@ -27,7 +27,7 @@ must be confirmed against the code in the slice that wires that task.
 | Format USB stick (`format_usb_stick`) | yes | B always once started; never auto-continue a format | provisional |
 | Clone stick (`clone_stick`) | yes, target | A before first write, B after | provisional |
 | Clean up recordings (`clean_up_recordings`) | yes, deletes | A before first delete, B after | provisional |
-| Keep recording (`keep_recording`) | no: reads the recording, the FLAC goes to a folder off the stick | A: a job that failed with nothing left in its folder, and the jobs behind it that found the stick gone | A done (S3c). Kept or cancelled never runs again |
+| Keep recording (`keep_recording`) | no: reads the recording, the FLAC goes to a folder off the stick | A: a job that failed with nothing left in its folder, or that the window stopped when it heard the pull first (`stickPulledFor`), and the jobs behind it that found the stick gone | A done (S3c). Kept, or cancelled by the user, never runs again. Each job runs again at most once. Any job that starts before the rerun (another stick's, or one kept by hand) drops the jobs put aside |
 | Create Engine library (`EngineLibraryCreator`) | yes | A before the database copy starts (`copyBegan`), B after | A done (S3c). A summary still open closes when the run starts again |
 | Anonymize library, sync libraries, onelibrary sync, carry cues, consolidate cues, copy beat grids, fill durations/file sizes, collapse catalog rows, archive rewrite | yes, catalog | A before first write, B after | provisional |
 | Compact, vacuum, open, advise, manage stick backups | backup archive only | R for the stick | provisional |

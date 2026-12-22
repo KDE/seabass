@@ -260,6 +260,11 @@ public:
     // Stops the job in hand when it is of the stick at `stickRoot`, and
     // drops the ones of it that wait; another stick's work goes on.
     Q_INVOKABLE void cancelFor(const QString &stickRoot);
+    // The stick at `stickRoot` was pulled out (the window hears it). Its
+    // job in hand stops as with cancelFor(), but it and the jobs behind it
+    // of that stick may still run again by themselves once that very stick
+    // is back (#232): a pull is not the person cancelling.
+    Q_INVOKABLE void stickPulledFor(const QString &stickRoot);
     // How the recording at `wavPath`, on the stick at `stickRoot`, fares in
     // this session: {state ("queued", "running", "kept", "failed",
     // "cancelled", "dropped"; "" for none), stickRoot, recording, fileName,
@@ -334,6 +339,13 @@ private:
         // was for it ("" when it had none).
         QString libraryId;
         QString strongId;
+        // #232: the state its row had when it was put aside to run again
+        // ("failed", or "cancelled" when a pull stopped it); it runs again
+        // only while its row still says so.
+        QString rerunIfState;
+        // It runs again already: a pull in its turn does not make it run
+        // a third time.
+        bool reran = false;
     };
     struct CoverPreview
     {
@@ -381,6 +393,8 @@ private:
     // stick gone are among them.
     PulledTaskRerun m_rerun;
     std::vector<Job> m_rerunJobs;
+    // The job in hand was stopped by stickPulledFor(), not by the person.
+    bool m_cancelledByPull = false;
     // Asks startNext() again while jobs wait for a busy stick.
     QTimer m_retry;
     QFutureWatcher<application::KeepRecordingResult> m_watcher;

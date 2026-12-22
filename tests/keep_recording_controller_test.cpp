@@ -40,6 +40,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1609,6 +1610,226 @@ void pulledJobsRunAgain(const QString &scratch)
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 }
 
+// An encoder whose calls the test scripts by their number (from 1): a
+// step that returns a result ends that call with it; one that returns
+// nothing hands the call to the real encoder.
+class ScriptedEncoder : public seabass::application::RecordingEncoder
+{
+public:
+    using Step = std::function<std::optional<seabass::application::RecordingEncodeResult>(
+        int call, const seabass::application::RecordingEncodeOptions &options)>;
+    ScriptedEncoder(std::atomic<int> *encodes, Step step) : m_encodes(encodes), m_step(std::move(step)) {}
+    seabass::application::RecordingEncodeResult encode(const std::string &wav, const std::string &flac,
+                                                       const seabass::application::RecordingEncodeOptions &options) override
+    {
+        if (auto result = m_step(++*m_encodes, options)) {
+            return *result;
+        }
+        return m_real.encode(wav, flac, options);
+    }
+    seabass::application::RecordingPlaceResult placeVerified(const seabass::application::VerifiedFlac &file,
+                                                             const std::string &flac) override
+    {
+        return m_real.placeVerified(file, flac);
+    }
+
+private:
+    std::atomic<int> *m_encodes;
+    Step m_step;
+    seabass::infrastructure::audio::QtFlacRecordingEncoder m_real;
+};
+
+// The encoder's call fails as a read of a stick that went does, and the
+// stick at `root` is said to be gone while it does.
+std::optional<seabass::application::RecordingEncodeResult> loseTheStick(const QString &root)
+{
+    QMetaObject::invokeMethod(
+        qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); }, Qt::QueuedConnection);
+    QThread::msleep(200);
+    seabass::application::RecordingEncodeResult result;
+    result.error = "The recording could not be read.";
+    return result;
+}
+
+// #232's review: what guards a pulled job from running more than once,
+// and a pull the window hears before the job fails.
+void pulledJobsRunOnce(const QString &scratch)
+{
+    const PartsForTestingReset reset;
+    QStringList toasts;
+    QObject listening;
+    QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &listening,
+                     [&toasts](const QString &message) { toasts << message; });
+    QString atStick = QStringLiteral("one");
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [&atStick](const QString &) { return EditSessionRegistry::ProbedIdentity{atStick, true}; });
+    std::atomic<int> encodes{0};
+    std::atomic<bool> holding{false};
+    ScriptedEncoder::Step step;
+    const auto useParts = [&]() {
+        KeepRecordingController::setPartsForTesting([&encodes, &step]() {
+            KeepRecordingParts parts;
+            parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
+            parts.encoder = std::make_unique<ScriptedEncoder>(
+                &encodes, [&step](int call, const seabass::application::RecordingEncodeOptions &options) {
+                    return step(call, options);
+                });
+            parts.covers = std::make_unique<seabass::infrastructure::audio::QtCoverArtPreparer>();
+            parts.tags = std::make_unique<seabass::infrastructure::audio::TagLibRecordingTagWriter>();
+            return parts;
+        });
+    };
+    const auto noCheck = [](KeepRecordingController &controller) {
+        controller.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+    };
+    const auto back = [&](const QString &stick) {
+        atStick = QStringLiteral("one");
+        seabass::gui::StickEvents::instance().announceStickBack(stick, QStringLiteral("hardware"), atStick);
+    };
+
+    // The window hears the pull first (stickPulledFor()) and stops the job
+    // in hand, which then ends cancelled, not failed: it and the job
+    // behind it still run again once the stick is back.
+    {
+        const std::string round = "pull heard first: ";
+        const QString base = scratch + QStringLiteral("/heard-first");
+        const QString stick = makeStick(base);
+        const QString folder = base + QStringLiteral("/kept");
+        atStick = QStringLiteral("one");
+        toasts.clear();
+        encodes = 0;
+        holding = false;
+        step = [&holding](int call, const seabass::application::RecordingEncodeOptions &options)
+            -> std::optional<seabass::application::RecordingEncodeResult> {
+            if (call > 1) {
+                return std::nullopt;
+            }
+            holding = true;
+            for (int i = 0; i < 1000 && !options.cancel.cancelled(); ++i) {
+                QThread::msleep(10);
+            }
+            seabass::application::RecordingEncodeResult result;
+            result.cancelled = true;
+            return result;
+        };
+        useParts();
+        KeepRecordingController controller;
+        noCheck(controller);
+        controller.setStickRoot(stick);
+        const std::string first = writeWav(base, QStringLiteral("first.wav"), 0.5);
+        const std::string second = writeWav(base, QStringLiteral("second.wav"), 0.5);
+        QSignalSpy finished(&controller, &KeepRecordingController::finished);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
+        check(controller.keep(form(second, folder, QString(), QStringLiteral("Second"))), round + "and one behind it");
+        check(waitUntil([&]() { return holding.load(); }), round + "the first one encodes");
+        atStick = QStringLiteral("gone");
+        seabass::gui::StickEvents::instance().announceStickGone(stick);
+        controller.stickPulledFor(stick);
+        check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "both end");
+        waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000);
+        check(controller.outcomeFor(stick, QString::fromStdString(first)).value("state").toString()
+                  == QStringLiteral("cancelled"),
+              round + "the first one says it was stopped");
+        check(controller.rerunForTesting().waiting(), round + "and waits for the stick");
+        back(stick);
+        check(waitUntil([&]() { return finished.count() >= 4 && !controller.busy(); }), round + "both run again");
+        check(encodes == 3 && entries(folder) == std::vector<std::string>{"First.flac", "Second.flac"},
+              round + "and are kept: " + std::to_string(encodes.load()) + " encodes");
+        check(toasts.size() == 1, round + "one toast");
+    }
+
+    // The job behind runs again too; pulled in its turn, it does not run a
+    // third time.
+    {
+        const std::string round = "pulled in its rerun: ";
+        const QString base = scratch + QStringLiteral("/third");
+        const QString stick = makeStick(base);
+        const QString folder = base + QStringLiteral("/kept");
+        atStick = QStringLiteral("one");
+        toasts.clear();
+        encodes = 0;
+        step = [&stick](int call, const seabass::application::RecordingEncodeOptions &)
+            -> std::optional<seabass::application::RecordingEncodeResult> {
+            if (call == 1 || call == 3) {
+                return loseTheStick(stick);
+            }
+            return std::nullopt;
+        };
+        useParts();
+        KeepRecordingController controller;
+        noCheck(controller);
+        controller.rerunForTesting().setSettleMsForTesting(1000);
+        controller.setStickRoot(stick);
+        const std::string first = writeWav(base, QStringLiteral("first.wav"), 0.5);
+        const std::string second = writeWav(base, QStringLiteral("second.wav"), 0.5);
+        QSignalSpy finished(&controller, &KeepRecordingController::finished);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
+        check(controller.keep(form(second, folder, QString(), QStringLiteral("Second"))), round + "and one behind it");
+        check(waitUntil([&]() { return encodes >= 1; }), round + "the first one encodes");
+        atStick = QStringLiteral("gone");
+        check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "both end");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000), round + "it waits");
+        back(stick);
+        // The first runs again and is kept; the second, again, loses the stick.
+        check(waitUntil([&]() { return encodes >= 3; }), round + "both run again");
+        atStick = QStringLiteral("gone");
+        check(waitUntil([&]() { return finished.count() >= 4 && !controller.busy(); }), round + "and end");
+        waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 1500);
+        check(!controller.rerunForTesting().waiting(), round + "nothing waits for the stick a second time");
+        back(stick);
+        waitUntil([&]() { return controller.busy(); }, 600);
+        waitUntil([&]() { return !controller.busy(); });
+        check(encodes == 3, round + "the second one did not run a third time: " + std::to_string(encodes.load())
+                                + " encodes");
+        check(entries(folder) == std::vector<std::string>{"First.flac"}, round + "only the first is kept");
+    }
+
+    // Kept again by hand once the stick is back, before the rerun starts
+    // (it waits for the stick to settle): the rerun finds its row no
+    // longer failed and does not run it a second time.
+    {
+        const std::string round = "kept by hand before the rerun: ";
+        const QString base = scratch + QStringLiteral("/by-hand");
+        const QString stick = makeStick(base);
+        const QString folder = base + QStringLiteral("/kept");
+        atStick = QStringLiteral("one");
+        toasts.clear();
+        encodes = 0;
+        step = [&stick](int call, const seabass::application::RecordingEncodeOptions &)
+            -> std::optional<seabass::application::RecordingEncodeResult> {
+            if (call == 1) {
+                return loseTheStick(stick);
+            }
+            return std::nullopt;
+        };
+        useParts();
+        KeepRecordingController controller;
+        noCheck(controller);
+        controller.rerunForTesting().setSettleMsForTesting(1500);
+        controller.setStickRoot(stick);
+        const std::string first = writeWav(base, QStringLiteral("first.wav"), 0.5);
+        QSignalSpy finished(&controller, &KeepRecordingController::finished);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
+        check(waitUntil([&]() { return encodes >= 1; }), round + "it encodes");
+        atStick = QStringLiteral("gone");
+        check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), round + "it ends");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 3000), round + "it waits");
+        back(stick);
+        check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "kept by hand");
+        check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "that ends");
+        check(controller.outcomeFor(stick, QString::fromStdString(first)).value("state").toString()
+                  == QStringLiteral("kept"),
+              round + "kept by hand");
+        // Past the settle time: the rerun has had its chance.
+        waitUntil([&]() { return false; }, 2500);
+        check(!controller.busy() && controller.queued().isEmpty(), round + "nothing more runs");
+        check(encodes == 2, round + "it ran once more: " + std::to_string(encodes.load()) + " encodes");
+        check(entries(folder) == std::vector<std::string>{"First.flac"}, round + "one copy");
+    }
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
+
 int main(int argc, char **argv)
 {
     // Never the user's own lock folder, run outside ctest as well.
@@ -1683,6 +1904,7 @@ int main(int argc, char **argv)
     busyStickIsSaidInTheForm(dir + QStringLiteral("/busy-stick"));
     queuedJobsWaitForTheirStick(dir + QStringLiteral("/busy-queue"));
     pulledJobsRunAgain(dir + QStringLiteral("/pulled"));
+    pulledJobsRunOnce(dir + QStringLiteral("/pulled-once"));
 
     if (failures > 0) {
         std::cout << "keep_recording_controller_test: " << failures << " FAILED\n";
