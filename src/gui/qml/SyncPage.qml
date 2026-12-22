@@ -63,9 +63,24 @@ Page {
         objectName: "syncController"
     }
 
+    // Every change staged is this page's own (#371): its Save, pressed
+    // once every question is answered, runs in the background on the bar
+    // at the foot of the window, and the page may be left meanwhile.
+    // Anything another page staged keeps the modal save; so do Undo Last
+    // Save and the Save in the unsaved-changes dialog.
+    readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
+        && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
+    Binding {
+        target: editHost.session
+        property: "backgroundTag"
+        value: root.ownBatchStaged ? "sync" : ""
+        when: editHost.session !== null && editHost.session !== undefined
+    }
+
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
         id: editHost
+        savesInBackground: root.ownBatchStaged
         // Cancel on the low-space question leaves, as Back does -- see
         // EditSessionHost's backupLocationDeclined for why it must.
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
@@ -138,7 +153,9 @@ Page {
         // summary dialog instead, which says them (EditSessionHost). The toast
         // (and its screen-reader announcement) is only for a save this page
         // made itself; another page's save still reads the list again below.
-        if (whole && summary.written > 0 && editHost.landsQuietly(summary) && ownSave(summary)) {
+        // A save in the background is said on the bar (#371), once.
+        const onTheBar = (summary.backgroundTag || "").length > 0;
+        if (whole && summary.written > 0 && editHost.landsQuietly(summary) && ownSave(summary) && !onTheBar) {
             // An Undo Last Save comes through here too, and it synced no
             // cues: in this page's words it read "Marked as already
             // imported". It says what every page says after an undo.

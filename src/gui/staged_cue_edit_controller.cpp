@@ -142,7 +142,9 @@ bool StagedCueEditController::stageChange(int index, const QString &key, std::un
         return false;
     }
     if (m_session->writing()) {
-        setErrorMessage("A save is running. Stage more once it has finished.");
+        // What runs, and what to do meanwhile: a save in the background
+        // (#371) has no dialog on screen that says it.
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     QString changeId = change->id();

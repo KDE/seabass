@@ -585,6 +585,161 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
     }
 
+    // A page on a copy of the fixture stick with one row staged, as a DJ
+    // leaves it after the last answer (#371).
+    function stagedOnAStick() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", true, 5000);
+        tryCompare(controller, "busy", false, 300000);
+        const list = listOf(page);
+        let row = null;
+        for (let r = 0; r < list.count && row === null; ++r) {
+            const candidate = list.itemAtIndex(r);
+            if (candidate !== null && !candidate.needsDecision) {
+                row = candidate;
+            }
+        }
+        verify(row !== null, "precondition: a track ready to sync");
+        controller.setAllIncluded(false);
+        controller.setIncluded(row.planIndex, true);
+        controller.stageSelected(false);
+        const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        const session = EditSessionRegistry.sessionFor(id);
+        tryCompare(session, "pendingCount", 1, 5000);
+        return {stick: stick, page: page, controller: controller, session: session, id: id};
+    }
+    function lineFor(id) {
+        return EditSessionRegistry.backgroundResults.find(r => r.libraryId === id) || null;
+    }
+
+    // The Save press after the last answer runs on the bar (#371): no modal
+    // dialog over the page, and how it ended is the bar's line, not the
+    // page's toast.
+    function test_saveRunsOnBar() {
+        const s = stagedOnAStick();
+        compare(s.session.backgroundTag, "sync", "the batch is all this page's");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        s.session.saveFinished.connect(done);
+        const button = findChild(s.page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000, "Save is offered");
+        mouseClick(button);
+        verify(s.session.writingPassively || summary !== null, "the save runs in the background");
+        compare(findChild(s.page, "writeProgressDialog").opened === true, false, "no modal dialog over the page");
+        tryVerify(() => summary !== null, 300000, "the save finishes");
+        s.session.saveFinished.disconnect(done);
+        compare(summary.passive, true, JSON.stringify(summary));
+        compare(summary.backgroundTag, "sync");
+        const line = lineFor(s.id);
+        verify(line !== null, "its line is on the bar");
+        compare(line.kind, "whole", line.text);
+        verify(/^1 \S+ \S+ on USB Stick TESTSTICK\.$/.test(line.text), line.text);
+        wait(300);
+        compare(findChild(s.page, "savedToast").showing, false, "the page does not say it again");
+        EditSessionRegistry.dismissBackgroundResult(line.id);
+        tryCompare(s.controller, "busy", false, 300000);
+    }
+
+    // While a Sync saves in the background the page can be left at once;
+    // the save goes on, and an edit of the stick elsewhere is refused with
+    // what runs, until it is done.
+    function test_leaveDuringSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const view = createTemporaryObject(stackComponent, testCase);
+        const page = view.push(pageComponent, {width: 1100, height: 720,
+                                               rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
+                               StackView.Immediate);
+        tryCompare(findChild(page, "syncController"), "busy", false, 300000);
+        try {
+            verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
+            const back = findChild(page, "backButton");
+            tryCompare(back, "enabled", true, 5000, "Back is free while the save runs");
+            mouseClick(back);
+            tryCompare(view, "depth", 1, 5000, "the page goes");
+            const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+            verify(session.writing, "the save goes on without it");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
+    }
+    Component {
+        id: stackComponent
+        StackView {
+            width: 1100
+            height: 720
+            initialItem: Item {}
+        }
+    }
+
+    // An edit of the stick while its Sync saves: refused, saying what runs
+    // and what to do next.
+    function test_browseEditRefusedWhileSyncing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", true, 5000);
+        tryCompare(controller, "busy", false, 300000);
+        try {
+            verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
+            const list = listOf(page);
+            let row = null;
+            for (let r = 0; r < list.count && row === null; ++r) {
+                const candidate = list.itemAtIndex(r);
+                if (candidate !== null && !candidate.needsDecision) {
+                    row = candidate;
+                }
+            }
+            verify(row !== null, "precondition: a track ready to sync");
+            controller.setAllIncluded(false);
+            controller.setIncluded(row.planIndex, true);
+            verify(!controller.busy, "the page may stage");
+            const before = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"))
+                .pendingCount;
+            controller.stageSelected(false);
+            // Said on the page or in its dialog, in the words of what runs.
+            const dialog = findChild(page, "writingRefusedDialog");
+            const said = () => dialog.opened ? dialog.headline : controller.errorMessage;
+            tryVerify(() => said().indexOf("Seabass is syncing cue points on") >= 0, 5000, "refused with what runs: "
+                      + said());
+            verify(said().indexOf("press Cancel on the bar at the bottom of the window") > 0, said());
+            compare(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER")).pendingCount,
+                    before, "nothing more is staged");
+            dialog.close();
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
+    }
+
+    // Undo Last Save stays modal, after a Sync saved in the background.
+    function test_undoStaysModal() {
+        const s = stagedOnAStick();
+        let summary = null;
+        const done = (result) => { summary = result; };
+        s.session.saveFinished.connect(done);
+        mouseClick(findChild(s.page, "saveButton"));
+        tryVerify(() => summary !== null, 300000, "the save finishes");
+        tryCompare(s.controller, "busy", false, 300000);
+        const line = lineFor(s.id);
+        if (line !== null) {
+            EditSessionRegistry.dismissBackgroundResult(line.id);
+        }
+        verify(s.session.canUndo, "precondition: the save can be undone");
+        summary = null;
+        s.session.undoLastSave();
+        verify(s.session.writingPassively !== true, "the undo is not passive");
+        tryVerify(() => summary !== null, 300000, "the undo finishes");
+        s.session.saveFinished.disconnect(done);
+        compare(summary.undo, true);
+        compare(summary.passive, false, "the undo ran in the modal dialog");
+        compare(lineFor(s.id), null, "and leaves no line on the bar");
+        tryCompare(s.controller, "busy", false, 300000);
+    }
+
     // With a playlist picked, "nothing to sync" is about that playlist, and
     // says so: the picker is easy to forget, and the library may not be.
     function test_nothingToSyncNamesThePickedPlaylist() {

@@ -836,11 +836,15 @@ public:
 
     // A background save on this stick that stays running until
     // releaseBackgroundSave(): what the stick's pages see while a save
-    // writes. `tagged` makes it Clean Up Duplicates' (#387), the window's to
-    // report; untagged it is an import's copy. Several sticks can hold one.
-    // False when it did not start.
-    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot, bool tagged = true)
+    // writes. `tag` true makes it Clean Up Duplicates' (#387), the window's
+    // to report; false makes it an import's copy; a string is that tag
+    // ("sync", #371). Several sticks can hold one. False when it did not
+    // start.
+    Q_INVOKABLE bool holdBackgroundSave(const QString &stickRoot, const QVariant &tag = true)
     {
+        const QString tagName = tag.typeId() == QMetaType::Bool
+            ? (tag.toBool() ? QStringLiteral("dedup") : QString())
+            : tag.toString();
         auto *registry = seabass::gui::EditSessionRegistry::instance();
         const QString catalog = stickRoot + QStringLiteral("/PIONEER");
         Held &held = m_held[stickRoot];
@@ -850,7 +854,7 @@ public:
         if (!held.session || !held.session->stage(std::make_unique<HeldChange>(held.release.get()))) {
             return false;
         }
-        held.session->setBackgroundTag(tagged ? QStringLiteral("dedup") : QString());
+        held.session->setBackgroundTag(tagName);
         held.session->saveInBackground();
         return held.session->writing() && held.session->writingPassively();
     }
