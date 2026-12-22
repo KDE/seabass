@@ -611,6 +611,14 @@ private:
     // registry's read mark). Held by the worker too, so it goes only
     // once nothing reads the stick any more.
     std::shared_ptr<void> m_storeReadMark;
+    // A Save that waited for a save of the stick reads the stick again
+    // first (#371): what was scanned before that save would be stored
+    // under a date after it. What was ticked goes over by track; the Save
+    // then runs on its own if every ticked track is still offered.
+    bool m_saveAfterRescan = false;
+    std::set<std::string> m_rescanTicked;
+    bool m_rescanAnalysesUnstaged = false;
+    void rescanThenSave();
     bool stickBeingSaved(const QString &libraryPath) const;
     void onStickWritesChanged();
     void launchScan(std::optional<ContinuedBar> continuing);

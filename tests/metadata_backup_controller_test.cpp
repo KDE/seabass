@@ -34,6 +34,8 @@
 
 #include <QCoreApplication>
 #include <QPointer>
+
+#include <sqlite3.h>
 #include <QElapsedTimer>
 #include <QSettings>
 #include <QVariantMap>
@@ -215,6 +217,51 @@ public:
         return saveFails ? gui::ChangeOutcome::failure(QStringLiteral("the test save fails"))
                          : gui::ChangeOutcome::success();
     }
+};
+
+// A save of the stick that changes one Engine track's comment as it
+// starts, then waits until let go (#371, S1).
+bool setEngineComment(const fs::path &db, const std::string &comment)
+{
+    sqlite3 *handle = nullptr;
+    if (sqlite3_open(pathToUtf8(db).c_str(), &handle) != SQLITE_OK) {
+        sqlite3_close(handle);
+        return false;
+    }
+    sqlite3_busy_timeout(handle, 10000);
+    sqlite3_stmt *statement = nullptr;
+    bool ok = sqlite3_prepare_v2(handle, "UPDATE Track SET comment = ?1 WHERE id = (SELECT min(id) FROM Track)", -1,
+                                 &statement, nullptr)
+        == SQLITE_OK;
+    ok = ok && sqlite3_bind_text(statement, 1, comment.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK
+        && sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) {
+        std::cerr << "setEngineComment " << pathToUtf8(db) << ": " << sqlite3_errmsg(handle) << "\n";
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(handle);
+    return ok;
+}
+class CommentSaveChange : public gui::PendingChange
+{
+public:
+    explicit CommentSaveChange(fs::path db) : m_db(std::move(db)) {}
+    QString id() const override { return QStringLiteral("test:comment-save"); }
+    QString description() const override { return QStringLiteral("comment save"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    gui::ChangeOutcome apply(gui::SaveContext &) override
+    {
+        const bool changed = setEngineComment(m_db, "Moved by the stick's save");
+        saveEntered = true;
+        while (!saveGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return changed ? gui::ChangeOutcome::success() : gui::ChangeOutcome::failure(QStringLiteral("no comment"));
+    }
+
+private:
+    fs::path m_db;
 };
 
 struct Run
@@ -1079,6 +1126,65 @@ int main(int argc, char **argv)
                                                                   "backups on this computer were opened")),
               "9j: the page says the Save did not run: " + controller.errorMessage().toStdString());
         letTheSaveGo();
+        registry->closeSession(session->libraryId());
+    }
+
+    // 10. A Save that waited for a save of the stick reads the stick again
+    //     first (S1): what that save changed is stored, under the date of
+    //     the stick after it, and the next backup misses nothing.
+    {
+        std::error_code engineEc;
+        fs::remove(root / "Engine Library" / "m.db", engineEc);
+        fs::rename(scratch / "Database2", root / "Engine Library" / "Database2", engineEc);
+        const fs::path db = root / "Engine Library" / "Database2" / "m.db";
+        check(!engineEc && fs::exists(db), "10: the Engine library is back");
+        check(setEngineComment(db, "Before the stick's save"), "10: a comment on the stick");
+        {
+            local::MetadataStore store;
+            std::vector<std::int64_t> ids;
+            for (const auto &one : store.readAll()) {
+                ids.push_back(std::stoll(one.sourceId));
+            }
+            store.removeTracks(ids);
+        }
+        auto *registry = gui::EditSessionRegistry::instance();
+        gui::LibraryEditSession *session =
+            registry->openSession(registry->libraryIdForPath(gui::pathToQString(root)), QStringLiteral("FIX149"), libraryPath,
+                                  gui::pathToQString(root / "Engine Library"));
+        check(session != nullptr, "10: the stick has an edit session");
+        run.scan();
+        controller.stageAllForAdd();
+        check(controller.pendingCount() > 0, "10: everything to back up");
+        saveEntered = false;
+        saveGo = false;
+        session->stage(std::make_unique<CommentSaveChange>(db));
+        session->save();
+        check(waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing(),
+              "10: the stick's save changes the comment");
+        bool completed = false;
+        const auto connection =
+            QObject::connect(&controller, &MetadataBackupController::saveCompleted, [&] { completed = true; });
+        controller.save();
+        check(controller.busy() && !completed, "10: the Save waits");
+        saveGo = true;
+        waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+        waitFor([&] { return completed && !controller.busy(); }, 900, "the Save after the stick's save");
+        QObject::disconnect(connection);
+        const auto stored = [] {
+            int moved = 0;
+            int before = 0;
+            for (const auto &one : local::MetadataStore().readAll()) {
+                moved += one.comment == "Moved by the stick's save" ? 1 : 0;
+                before += one.comment == "Before the stick's save" ? 1 : 0;
+            }
+            return std::make_pair(moved, before);
+        };
+        check(stored().first == 1 && stored().second == 0,
+              "10: what the stick's save changed is in the store (" + std::to_string(stored().first) + " new, "
+                  + std::to_string(stored().second) + " old)");
+        run.scan();
+        check(controller.proposalCount() == 0,
+              "10: and the next backup misses nothing (" + std::to_string(controller.proposalCount()) + " offered)");
         registry->closeSession(session->libraryId());
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

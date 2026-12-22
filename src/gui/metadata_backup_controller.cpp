@@ -589,9 +589,11 @@ void MetadataBackupController::onStickWritesChanged()
     if (written && m_scan.busy() && !m_scanWaitsForStick) {
         const std::set<std::string> kept = m_keptStaging;
         const bool refreshing = m_refreshingAfterSave;
+        const bool saveAfter = m_saveAfterRescan;
         m_scan.cancel();
         m_keptStaging = kept;
         m_refreshingAfterSave = refreshing;
+        m_saveAfterRescan = saveAfter;
         m_scanCancelled = false;
         m_scanWaitsForStick = true;
         setCurrentPhase(QStringLiteral("Reading this stick"));
@@ -635,8 +637,24 @@ void MetadataBackupController::onStickWritesChanged()
     } else if (recount) {
         startRecount(beatGridsAndWaveforms());
     } else if (save) {
-        beginSave();
+        rescanThenSave();
     }
+}
+
+void MetadataBackupController::rescanThenSave()
+{
+    const QString playlist = m_playlist;
+    const std::set<std::string> ticked = m_proposalModel.stagedKeys();
+    const bool analysesUnstaged = m_analysesUnstagedByHand;
+    startScan(m_sourceLibraryPath, m_sourceLibraryId, m_sourceStickLabel);
+    // After startScan(), which clears them for a stick it switches to.
+    m_playlist = playlist;
+    m_keptStaging = ticked;
+    m_saveAfterRescan = true;
+    m_rescanTicked = ticked;
+    m_rescanAnalysesUnstaged = analysesUnstaged;
+    emit filterChanged();
+    emit busyChanged();
 }
 
 MetadataBackupController::~MetadataBackupController()
@@ -844,7 +862,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     // no longer wanted, nor a Save that waited for it, which is said once
     // the page has moved on.
     const QString leftName = sourceStickName();
-    const bool saveDropped = stopWaitingForStick();
+    const bool saveDropped = stopWaitingForStick() || std::exchange(m_saveAfterRescan, false);
     // A save is writing the store: the stick is read once it is over,
     // from the save's own ending. Dropped here, as it used to be, the page
     // was told yes and then shown the stick it had just left.
@@ -953,7 +971,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     // not read after it.
     m_scanAfterSave.reset();
     const QString leftName = sourceStickName();
-    const bool saveDropped = stopWaitingForStick();
+    const bool saveDropped = stopWaitingForStick() || std::exchange(m_saveAfterRescan, false);
     // A stick still being read is not what the list shows any more; its
     // plan must not land over the store's rows.
     m_scan.cancel();
@@ -1102,6 +1120,9 @@ void MetadataBackupController::cancel()
 
 void MetadataBackupController::endScanWithoutAPlan(const QString &errorMessage)
 {
+    // A Save waiting for this read does not run; its error, if any, says
+    // why, and a Cancel was asked for.
+    m_saveAfterRescan = false;
     setCurrentPhase({});
     m_stickTracks.clear();
     m_keptStaging.clear();
@@ -1160,6 +1181,30 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     // and without this they kept the previous number until something
     // else happened to emit it.
     emit storeChanged();
+    if (std::exchange(m_saveAfterRescan, false)) {
+        if (m_rescanAnalysesUnstaged) {
+            m_analysesStaged = false;
+            m_analysesUnstagedByHand = true;
+            emit selectionChanged();
+        }
+        const std::set<std::string> now = m_proposalModel.stagedKeys();
+        const auto gone = std::count_if(m_rescanTicked.begin(), m_rescanTicked.end(),
+                                        [&now](const std::string &key) { return !now.contains(key); });
+        m_rescanTicked.clear();
+        if (gone == 0) {
+            // The same tracks, as the stick has them now.
+            beginSave();
+            return;
+        }
+        setErrorMessage(gone == 1
+                            ? QStringLiteral("The stick changed while the Save waited for a save of it: one of the "
+                                             "tracks you picked is no longer offered for backup. Nothing was backed "
+                                             "up yet: check the list and press Save again.")
+                            : QStringLiteral("The stick changed while the Save waited for a save of it: %1 of the "
+                                             "tracks you picked are no longer offered for backup. Nothing was backed "
+                                             "up yet: check the list and press Save again.")
+                                  .arg(gone));
+    }
 }
 
 // ---- staging ---------------------------------------------------------
