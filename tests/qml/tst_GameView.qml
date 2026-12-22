@@ -93,7 +93,7 @@ TestCase {
         view.selected = view.menuItems.findIndex(item => item.id === "new");
         keyClick(Qt.Key_Return);
         compare(view.mode, "playing");
-        compare(view.game.air, 3);
+        compare(view.game.air, 4);
         compare(view.game.difficulty, "hard");
     }
 

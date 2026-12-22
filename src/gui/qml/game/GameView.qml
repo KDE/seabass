@@ -230,7 +230,7 @@ FocusScope {
             ay = Math.max(-1, Math.min(1, (pointerY - fy) / (20 * pixelScale)))
             fire = true
         }
-        return { ax: ax, ay: ay, fire: fire }
+        return { ax: ax, ay: ay, fire: fire, harpoon: !!held.harpoon }
     }
 
     function tick() {
@@ -303,6 +303,63 @@ FocusScope {
                 ctx.fillStyle = r[4]
                 const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
                 ctx.fillRect(Math.round(ox + x), Math.round(oy + r[1]), r[2], r[3])
+            }
+        }
+
+        // The kraken: body, waving tentacles, the warning line and the
+        // sweeping strike. Flashes white when hit, blinks while dying.
+        function paintBoss(ctx, g, cam, t) {
+            const b = g.boss
+            if (!b) {
+                return
+            }
+            const bx = b.x - cam
+            const by = b.y
+            if (b.sweep.warn > 0 && b.dying === 0) {
+                ctx.fillStyle = "rgba(255,80,80," + (0.35 + 0.35 * ((t >> 1) & 1)) + ")"
+                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y), 200, 1)
+            }
+            if (b.sweep.active > 0) {
+                ctx.fillStyle = "#6a2a8a"
+                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 4, 200, 8)
+                ctx.fillStyle = "#b070d0"
+                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 2, 200, 3)
+            }
+            if (b.dying > 0 && ((t >> 1) & 1)) {
+                return
+            }
+            // Eight tentacles that wave along the bottom of the body.
+            ctx.fillStyle = b.flash > 0 ? "#ffffff" : "#8e45b0"
+            for (let i = 0; i < 8; i++) {
+                const tx = bx + 4 + i * 6.5
+                for (let k = 0; k < 14; k++) {
+                    const wx = Math.sin(t / 5 + i * 0.9 + k * 0.5) * (2 + k * 0.5)
+                    ctx.fillRect(Math.round(tx + wx), Math.round(by + 36 + k * 1.2), 4, 2)
+                }
+            }
+            canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
+        }
+
+        // Harpoon count at the bottom right, the kraken's health on top.
+        function paintHud(ctx, g) {
+            ctx.font = "bold 8px monospace"
+            ctx.textAlign = "right"
+            ctx.fillStyle = "#04121e"
+            ctx.fillText("x" + g.harpoons, Levels.width - 3, Levels.height - 3)
+            ctx.fillStyle = "#eef4f7"
+            ctx.fillText("x" + g.harpoons, Levels.width - 4, Levels.height - 4)
+            canvas.rects(ctx, Sprites.harpoonItem, Levels.width - 30, Levels.height - 15, 0)
+            ctx.textAlign = "left"
+            const b = g.boss
+            if (b) {
+                const w = 160
+                const x = Math.round((Levels.width - w) / 2)
+                ctx.fillStyle = "#04121e"
+                ctx.fillRect(x - 2, 12, w + 4, 8)
+                ctx.fillStyle = "#52206e"
+                ctx.fillRect(x, 14, w, 4)
+                ctx.fillStyle = b.flash > 0 ? "#ffffff" : "#d04050"
+                ctx.fillRect(x, 14, Math.round(w * Math.max(0, b.hp) / b.maxHp), 4)
             }
         }
 
@@ -412,6 +469,11 @@ FocusScope {
                     canvas.rects(ctx, Sprites.powerups[p.type], p.x - cam - 5, p.y - 5 + Math.round(Math.sin(t / 10 + p.x) * 2), 0)
                 }
             }
+            for (const h of g.harpoonItems) {
+                if (!h.got) {
+                    canvas.rects(ctx, Sprites.harpoonItem, h.x - cam - 5, h.y - 5 + Math.round(Math.sin(t / 10 + h.x) * 2), 0)
+                }
+            }
             for (const e of g.enemies) {
                 const sx = e.x - cam
                 if (sx < -30 || sx > Levels.width + 30) {
@@ -434,10 +496,28 @@ FocusScope {
                     } else {
                         canvas.rects(ctx, Sprites.pufferSmall, sx, e.y, 0)
                     }
+                } else if (e.type === "shark") {
+                    canvas.rects(ctx, Sprites.shark[(t >> 3) & 1], sx, e.y, 0)
+                } else if (e.type === "angler") {
+                    canvas.rects(ctx, Sprites.angler[(t >> 4) & 1], sx, e.y, 0)
+                } else if (e.type === "squid") {
+                    canvas.rects(ctx, Sprites.squid[(t >> 3) & 1], sx, e.y, 0)
                 }
+            }
+            canvas.paintBoss(ctx, g, cam, t)
+            ctx.fillStyle = "#2a1a3a"
+            for (const k of g.inks) {
+                ctx.fillRect(Math.round(k.x - cam) - 2, Math.round(k.y) - 2, 5, 5)
+                ctx.fillStyle = "#8e45b0"
+                ctx.fillRect(Math.round(k.x - cam) - 1, Math.round(k.y) - 1, 2, 2)
+                ctx.fillStyle = "#2a1a3a"
             }
             ctx.fillStyle = "#bfe9f7"
             for (const s of g.shots) {
+                if (s.harpoon) {
+                    canvas.rects(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1, 0)
+                    continue
+                }
                 ctx.fillRect(Math.round(s.x - cam) - 2, Math.round(s.y) - 2, 4, 4)
                 ctx.fillStyle = "#04121e"
                 ctx.fillRect(Math.round(s.x - cam), Math.round(s.y) - 1, 1, 1)
@@ -467,6 +547,7 @@ FocusScope {
             }
             ctx.globalAlpha = 1
             ctx.textAlign = "left"
+            canvas.paintHud(ctx, g)
             // Bubbles from the fish.
             if (t % 14 === 0 && g.status === "playing") {
                 root.ambient[t % root.ambient.length].y = g.fish.y + 4
@@ -585,7 +666,7 @@ FocusScope {
                         return qsTr("Difficulty. Enter picks, Escape goes back")
                     }
                     if (root.mode === "title") {
-                        return qsTr("Arrows or WASD swim, Space blows bubbles, P pauses, M mutes")
+                        return qsTr("Arrows or WASD swim, Space blows bubbles, C throws a harpoon, P pauses, M mutes")
                     }
                     return ""
                 }
@@ -736,6 +817,7 @@ FocusScope {
             else if (k === Qt.Key_Up || k === Qt.Key_W) { h.up = true }
             else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = true }
             else if (k === Qt.Key_Space || k === Qt.Key_Z || k === Qt.Key_X) { h.fire = true }
+            else if (k === Qt.Key_C || k === Qt.Key_V) { h.harpoon = true }
             else if (k === Qt.Key_P || k === Qt.Key_Escape) { pause() }
             else { return }
         } else if (mode === "paused") {
@@ -777,5 +859,6 @@ FocusScope {
         else if (k === Qt.Key_Up || k === Qt.Key_W) { h.up = false }
         else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = false }
         else if (k === Qt.Key_Space || k === Qt.Key_Z || k === Qt.Key_X) { h.fire = false }
+        else if (k === Qt.Key_C || k === Qt.Key_V) { h.harpoon = false }
     }
 }
