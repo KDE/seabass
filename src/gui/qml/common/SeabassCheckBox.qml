@@ -42,6 +42,12 @@ CheckBox {
     // Between the box and its words, like RadioButton's.
     spacing: Theme.tightSpacing
 
+    // Sized by the box and its words alone. A control's default is the
+    // wider of those and its background, and FluentWinUI3's background is
+    // 73 px wide whatever is in the box, so on Windows a box with no words
+    // took 73 px of every track row and squeezed the title beside it.
+    implicitWidth: implicitContentWidth + leftPadding + rightPadding
+
     // The words, drawn here too. KDE's style sets them off by its own
     // indicator's pixel metric plus the spacing, and for any other
     // indicator by the indicator's width alone: no gap, so every label sat
