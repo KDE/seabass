@@ -339,7 +339,10 @@ TestCase {
         const rekordbox = o.c.zoomTrack(id);
         const engine = o.c.engineZoomTrack(id);
         // Written over only in this test's stick copy, never the fixture.
-        verify(rekordbox.filePath.startsWith(stick + "/") && engine.filePath.startsWith(stick + "/"),
+        // By where they are, not by spelling: on Windows the rows' paths
+        // have backslashes.
+        const inTheCopy = path => path.replace(/\\/g, "/").startsWith(stick + "/");
+        verify(inTheCopy(rekordbox.filePath) && inTheCopy(engine.filePath),
                "the copies' files are in the stick copy: " + rekordbox.filePath + ", " + engine.filePath);
         // The fixture's audio is only the files' first bytes: a minute
         // that plays, in place of each copy's file.
