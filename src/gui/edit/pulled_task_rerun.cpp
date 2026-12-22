@@ -183,6 +183,11 @@ bool PulledTaskRerun::takeCarryOn()
     return true;
 }
 
+void PulledTaskRerun::returnCarryOn()
+{
+    setCarryOnOffered(true);
+}
+
 void PulledTaskRerun::setCarryOnOffered(bool offered)
 {
     if (m_carryOnOffered != offered) {

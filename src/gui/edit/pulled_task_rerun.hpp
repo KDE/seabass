@@ -94,6 +94,10 @@ public:
     // The user pressed "Carry on": true when it was offered, and then it
     // is not any more.
     bool takeCarryOn();
+    // The offer takeCarryOn() took, back: the run it was taken for was
+    // refused before it began (a lock, a busy page), so nothing was
+    // written and the user can press "Carry on" again.
+    void returnCarryOn();
 
     // For a task that puts whole files back (a restore): a stick back with
     // damaged files still offers "Carry on", with backWithAdvice() saying

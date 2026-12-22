@@ -32,6 +32,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
 #include "gui/edit/carry_on_check.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/edit/unfinished_restores.hpp"
@@ -107,6 +108,7 @@ enum class Case
     ExactKeepsFilesAddedAfterTheStop,
     ArchiveChangedWhileAway,
     AnotherBackupPickedWhileWaiting,
+    LockedAtCarryOn,
 };
 
 std::string nameOf(Case c)
@@ -132,6 +134,8 @@ std::string nameOf(Case c)
         return "the backup changed while the stick was away: ";
     case Case::AnotherBackupPickedWhileWaiting:
         return "another backup picked while waiting: ";
+    case Case::LockedAtCarryOn:
+        return "Exact, Carry On refused by a lock: ";
     }
     return {};
 }
@@ -214,7 +218,7 @@ bool restoredWhole(const Fixture &f)
 void aPulledRestoreOffersCarryOn(Case c)
 {
     const std::string what = nameOf(c);
-    const bool exact = c == Case::ExactKeepsFilesAddedAfterTheStop;
+    const bool exact = c == Case::ExactKeepsFilesAddedAfterTheStop || c == Case::LockedAtCarryOn;
     Fixture f(c == Case::ArchiveOnAnotherStick, exact);
     RestoreStickBackupController page;
     page.rerunForTesting().watchForTesting().setCheck([c](const std::string &, const std::string &) {
@@ -355,6 +359,21 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 1 && page.canCarryOn(),
                what + "Carry On names the file and asks before writing", playerChanged.join(QLatin1Char(',')).toStdString());
         page.carryOnAnyway();
+    } else if (c == Case::LockedAtCarryOn) {
+        // Another task writes to the stick when Carry On is pressed: the
+        // run is refused before it begins, and the offer stays (review
+        // SHOULD). Run once the lock goes, it is still a Carry On: the
+        // files added after the stop stay.
+        seabass::gui::DirectWriteHold other;
+        expect(!other.acquire({EditSessionRegistry::instance()->libraryIdForPath(mount)}, QStringLiteral("TARGET"), {})
+                    .has_value(),
+               what + "another task holds the stick");
+        page.carryOn();
+        spinUntil([&] { return runs > 1 || page.canCarryOn(); }, 500);
+        spinABit();
+        expect(runs == 1 && page.canCarryOn(), what + "refused, nothing runs and Carry On is still offered");
+        other.release();
+        page.retryLockedAction();
     } else {
         page.carryOn();
     }
@@ -636,7 +655,7 @@ int main(int argc, char **argv)
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
                          Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
                          Case::ExactKeepsFilesAddedAfterTheStop, Case::ArchiveChangedWhileAway,
-                         Case::AnotherBackupPickedWhileWaiting}) {
+                         Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn}) {
         aPulledRestoreOffersCarryOn(c);
     }
     aLatePullAfterFailedIoIsWaitedFor(true);

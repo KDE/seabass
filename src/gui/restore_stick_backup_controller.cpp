@@ -630,8 +630,16 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_targetChangeConfirmed = false;
     const bool carryOnRun = m_carryOnAsked;
     m_carryOnAsked = false;
+    // A Carry On refused before it began wrote nothing: the offer is back,
+    // and the user can press it again (#232).
+    const auto keepCarryOnOffer = [this, carryOnRun] {
+        if (carryOnRun) {
+            m_rerun.returnCarryOn();
+        }
+    };
 
     if (busy() || m_archivePath.isEmpty() || targetRoot.isEmpty()) {
+        keepCarryOnOffer();
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true,
                             QString());
         return;
@@ -639,6 +647,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // Before anything is locked, held or opened: a copy from a stick this
     // restore touches would only refuse it halfway, by the backup's lock.
     if (const QString copying = copyRefusal(targetRoot); !copying.isEmpty()) {
+        keepCarryOnOffer();
         auto *registry = EditSessionRegistry::instance();
         emit registry->directWriteRefused(registry->libraryIdForPath(targetRoot), copying, QStringLiteral("waits"));
         return;
@@ -660,6 +669,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
         const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == m_analyzedTargetIdentifier;
         if (!sameDrive) {
+            keepCarryOnOffer();
             emit targetChangedSinceAnalysis(targetRoot, exact);
             return;
         }
@@ -684,13 +694,24 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         libraryIds.push_back(archiveId);
     }
     if (auto refusal = m_writeHold.acquire(libraryIds, QString(),
-                                          [this, targetRoot, exact, checkEveryFile] { restore(targetRoot, exact, checkEveryFile); }, {}, {},
+                                          // A Carry On waited for goes through
+                                          // startCarryOn() again: same stick, same
+                                          // backup, and still a Carry On.
+                                          [this, targetRoot, exact, checkEveryFile, carryOnRun] {
+                                              if (carryOnRun) {
+                                                  startCarryOn();
+                                              } else {
+                                                  restore(targetRoot, exact, checkEveryFile);
+                                              }
+                                          },
+                                          {}, {},
                                           DirectWriteHold::Kind::Exclusive, {},
                                           // The target is the restore's until it ends, and the
                                           // stick the backup is read from, if it is on one (#402).
                                           QStringLiteral("restore"), targetRoot,
                                           EditSessionRegistry::instance()->listedStickRootHolding(
                                               QFileInfo(m_archivePath).absolutePath()))) {
+        keepCarryOnOffer();
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
