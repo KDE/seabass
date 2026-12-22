@@ -16,6 +16,8 @@
 #include <QSignalSpy>
 #include <QThread>
 
+#include <sqlite3.h>
+
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -39,7 +41,9 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_jobs.hpp"
+#include "infrastructure/engine/engine_pending_journals.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
@@ -1621,6 +1625,125 @@ void aBackgroundSaveWaitsOnlyForItsOwnStick()
            registry->holdingActivity().toStdString());
 }
 
+// A change that writes the stick's Engine m.db the way a long save does:
+// mid-transaction, its changed pages spilled into m.db and the originals in
+// a live journal, holding the lock until the test lets it go (#371).
+std::atomic<bool> spillEntered{false};
+std::atomic<bool> letSpillGo{false};
+class SpillingChange : public seabass::gui::PendingChange
+{
+public:
+    explicit SpillingChange(fs::path db) : m_db(std::move(db)) {}
+    QString id() const override { return QStringLiteral("test:spilling-save"); }
+    QString description() const override { return QStringLiteral("spilling save"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        sqlite3 *handle = nullptr;
+        if (sqlite3_open(seabass::pathToUtf8(m_db).c_str(), &handle) != SQLITE_OK) {
+            sqlite3_close(handle);
+            return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not open m.db"));
+        }
+        sqlite3_busy_timeout(handle, 10000);
+        const auto run = [handle](const char *sql) { return sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+        const bool begun = run("PRAGMA journal_mode=DELETE") && run("PRAGMA cache_size=1") && run("PRAGMA cache_spill=1")
+            && run("BEGIN EXCLUSIVE") && run("UPDATE Track SET title = 'SAVED IN THE BACKGROUND', path = hex(randomblob(400))");
+        spillEntered = true;
+        while (!letSpillGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const bool committed = begun && run("COMMIT");
+        sqlite3_close(handle);
+        return committed ? seabass::gui::ChangeOutcome::success()
+                         : seabass::gui::ChangeOutcome::failure(QStringLiteral("the spilling save did not commit"));
+    }
+
+private:
+    fs::path m_db;
+};
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// A stick read while a long save writes it in the background (#371): Browse
+// may be opened on that stick meanwhile, and its Engine reader first looks
+// for an unfinished save to roll back. A save that is writing is no pulled
+// stick: its live journal is left alone (the read is told the database is
+// busy and reads a copy), m.db and the journal are not touched, and the
+// save commits whole. Readers of the stick's analysis files wait for it
+// (writePlaces names the stick).
+void aReaderDuringABackgroundSaveLeavesItsJournalAlone()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const fs::path library = f.stickA / "Engine Library";
+    const fs::path db = library / "Database2" / "m.db";
+    std::error_code ec;
+    fs::create_directories(library, ec);
+    fs::copy(fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2",
+             library / "Database2", fs::copy_options::recursive, ec);
+    expect(!ec && fs::exists(db), "stick A has an Engine library", ec.message());
+
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), f.pioneer(f.stickA), pathToQString(library));
+    spillEntered = false;
+    letSpillGo = false;
+    expect(session->stage(std::make_unique<SpillingChange>(db)), "a change writing m.db is staged");
+    session->setBackgroundTag(QStringLiteral("sync"));
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->saveInBackground();
+    expect(spinUntil([] { return spillEntered.load(); }), "the save writes m.db in the background");
+    expect(session->writing() && session->writingPassively(), "a background save");
+    expect(seabass::infrastructure::hasPendingJournal(db), "m.db has a live journal mid-save");
+
+    fs::path journal = db;
+    journal += "-journal";
+    const std::string dbBefore = bytesOf(db);
+    const std::string journalBefore = bytesOf(journal);
+    const auto copiesBefore = seabass::infrastructure::pendingJournalCopiesStarted().load();
+    std::string busy;
+    std::string thrown;
+    try {
+        busy = seabass::infrastructure::engine::recoverEnginePendingJournals(seabass::pathToUtf8(library));
+    } catch (const std::exception &e) {
+        thrown = e.what();
+    }
+    expect(thrown.empty(), "the reader does not fail on the save's journal", thrown);
+    expect(busy == "m.db", "it is told m.db is busy, not rolled back", busy);
+    expect(seabass::infrastructure::pendingJournalCopiesStarted().load() == copiesBefore,
+           "no rollback copy was even started");
+    expect(bytesOf(db) == dbBefore && bytesOf(journal) == journalBefore, "m.db and its journal are untouched");
+    const QStringList places = registry->writePlaces();
+    expect(places.contains(pathToQString(f.stickA)) || places.contains(QString()),
+           "readers of the stick's analysis wait for the save", places.join(QStringLiteral(" | ")).toStdString());
+
+    letSpillGo = true;
+    spinUntil([&] { return finished.count() > 0; });
+    const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+    expect(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1,
+           "the save commits whole", summary.value("error").toString().toStdString());
+    expect(!seabass::infrastructure::hasPendingJournal(db), "and leaves no journal");
+    sqlite3 *check = nullptr;
+    int saved = -1;
+    if (sqlite3_open_v2(seabass::pathToUtf8(db).c_str(), &check, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_stmt *statement = nullptr;
+        if (sqlite3_prepare_v2(check, "SELECT count(*) FROM Track WHERE title != 'SAVED IN THE BACKGROUND'", -1,
+                               &statement, nullptr)
+                == SQLITE_OK
+            && sqlite3_step(statement) == SQLITE_ROW) {
+            saved = sqlite3_column_int(statement, 0);
+        }
+        sqlite3_finalize(statement);
+    }
+    sqlite3_close(check);
+    expect(saved == 0, "every row has what the save wrote", std::to_string(saved));
+    closeSessions({&f.stickA});
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -1727,6 +1850,7 @@ int main(int argc, char **argv)
     aBackupKeepsOnlyItsStickFromSaving();
     aBackupKeepsTheStickItWritesToFromSaving();
     aBackgroundSaveWaitsOnlyForItsOwnStick();
+    aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();
