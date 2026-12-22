@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtTest
+import "../../src/gui/qml/game/GameLevels.js" as Levels
+import "../../src/gui/qml/game/GameSprites.js" as Sprites
+
+// The level data of the game: data-driven, so a new level is only data.
+TestCase {
+    name: "GameLevels"
+
+    function test_atLeastThreeLevelsAllValid() {
+        verify(Levels.levels.length >= 3);
+        compare(Levels.validateAll(), "");
+    }
+
+    function test_everyEnemyTypeIsUsed() {
+        const seen = {};
+        for (const level of Levels.levels) {
+            for (const e of level.enemies) {
+                seen[e.type] = true;
+            }
+        }
+        for (const t of Levels.enemyTypes) {
+            verify(seen[t] === true, "enemy type never used: " + t);
+        }
+        verify(Levels.enemyTypes.length >= 4);
+    }
+
+    function test_badLevelIsRejected() {
+        verify(Levels.validate(null) !== "");
+        verify(Levels.validate({}) !== "");
+        const broken = JSON.parse(JSON.stringify(Levels.levels[0]));
+        broken.current = 0.5;
+        verify(Levels.validate(broken) !== "");
+        const unknown = JSON.parse(JSON.stringify(Levels.levels[0]));
+        unknown.enemies.push({ type: "dragon", x: 500, y: 60 });
+        verify(Levels.validate(unknown) !== "");
+    }
+
+    function test_spritesHaveRects() {
+        for (const name of ["jelly", "pearl", "crab", "eel", "pufferSmall", "pufferBig"]) {
+            verify(Sprites[name].length > 0, name);
+        }
+        verify(Sprites.fish.length === 4);
+        for (const t of Levels.powerupTypes) {
+            verify(Sprites.powerups[t].length > 0, "powerup sprite " + t);
+        }
+    }
+}
