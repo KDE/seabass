@@ -403,6 +403,10 @@ public:
     // backup writes its archive to, noted as "backup-archive", #371): its
     // purpose and the drive's name, or empty when none does.
     std::pair<QString, QString> placeJobAt(const QString &place) const;
+    // The purposes a job noted by its places alone has: "backup-archive"
+    // (a backup written there), "archive-delete" and "archive-compact"
+    // (the backups there being managed).
+    static bool isDriveJob(const QString &purpose);
     // Tests: the root of the listed stick `folder` is on, empty for the
     // computer's own disk, in place of the drive the folder is really on
     // and the stick list (listedStickRootHolding, libraryIdOfDriveHolding).

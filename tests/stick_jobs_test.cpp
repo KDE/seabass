@@ -1679,6 +1679,34 @@ void aBackupWaitsForTheSaveOfTheStickItWritesTo()
     EditSessionRegistry::setStickRootOfFolderForTesting({});
 }
 
+// Managing the backups on a drive (deleting or compacting one), not
+// writing a backup, holds the drive by where it is too (#371), and Eject
+// and Format name that task, not "a backup".
+void managingBackupsOnADriveIsNamedAsSuch()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString c = pathToQString(f.root / "STICKC");
+    const auto check = [&](const QString &purpose, const QString &eject, const QString &format) {
+        seabass::gui::DirectWriteHold hold;
+        hold.setJobPlaces(purpose, {c}, QStringLiteral("STICKC"));
+        expect(!hold.acquire({QStringLiteral("manage-") + purpose}, QStringLiteral("STICKA")).has_value(),
+               "the task holds the drive");
+        expect(registry->ejectRefusal(c) == eject, "Eject names " + purpose.toStdString(),
+               registry->ejectRefusal(c).toStdString());
+        expect(registry->formatRefusal(c) == format, "Format names " + purpose.toStdString(),
+               registry->formatRefusal(c).toStdString());
+        hold.release();
+        expect(registry->ejectRefusal(c).isEmpty() && registry->formatRefusal(c).isEmpty(), "and frees it after");
+    };
+    check(QStringLiteral("archive-delete"),
+          QStringLiteral("Seabass is deleting a backup on STICKC right now. Eject it when that is done."),
+          QStringLiteral("Seabass is deleting a backup on STICKC right now. Format it when that is done."));
+    check(QStringLiteral("archive-compact"),
+          QStringLiteral("Seabass is compacting a backup on STICKC right now. Eject it when that is done."),
+          QStringLiteral("Seabass is compacting a backup on STICKC right now. Format it when that is done."));
+}
+
 // Per stick, not one job for the whole window (#371): a save of stick B in
 // the background goes through while stick A is backed up, and while a
 // backup of stick A is refused by a Sync saving A, a backup of stick B
@@ -2015,6 +2043,7 @@ int main(int argc, char **argv)
     theDriveABackupWritesToIsHeldByWhereItIs();
     theDriveABackupWritesToIsFreeAfterACancelAndAFailure();
     aBackupWaitsForTheSaveOfTheStickItWritesTo();
+    managingBackupsOnADriveIsNamedAsSuch();
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();

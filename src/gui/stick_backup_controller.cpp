@@ -634,7 +634,7 @@ std::pair<QString, QString> StickBackupController::archiveStick() const
     return id.isEmpty() ? std::pair<QString, QString>{} : std::pair<QString, QString>{root, id};
 }
 
-void StickBackupController::holdArchiveDrive()
+void StickBackupController::holdArchiveDrive(const QString &purpose)
 {
     QString root;
     if (!archiveOnStick()) {
@@ -647,11 +647,12 @@ void StickBackupController::holdArchiveDrive()
         m_writeHold.setJobPlaces({}, {}, {});
         return;
     }
-    m_writeHold.setJobPlaces(QStringLiteral("backup-archive"), EditSessionRegistry::instance()->drivePlaces(root),
+    m_writeHold.setJobPlaces(purpose, EditSessionRegistry::instance()->drivePlaces(root),
                              pathToQString(pathFromQString(root).filename()));
 }
 
-bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)
+bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind,
+                                             const QString &drivePurpose)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     // The stick the archive goes to, if another one (#371): verify,
@@ -665,7 +666,7 @@ bool StickBackupController::enterDirectWrite(std::function<void()> retry, Direct
     }
     // The drive itself, by its places: it may have no library, or share
     // this one's id (#371).
-    holdArchiveDrive();
+    holdArchiveDrive(drivePurpose);
     // Latches a pulled write only when the archive is on this stick.
     if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, std::move(retry), places, {}, kind,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId})) {
@@ -704,7 +705,7 @@ void StickBackupController::backUp()
     // The drive itself, by its places, so it is not ejected or formatted
     // meanwhile also when it has no library (a blank stick, a plain USB
     // disk) or shares this stick's id (a twin after an exact clone).
-    holdArchiveDrive();
+    holdArchiveDrive(QStringLiteral("backup-archive"));
     if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, [this] { backUp(); }, places,
                                           strongIds, DirectWriteHold::Kind::ExclusiveOfWrites,
                                           archiveOnStick() ? QStringList() : QStringList{libraryId},
@@ -886,7 +887,8 @@ void StickBackupController::deleteBackup()
     // The archive is part of this stick's library as far as other
     // instances are concerned; deleting it takes the same lock a backup
     // writing to it does.
-    if (!enterDirectWrite([this] { deleteBackup(); }, DirectWriteHold::Kind::Exclusive)) {
+    if (!enterDirectWrite([this] { deleteBackup(); }, DirectWriteHold::Kind::Exclusive,
+                          QStringLiteral("archive-delete"))) {
         return;
     }
     // As Manage Backups deletes one: the archive's own lock, its journal
@@ -987,7 +989,8 @@ void StickBackupController::compact()
     if (busy() || m_pending) {
         return;
     }
-    if (!enterDirectWrite([this] { compact(); }, DirectWriteHold::Kind::Exclusive)) {
+    if (!enterDirectWrite([this] { compact(); }, DirectWriteHold::Kind::Exclusive,
+                          QStringLiteral("archive-compact"))) {
         return;
     }
     setErrorMessage({});

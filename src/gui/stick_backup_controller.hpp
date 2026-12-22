@@ -201,7 +201,11 @@ private:
     // A pull of the stick during the task counts as a pulled write only
     // when the archive is on that stick (archiveOnStick()); otherwise the
     // task only reads it.
-    bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive);
+    // `drivePurpose`: what the drive the archive goes to is held as, by its
+    // places (#371): "backup-archive" while a backup is kept or discarded,
+    // "archive-delete" and "archive-compact" for managing the backups.
+    bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive,
+                          const QString &drivePurpose = QStringLiteral("backup-archive"));
     bool archiveOnStick() const;
     // Another listed stick the archive is written to, as {root, library
     // id}; empty when the archive is on this stick or on the computer
@@ -210,7 +214,7 @@ private:
     std::pair<QString, QString> archiveStick() const;
     // Notes the listed drive the archive goes to, if another one, by its
     // places for the next acquire() (DirectWriteHold::setJobPlaces, #371).
-    void holdArchiveDrive();
+    void holdArchiveDrive(const QString &purpose);
 
     struct PreviewResult;
     struct RunResult;

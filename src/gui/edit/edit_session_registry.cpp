@@ -484,7 +484,7 @@ QString EditSessionRegistry::holdEjectSentence(const QString &activity, const QS
 {
     // A backup writing its archive to a drive noted by its places (#371):
     // as the backup's own refusal says it.
-    if (activity == QLatin1String("backup-archive")) {
+    if (isDriveJob(activity)) {
         return jobRefusalSentence(activity, name, QStringLiteral("eject"));
     }
     if (activity == QLatin1String("clone-source")) {
@@ -1124,6 +1124,12 @@ QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &
     if (purpose == QLatin1String("copy")) {
         return QStringLiteral("Seabass is copying %1 to another stick right now.").arg(name);
     }
+    if (purpose == QLatin1String("archive-delete")) {
+        return QStringLiteral("Seabass is deleting a backup on %1 right now.").arg(name);
+    }
+    if (purpose == QLatin1String("archive-compact")) {
+        return QStringLiteral("Seabass is compacting a backup on %1 right now.").arg(name);
+    }
     return QStringLiteral("Seabass is backing up %1 right now.").arg(name);
 }
 
@@ -1135,6 +1141,10 @@ QString jobDoneWhen(const QString &purpose)
 {
     if (purpose == QLatin1String("copy")) {
         return QStringLiteral("when the copy is done, or cancel the copy.");
+    }
+    // Managing the backups on a drive (#371): short, and not cancelled.
+    if (purpose.startsWith(QLatin1String("archive-"))) {
+        return QStringLiteral("when that is done.");
     }
     return purpose.startsWith(QLatin1String("backup")) ? QStringLiteral("when the backup is done, or cancel the backup.")
                                               : QStringLiteral("when the restore is done.");
@@ -1276,6 +1286,12 @@ QString EditSessionRegistry::formatRefusal(const QString &mountPoint) const
     return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint), QStringLiteral("format"));
 }
 
+bool EditSessionRegistry::isDriveJob(const QString &purpose)
+{
+    return purpose == QLatin1String("backup-archive") || purpose == QLatin1String("archive-delete")
+        || purpose == QLatin1String("archive-compact");
+}
+
 std::pair<QString, QString> EditSessionRegistry::placeJobAt(const QString &place) const
 {
     if (place.isEmpty()) {
@@ -1283,7 +1299,7 @@ std::pair<QString, QString> EditSessionRegistry::placeJobAt(const QString &place
     }
     const std::string here = place.toStdString();
     for (const auto &note : m_looseNotes) {
-        if (note.activity != QLatin1String("backup-archive")) {
+        if (!isDriveJob(note.activity)) {
             continue;
         }
         for (const QString &noted : note.places) {
