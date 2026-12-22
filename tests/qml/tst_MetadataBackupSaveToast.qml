@@ -125,7 +125,9 @@ TestCase {
         const dialog = findChild(page, "summaryDialog");
         verify(dialog, "the summary dialog");
         // The save worked: said as a toast, and no modal popup.
-        tryVerify(() => win.said.length > 0, 30000, "the save's outcome is said");
+        // The limit only ends a hang: the save of the fixture's 2920 tracks
+        // took 41 s on a Windows laptop.
+        tryVerify(() => win.said.length > 0, 180000, "the save's outcome is said");
         wait(500);
         compare(dialog.opened, false, "no modal popup after the backup was saved");
         compare(win.said.length, 1, "one toast, not more: " + JSON.stringify(win.said));
