@@ -1801,16 +1801,17 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
            QStringLiteral("The sync on USB Stick BLUE was cancelled. 120 cue points synced before it stopped."));
     result(with({{"written", 40}, {"total", 120}, {"error", QStringLiteral("The stick could not be written")}}), true,
            true, QStringLiteral("pulled"),
-           QStringLiteral("USB Stick BLUE was removed during the sync. What was saved before it went is kept, and the "
-                          "rest is still staged. Plug it back in and press Save on Sync Cue Points."));
+           QStringLiteral("USB Stick BLUE was removed during the sync. It stopped with: The stick could not be "
+                          "written. What was saved before it went is kept, and the rest is still staged. Plug it back "
+                          "in and press Save on Sync Cue Points."));
     // What a pull mid-write really leaves (#371 review): the save failed, it
     // could not be rolled back on a stick that is gone, part of it may be
     // there. Not "nothing changed".
     const QVariantMap cutOff = with({{"written", 0}, {"total", 120}, {"rolledBack", false},
                                      {"error", QStringLiteral("The stick could not be written")}});
     result(cutOff, true, true, QStringLiteral("pulled"),
-           QStringLiteral("USB Stick BLUE was removed during the sync, partway through. Part of it may be on the stick. "
-                          "Plug it back in and open Sync Cue Points: it offers to put the stick back as it was, and "
+           QStringLiteral("USB Stick BLUE was removed during the sync, partway through. It stopped with: The stick "
+                          "could not be written. Part of it may be on the stick. Plug it back in and open Sync Cue Points: it offers to put the stick back as it was, and "
                           "Save there writes the rest."),
            true);
     result(cutOff, false, true, QStringLiteral("failed"),
@@ -1820,6 +1821,12 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
            true);
     // Pulled before anything was written: nothing to undo.
     result(cutOff, true, true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync. It stopped with: The stick could not be "
+                          "written. Nothing was written, and the changes are still staged. Plug it back in and press "
+                          "Save on Sync Cue Points."));
+    // Pulled with no error of its own (cancelled as it went): no reason
+    // made up.
+    result(with({{"written", 0}, {"total", 120}, {"cancelled", true}}), true, true, QStringLiteral("pulled"),
            QStringLiteral("USB Stick BLUE was removed during the sync. Nothing was written, and the changes are still "
                           "staged. Plug it back in and press Save on Sync Cue Points."));
     // Every item there already: said as SaveSummary.js says it.
@@ -1960,6 +1967,10 @@ void aLongSaveLeavesItsResultOnTheBar()
         expect(registry->stickRemovedSession() == nullptr, "the bar says it, not a modal notice");
         expect(results().value(0).toMap().value("kind").toString() == QStringLiteral("pulled"),
                "the line says the stick went", results().value(0).toMap().value("text").toString().toStdString());
+        // And why the save failed: the pull may not have been the reason
+        // (#371 review, z8 SHOULD).
+        expect(results().value(0).toMap().value("text").toString().contains(QStringLiteral("The stick could not be written")),
+               "and keeps the save's own error", results().value(0).toMap().value("text").toString().toStdString());
         registry->dismissBackgroundResult(results().value(0).toMap().value("id").toInt());
         registry->onStickReturned(id, QStringLiteral("hardware"), pathToQString(f.stickB));
         session->discard();

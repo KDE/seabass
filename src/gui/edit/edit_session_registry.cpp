@@ -770,17 +770,22 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
                                               "rest.");
     const QString count = QString::number(written) + QLatin1Char(' ') + unitFor(written, unit) + QLatin1Char(' ') + verb;
 
+    // The save's own error, kept beside the pull: the pull may not be what
+    // stopped it (#371).
+    const QString stoppedWith = error.isEmpty() ? QString() : QStringLiteral(" It stopped with: ") + withStop(error);
+
     QString kind;
     QString text;
     if (pulled && interrupted) {
         kind = QStringLiteral("pulled");
         text = capitalised(stick) + QStringLiteral(" was removed during ") + noun
-            + QStringLiteral(", partway through. Part of it may be on the stick. Plug it back in and open ") + page
+            + QStringLiteral(", partway through.") + stoppedWith
+            + QStringLiteral(" Part of it may be on the stick. Plug it back in and open ") + page
             + QLatin1Char(':') + undoOrSave;
     } else if (pulled) {
         kind = QStringLiteral("pulled");
-        text = capitalised(stick) + QStringLiteral(" was removed during ") + noun + QStringLiteral(". ")
-            + (written > 0 ? QStringLiteral("What was saved before it went is kept")
+        text = capitalised(stick) + QStringLiteral(" was removed during ") + noun + QLatin1Char('.') + stoppedWith
+            + QLatin1Char(' ') + (written > 0 ? QStringLiteral("What was saved before it went is kept")
                            : QStringLiteral("Nothing was written"))
             + (staged ? (written > 0 ? QStringLiteral(", and the rest is still staged.")
                                      : QStringLiteral(", and the changes are still staged."))
