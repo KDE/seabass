@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import SeabassGui
+import "../../src/gui/qml/game/GameLogic.js" as Logic
 
 // The game as a component, with a scratch data directory.
 TestCase {
@@ -53,6 +54,32 @@ TestCase {
         keyClick(Qt.Key_P);
         compare(view.mode, "paused");
         verify(view.gameStore.hasSave, "pausing did not save");
+    }
+
+    // The death plays out on screen before the game is over, and cannot be
+    // paused into a save with no air.
+    function test_deathPlaysBeforeGameOver() {
+        failOnWarning(/.*/);
+        const view = makeView(scratch + "-death");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        const g = view.game;
+        g.hurt = 0;
+        g.timers.shield = 0;
+        g.air = 1;
+        Logic.hurtFish(g, []);
+        compare(g.status, "over");
+        compare(view.mode, "playing");
+        keyClick(Qt.Key_P);
+        compare(view.mode, "playing", "paused while dying");
+        let frames = 0;
+        while (view.mode === "playing" && frames < 300) {
+            view.tick();
+            wait(0);
+            ++frames;
+        }
+        verify(frames > 90, "game over after only " + frames + " frames");
+        verify(view.mode === "over" || view.mode === "entry", "mode " + view.mode);
     }
 
     function test_muteKeyToggles() {

@@ -148,7 +148,8 @@ FocusScope {
     }
 
     function pause() {
-        if (mode === "playing") {
+        // No pause while the fish dies: it would save a game with no air left.
+        if (mode === "playing" && !(game && game.status === "over")) {
             mode = "paused"
             audio.suspend()
             saveNow()
@@ -246,7 +247,7 @@ FocusScope {
             syncHud()
             if (game.status === "levelend") {
                 finishLevel()
-            } else if (game.status === "over" && game.fish.y <= 10) {
+            } else if (Logic.deathDone(game)) {
                 finishGame()
             }
         }
@@ -297,6 +298,47 @@ FocusScope {
         renderTarget: Canvas.Image
         smooth: false
         antialiasing: false
+
+        // A fish dies: a white jolt, then it blanches and rolls belly up
+        // while its air escapes and the water around it goes dark.
+        function paintDeath(ctx, g, cam, t) {
+            const fx = g.fish.x - cam
+            const fy = g.fish.y
+            ctx.fillStyle = "rgba(2,8,14," + Logic.deathDarkness(g) + ")"
+            ctx.fillRect(0, 0, width, height)
+            if (Logic.deathFlash(g)) {
+                const jolt = (t & 1) ? 2 : -2
+                canvas.rects(ctx, (t >> 1) & 1 ? Sprites.fishFlash : Sprites.fish[0], fx + jolt, fy, 0)
+            } else {
+                const roll = Logic.deathRoll(g)
+                const pale = Logic.deathPale(g)
+                const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * roll)))
+                const flip = roll > 0.5 ? -1 : 1
+                ctx.save()
+                ctx.translate(Math.round(fx), Math.round(fy) + 8)
+                ctx.scale(1, sx * flip)
+                ctx.translate(0, -8)
+                const body = g.shades ? Sprites.fishDead : Sprites.fish[0]
+                ctx.globalAlpha = 1 - pale
+                canvas.rects(ctx, body, 0, 0, 0)
+                ctx.globalAlpha = pale
+                canvas.rects(ctx, Sprites.fishPale, 0, 0, 0)
+                ctx.restore()
+                ctx.globalAlpha = 1
+            }
+            if (g.shades) {
+                canvas.rects(ctx, Sprites.shades, g.shades.x - cam, g.shades.y, 0)
+            }
+            ctx.strokeStyle = "#bfe9f7"
+            ctx.lineWidth = 1
+            for (const b of g.deathBubbles) {
+                ctx.globalAlpha = Math.min(1, b.life / 20)
+                ctx.beginPath()
+                ctx.arc(Math.round(b.x - cam) + 0.5, Math.round(b.y) + 0.5, b.r, 0, Math.PI * 2)
+                ctx.stroke()
+            }
+            ctx.globalAlpha = 1
+        }
 
         function rects(ctx, list, ox, oy, flipWidth) {
             for (const r of list) {
@@ -524,7 +566,9 @@ FocusScope {
                 ctx.fillStyle = "#bfe9f7"
             }
             // The fish, blinking while hurt.
-            if (!(g.hurt > 0 && ((t >> 2) & 1))) {
+            if (g.status === "over") {
+                canvas.paintDeath(ctx, g, cam, t)
+            } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
                 canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x - cam, g.fish.y, 0)
             }
             if (g.timers.shield > 0) {

@@ -244,11 +244,27 @@ std::vector<int16_t> renderEffect(Effect effect, int sampleRate)
     case Effect::Select:
         append(renderNote(Wave::Square, noteFrequency(A4), 0.04, 0.3, 0.5, sampleRate));
         break;
-    case Effect::GameOver:
-        for (const int midi : {G4, E4, C4}) {
-            append(renderNote(Wave::Triangle, noteFrequency(midi), 0.2, 0.7, 0.5, sampleRate));
+    case Effect::GameOver: {
+        // The blow, then a slow line falling by half steps, and a last low
+        // note that wavers and fades: about 2.7 s, under the death on screen.
+        sweep(Wave::Noise, 1800, 150, 0.2, 0.6);
+        sweep(Wave::Triangle, 330, 70, 0.2, 0.7);
+        for (const int midi : {G4, G4 - 1, F4, E4, E4 - 1}) {
+            append(renderNote(Wave::Triangle, noteFrequency(midi), 0.3, 0.7, 0.5, sampleRate));
         }
-        append(renderNote(Wave::Triangle, noteFrequency(G3), 0.5, 0.7, 0.5, sampleRate));
+        const double low = noteFrequency(C4);
+        const int steps = static_cast<int>(1.0 / 0.005);
+        for (int i = 0; i < steps; ++i) {
+            const double t = i * 0.005;
+            const double wobble = 1.0 + 0.02 * std::sin(2.0 * M_PI * 6.0 * t);
+            append(renderNote(Wave::Triangle, low * wobble, 0.005, 0.7 * (1.0 - t), 0.5, sampleRate));
+        }
+        break;
+    }
+    case Effect::Blub:
+        // A big bubble leaving the fish: two rising gulps.
+        sweep(Wave::Triangle, 180, 420, 0.09, 0.7);
+        sweep(Wave::Triangle, 260, 700, 0.07, 0.6);
         break;
     }
     return out;
@@ -384,7 +400,7 @@ void GameAudio::playEffect(const QString &name)
         const char *name;
         Effect effect;
     } kEffects[] = {{"pop", Effect::Pop},       {"pearl", Effect::Pearl},       {"powerup", Effect::Powerup}, {"hit", Effect::Hit},
-                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}};
+                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}, {"blub", Effect::Blub}};
     ensureSink();
     if (m_mixer.muted()) {
         return;

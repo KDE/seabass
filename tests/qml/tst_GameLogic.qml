@@ -108,6 +108,49 @@ TestCase {
         compare(d.status, "over");
     }
 
+    // The last hit starts a death of about three and a half seconds: the shades
+    // fall off, the fish sinks a little, lets out a last big bubble and floats up.
+    function test_deathTakesItsTime() {
+        const d = fresh();
+        clearField(d);
+        d.air = 1;
+        d.enemies = [Logic.makeEnemy({ type: "jelly", x: d.fish.x + 10, y: d.fish.y + 4 }, 0)];
+        Logic.step(d, idle);
+        compare(d.status, "over");
+        verify(d.dying > 0);
+        verify(d.deathBubbles.length > 0, "no bubbles at the moment of death");
+        verify(!Logic.deathDone(d));
+
+        const xAtDeath = d.fish.x;
+        let lowest = d.fish.y;
+        let blub = false;
+        let shadesSeen = false;
+        let shadesStart = 0;
+        let shadesEnd = 0;
+        let steps = 0;
+        while (!Logic.deathDone(d) && steps < 400) {
+            // Input does nothing while the fish is dying.
+            const events = Logic.step(d, { ax: 1, ay: -1, fire: true });
+            ++steps;
+            if (events.indexOf("blub") >= 0)
+                blub = true;
+            if (d.shades && !shadesSeen) {
+                shadesSeen = true;
+                shadesStart = d.shades.y;
+            }
+            if (d.shades)
+                shadesEnd = d.shades.y;
+            lowest = Math.max(lowest, d.fish.y);
+        }
+        verify(steps > 90 && steps < 130, "death took " + steps + " steps");
+        compare(d.fish.x, xAtDeath);
+        verify(blub, "no blub");
+        verify(shadesSeen, "the shades never came off");
+        verify(shadesEnd > shadesStart, "the shades did not fall");
+        verify(d.fish.y < lowest, "the fish did not float up at the end");
+        compare(d.status, "over");
+    }
+
     // ---- Difficulty -------------------------------------------------
 
     function game(difficulty) {

@@ -97,6 +97,9 @@ function newState(levelIndex, pearls, air, difficulty) {
         harpoonCooldown: 0,
         boss: null,           // the kraken, once the fish is near the end
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
+        dying: 0,             // ticks left of the death sequence once air ran out
+        shades: null,         // the sunglasses after they come off: {x, y, vx, vy}
+        deathBubbles: [],     // air escaping the dying fish: {x, y, r, life}
         items: level.pearls.map(p => ({ x: p[0], y: p[1], got: false })),
         powerups: level.powerups.map(p => ({ type: p.type, x: p.x, y: p.y, got: false })),
         harpoonItems: (level.harpoons || []).filter((h, i) => i % difficulties[mode].harpoonEvery === 0)
@@ -320,8 +323,104 @@ function hurtFish(state, events) {
     if (state.air <= 0) {
         state.air = 0
         state.status = "over"
+        state.dying = deathTicks
+        state.hurt = 0
+        state.fish.vx = 0
+        state.fish.vy = 0
+        for (let i = 0; i < 7; ++i) {
+            addDeathBubble(state, (i * 37) % 9 - 4, 1 + i % 3)
+        }
         events.push("gameover")
     }
+}
+
+// How a fish dies: a jolt, it blanches, rolls belly up, its air escapes
+// and the gas in its swim bladder carries it up. deathTicks is 3.5 s.
+const deathTicks = 105
+const deathFlashTicks = 12
+const deathRollTicks = 30
+const deathPaleTicks = 58
+const deathRiseAt = 42
+const shadesFallAt = 14
+const blubAt = 64
+
+function deathElapsed(state) {
+    return state.status === "over" ? deathTicks - state.dying : 0
+}
+
+function deathDone(state) {
+    return state.status === "over" && state.dying <= 0
+}
+
+// 0 upright, 1 belly up.
+function deathRoll(state) {
+    const p = (deathElapsed(state) - deathFlashTicks) / deathRollTicks
+    const c = Math.max(0, Math.min(1, p))
+    return c * c * (3 - 2 * c)
+}
+
+// 0 coloured, 1 grey.
+function deathPale(state) {
+    return Math.max(0, Math.min(1, (deathElapsed(state) - deathFlashTicks) / deathPaleTicks))
+}
+
+function deathFlash(state) {
+    return state.status === "over" && deathElapsed(state) < deathFlashTicks
+}
+
+// How dark the water turns around the fish, 0 to 0.55.
+function deathDarkness(state) {
+    return state.status === "over" ? Math.min(0.55, 0.55 * deathElapsed(state) / 60) : 0
+}
+
+function addDeathBubble(state, dx, r) {
+    const f = state.fish
+    state.deathBubbles.push({ x: f.x + 23 + dx, y: f.y + 7, r: r, life: 70 })
+}
+
+function stepDeath(state, events) {
+    const fish = state.fish
+    const elapsed = deathTicks - state.dying
+    if (state.dying > 0) {
+        state.dying -= 1
+    }
+    for (const q of state.popups) {
+        q.age += 1
+    }
+    state.popups = state.popups.filter(q => q.age < popupTicks)
+
+    if (elapsed === shadesFallAt) {
+        state.shades = { x: fish.x + 21, y: fish.y + 5, vx: 0.5, vy: -1.4 }
+    }
+    if (state.shades) {
+        const sh = state.shades
+        sh.vy = Math.min(1.1, sh.vy + 0.07)
+        sh.vx *= 0.96
+        sh.x += sh.vx + Math.sin(state.t * 0.25) * 0.4
+        sh.y = Math.min(Levels.floorTop - 3, sh.y + sh.vy)
+    }
+
+    if (elapsed < deathRiseAt) {
+        // The jolt sinks it a little before the roll.
+        fish.vy = Math.min(0.5, fish.vy + 0.04)
+    } else {
+        fish.vy = Math.max(-0.9, fish.vy - 0.03)
+    }
+    fish.y = Math.max(8, Math.min(Levels.height - 34, fish.y + fish.vy))
+
+    if (elapsed > deathFlashTicks && elapsed < blubAt && elapsed % 7 === 0) {
+        addDeathBubble(state, elapsed % 3 - 1, 1)
+    }
+    if (elapsed === blubAt) {
+        addDeathBubble(state, 0, 4)
+        events.push("blub")
+    }
+    for (const b of state.deathBubbles) {
+        b.life -= 1
+        b.y -= 0.6 + b.r * 0.25
+        b.x += Math.sin((state.t + b.life) * 0.3) * 0.35
+    }
+    state.deathBubbles = state.deathBubbles.filter(b => b.life > 0 && b.y > -8)
 }
 
 // input: {ax, ay, fire}, ax and ay between -1 and 1. Returns the events.
@@ -332,8 +431,7 @@ function step(state, input) {
     const level = state.level
 
     if (state.status === "over") {
-        fish.vy = -0.6
-        fish.y = Math.max(8, fish.y + fish.vy)
+        stepDeath(state, events)
         return events
     }
     if (state.status === "levelend") {

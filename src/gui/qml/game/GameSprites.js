@@ -10,7 +10,7 @@
 
 const fishColours = { k: "#0d1822", d: "#3c5367", m: "#7f97ab", l: "#c3d3de", w: "#eef4f7",
                       f: "#5d7790", e: "#ffffff", p: "#0d1822", r: "#c0565f",
-                      g: "#0a0d12", s: "#1e2a36", h: "#9fd4f0" }
+                      g: "#0a0d12", s: "#1e2a36", h: "#9fd4f0", x: "#0d1822" }
 
 function toRects(grid, palette) {
     const rects = []
@@ -63,7 +63,7 @@ function outline(grid, letter) {
 }
 
 // The fish: 30 x 16, the tail swings with the phase.
-function fishFrame(phase) {
+function fishFrame(phase, dead) {
     const W = 30
     const H = 16
     const px = blank(W, H)
@@ -106,6 +106,14 @@ function fishFrame(phase) {
     }
     for (const p of [[22, 6], [22, 7], [22, 8], [23, 9]]) {
         px[p[1]][p[0]] = "r"
+    }
+    if (dead) {
+        // The shades have come off: a crossed out eye.
+        for (const p of [[24, 5], [26, 5], [25, 6], [24, 7], [26, 7]]) {
+            px[p[1]][p[0]] = "x"
+        }
+        outline(px, "k")
+        return px
     }
     // Sunglasses: a dark lens with a glint, the temple running back toward the gill.
     for (const p of [[21, 5], [22, 5], [23, 5]]) {
@@ -298,6 +306,17 @@ const harpoonShot = toRects(harpoonShotGrid, harpoonColours)
 const harpoonItem = harpoonPickup()
 
 const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(fishFrame(p).map(r => r.join("")), fishColours))
+
+// Dying: a white flash at the hit, then the fish blanches to grey with its
+// shades gone, and the shades sink on their own.
+const fishFlashColours = { k: "#ffffff", d: "#ffffff", m: "#ffffff", l: "#ffffff", w: "#ffffff", f: "#ffffff",
+                           r: "#ffffff", g: "#ffffff", s: "#ffffff", h: "#ffffff" }
+const fishPaleColours = { k: "#2a3036", d: "#8a9097", m: "#aab0b5", l: "#ccd0d3", w: "#e4e6e8", f: "#9da3a8",
+                          r: "#c9a5a8", x: "#2a3036" }
+const fishFlash = toRects(fishFrame(0).map(r => r.join("")), fishFlashColours)
+const fishDead = toRects(fishFrame(0, true).map(r => r.join("")), fishColours)
+const fishPale = toRects(fishFrame(0, true).map(r => r.join("")), fishPaleColours)
+const shades = toRects(["sssgggg", "...gghg", "....gg."], fishColours)
 const jelly = jellyFrames.map(f => toRects(f, jellyColours))
 const pearl = toRects(pearlGrid, pearlColours)
 const crab = crabFrames.map(f => toRects(f, crabColours))
