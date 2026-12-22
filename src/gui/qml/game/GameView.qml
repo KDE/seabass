@@ -367,8 +367,8 @@ FocusScope {
             }
         }
 
-        // The kraken: body, waving tentacles, the warning line and the
-        // sweeping strike. Flashes white when hit, blinks while dying.
+        // The boss of the level: the orca, the ghost ship or the kraken, with
+        // the warning of its attack. Flashes white when hit, blinks while dying.
         function paintBoss(ctx, g, cam, t) {
             const b = g.boss
             if (!b) {
@@ -376,8 +376,27 @@ FocusScope {
             }
             const bx = b.x - cam
             const by = b.y
+            const blink = (0.35 + 0.35 * ((t >> 1) & 1))
+            if (b.type === "orca") {
+                if (b.phase === "warn" && b.dying === 0) {
+                    ctx.fillStyle = "rgba(255,80,80," + blink + ")"
+                    ctx.fillRect(0, Math.round(b.warnY + b.h / 2), Levels.width, 1)
+                }
+                if (b.dying > 0 && ((t >> 1) & 1)) {
+                    return
+                }
+                canvas.rects(ctx, b.flash > 0 ? Sprites.orcaFlash : Sprites.orca, bx, by, 0)
+                return
+            }
+            if (b.type === "ship") {
+                if (b.dying > 0 && ((t >> 1) & 1)) {
+                    return
+                }
+                canvas.rects(ctx, b.flash > 0 ? Sprites.shipFlash : Sprites.ship, bx, by, 0)
+                return
+            }
             if (b.sweep.warn > 0 && b.dying === 0) {
-                ctx.fillStyle = "rgba(255,80,80," + (0.35 + 0.35 * ((t >> 1) & 1)) + ")"
+                ctx.fillStyle = "rgba(255,80,80," + blink + ")"
                 ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y), 200, 1)
             }
             if (b.sweep.active > 0) {
@@ -401,7 +420,7 @@ FocusScope {
             canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
         }
 
-        // Harpoon count at the bottom right, the kraken's health on top.
+        // Harpoon count at the bottom right, the boss's health on top.
         function paintHud(ctx, g) {
             ctx.font = "bold 8px monospace"
             ctx.textAlign = "right"
@@ -421,6 +440,14 @@ FocusScope {
                 ctx.fillRect(x, 14, w, 4)
                 ctx.fillStyle = b.flash > 0 ? "#ffffff" : "#d04050"
                 ctx.fillRect(x, 14, Math.round(w * Math.max(0, b.hp) / b.maxHp), 4)
+                if (b.intro > 0) {
+                    ctx.textAlign = "center"
+                    ctx.fillStyle = "#04121e"
+                    ctx.fillText(b.name, Levels.width / 2 + 1, 33)
+                    ctx.fillStyle = "#eef4f7"
+                    ctx.fillText(b.name, Levels.width / 2, 32)
+                    ctx.textAlign = "left"
+                }
             }
         }
 

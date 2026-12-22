@@ -17,6 +17,7 @@
 //   powerups  {type: shield | fin | magnet | air | rapid, x, y}
 //   harpoons  {x, y} pickups; at least two, they are what hurts the kraken most
 //   rocks     [x, width, height] on the sea floor (decoration, eel homes)
+//   boss      orca | ship | kraken: the enemy at the end of the level
 //
 // Add a level by adding an entry here: nothing else needs to change. The
 // tune of a level is picked by its number (chiptune.cpp).
@@ -59,6 +60,7 @@ const levels = [
             { type: "shield", x: 500, y: 95 }, { type: "air", x: 1100, y: 120 },
             { type: "fin", x: 1700, y: 60 }, { type: "rapid", x: 2000, y: 110 }
         ],
+        boss: "orca",
         rocks: [[120, 30, 14], [380, 44, 20], [700, 36, 16], [1000, 50, 24], [1280, 30, 14], [1650, 46, 20], [2000, 38, 18]]
     },
     {
@@ -83,6 +85,7 @@ const levels = [
             { type: "magnet", x: 450, y: 70 }, { type: "shield", x: 1050, y: 90 }, { type: "air", x: 1550, y: 110 },
             { type: "fin", x: 2100, y: 70 }, { type: "rapid", x: 2500, y: 120 }
         ],
+        boss: "ship",
         rocks: [[300, 40, 22], [400, 30, 28], [800, 50, 20], [1060, 36, 30], [1400, 44, 18], [1800, 40, 32], [2300, 50, 20], [2630, 40, 34]]
     },
     {
@@ -111,6 +114,7 @@ const levels = [
             { type: "shield", x: 650, y: 80 }, { type: "air", x: 1250, y: 100 }, { type: "magnet", x: 1850, y: 90 },
             { type: "fin", x: 2450, y: 110 }, { type: "air", x: 2950, y: 70 }, { type: "shield", x: 3200, y: 100 }
         ],
+        boss: "kraken",
         rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
     }
 ]
@@ -170,6 +174,9 @@ function validate(level) {
         if (!inside(h, 10, floorTop - 14)) {
             return "harpoon out of the water at " + h.x
         }
+    }
+    if (["orca", "ship", "kraken"].indexOf(level.boss) < 0) {
+        return "unknown boss " + level.boss
     }
     if (!Array.isArray(level.rocks)) {
         return "no rocks list"

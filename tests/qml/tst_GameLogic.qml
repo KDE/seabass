@@ -498,7 +498,7 @@ TestCase {
         verify(s.inks.length > 0, "squid never shot ink");
     }
 
-    function test_krakenAppearsAndLocksTheCamera() {
+    function test_bossAppearsAndLocksTheCamera() {
         const s = bossState("normal", 0);
         verify(s.boss !== null);
         compare(s.status, "playing");
@@ -511,7 +511,7 @@ TestCase {
         verify(s.fish.x < s.boss.x);
     }
 
-    function test_krakenGrowsWithLevelAndDifficulty() {
+    function test_bossGrowsWithLevelAndDifficulty() {
         const hp = (d, l) => Logic.newState(l, 0, 5, d).level && bossState(d, l).boss.maxHp;
         verify(hp("easy", 0) < hp("normal", 0));
         verify(hp("normal", 0) < hp("hard", 0));
@@ -520,8 +520,23 @@ TestCase {
         verify(bossState("hard", 2).boss.rate < bossState("easy", 0).boss.rate);
     }
 
-    function test_bubbleAndHarpoonHurtTheKraken() {
-        const s = bossState("normal", 0);
+    // Each level has its own boss, and each can be made and hurt.
+    function test_eachLevelHasItsOwnBoss() {
+        const want = ["orca", "ship", "kraken"];
+        for (let l = 0; l < want.length; ++l) {
+            const b = bossState("normal", l).boss;
+            compare(b.type, want[l]);
+            verify(b.name.length > 0);
+            verify(b.hp > 0);
+        }
+    }
+
+    function test_bubbleAndHarpoonHurtEveryBoss_data() {
+        return [{ tag: "orca", level: 0 }, { tag: "ship", level: 1 }, { tag: "kraken", level: 2 }];
+    }
+
+    function test_bubbleAndHarpoonHurtEveryBoss(data) {
+        const s = bossState("normal", data.level);
         const b = s.boss;
         const hp = b.hp;
         s.harpoons = 0;
@@ -575,8 +590,8 @@ TestCase {
         verify(e.hp <= 0, "a harpoon should kill a shark");
     }
 
-    // The kraken can be beaten with bubbles alone, in every mode and level.
-    function test_krakenBeatableWithBubbles_data() {
+    // Every boss can be beaten with bubbles alone, in every mode and level.
+    function test_bossBeatableWithBubbles_data() {
         const rows = [];
         for (const m of ["easy", "normal", "hard"]) {
             for (let l = 0; l < Levels.levels.length; ++l) {
@@ -586,18 +601,18 @@ TestCase {
         return rows;
     }
 
-    function test_krakenBeatableWithBubbles(data) {
+    function test_bossBeatableWithBubbles(data) {
         const s = bossState(data.mode, data.level);
         let ended = false;
         for (let i = 0; i < 4000 && !ended; ++i) {
             s.air = 9;
             s.hurt = 100;
             s.harpoons = 0;
-            s.fish.y = Math.max(20, Math.min(140, s.boss.y + 22));
+            s.fish.y = Math.max(20, Math.min(140, s.boss.y + s.boss.h / 2 - 4));
             s.fish.x = s.boss.x - 80;
             ended = Logic.step(s, { ax: 0, ay: 0, fire: true, harpoon: false }).indexOf("levelend") >= 0;
         }
-        verify(ended, "kraken never fell: " + data.tag + " hp left " + s.boss.hp);
+        verify(ended, "boss never fell: " + data.tag + " hp left " + s.boss.hp);
     }
 
     function test_everyModeValidAgainstLevels() {

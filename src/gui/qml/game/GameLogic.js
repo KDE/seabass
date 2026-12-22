@@ -95,7 +95,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         inks: [],             // ink pellets of squids and the kraken
         harpoons: difficulties[mode].startHarpoons,
         harpoonCooldown: 0,
-        boss: null,           // the kraken, once the fish is near the end
+        boss: null,           // the end of level boss, once the fish is near the end
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
         floating: 0,          // ticks the dead fish has lain at the surface
@@ -481,9 +481,9 @@ function step(state, input) {
     fish.x = Math.max(0, Math.min(level.length, fish.x))
 
     if (state.boss) {
-        // The arena: the camera stops at the end and the fish stays in front of the kraken.
+        // The arena: the camera stops at the end and the fish stays in front of the boss.
         state.cam += ((level.length - Levels.width) - state.cam) * 0.15
-        fish.x = Math.max(level.length - Levels.width + 4, Math.min(state.boss.x - fishWidth - 2, fish.x))
+        fish.x = Math.max(level.length - Levels.width + 4, Math.min(bossHome(state) - fishWidth - 2, fish.x))
     } else {
         state.cam += ((fish.x - 110) - state.cam) * 0.06
     }
@@ -601,17 +601,34 @@ function step(state, input) {
 }
 
 function bossBox(b) {
-    return { x: b.x + 4, y: b.y + 4, w: bossWidth - 8, h: bossHeight - 8 }
+    return { x: b.x + 4, y: b.y + 4, w: b.w - 8, h: b.h - 8 }
 }
 
-// The kraken of this level and difficulty: tougher with every level.
+// The end of level bosses. hp scales the difficulty's krakenHp; name is what the arena
+// announces and what the defeat popup says. Every boss has its own attack pattern.
+const bossTypes = {
+    orca: { name: "Orca", w: 64, h: 30, hp: 0.85 },
+    ship: { name: "Ghost ship", w: 64, h: 44, hp: 1.0 },
+    kraken: { name: "Kraken", w: bossWidth, h: bossHeight, hp: 1.0 }
+}
+
+// Where a boss waits, and the fish may not pass.
+function bossHome(state) {
+    return state.level.length - 90
+}
+
+// The boss of this level and difficulty: tougher with every level.
 function makeBoss(state) {
     const mode = difficulties[normalizeDifficulty(state.difficulty)]
     const li = state.levelIndex
-    const hp = Math.round(mode.krakenHp * (1 + 0.35 * li))
-    return { x: state.level.length - 90, y: 50, hp: hp, maxHp: hp, flash: 0, dying: 0,
+    const type = bossTypes[state.level.boss] ? state.level.boss : "kraken"
+    const t = bossTypes[type]
+    const hp = Math.round(mode.krakenHp * t.hp * (1 + 0.35 * li))
+    return { type: type, name: t.name, w: t.w, h: t.h, x: bossHome(state), y: 50, hp: hp, maxHp: hp,
+             flash: 0, dying: 0, intro: 90,
              rate: Math.round(mode.krakenRate * (1 - 0.12 * li)), timer: 60, attacks: 0,
-             sweep: { y: 0, warn: 0, active: 0 }, washTimer: mode.krakenWash, washed: 0 }
+             sweep: { y: 0, warn: 0, active: 0 }, washTimer: mode.krakenWash, washed: 0,
+             phase: "idle", warn: 0, warnY: 0 }
 }
 
 function hitBoss(state, damage, events) {
@@ -624,9 +641,10 @@ function hitBoss(state, damage, events) {
         b.dying = defeatTicks
         b.sweep.warn = 0
         b.sweep.active = 0
+        b.warn = 0
         state.inks = []
         state.score += 500 * (state.levelIndex + 1)
-        addPopup(state, "Kraken defeated", b.x - 40, b.y)
+        addPopup(state, b.name + " defeated", Math.max(state.cam + 20, b.x - 40), b.y)
         events.push("powerup")
     }
 }
@@ -653,10 +671,11 @@ function updateInks(state, box, events) {
 function updateBoss(state, box, events) {
     const b = state.boss
     const mode = difficulties[normalizeDifficulty(state.difficulty)]
-    const fish = state.fish
-    b.y = 50 + Math.sin(state.t / 25) * 20
     if (b.flash > 0) {
         b.flash -= 1
+    }
+    if (b.intro > 0) {
+        b.intro -= 1
     }
     if (b.dying > 0) {
         b.dying -= 1
@@ -666,6 +685,35 @@ function updateBoss(state, box, events) {
         }
         return
     }
+
+    if (b.type === "orca") {
+        updateOrca(state, box, events)
+    } else if (b.type === "ship") {
+        updateShip(state, events)
+    } else {
+        updateKraken(state, box, events)
+    }
+
+    // Harpoons wash into the arena.
+    b.washTimer -= 1
+    if (b.washTimer <= 0 && b.washed < mode.krakenWashMax) {
+        b.washTimer = mode.krakenWash
+        b.washed += 1
+        state.harpoonItems.push({ x: state.cam + 70 + (state.t * 7) % 120,
+                                  y: 30 + (state.t * 13) % 90, got: false })
+    }
+
+    if (overlaps(box.x, box.y, box.w, box.h, b.x + 4, b.y + 4, b.w - 8, b.h - 8)) {
+        hurtFish(state, events)
+    }
+}
+
+// The kraken: ink, a tentacle sweep that follows the fish and strikes, jellies later on.
+function updateKraken(state, box, events) {
+    const b = state.boss
+    const mode = difficulties[normalizeDifficulty(state.difficulty)]
+    const fish = state.fish
+    b.y = 50 + Math.sin(state.t / 25) * 20
 
     // The tentacle sweep follows the fish, then locks and strikes.
     const sw = b.sweep
@@ -689,7 +737,7 @@ function updateBoss(state, box, events) {
         b.timer = b.rate
         const kind = b.attacks % 3
         b.attacks += 1
-        const cy = b.y + bossHeight / 2
+        const cy = b.y + b.h / 2
         if (kind === 1 && sw.warn === 0 && sw.active === 0) {
             sw.y = fish.y + 8
             sw.warn = mode.krakenWarn
@@ -705,18 +753,90 @@ function updateBoss(state, box, events) {
             }
         }
     }
+}
 
-    // Harpoons wash into the arena.
-    b.washTimer -= 1
-    if (b.washTimer <= 0 && b.washed < mode.krakenWashMax) {
-        b.washTimer = mode.krakenWash
-        b.washed += 1
-        state.harpoonItems.push({ x: state.cam + 70 + (state.t * 7) % 120,
-                                  y: 30 + (state.t * 13) % 90, got: false })
+const orcaChargeSpeed = 5.5
+const orcaReturnSpeed = 3
+
+// The orca: waits level with the fish, shows a red line where it will go, then charges
+// straight across the arena, comes back in from the right, and spits water in between.
+function updateOrca(state, box, events) {
+    const b = state.boss
+    const mode = difficulties[normalizeDifficulty(state.difficulty)]
+    const fish = state.fish
+    const home = bossHome(state)
+    const follow = () => {
+        const want = Math.max(14, Math.min(Levels.floorTop - b.h - 2, fish.y + 8 - b.h / 2))
+        b.y += (want - b.y) * 0.08
     }
+    if (b.phase === "idle") {
+        b.x = home
+        follow()
+        b.timer -= 1
+        if (b.timer <= 0) {
+            b.timer = b.rate
+            const kind = b.attacks % 3
+            b.attacks += 1
+            if (kind === 1) {
+                for (const d of [-22, 0, 22]) {
+                    shootInk(state, b.x, b.y + b.h / 2, fish.x + 15, fish.y + 8 + d, 2)
+                }
+            } else {
+                b.phase = "warn"
+                b.warn = mode.krakenWarn
+                b.warnY = b.y + b.h / 2
+            }
+        }
+    } else if (b.phase === "warn") {
+        if (b.warn > 6) {
+            follow()
+            b.warnY = b.y + b.h / 2
+        }
+        b.warn -= 1
+        if (b.warn <= 0) {
+            b.phase = "charge"
+        }
+    } else if (b.phase === "charge") {
+        b.x -= orcaChargeSpeed
+        if (b.x < state.cam - b.w - 10) {
+            b.phase = "return"
+            b.x = state.cam + Levels.width + 20
+        }
+    } else {
+        b.x -= orcaReturnSpeed
+        follow()
+        if (b.x <= home) {
+            b.x = home
+            b.phase = "idle"
+        }
+    }
+}
 
-    if (overlaps(box.x, box.y, box.w, box.h, b.x + 4, b.y + 4, bossWidth - 8, bossHeight - 8)) {
-        hurtFish(state, events)
+// The ghost ship: rolls on the surface, lets barrels fall from the sky above the fish,
+// fires its ghost cannon in a spread, and floats a ghost (a jelly) out of the hull.
+function updateShip(state, events) {
+    const b = state.boss
+    const fish = state.fish
+    b.y = 14 + Math.sin(state.t / 30) * 4
+    b.timer -= 1
+    if (b.timer <= 0) {
+        b.timer = b.rate
+        const kind = b.attacks % 3
+        b.attacks += 1
+        const alive = state.enemies.filter(e => !e.dead).length
+        if (kind === 1) {
+            for (const d of [-22, 0, 22]) {
+                shootInk(state, b.x, b.y + b.h / 2, fish.x + 15, fish.y + 8 + d, 2.2)
+            }
+        } else if (kind === 2 && alive < 4) {
+            state.enemies.push(makeEnemy({ type: "jelly", x: b.x - 20, y: b.y + b.h }, 40 + b.attacks,
+                                         state.difficulty))
+        } else {
+            for (const d of [-40, 0, 40]) {
+                const x = Math.max(state.cam + 10, fish.x + 15 + d)
+                shootInk(state, x, 8, x, 200, 1.8)
+            }
+        }
     }
 }
 

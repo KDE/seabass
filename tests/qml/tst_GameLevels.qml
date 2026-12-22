@@ -55,6 +55,16 @@ TestCase {
         verify(Levels.validate(unknown) !== "");
     }
 
+    function test_everyLevelHasABoss() {
+        const want = ["orca", "ship", "kraken"];
+        for (let i = 0; i < Levels.levels.length; ++i) {
+            compare(Levels.levels[i].boss, want[i]);
+        }
+        const bad = JSON.parse(JSON.stringify(Levels.levels[0]));
+        bad.boss = "dragon";
+        verify(Levels.validate(bad) !== "");
+    }
+
     function test_spritesHaveRects() {
         for (const name of ["jelly", "pearl", "crab", "eel", "pufferSmall", "pufferBig"]) {
             verify(Sprites[name].length > 0, name);
@@ -63,7 +73,7 @@ TestCase {
             verify(Sprites[name].length === 2, name);
             verify(Sprites[name][0].length > 0, name);
         }
-        for (const name of ["kraken", "krakenFlash", "harpoonShot", "harpoonItem"]) {
+        for (const name of ["kraken", "krakenFlash", "orca", "orcaFlash", "ship", "shipFlash", "harpoonShot", "harpoonItem"]) {
             verify(Sprites[name].length > 0, name);
         }
         verify(Sprites.fish.length === 4);
