@@ -381,9 +381,33 @@ struct AnalysisEdit
 
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey);
 
+// #236: a rekordbox Export replaced Seabass's own analysis of the track
+// (the analysis ledger's grid is no longer in its analysis file), and the
+// save copies rekordbox's beat grid over Engine's, which is still the one
+// Seabass left there. Engine's cues were set against that grid: ticked,
+// each one on a beat of it moves to the same beat of rekordbox's grid, in
+// the same save as the grid, the move recorded first (#192).
+struct CueGridMoveEdit
+{
+    EngineUpdateItemHeader header;
+    Track rekordbox;
+    Track engine;
+    std::string pathKey;
+    // The largest move and how many cues move, as the page shows them.
+    double largestMoveMs = 0.0;
+    int cuesMoving = 0;
+    // What the row was planned from, so the save writes what the page
+    // showed or nothing: Engine's grid, its fingerprint and its beats (on
+    // rekordbox's timeline); Engine's cues are engine.cues.
+    std::string engineGrid;
+    std::vector<double> engineBeats;
+};
+
+std::string cueGridMoveItemKey(const std::string &pathKey);
+
 // Any one write of the proposal, for a conflict's choices.
 using EngineUpdateEdit = std::variant<TrackToAdd, TrackToRemove, PlaylistCreate, PlaylistRename, PlaylistDelete,
-                                      MembershipEdit, MetadataEdit, CueEdit, AnalysisEdit>;
+                                      MembershipEdit, MetadataEdit, CueEdit, AnalysisEdit, CueGridMoveEdit>;
 
 // Something the planner cannot decide. Each choice is what staging it
 // writes; an empty choice writes nothing (Engine keeps what it has).
@@ -437,6 +461,8 @@ struct EngineUpdateProposal
     std::vector<MembershipEdit> membership;
     std::vector<MetadataEdit> metadataToEngine;
     std::vector<CueEdit> cuesToEngine;
+    // #236: Engine's cues onto rekordbox's grid, which replaces Seabass's.
+    std::vector<CueGridMoveEdit> cueMovesToEngine;
     std::vector<PlaylistDelete> playlistsToDelete;
     std::vector<TrackToRemove> tracksToRemove;
     std::vector<MetadataEdit> restoresToRekordbox;

@@ -33,6 +33,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/read_access.hpp"
@@ -50,6 +51,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
@@ -1559,6 +1561,89 @@ public:
             qWarning() << "writeAnalysisLedger:" << QString::fromStdString(error);
         }
         return written;
+    }
+
+    // #236: an analysis ledger on the stick at `stickRoot` that says
+    // Seabass analysed every Engine track with a grid: its Engine grid the
+    // one Engine holds now, its rekordbox grid one no analysis file holds,
+    // as when a rekordbox Export has replaced Seabass's analysis since.
+    // How many entries, or -1.
+    Q_INVOKABLE int plantReplacedSeabassAnalysis(const QString &stickRoot)
+    {
+        const std::filesystem::path root = seabass::gui::pathFromQString(stickRoot);
+        const std::string engine = seabass::pathToUtf8(root / "Engine Library");
+        const std::string pioneer = seabass::pathToUtf8(root / "PIONEER");
+        const auto keyOf = [&](const std::string &filePath) {
+            return seabass::application::normalizedPathKey(seabass::pathToUtf8(
+                seabass::pathFromUtf8(filePath).lexically_normal().lexically_relative(root.lexically_normal())));
+        };
+        seabass::infrastructure::local::AnalysisLedger ledger;
+        try {
+            // The fixture's Engine rows name copies under "Engine Library/"
+            // of rekordbox's files; the page pairs them by file, and keys
+            // the analysis by rekordbox's path.
+            std::map<std::string, seabass::domain::Track> rekordboxByName;
+            for (auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll()) {
+                if (!track.filePath.empty()) {
+                    rekordboxByName.emplace(seabass::pathToUtf8(seabass::pathFromUtf8(track.filePath).filename()),
+                                            std::move(track));
+                }
+            }
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(engine);
+            for (const auto &track : seabass::infrastructure::engine::LibdjinteropEngineReader(engine).readAll()) {
+                if (track.filePath.empty()) {
+                    continue;
+                }
+                const auto rekordbox =
+                    rekordboxByName.find(seabass::pathToUtf8(seabass::pathFromUtf8(track.filePath).filename()));
+                const std::string key = rekordbox != rekordboxByName.end() ? keyOf(rekordbox->second.filePath)
+                                                                          : keyOf(track.filePath);
+                std::string grid = writer.gridFingerprintOf(track.sourceId);
+                // The fixture's Engine rows of rekordbox's tracks hold no
+                // grid: the one Seabass "left" there is rekordbox's own,
+                // written as on a row the player never analysed.
+                if (grid.empty() && rekordbox != rekordboxByName.end()) {
+                    const auto beats = seabass::infrastructure::rekordbox::readBeatGrid(pioneer, rekordbox->second.sourceId);
+                    const double seconds = rekordbox->second.durationSeconds > 0 ? rekordbox->second.durationSeconds
+                                                                                 : track.durationSeconds;
+                    if (beats.size() >= 2 && seconds > 0) {
+                        seabass::application::BeatGridWriteOptions write;
+                        write.unanalysed = seabass::application::UnanalysedRowGrid::Fill;
+                        write.fileSampleRateHz = 44100.0;
+                        write.fileDurationMs = seconds * 1000.0;
+                        const auto written = writer.writeBeatGrid(track.sourceId, beats, write);
+                        if (written.outcome == seabass::application::BeatGridWriteResult::Outcome::Written) {
+                            grid = written.gridFingerprint;
+                        }
+                    }
+                }
+                if (grid.empty()) {
+                    continue;
+                }
+                seabass::infrastructure::local::AnalysisLedgerEntry e;
+                e.pathKey = key;
+                e.fileSize = 1000;
+                e.fileMtimeUnix = 1764160000;
+                e.libraryVersion = "0.4.0";
+                e.tempoMin = "70.00";
+                e.tempoMax = "180.00";
+                e.analysedAtUnix = 1764163600;
+                // A rekordbox grid of Seabass's that no analysis file holds
+                // now: every one was replaced by an export since.
+                e.rekordboxGrid = std::string(64, 'a');
+                e.engineGrid = grid;
+                ledger[e.pathKey] = e;
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "plantReplacedSeabassAnalysis:" << e.what();
+            return -1;
+        }
+        std::string error;
+        if (!seabass::infrastructure::local::writeAnalysisLedger(root, ledger, [](const std::string &) {}, &error)) {
+            qWarning() << "plantReplacedSeabassAnalysis:" << QString::fromStdString(error);
+            return -1;
+        }
+        return static_cast<int>(ledger.size());
     }
 
     // stickCopy, with one real cover under the stick's PIONEER/Artwork that

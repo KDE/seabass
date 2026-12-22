@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,11 @@
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
+
+namespace seabass::infrastructure::engine
+{
+class LibdjinteropEngineCueWriter;
+}
 
 namespace seabass::gui
 {
@@ -306,6 +312,25 @@ public:
         // changed in rekordbox since is left alone, never written with
         // what the preview did not show. Empty for none.
         std::string analysisDigest;
+        // #236, a row of Sync after rekordbox Export ticked: Engine's cues
+        // were set against the grid Seabass left on Engine, and rekordbox's
+        // grid now goes over it. Each cue on a beat of `engineBeats` moves
+        // to the same beat of rekordbox's grid before the grid is written,
+        // where each one was first recorded before that (#192). The track
+        // is left alone, nothing of it written, when Engine's grid
+        // (`engineGrid`) or its cues are no longer what the page read, or
+        // the move is not the one the page showed (`largestMoveMs`).
+        struct CueMove
+        {
+            // The row as the page read it: its cues on rekordbox's timeline.
+            domain::Track engine;
+            // Engine's grid then, on rekordbox's timeline, and its
+            // fingerprint (LibdjinteropEngineCueWriter::gridFingerprintOf()).
+            std::vector<double> engineBeats;
+            std::string engineGrid;
+            double largestMoveMs = 0.0;
+        };
+        std::optional<CueMove> cueMove;
     };
 
     SyncAnalysisChange(QString owner, QString rekordboxPath, QString enginePath, std::string stickRoot, Track track,
@@ -354,6 +379,15 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:
+    // #236: Engine's cues onto rekordbox's grid (Track::cueMove), recorded
+    // first; empty when done, else why the track is left alone, nothing of
+    // it written.
+    QString moveEngineCues(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                           const std::string &engineId, const application::BeatGridCopyItem &item,
+                           const application::RekordboxAnalysis &analysis,
+                           const std::map<std::string, std::string> &ledger,
+                           const application::AnalysisFileFactsSource &facts);
+
     QString m_owner;
     QString m_rekordboxPath;
     QString m_enginePath;
@@ -495,5 +529,61 @@ void renameGridInLedgerAfterCommit(SaveContext &ctx, const std::string &stickRoo
                                    const std::string &fromKey, const std::string &toKey);
 std::string beatGridLedgerFileOf(const std::string &stickRoot);
 std::string keptEngineAnalysisFileOf(const std::string &stickRoot, const std::string &ledgerKey);
+
+// #236: Seabass's own analysis of the stick's tracks, as Track import and
+// Analyse again record it: the analysis ledger's grids by ledger key (the
+// beat grid ledger never has them), and every rekordbox grid a kept record
+// says is Seabass's. Read once per preview or save. `readable` is false
+// when the ledger or the kept records cannot be read whole: then no track
+// is taken for Seabass's.
+struct SeabassAnalysisRecord
+{
+    std::map<std::string, std::string> rekordboxGridOf;
+    std::map<std::string, std::string> engineGridOf;
+    std::set<std::string> seabassRekordboxGrids;
+    bool readable = false;
+    static SeabassAnalysisRecord read(const std::string &stickRoot);
+};
+
+// Where a track's grids stand against that record:
+// - Unchanged: Engine's grid is exactly the one Seabass recorded, and the
+//   analysis file's is still Seabass's. A sync copies no grid (rekordbox's
+//   is Seabass's own, rounded to whole ms): no question, nothing written.
+// - Replaced: Engine's grid is exactly the one Seabass recorded, and the
+//   analysis file's is in no record of Seabass's (a rekordbox Export wrote
+//   it). Engine's grid is Seabass's, not the player's: rekordbox's goes over
+//   it without a question.
+// - NotSeabass: anything else, a grid on Engine changed in any way since (a
+//   player's, the DJ's) and a file or record that cannot be read included:
+//   as before, a difference is the user's to settle.
+// `datGrid` and `engineGrid` are the fingerprints read, when read.
+struct SeabassGridCheck
+{
+    enum class State { NotSeabass, Unchanged, Replaced };
+    State state = State::NotSeabass;
+    std::string datGrid;
+    std::string engineGrid;
+    // The ledger's Engine grid, the one to treat as Seabass's own.
+    std::string seabassEngineGrid;
+};
+SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const std::string &stickRoot,
+                                     const domain::Track &rekordbox, const std::string &ledgerKey,
+                                     const std::string &engineTrackId,
+                                     infrastructure::engine::LibdjinteropEngineCueWriter &writer);
+// What the copy of a track's analysis is given for that state: Unchanged
+// asks for no grid; Replaced names Engine's grid as the track's own (the
+// beat grid ledger's place, for this track alone). Otherwise `options` and
+// `ledger` unchanged.
+template<typename Options>
+void adjustForSeabassGrid(const SeabassGridCheck &check, const std::string &ledgerKey, Options &options,
+                          const std::map<std::string, std::string> *&ledger, std::map<std::string, std::string> &own)
+{
+    if (check.state == SeabassGridCheck::State::Unchanged) {
+        options.grids = false;
+    } else if (check.state == SeabassGridCheck::State::Replaced) {
+        own = {{ledgerKey, check.seabassEngineGrid}};
+        ledger = &own;
+    }
+}
 
 }  // namespace seabass::gui

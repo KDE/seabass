@@ -1522,6 +1522,12 @@ std::string describeEngineUpdateEdit(const seabass::domain::EngineUpdateEdit &ed
             return std::string("cues onto ") + (toEngine ? catalogDisplayName("engine") : "rekordbox") + " for "
                 + trackLine(e.plan.match.trackA, root) + ": " + describeCues(seabass::domain::copiedCuesOf(e.plan));
         }
+        std::string operator()(const seabass::domain::CueGridMoveEdit &e) const
+        {
+            return catalogDisplayName("engine") + std::string("'s cues onto rekordbox's beat grid for ")
+                + trackLine(e.rekordbox, root) + ": " + std::to_string(e.cuesMoving) + " moving, the largest by "
+                + std::to_string(std::lround(e.largestMoveMs)) + " ms";
+        }
         std::string operator()(const AnalysisEdit &e) const
         {
             return std::string("rekordbox's ") + (e.part == AnalysisEdit::Part::Grid ? "beat grid" : "waveform")

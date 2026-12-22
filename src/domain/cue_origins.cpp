@@ -361,7 +361,7 @@ bool pathsLeaveTheLook(const CueOrigin &line)
 {
     const auto onlyMoves = [](const std::string &path) {
         return path == "align-cues" || path == "cue-offset" || path == "analyse-again" || path == "restore-analysis"
-            || path == "put-back";
+            || path == "put-back" || path == "export-sync";
     };
     return line.lastBy == "put-back" || (line.lastBy == "restore-metadata" && line.movedBy != "restore-metadata")
         || (onlyMoves(line.movedBy) && (line.lastBy.empty() || onlyMoves(line.lastBy)));

@@ -4151,6 +4151,11 @@ EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)
     return Planner(input).run();
 }
 
+std::string cueGridMoveItemKey(const std::string &pathKey)
+{
+    return "analysis:cuemove:" + pathKey;
+}
+
 std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey)
 {
     return std::string(part == AnalysisEdit::Part::Grid ? "analysis:grid:" : "analysis:waveform:") + pathKey;

@@ -77,6 +77,7 @@ QString pathName(const std::string &movedBy)
         {"cue-offset", QStringLiteral("Sync Cue Points' offset fix")},
         {"analyse-again", QStringLiteral("Analyse again")},
         {"restore-analysis", QStringLiteral("Restore original analysis")},
+        {"export-sync", QStringLiteral("Sync after rekordbox Export")},
         {"put-back", QStringLiteral("putting it back")},
         {"sync", QStringLiteral("Sync Cue Points")},
         {"copy-cues", QStringLiteral("Copy Cues")},

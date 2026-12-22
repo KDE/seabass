@@ -25,6 +25,16 @@ namespace seabass::gui
 namespace
 {
 
+// #236: "with rekordbox's beat grid, 3 cue points move, the largest by
+// 12 ms".
+QString cueMoveSummary(const domain::CueGridMoveEdit &e)
+{
+    const long ms = std::lround(e.largestMoveMs);
+    return e.cuesMoving == 1
+        ? QStringLiteral("with rekordbox's beat grid, 1 cue point moves, by %1 ms").arg(ms)
+        : QStringLiteral("with rekordbox's beat grid, %1 cue points move, the largest by %2 ms").arg(e.cuesMoving).arg(ms);
+}
+
 using domain::AnalysisEdit;
 using domain::CueEdit;
 using domain::EngineUpdateEdit;
@@ -134,6 +144,9 @@ std::optional<Track> trackOfChoice(const std::vector<EngineUpdateEdit> &choice)
         }
         if (const auto *analysis = std::get_if<AnalysisEdit>(&edit)) {
             return analysis->rekordbox;
+        }
+        if (const auto *move = std::get_if<domain::CueGridMoveEdit>(&edit)) {
+            return move->rekordbox;
         }
     }
     return std::nullopt;
@@ -687,6 +700,14 @@ RekordboxExportSyncListModel::Row RekordboxExportSyncListModel::rowForEdit(const
             row.detail = e.part == AnalysisEdit::Part::Grid ? QStringLiteral("beat grid: rekordbox's")
                                                             : QStringLiteral("waveform: rekordbox's");
         }
+        void operator()(const domain::CueGridMoveEdit &e)
+        {
+            // #236: Engine's cues with rekordbox's grid, over Seabass's.
+            row.section = Section::CuesToEngine;
+            row.kind = QStringLiteral("cueMove");
+            track(e.rekordbox, &e.engine);
+            row.detail = cueMoveSummary(e);
+        }
     };
     std::visit(Fill{row, root}, edit);
     return row;
@@ -792,6 +813,9 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
         appendEdit(e);
     }
     for (const auto &e : proposal.cuesToEngine) {
+        appendEdit(e);
+    }
+    for (const auto &e : proposal.cueMovesToEngine) {
         appendEdit(e);
     }
     for (const auto &e : proposal.restoresToRekordbox) {
@@ -1480,6 +1504,13 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
         }
     } else if (const auto *e = std::get_if<CueEdit>(&edit)) {
         lines << cueEditLines(*e);
+    } else if (const auto *e = std::get_if<domain::CueGridMoveEdit>(&edit)) {
+        lines << QStringLiteral("Moves Engine's cue points with rekordbox's beat grid, each to the same beat of it");
+        lines << QStringLiteral("Seabass analysed this track, and a rekordbox Export has replaced that analysis "
+                                "since: Engine's cue points were set against Seabass's beat grid");
+        lines << cueMoveSummary(*e);
+        lines << QStringLiteral("Where each cue point was first is recorded, and shown in Cue Origins");
+        lines << QStringLiteral("File: ") + pathOnStick(e->engine, m_stickRoot);
     } else if (const auto *e = std::get_if<AnalysisEdit>(&edit)) {
         const bool grid = e->part == AnalysisEdit::Part::Grid;
         lines << (grid ? QStringLiteral("Puts rekordbox's beat grid on Engine in place of Engine's own")

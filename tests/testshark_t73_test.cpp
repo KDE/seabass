@@ -323,6 +323,10 @@ std::string describe(const Row &row)
             return std::string("rekordbox's ") + (e.part == d::AnalysisEdit::Part::Grid ? "grid" : "waveform")
                 + " to Engine " + e.pathKey;
         }
+        std::string operator()(const d::CueGridMoveEdit &e) const
+        {
+            return "Engine's cues onto rekordbox's grid " + e.pathKey;
+        }
     };
     return std::visit(Describe{}, *row.edit);
 }

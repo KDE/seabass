@@ -607,6 +607,37 @@ TestCase {
         tryCompare(page.controller, "busy", false, 120000);
     }
 
+    // #236: tracks Seabass analysed whose analysis a rekordbox Export has
+    // replaced since, Engine still holding Seabass's grid, are counted at
+    // the top of the page, in plain words. Copying beat grids is off here,
+    // so nothing more is offered.
+    function test_replacedSeabassAnalysisIsCounted() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantReplacedSeabassAnalysis(stick) > 0, "the ledger is planted");
+        const page = createTemporaryObject(pageComponent, testCase,
+            {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        tryVerify(() => page.controller.analyzed || page.controller.errorMessage.length > 0, 120000,
+                  "the analysis lands");
+        tryCompare(page.controller, "busy", false, 120000);
+        compare(page.controller.errorMessage, "");
+        waitForRendering(page);
+        const intro = findChild(page.header, "introLabel");
+        verify(intro !== null);
+        const said = " tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.";
+        const at = intro.text.indexOf(said);
+        verify(at > 0, "said: " + intro.text);
+        // The 17 tracks the fixture's rows bring into the sync, each with
+        // an Engine grid the planted record says Seabass left there.
+        compare(intro.text.substring(intro.text.lastIndexOf(" ", at - 1) + 1, at + said.length),
+                "17" + said);
+        compare(intro.visible, true);
+        const sentence = intro.text.substring(at - 3, at + said.length);
+        verify(sentence.indexOf("-") < 0 && sentence.indexOf("\u2013") < 0 && sentence.indexOf("\u2014") < 0,
+               "no dashes on screen");
+    }
+
     function test_aSmallSelectionSavedThroughTheHost() {
         // Saves to the stick: on a copy of its own, so the shared one the
         // other tests read stays as the fixture made it.
