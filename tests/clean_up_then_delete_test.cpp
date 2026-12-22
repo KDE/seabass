@@ -1,0 +1,418 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The rig's W8 on a folder laid out as a stick: Clean Up saved through the
+// stick's real edit session, and the files it orphans then deleted by it.
+//
+// The stick is a copy of tests/fixtures/one_stick_two_catalogs (Device
+// Library, Device Library Plus and Engine), which has no duplicates of its
+// own: three of its tracks get a second copy, a file of its own with a row
+// in every catalog. Two of the three groups are cleaned up, the third is
+// left unticked.
+//
+// - Clean Up's Save removes the two groups' extra rows from every catalog,
+//   lists their files as waiting to be deleted, and deletes nothing.
+// - Delete's Save removes exactly those files; nothing else on the stick
+//   outside Seabass's own folder is gone, the unticked group's included.
+// - Undo Last Save does not bring the files back (a deletion is for good,
+//   and the app does not promise otherwise), nor does it list them again.
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QVariantMap>
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "application/use_cases/scan_library.hpp"
+#include "fixture_copy.hpp"
+#include "gui/cleanup_controller.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+// Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
+#include <sqlite3.h>
+
+using seabass::gui::CleanupController;
+using seabass::gui::EditSessionRegistry;
+using seabass::gui::LibraryEditSession;
+using seabass::gui::PendingDeletionListModel;
+using seabass::gui::pathFromQString;
+using seabass::gui::pathToQString;
+namespace fs = std::filesystem;
+using seabass::pathFromUtf8;
+using seabass::pathToUtf8;
+
+namespace
+{
+
+[[noreturn]] void fail(const std::string &why)
+{
+    std::cerr << "FAIL: " << why << "\n";
+    std::exit(1);
+}
+
+std::string text(const std::set<std::string> &paths)
+{
+    std::string out;
+    for (const auto &p : paths) {
+        out += (out.empty() ? "" : ", ") + p;
+    }
+    return "[" + out + "]";
+}
+
+void expectSame(const std::set<std::string> &got, const std::set<std::string> &expected, const std::string &what)
+{
+    if (got != expected) {
+        fail(what + ": got " + text(got) + ", expected " + text(expected));
+    }
+}
+
+// Every file on the stick but Seabass's own folder (backups, lists, logs)
+// and SQLite's side files, relative to its root.
+std::set<std::string> filesOn(const fs::path &stick)
+{
+    std::set<std::string> files;
+    for (const auto &entry : fs::recursive_directory_iterator(stick)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string relative = pathToUtf8(entry.path().lexically_relative(stick).generic_u8string());
+        const auto endsWith = [&relative](const std::string &end) {
+            return relative.size() >= end.size() && relative.compare(relative.size() - end.size(), end.size(), end) == 0;
+        };
+        if (relative.rfind("Seabass/", 0) != 0 && !endsWith("-wal") && !endsWith("-shm") && !endsWith("-journal")) {
+            files.insert(relative);
+        }
+    }
+    return files;
+}
+
+// Which of the stick's three catalogs name `file`, one letter each:
+// Device Library (r), Device Library Plus (o), Engine (e).
+std::string catalogsNaming(const fs::path &stick, const fs::path &file)
+{
+    namespace infra = seabass::infrastructure;
+    infra::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    infra::onelibrary::OneLibraryReader oneLibrary(pathToUtf8(stick / "PIONEER"));
+    infra::engine::LibdjinteropEngineReader engine(pathToUtf8(stick / "Engine Library"));
+    const auto names = [&file](const std::vector<seabass::domain::Track> &tracks) {
+        for (const auto &t : tracks) {
+            std::error_code ec;
+            const fs::path named = pathFromUtf8(t.filePath);
+            if (named.lexically_normal() == file.lexically_normal() || fs::equivalent(named, file, ec)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::string out;
+    out += names(seabass::application::ScanLibrary(rekordbox).execute()) ? "r" : "";
+    out += names(seabass::application::ScanLibrary(oneLibrary).execute()) ? "o" : "";
+    out += names(seabass::application::ScanLibrary(engine).execute()) ? "e" : "";
+    return out;
+}
+
+struct Pair {
+    std::string title;
+    fs::path original;
+    fs::path copy;
+};
+
+void plant(const fs::path &file, std::uint64_t bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << 'a';
+    fs::resize_file(file, bytes);
+}
+
+// Gives three tracks all three catalogs name a second copy in each.
+std::vector<Pair> addDuplicates(const fs::path &stick)
+{
+    namespace infra = seabass::infrastructure;
+    infra::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    const auto tracks = seabass::application::ScanLibrary(rekordbox).execute();
+
+    sqlite3 *engine = nullptr;
+    if (sqlite3_open(pathToUtf8(stick / "Engine Library" / "Database2" / "m.db").c_str(), &engine) != SQLITE_OK) {
+        fail("could not open the Engine database");
+    }
+    infra::rekordbox::PdbRowWriter pdb(pathToUtf8(stick / "PIONEER" / "rekordbox" / "export.pdb"));
+    infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(stick / "PIONEER"));
+
+    std::vector<Pair> pairs;
+    std::set<std::string> titles;
+    for (const auto &track : tracks) {
+        if (pairs.size() == 3) {
+            break;
+        }
+        const fs::path original = pathFromUtf8(track.filePath);
+        if (track.title.empty() || track.durationSeconds <= 0 || original.extension() != ".mp3" || !titles.insert(track.title).second) {
+            continue;
+        }
+        const std::string name = pathToUtf8(original.filename());
+        // The fixture's rows record no file size.
+        const std::uint64_t bytes = track.fileSizeBytes > 0 ? track.fileSizeBytes : 4000000;
+        plant(original, bytes);
+        if (catalogsNaming(stick, original) != "roe") {
+            continue;
+        }
+        const fs::path copy = stick / "Contents" / "second copy" / original.filename();
+        plant(copy, bytes);
+        const std::string onStick = "/Contents/second copy/" + name;
+
+        infra::rekordbox::PdbRowWriter::NewTrack row;
+        row.pathOnStick = onStick;
+        row.title = track.title;
+        row.artist = track.artist;
+        row.durationSeconds = track.durationSeconds;
+        row.fileSizeBytes = bytes;
+        row.date = "2026-12-22";
+        pdb.addTrack(row);
+
+        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+        plus.filePath = pathToUtf8(copy);
+        plus.title = track.title;
+        plus.artist = track.artist;
+        plus.lengthSeconds = track.durationSeconds;
+        plus.fileSizeBytes = bytes;
+        plus.date = "2026-12-22";
+        oneLibrary.addTrack(plus);
+
+        const std::string columns =
+            "albumArtId, rating, fileType, isAnalyzed, dateCreated, dateAdded, isAvailable, "
+            "isMetadataOfPackedTrackChanged, isPerfomanceDataOfPackedTrackChanged, isMetadataImported, pdbImportKey, "
+            "isBeatGridLocked, originDatabaseUuid, streamingFlags, explicitLyrics, lastEditTime, isPlayed";
+        char *sql = sqlite3_mprintf(
+            "INSERT INTO Track (length, fileBytes, path, filename, title, artist, %s) "
+            "SELECT length, fileBytes, %Q, %Q, title, artist, %s FROM Track WHERE filename = %Q LIMIT 1;",
+            columns.c_str(), ("../Contents/second copy/" + name).c_str(), name.c_str(), columns.c_str(), name.c_str());
+        char *error = nullptr;
+        if (sqlite3_exec(engine, sql, nullptr, nullptr, &error) != SQLITE_OK || sqlite3_changes(engine) != 1) {
+            fail(std::string("could not add the Engine row: ") + (error ? error : "no row to copy"));
+        }
+        sqlite3_free(sql);
+        pairs.push_back({track.title, original, copy});
+    }
+    if (!pdb.commit()) {
+        fail("export.pdb was not written: " + pdb.commitRefusal());
+    }
+    sqlite3_close(engine);
+    if (pairs.size() != 3) {
+        fail("the fixture has fewer than three tracks in all three catalogs");
+    }
+    return pairs;
+}
+
+QVariantMap waitForSave(QSignalSpy &finished)
+{
+    for (int i = 0; i < 1200 && finished.count() == 0; ++i) {
+        finished.wait(100);
+    }
+    if (finished.count() != 1) {
+        fail("the save never finished");
+    }
+    return finished.takeFirst().at(0).toMap();
+}
+
+void waitIdle(const CleanupController &controller)
+{
+    for (int i = 0; i < 1200 && controller.busy(); ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(100);
+    }
+    if (controller.busy()) {
+        fail("the controller never went idle");
+    }
+}
+
+std::set<std::string> listed(CleanupController &controller, const fs::path &stick)
+{
+    controller.refreshPendingDeletions();
+    const PendingDeletionListModel *model = controller.pendingDeletionsModel();
+    std::set<std::string> paths;
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const fs::path file = pathFromQString(
+            model->data(model->index(row), PendingDeletionListModel::FilePathRole).toString());
+        paths.insert(pathToUtf8(file.lexically_relative(stick).generic_u8string()));
+    }
+    return paths;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path scratch = seabass::testing::scratchRoot() / "clean_up_then_delete_test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    seabass::testing::sandboxSettings(scratch / "config");
+    QCoreApplication app(argc, argv);
+    {
+        seabass::infrastructure::backup::StickSpace roomy;
+        roomy.capacityBytes = std::uint64_t{32} << 30;
+        roomy.freeBytes = std::uint64_t{30} << 30;
+        roomy.worstCaseBackupBytes = std::uint64_t{64} << 20;
+        LibraryEditSession::setStickSpaceMeasureForTesting([roomy](const fs::path &) { return roomy; });
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    }
+
+    // Arrange
+    QTemporaryDir stickDir(pathToQString(scratch / "STICK-XXXXXX"));
+    if (!stickDir.isValid()) {
+        fail("no scratch stick");
+    }
+    const fs::path stick = fs::canonical(pathFromQString(stickDir.path()));
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path engineDir = stick / "Engine Library";
+    const fs::path fixture = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs";
+    std::error_code ec;
+    seabass::testing::copyPioneerFixture(fixture / "rekordbox", pioneer, ec);
+    if (ec) {
+        fail("could not copy the fixture: " + ec.message());
+    }
+    fs::copy(fixture / "engine", engineDir, fs::copy_options::recursive);
+    const std::vector<Pair> pairs = addDuplicates(stick);
+
+    auto *registry = EditSessionRegistry::instance();
+    const QString libraryId = registry->libraryIdForPath(pathToQString(pioneer));
+    if (libraryId.isEmpty()) {
+        fail("the scratch stick has no library id");
+    }
+    auto *session = registry->openSession(libraryId, QStringLiteral("STICK"), pathToQString(pioneer),
+                                          pathToQString(engineDir));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    const std::set<std::string> before = filesOn(stick);
+
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    const auto &plans = controller.plansModel()->plans();
+    if (plans.size() != 3) {
+        fail("Clean Up found " + std::to_string(plans.size()) + " group(s), expected the three planted; "
+             + controller.errorMessage().toStdString());
+    }
+
+    // Tick two of the three groups; what each removes is the plan's choice
+    // of copy, so it is read off the plan.
+    controller.setAllIncluded(false);
+    std::set<std::string> doomed;
+    std::vector<fs::path> kept;
+    std::vector<fs::path> untouched;
+    int ticked = 0;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const Pair *pair = nullptr;
+        for (const auto &p : pairs) {
+            if (p.title == plans[i].survivor.title) {
+                pair = &p;
+            }
+        }
+        if (pair == nullptr || plans[i].toRemove.size() != 1) {
+            fail("a group is not one of the planted pairs: " + plans[i].survivor.title);
+        }
+        if (ticked == 2) {
+            untouched = {pair->original, pair->copy};
+            continue;
+        }
+        const fs::path removed = pathFromUtf8(plans[i].toRemove.front().filePath);
+        const bool removesCopy = fs::equivalent(removed, pair->copy);
+        doomed.insert(pathToUtf8((removesCopy ? pair->copy : pair->original).lexically_relative(stick).generic_u8string()));
+        kept.push_back(removesCopy ? pair->original : pair->copy);
+        controller.setIncluded(static_cast<int>(i), true);
+        ++ticked;
+    }
+
+    // Act: Clean Up's Save.
+    controller.apply();
+    if (session->pendingCount() != 2) {
+        fail("two groups were ticked and " + std::to_string(session->pendingCount()) + " are staged: "
+             + controller.errorMessage().toStdString());
+    }
+    session->save();
+    const QVariantMap cleaned = waitForSave(saved);
+    waitIdle(controller);
+
+    // Assert: rows gone from every catalog, files listed and still there.
+    if (!cleaned.value("error").toString().isEmpty() || cleaned.value("skipped").toInt() != 0) {
+        fail("Clean Up's save: " + cleaned.value("error").toString().toStdString()
+             + cleaned.value("notes").toString().toStdString());
+    }
+    for (const auto &relative : doomed) {
+        const std::string left = catalogsNaming(stick, stick / pathFromUtf8(relative));
+        if (!left.empty()) {
+            fail("still named after Clean Up (" + left + "): " + relative);
+        }
+    }
+    kept.insert(kept.end(), untouched.begin(), untouched.end());
+    for (const auto &file : kept) {
+        if (catalogsNaming(stick, file) != "roe") {
+            fail("a kept file lost a row, named by \"" + catalogsNaming(stick, file) + "\": " + pathToUtf8(file));
+        }
+    }
+    expectSame(listed(controller, stick), doomed, "the files waiting to be deleted");
+    for (const auto &relative : doomed) {
+        if (!fs::is_regular_file(stick / pathFromUtf8(relative))) {
+            fail("Clean Up itself removed a file: " + relative);
+        }
+    }
+    std::cout << "Clean Up's save: two groups' rows gone from all three catalogs, their files listed OK\n";
+
+    // Act: Delete's Save.
+    if (!controller.setAllPendingDeletionIncluded(true)) {
+        fail("the listed files could not be ticked: " + controller.errorMessage().toStdString());
+    }
+    session->save();
+    const QVariantMap deleted = waitForSave(saved);
+    waitIdle(controller);
+
+    // Assert
+    if (!deleted.value("error").toString().isEmpty() || deleted.value("written").toInt() != 2) {
+        fail("Delete's save: written " + std::to_string(deleted.value("written").toInt()) + " "
+             + deleted.value("error").toString().toStdString() + deleted.value("notes").toString().toStdString());
+    }
+    std::set<std::string> expected = before;
+    for (const auto &relative : doomed) {
+        expected.erase(relative);
+    }
+    expectSame(filesOn(stick), expected, "the files on the stick after the delete");
+    expectSame(listed(controller, stick), {}, "the list after the delete");
+    std::cout << "Delete's save: exactly the two orphaned files are gone, nothing else OK\n";
+
+    // Act: Undo Last Save.
+    session->undoLastSave();
+    const QVariantMap undone = waitForSave(saved);
+    waitIdle(controller);
+
+    // Assert: a deletion is for good.
+    if (!undone.value("error").toString().isEmpty()) {
+        fail("the undo: " + undone.value("error").toString().toStdString());
+    }
+    expectSame(filesOn(stick), expected, "the files on the stick after Undo");
+    expectSame(listed(controller, stick), {}, "the list after Undo");
+    std::cout << "Undo Last Save: the deleted files stay deleted and unlisted OK\n";
+
+    registry->closeSession(libraryId);
+    return EXIT_SUCCESS;
+}

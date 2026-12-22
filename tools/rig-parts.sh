@@ -26,8 +26,9 @@
 # A manual check nobody has done yet is PENDING, not FAIL: the manual tab
 # shows it as to do. One whose code has not changed since it last passed
 # is NOTDUE instead (rig-human-gated.sh): neither done nor to do. Both
-# apply to the manual set only -- an automatic
-# check that skipped or did not run is a FAIL, as it always was.
+# apply to the manual set, and NOTDUE also to the few checks ctest covers
+# that only a release's round runs (left_out in rig-shakedown.sh). Any other
+# automatic check that skipped or did not run is a FAIL, as it always was.
 #
 # Declaring up front is the point: a script that dies halfway still
 # accounts for the tests it never reached, as failures. Left unsaid, the

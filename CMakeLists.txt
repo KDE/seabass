@@ -2968,6 +2968,12 @@ add_executable(find_unreferenced_files_test tests/find_unreferenced_files_test.c
 target_include_directories(find_unreferenced_files_test PRIVATE src)
 target_link_libraries(find_unreferenced_files_test PRIVATE seabass_core)
 add_test(NAME find_unreferenced_files_test COMMAND find_unreferenced_files_test)
+# Only a file that is there counts as present: not a directory in its place
+# (the rig's X3), not a link whose target is gone.
+add_executable(track_file_presence_test tests/track_file_presence_test.cpp)
+target_include_directories(track_file_presence_test PRIVATE src tests)
+target_link_libraries(track_file_presence_test PRIVATE seabass_core)
+add_test(NAME track_file_presence_test COMMAND track_file_presence_test)
 
 add_executable(unused_files_scan_test tests/unused_files_scan_test.cpp)
 target_include_directories(unused_files_scan_test PRIVATE src tests)
@@ -4866,6 +4872,20 @@ if(TARGET seabass_edit)
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME free_up_space_save_test COMMAND free_up_space_save_test)
     set_tests_properties(free_up_space_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+    # The rig's W8 on a folder: Clean Up through both catalog formats, then
+    # the orphaned files deleted at Save, and nothing else gone.
+    add_executable(clean_up_then_delete_test
+        src/gui/cleanup_controller.cpp
+        src/gui/edit/changes/free_up_space_changes.cpp
+        src/gui/stick_catalogs.cpp
+        tests/clean_up_then_delete_test.cpp
+    )
+    target_include_directories(clean_up_then_delete_test PRIVATE src tests)
+    target_compile_definitions(clean_up_then_delete_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(clean_up_then_delete_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        SQLite::SQLite3 Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME clean_up_then_delete_test COMMAND clean_up_then_delete_test)
+    set_tests_properties(clean_up_then_delete_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
     # The replug finds the interrupted save (#48): the real session adopts the note's records and Undo works.
     add_executable(adopt_interrupted_save_test tests/adopt_interrupted_save_test.cpp)
     target_include_directories(adopt_interrupted_save_test PRIVATE src tests)
@@ -7847,6 +7867,21 @@ target_link_libraries(rig_file_failure PRIVATE seabass_core)
 add_executable(rig_moved_file tools/rig_moved_file.cpp)
 target_include_directories(rig_moved_file PRIVATE src)
 target_link_libraries(rig_moved_file PRIVATE seabass_core)
+
+# X3 and X5 on a folder laid out as a stick, so the normal rig round does
+# not need them on a real one.
+add_executable(rig_checks_on_folder_test tests/rig_checks_on_folder_test.cpp)
+target_include_directories(rig_checks_on_folder_test PRIVATE src tests)
+target_link_libraries(rig_checks_on_folder_test PRIVATE seabass_core Qt6::Core)
+set(RIG_FOLDER_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+add_test(NAME rig_file_failure_on_folder_test
+    COMMAND rig_checks_on_folder_test ${RIG_FOLDER_FIXTURE} $<TARGET_FILE:rig_file_failure>)
+add_test(NAME rig_moved_file_on_folder_test
+    COMMAND rig_checks_on_folder_test ${RIG_FOLDER_FIXTURE} $<TARGET_FILE:rig_moved_file>)
+add_test(NAME rig_moved_file_decoy_on_folder_test
+    COMMAND rig_checks_on_folder_test ${RIG_FOLDER_FIXTURE} $<TARGET_FILE:rig_moved_file> decoy)
+set_tests_properties(rig_file_failure_on_folder_test rig_moved_file_on_folder_test rig_moved_file_decoy_on_folder_test
+    PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 120)
 
 # Issue #1: rewrites the My Tag names in an exportExt.pdb in place, so a
 # real one can be kept as a fixture instead of deleted. Separate from the

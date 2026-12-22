@@ -5,7 +5,7 @@
 // X5 (#103): a file that moved on the stick has to be found again, with
 // the confidence the match deserves, and nothing else may be matched.
 //
-//   rig_moved_file <stick root>
+//   rig_moved_file <stick root> [--decoy <file>]
 //
 // The check plants ONE defect: a track's audio file is moved into another
 // folder under Contents, name and bytes unchanged, which is what a person
@@ -28,6 +28,11 @@
 // keeps 1 and 2 honest: a check that reports a finding on an untouched
 // stick would pass the first two for the wrong reason, and this rig has
 // seen tests do exactly that.
+//
+// --decoy names a file already on the stick with the moved track's name and
+// another size, which no catalog names (the ctest on a folder plants one).
+// The moved file must still be the only high-confidence candidate and the
+// first, and the decoy one a person would have to confirm.
 //
 // The file is always put back, on every failure path and on SIGINT and
 // SIGTERM, the way rig_file_failure does it: a stick left with a track
@@ -252,8 +257,9 @@ bool opens(const fs::path &path)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2) {
-        std::cout << "usage: rig_moved_file <stick root>\nRIG RESULT: FAIL\n";
+    const bool withDecoy = argc == 4 && std::string(argv[2]) == "--decoy";
+    if (argc != 2 && !withDecoy) {
+        std::cout << "usage: rig_moved_file <stick root> [--decoy <file>]\nRIG RESULT: FAIL\n";
         return 1;
     }
     const fs::path root = pathFromUtf8(argv[1]);
@@ -359,7 +365,18 @@ int main(int argc, char **argv)
                 std::cout << "    note: " << finding.rows.size() << " row(s) for " << catalogs.present().size()
                           << " catalog(s)\n";
             }
-            if (!finding.oneClick()) {
+            if (withDecoy) {
+                using Confidence = domain::MovedFileCandidate::Confidence;
+                const auto &found = finding.candidates;
+                if (found.size() != 2 || found[0].confidence != Confidence::High
+                    || application::normalizedPathKey(found[0].file.filePath) != movedKey
+                    || found[1].confidence != Confidence::NeedsConfirming
+                    || application::normalizedPathKey(found[1].file.filePath)
+                        != application::normalizedPathKey(argv[3])) {
+                    std::cout << "    expected the moved file at high confidence first, then the decoy to confirm\n";
+                    ok = false;
+                }
+            } else if (!finding.oneClick()) {
                 std::cout << "    expected exactly one high-confidence candidate\n";
                 ok = false;
             } else if (application::normalizedPathKey(finding.candidates.front().file.filePath) != movedKey) {

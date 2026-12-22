@@ -328,6 +328,21 @@ not_due() {  # name
     return 0
 }
 
+# A check that ctest proves on a virtual stick (#245): the normal round
+# leaves it out and says so; a release's round, and RIG_ONLY naming
+# <asked by>, run it. NOTDUE on the board, never PASS. 0 for "left out".
+# A RIG_ONLY re-run naming neither writes no row: folded into the round,
+# NOTDUE would replace what the round found.
+left_out() {  # <check> <asked by> <what covers it>
+    [ "${RIG_HUMAN_CHECKS:-due}" != all ] || return 1
+    local named; named=" $(rig_only_names) "
+    [[ "$named" != *" $1 "* && "$named" != *" $2 "* ]] || return 1
+    [[ -z "${named// }" ]] || return 0
+    ran="$ran $1"
+    echo "$(date +%T) --- $1: NOTDUE (NOT RUN, left out of the normal round: $3; a release's round runs it)"
+    rig_summary_line "$1" NOTDUE >> "$summary"
+}
+
 # A manual check this round does not run, on the board as still to do.
 pending() {  # name, why
     local name="$1"
@@ -1363,8 +1378,10 @@ check FB9-manage-backups-delete "$build/rig_delete_backup" "$out/backups-fb" "$o
 # Device Library Plus row -- which Clean Up deliberately refuses, so W8
 # failed every full round for a reason that has nothing to do with it.
 # Its first full round (round 4) is where that showed.
-check W8-B-at-reference-first "$build/rig_restore" "$refB" "$B" --execute || { echo "stick B could not be put back before W8; stopping"; exit 1; }
-check W8-delete-orphans delete_orphans
+left_out W8-B-at-reference-first W8-delete-orphans "it only prepares W8" \
+    || check W8-B-at-reference-first "$build/rig_restore" "$refB" "$B" --execute || { echo "stick B could not be put back before W8; stopping"; exit 1; }
+left_out W8-delete-orphans W8-delete-orphans "ctest's clean_up_then_delete_test covers it" \
+    || check W8-delete-orphans delete_orphans
 check F4-stick-fills-up full_stick
 check F4-save-fails-after-its-backup full_stick_after_its_backup
 check F4-undo-on-a-nearly-full-stick full_stick_undo
@@ -1451,12 +1468,15 @@ check X4-everyday-profile-untouched sandbox_profile_still_clean
 # to make a read fail that behaves the same on FAT, macOS, Linux and
 # Windows -- and puts the file back whatever happens. Runs on B, which is
 # already at its reference here, and leaves it there.
-check X3-file-failures-as-issues "$build/rig_file_failure" "$B"
+left_out X3-file-failures-as-issues X3-file-failures-as-issues \
+    "ctest's track_file_presence_test and rig_file_failure_on_folder_test cover it" \
+    || check X3-file-failures-as-issues "$build/rig_file_failure" "$B"
 # X5 (#103): a file moved to another folder on the stick has to be found
 # again, as one high-confidence match for the one track that lost it, and
 # nothing may be found once it is back. Moves one file on B and puts it
 # back whatever happens, like X3; B stays at its reference.
-check X5-moved-file-found "$build/rig_moved_file" "$B"
+left_out X5-moved-file-found X5-moved-file-found "ctest's rig_moved_file_on_folder tests cover it" \
+    || check X5-moved-file-found "$build/rig_moved_file" "$B"
 
 check D1-format-preflight "$build/rig_format" "$A" "$(stick_fstype "$A")" "$a"
 # Its log is read below for where the stick came back. One left by an

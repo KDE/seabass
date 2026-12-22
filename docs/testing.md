@@ -1005,6 +1005,13 @@ by hand records it, so that later rounds stand on it:
 
     tools/rig-human-gated.sh passed P3-pull-mid-save
 
+W8, X3 and X5 (`W8-delete-orphans` with the restore before it,
+`X3-file-failures-as-issues`, `X5-moved-file-found`) are left out of a round
+that is not a release's, and written `NOTDUE`: ctest runs the same on virtual
+sticks (`clean_up_then_delete_test`, `track_file_presence_test` and the
+`rig_*_on_folder_test`s). `RIG_HUMAN_CHECKS=all` runs them on stick B, and so
+does `RIG_ONLY` naming one.
+
 `tools/rig-human-gated.sh due <check>` says whether a check is due and why.
 The passes are kept in `~/Seabass/e2e/human-gated/` (`RIG_HUMAN_STATE`), one
 file per check, per machine.
