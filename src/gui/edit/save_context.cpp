@@ -156,7 +156,13 @@ void SaveContext::noteSaveInProgress()
     }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
     if (!m_noteBefore) {
-        m_noteBefore = infrastructure::backup::interruptedSaveRecords(backupDir);
+        auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
+        if (note.unreadable) {
+            m_replacedUnreadableNote = true;
+            log().record("the note of an earlier unfinished save in " + backupDir
+                         + " cannot be read and is replaced; undo that save from Manage Backups");
+        }
+        m_noteBefore = std::move(note.ids);
     }
     m_noteStands = true;
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {

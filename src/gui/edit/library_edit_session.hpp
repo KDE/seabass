@@ -427,7 +427,7 @@ private:
     void startCarryOn();
     struct CarryOnComparison
     {
-        enum class Found { Same, NoteGone, NoteOther, Changed, StickGone };
+        enum class Found { Same, NoteGone, NoteUnreadable, NoteOther, Changed, StickGone };
         Found found = Found::Same;
         QStringList changed;  // file names, Found::Changed
     };

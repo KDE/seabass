@@ -148,6 +148,9 @@ public:
     void noteAsBeforeSave();
     // The note names this save: it may have left something on the stick.
     bool noteStands() const { return m_noteStands; }
+    // The note this save found could not be read, and this save's has
+    // replaced it: what it named is not known.
+    bool replacedUnreadableNote() const { return m_replacedUnreadableNote; }
 
     application::OperationLog &log();
     application::BackupStore &backupStore();
@@ -1042,6 +1045,7 @@ private:
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
+    bool m_replacedUnreadableNote = false;
     // The .seabass-stale files setAsideMixedSidecars() made in this save,
     // removed again once rollBackSave() has put everything back.
     std::vector<std::string> m_setAsideThisSave;

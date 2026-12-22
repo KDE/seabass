@@ -8,6 +8,7 @@
 #include <exception>
 #include <iterator>
 #include <map>
+#include <stdexcept>
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -33,6 +34,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
+
+constexpr const char *UnreadableNote = "the note of a save that did not finish cannot be read";
 
 // "1 file" or "3 files".
 QString count(qsizetype n, const char *one, const char *many)
@@ -93,7 +96,12 @@ std::vector<BackupTarget> freeUpSpaceBackupSet(const std::string &stickRoot, con
 
 std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<std::string> keep)
 {
-    for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
+    const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
+    if (note.unreadable) {
+        // It may name any record: none is safe to delete.
+        throw std::runtime_error(UnreadableNote);
+    }
+    for (const std::string &id : note.ids) {
         keep.insert(id);
     }
     return keep;
@@ -471,6 +479,9 @@ ChangeOutcome PruneStaleBackupsChange::apply(SaveContext &ctx)
     infrastructure::backup::FilesystemBackupStore store(backupDir);
     std::map<std::string, std::uint64_t> staleNow;
     try {
+        if (ctx.replacedUnreadableNote()) {
+            throw std::runtime_error(UnreadableNote);
+        }
         for (const auto &record : store.staleAutomaticRecords(undoableBackupIds(backupDir, std::move(keep)))) {
             staleNow[record.id] = record.sizeBytes;
         }

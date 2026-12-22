@@ -58,6 +58,9 @@
 // - case 21: the same with only the backups folder not there.
 // - case 22: the same with the pull after the note was read: not "something
 //   else changed a file".
+// - cases 23-25: a note that is there and cannot be read as one (damaged,
+//   empty, not a file) is not a note gone: refused, nothing written, Carry
+//   On kept, and carried on once the note reads again.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1454,6 +1457,45 @@ int main(int argc, char **argv)
                   c + ": with the stick back Carry On saves (lines " + said(stick.lines()) + ") "
                       + after.value("error").toString().toStdString());
             std::cout << c << " (pulled while Carry On compares) done\n";
+        }
+    }
+
+    // ---- 23-25. the note is there and cannot be read as one: not "dealt with elsewhere" -------------------
+    {
+        const std::string Unreadable = "Seabass could not read its note of the save that did not finish, so it cannot "
+                                       "tell what that save left on the stick. Press Carry On again, or discard your "
+                                       "changes. Your changes were not saved and are still staged.";
+        for (const int number : {23, 24, 25}) {
+            const std::string c = "case " + std::to_string(number);
+            Stick stick(scratch / ("note-" + std::to_string(number)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-%1").arg(number), stick);
+            check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+            pulled = false;
+            const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
+            const std::string good = read(note);
+            // 23: zeros where the names were, 24: empty, 25: not a file.
+            if (number == 25) {
+                fs::remove(note);
+                fs::create_directory(note);
+            } else {
+                write(note, number == 23 ? std::string(good.size(), '\0') : std::string());
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            const QVariantMap summary = carryOn(session);
+            const std::string error = summary.value("error").toString().toStdString();
+            check(error == Unreadable, c + ": it says the note could not be read: " + error);
+            check(summary.value("notes").toString().isEmpty(),
+                  c + ": and nothing about another computer: " + summary.value("notes").toString().toStdString());
+            check(session->pendingCount() == 1 && session->interruptedSave() && session->canUndo(),
+                  c + ": the change stays staged, Carry On still offered");
+            check(stick.lines() == std::vector<int>{1, 0, 0}, c + ": nothing written (lines " + said(stick.lines()) + ")");
+            fs::remove_all(note);
+            write(note, good);
+            const QVariantMap after = carryOn(session);
+            check(after.value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+                  c + ": with the note readable Carry On saves (lines " + said(stick.lines()) + ") "
+                      + after.value("error").toString().toStdString());
+            std::cout << c << " (the note cannot be read) done\n";
         }
     }
 

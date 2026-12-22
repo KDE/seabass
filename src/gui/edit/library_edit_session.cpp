@@ -188,7 +188,11 @@ void LibraryEditSession::adoptInterruptedSave()
     std::vector<UndoableBackup> found;
     bool anyThere = false;
     infrastructure::backup::FilesystemBackupStore store(backupDir);
-    for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
+    const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
+    if (note.unreadable) {
+        qCWarning(lcSave) << "session: the note of an unfinished save cannot be read, no undo is offered for it";
+    }
+    for (const std::string &id : note.ids) {
         anyThere = anyThere || store.isRestorable(id);
         // Taken up as it is now: what Undo then restores is this record.
         found.push_back({QString::fromStdString(backupDir), QString::fromStdString(id),
@@ -2104,9 +2108,14 @@ void LibraryEditSession::startCarryOn()
     const auto compare = [backupDir, ids, allowed, known, noteRead = carryOnNoteRead()]() -> CarryOnComparison {
         CarryOnComparison cmp{CarryOnComparison::Found::Same, {}};
         try {
-            const std::vector<std::string> records = infrastructure::backup::interruptedSaveRecords(backupDir);
+            const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
+            const std::vector<std::string> &records = note.ids;
             if (noteRead) {
                 noteRead();
+            }
+            if (note.unreadable) {
+                cmp.found = CarryOnComparison::Found::NoteUnreadable;
+                return cmp;
             }
             if (records.empty()) {
                 cmp.found = CarryOnComparison::Found::NoteGone;
@@ -2178,6 +2187,12 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         endCarryOn(QStringLiteral("Seabass could not check what the save that did not finish had written, because the "
                                   "stick, or its backups folder, was not there. Check that the stick is plugged in and "
                                   "press Carry On again, or discard your changes"),
+                   false, false);
+        return;
+    case CarryOnComparison::Found::NoteUnreadable:
+        // Kept: nothing is known about the stick, so nothing is written.
+        endCarryOn(QStringLiteral("Seabass could not read its note of the save that did not finish, so it cannot tell "
+                                  "what that save left on the stick. Press Carry On again, or discard your changes"),
                    false, false);
         return;
     case CarryOnComparison::Found::NoteGone:

@@ -773,14 +773,21 @@ StaleBackupsListResult runListStaleBackupsTask(std::string backupDir, std::set<s
     if (!fs::is_directory(pathFromUtf8(backupDir), ec)) {
         return result;
     }
-    infrastructure::backup::FilesystemBackupStore store(backupDir);
-    for (const auto &record : store.staleAutomaticRecords(undoableBackupIds(backupDir, std::move(keep)))) {
-        StaleBackup backup;
-        backup.id = QString::fromStdString(record.id);
-        backup.label = QString::fromStdString(record.label);
-        backup.when = backupWhen(backup.id);
-        backup.bytes = record.sizeBytes;
-        result.backups.push_back(std::move(backup));
+    // Must not throw: the page would be left listing. Nothing listed is
+    // nothing deleted.
+    try {
+        infrastructure::backup::FilesystemBackupStore store(backupDir);
+        for (const auto &record : store.staleAutomaticRecords(undoableBackupIds(backupDir, std::move(keep)))) {
+            StaleBackup backup;
+            backup.id = QString::fromStdString(record.id);
+            backup.label = QString::fromStdString(record.label);
+            backup.when = backupWhen(backup.id);
+            backup.bytes = record.sizeBytes;
+            result.backups.push_back(std::move(backup));
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "old backups not listed:" << e.what();
+        result.backups.clear();
     }
     return result;
 }

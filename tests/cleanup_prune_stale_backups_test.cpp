@@ -32,6 +32,9 @@
 // - case 7: a record stale when its tick staged and the session's last
 //   save when Save is pressed survives the Save: what Undo needs is read
 //   at Save.
+// - case 8: a save note that cannot be read may name any record as one an
+//   interrupted save needs: none is listed, and a staged one is not
+//   deleted.
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -591,6 +594,55 @@ int main(int argc, char **argv)
             fail("case 7: the note does not say why: " + kept.value("notes").toString().toStdString());
         }
         std::cout << "case 7 (records Undo needs at Save, though stale when staged, survive the Save) OK\n";
+    }
+
+    // Case 8: a save note that is there and cannot be read is not "no save is unfinished".
+    {
+        // Arrange: an old record, listed while there is no note; then a note of zeros.
+        const std::string old = automatic("earlier-note");
+        automatic("after-note-a");
+        automatic("after-note-b");
+        controller.refreshStaleBackups();
+        waitForListing(controller, listed);
+        bool wasListed = false;
+        for (const auto &shown : listedIds(controller)) {
+            wasListed = wasListed || shown == old;
+        }
+        if (!wasListed) {
+            fail("case 8: the old record is not listed without a note, so this case proves nothing");
+        }
+        const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(seabass::pathToUtf8(backups));
+        std::ofstream(note, std::ios::binary) << std::string(32, '\0');
+
+        // Act
+        controller.refreshStaleBackups();
+        waitForListing(controller, listed);
+
+        // Assert
+        if (!listedIds(controller).empty()) {
+            fail("case 8: records listed for deletion while the save note cannot be read: " + join(listedIds(controller)));
+        }
+
+        // Act: staged while it looked stale, saved with the note unreadable.
+        LibraryEditSession *session8 = registry->sessionFor(libraryId);
+        QSignalSpy saved8(session8, &LibraryEditSession::saveFinished);
+        if (!session8->stage(std::make_unique<PruneStaleBackupsChange>(pathToQString(engine),
+                                                                       std::vector<std::string>{old}, 0,
+                                                                       std::set<std::string>{}))) {
+            fail("case 8: not staged");
+        }
+        session8->save();
+        const QVariantMap unread = waitForSave(saved8);
+
+        // Assert
+        if (!whole(backups, old)) {
+            fail("case 8: a record was deleted while the save note could not be read");
+        }
+        if (!unread.value("notes").toString().contains("No backup was deleted")) {
+            fail("case 8: the save does not say nothing was deleted: " + unread.value("notes").toString().toStdString());
+        }
+        fs::remove(note);
+        std::cout << "case 8 (an unreadable save note: nothing listed, nothing deleted) OK\n";
     }
 
     // Case 6: a list of files waiting to be deleted that is there and cannot be read is not an empty list.

@@ -4,8 +4,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -44,20 +47,62 @@ inline bool noteSaveInProgress(const std::string &backupDir, const std::vector<s
     return writeFileDurablyAtomic(pathToUtf8(interruptedSaveNote(backupDir)), text);
 }
 
-inline std::vector<std::string> interruptedSaveRecords(const std::string &backupDir)
+// What the note says. No note means no save is unfinished. One that is
+// there and cannot be read, or does not hold what noteSaveInProgress()
+// writes, says nothing either way: never take it for none.
+struct InterruptedSaveNote
 {
+    bool unreadable = false;
     std::vector<std::string> ids;
-    std::ifstream in(interruptedSaveNote(backupDir));
+};
+
+inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
+{
+    const std::filesystem::path path = interruptedSaveNote(backupDir);
+    std::error_code ec;
+    const auto type = std::filesystem::symlink_status(path, ec).type();
+    if (type == std::filesystem::file_type::not_found) {
+        return {};
+    }
+    const InterruptedSaveNote unreadable{true, {}};
+    if (type != std::filesystem::file_type::regular) {
+        return unreadable;
+    }
+    const auto size = std::filesystem::file_size(path, ec);
+    std::ifstream in(path, std::ios::binary);
+    if (ec || !in) {
+        return unreadable;
+    }
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    // libc++ ends a failed read like the end of the file: the size tells.
+    if (text.size() != size || text.empty() || text.back() != '\n') {
+        return unreadable;
+    }
+    InterruptedSaveNote note;
+    std::istringstream lines(text);
     std::string line;
-    while (std::getline(in, line)) {
+    while (std::getline(lines, line)) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
-        if (!line.empty()) {
-            ids.push_back(line);
+        if (line.empty()) {
+            continue;
         }
+        const bool named = std::none_of(line.begin(), line.end(), [](char c) {
+            return static_cast<unsigned char>(c) < 0x20 || c == '/' || c == '\\';
+        });
+        if (!named) {
+            return unreadable;
+        }
+        note.ids.push_back(line);
     }
-    return ids;
+    return note;
+}
+
+// The ids of a note that reads; none for one that does not.
+inline std::vector<std::string> interruptedSaveRecords(const std::string &backupDir)
+{
+    return readInterruptedSaveNote(backupDir).ids;
 }
 
 inline void clearSaveInProgress(const std::string &backupDir)
