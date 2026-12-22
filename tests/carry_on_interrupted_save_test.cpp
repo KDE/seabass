@@ -895,8 +895,14 @@ int main(int argc, char **argv)
             readGo = false;
             reader->stage(std::make_unique<ReadsLibraryChange>(pathToQString(stick.pioneer)));
             reader->save();
-            for (int i = 0; i < 6000 && !readEntered; ++i) {
+            // By the clock, not by turns: processEvents() returns at once
+            // when nothing is posted, so counted turns ran out in well
+            // under a second on a busy machine.
+            QElapsedTimer waited;
+            waited.start();
+            while (!readEntered && waited.elapsed() < 60000) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
             return readEntered.load();
         };
