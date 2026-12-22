@@ -73,12 +73,12 @@ TestCase {
         keyClick(Qt.Key_P);
         compare(view.mode, "playing", "paused while dying");
         let frames = 0;
-        while (view.mode === "playing" && frames < 300) {
+        while (view.mode === "playing" && frames < 600) {
             view.tick();
             wait(0);
             ++frames;
         }
-        verify(frames > 90, "game over after only " + frames + " frames");
+        verify(frames > 120, "game over after only " + frames + " frames");
         verify(view.mode === "over" || view.mode === "entry", "mode " + view.mode);
     }
 

@@ -110,6 +110,23 @@ TestCase {
 
     // The last hit starts a death of about three and a half seconds: the shades
     // fall off, the fish sinks a little, lets out a last big bubble and floats up.
+    function test_crabCanBeShotFromTheLowestFish() {
+        const d = fresh();
+        clearField(d);
+        for (let i = 0; i < 80; ++i)
+            Logic.step(d, { ax: 0, ay: 1, fire: false });
+        const crab = Logic.makeEnemy({ type: "crab", x: d.fish.x + 80, y: 0 }, 0);
+        crab.homeX = crab.x;
+        d.enemies = [crab];
+        let steps = 0;
+        while (d.enemies.indexOf(crab) >= 0 && crab.hp > 0 && steps < 120) {
+            d.air = 100;
+            Logic.step(d, { ax: 0, ay: 1, fire: steps % 12 === 0 });
+            ++steps;
+        }
+        verify(crab.hp <= 0 || d.enemies.indexOf(crab) < 0, "the bubbles never hit the crab (hp " + crab.hp + ")");
+    }
+
     function test_deathTakesItsTime() {
         const d = fresh();
         clearField(d);
@@ -142,7 +159,9 @@ TestCase {
                 shadesEnd = d.shades.y;
             lowest = Math.max(lowest, d.fish.y);
         }
-        verify(steps > 90 && steps < 130, "death took " + steps + " steps");
+        // The dead fish floats all the way up before the game ends.
+        verify(steps > 120 && steps < 420, "death took " + steps + " steps");
+        verify(d.fish.y <= 8, "the fish ended at y " + d.fish.y + ", not at the surface");
         compare(d.fish.x, xAtDeath);
         verify(blub, "no blub");
         verify(shadesSeen, "the shades never came off");

@@ -97,7 +97,8 @@ function newState(levelIndex, pearls, air, difficulty) {
         harpoonCooldown: 0,
         boss: null,           // the kraken, once the fish is near the end
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
-        dying: 0,             // ticks left of the death sequence once air ran out
+        dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
+        floating: 0,          // ticks the dead fish has lain at the surface
         shades: null,         // the sunglasses after they come off: {x, y, vx, vy}
         deathBubbles: [],     // air escaping the dying fish: {x, y, r, life}
         items: level.pearls.map(p => ({ x: p[0], y: p[1], got: false })),
@@ -341,6 +342,13 @@ const deathFlashTicks = 12
 const deathRollTicks = 30
 const deathPaleTicks = 58
 const deathRiseAt = 42
+// After the sequence the fish keeps rising: the game ends once it has lain
+// at the surface a moment, or after deathMaxTicks whatever happens.
+const deathSurface = 8
+const deathFloatTicks = 25
+const deathMaxTicks = 420
+// The lowest the fish swims: low enough that its bubbles hit a crab.
+const fishLowest = Levels.floorTop - 15
 const shadesFallAt = 14
 const blubAt = 64
 
@@ -350,6 +358,7 @@ function deathElapsed(state) {
 
 function deathDone(state) {
     return state.status === "over" && state.dying <= 0
+        && (state.floating >= deathFloatTicks || deathElapsed(state) >= deathMaxTicks)
 }
 
 // 0 upright, 1 belly up.
@@ -381,9 +390,7 @@ function addDeathBubble(state, dx, r) {
 function stepDeath(state, events) {
     const fish = state.fish
     const elapsed = deathTicks - state.dying
-    if (state.dying > 0) {
-        state.dying -= 1
-    }
+    state.dying -= 1
     for (const q of state.popups) {
         q.age += 1
     }
@@ -404,9 +411,13 @@ function stepDeath(state, events) {
         // The jolt sinks it a little before the roll.
         fish.vy = Math.min(0.5, fish.vy + 0.04)
     } else {
-        fish.vy = Math.max(-0.9, fish.vy - 0.03)
+        fish.vy = Math.max(-1.1, fish.vy - 0.03)
     }
-    fish.y = Math.max(8, Math.min(Levels.height - 34, fish.y + fish.vy))
+    fish.y = Math.max(deathSurface, Math.min(fishLowest, fish.y + fish.vy))
+    if (fish.y <= deathSurface) {
+        fish.vy = 0
+        state.floating += 1
+    }
 
     if (elapsed > deathFlashTicks && elapsed < blubAt && elapsed % 7 === 0) {
         addDeathBubble(state, elapsed % 3 - 1, 1)
@@ -465,7 +476,7 @@ function step(state, input) {
     }
     fish.x += fish.vx
     fish.y += fish.vy
-    fish.y = Math.max(14, Math.min(Levels.height - 34, fish.y))
+    fish.y = Math.max(14, Math.min(fishLowest, fish.y))
     fish.x = Math.max(state.cam + 4, Math.min(state.cam + Levels.width - fishWidth - 4, fish.x))
     fish.x = Math.max(0, Math.min(level.length, fish.x))
 
