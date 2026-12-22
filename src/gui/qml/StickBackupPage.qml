@@ -180,6 +180,93 @@ Page {
             verifyFailedDialog.detail = detail;
             verifyFailedDialog.open();
         }
+        function onHalfRestoredStick(info) {
+            halfRestoredDialog.info = info;
+            halfRestoredDialog.open();
+        }
+    }
+
+    // ---- A stick a restore did not finish (#232) ----
+    //
+    // A backup of it keeps the half-restored state. Over the very backup
+    // the restore came from, it replaces the good copy, so New Backup,
+    // into a file of its own, is the default and Update Anyway is never
+    // focused. Into any other file it is one question: back up or not.
+    SeabassDialog {
+        id: halfRestoredDialog
+        objectName: "halfRestoredDialog"
+        property var info: ({})
+        readonly property bool sameBackup: halfRestoredDialog.info.sameBackup === true
+        severity: SeabassDialog.Question
+        closePolicy: Popup.NoAutoClose
+        title: "This stick is only partly restored"
+        headline: halfRestoredDialog.info.unknown === true
+            ? "Seabass could not read its note of unfinished restores, so this stick may be only partly restored. "
+              + "Back it up anyway?"
+            : halfRestoredDialog.sameBackup
+                ? "A restore from this backup did not finish on this stick. Updating the backup now would replace "
+                  + "its good copy with the half-restored stick."
+                : "A restore from \"" + (halfRestoredDialog.info.backupName || "") + "\" did not finish on this "
+                  + "stick. Back it up anyway?"
+        detailText: halfRestoredDialog.sameBackup
+            ? "New Backup writes a separate backup and keeps this one as it is. Restore the stick again to finish it."
+            : ""
+        function applyDefaultButton() {
+            halfRestoredDialog.markFooterDefault(halfRestoredDialog.sameBackup ? newBackupButton : backUpAnywayButton);
+        }
+        onSameBackupChanged: halfRestoredDialog.applyDefaultButton()
+        Component.onCompleted: halfRestoredDialog.applyDefaultButton()
+        onOpened: {
+            halfRestoredDialog.applyDefaultButton();
+            Qt.callLater(halfRestoredDialog.focusDefaultFooterButton);
+        }
+        footer: DialogButtonBox {
+            Button {
+                id: newBackupButton
+                objectName: "halfRestoredNewBackupButton"
+                visible: halfRestoredDialog.sameBackup
+                text: "New Backup"
+                focus: halfRestoredDialog.sameBackup
+                onActiveFocusChanged: if (activeFocus) halfRestoredDialog.selectFooterButton(newBackupButton)
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                onClicked: {
+                    halfRestoredDialog.close();
+                    root.controller.backUpToNewFile();
+                }
+            }
+            Button {
+                id: backUpAnywayButton
+                objectName: "halfRestoredBackUpButton"
+                visible: !halfRestoredDialog.sameBackup
+                text: "Back Up"
+                focus: !halfRestoredDialog.sameBackup
+                onActiveFocusChanged: if (activeFocus) halfRestoredDialog.selectFooterButton(backUpAnywayButton)
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                onClicked: {
+                    halfRestoredDialog.close();
+                    root.controller.backUpAnyway();
+                }
+            }
+            Button {
+                objectName: "halfRestoredCancelButton"
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: halfRestoredDialog.close()
+            }
+            Button {
+                // Never the default and never focused: it overwrites the
+                // good copy.
+                objectName: "halfRestoredUpdateAnywayButton"
+                visible: halfRestoredDialog.sameBackup
+                text: "Update Anyway"
+                focusPolicy: Qt.NoFocus
+                DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
+                onClicked: {
+                    halfRestoredDialog.close();
+                    root.controller.backUpAnyway();
+                }
+            }
+        }
     }
 
     header: ToolBar {

@@ -36,6 +36,7 @@
 #include "gui/edit/unfinished_restores.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
+#include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -545,6 +546,44 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
                what + "leaving the stick as it is forgets the record");
         return;
     }
+    // A backup of the half-restored stick asks first (review MUST 3).
+    {
+        seabass::gui::StickBackupController backup;
+        QVariantMap asked;
+        int askedTimes = 0;
+        QObject::connect(&backup, &seabass::gui::StickBackupController::halfRestoredStick, &backup,
+                         [&](const QVariantMap &info) {
+                             asked = info;
+                             ++askedTimes;
+                         });
+        const QString backups = pathToQString(f.archive.parent_path());
+        const QString rekordbox = pathToQString(f.target / "PIONEER");
+        const auto archiveTime = fs::last_write_time(f.archive);
+        const auto archiveSize = fs::file_size(f.archive);
+        backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backups);
+        spinUntil([&] { return !backup.busy(); }, 500);
+        backup.backUp();
+        spinABit();
+        expect(askedTimes == 1 && asked.value(QStringLiteral("sameBackup")).toBool()
+                   && asked.value(QStringLiteral("backupName")).toString() == QStringLiteral("SOURCE") && !backup.busy()
+                   && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize,
+               what + "backing up over the backup it came from asks first and writes nothing");
+        backup.configure(QStringLiteral("OTHER"), rekordbox, QString(), backups);
+        spinUntil([&] { return !backup.busy(); }, 500);
+        backup.backUp();
+        spinABit();
+        expect(askedTimes == 2 && !asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
+                   && !fs::exists(f.archive.parent_path() / "OTHER.zip"),
+               what + "a backup into another file asks too");
+        backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backups);
+        spinUntil([&] { return !backup.busy(); }, 500);
+        backup.backUpToNewFile();
+        spinUntil([&] { return !backup.busy(); }, 3000);
+        expect(askedTimes == 2 && fs::exists(f.archive.parent_path() / "SOURCE (2).zip")
+                   && fs::last_write_time(f.archive) == archiveTime && fs::file_size(f.archive) == archiveSize,
+               what + "New Backup writes a new file and leaves the restored one as it was");
+    }
+
     expect(page.canCarryOn(), what + "back, Carry On is offered");
     if (page.canCarryOn()) {
         page.carryOn();

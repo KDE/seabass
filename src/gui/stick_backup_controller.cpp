@@ -33,6 +33,7 @@
 #include "application/path_key.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
+#include "gui/edit/unfinished_restores.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
@@ -234,6 +235,7 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
     m_enginePath = enginePath;
     m_stickRoot = pathToQString(pathFromQString(anyPath).parent_path());
     m_stickIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_stickRoot);
+    m_halfRestoredConfirmedFor.clear();
     m_backupDirectory = backupDirectory;
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();
@@ -725,6 +727,9 @@ void StickBackupController::backUp()
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
         return;
     }
+    if (askIfHalfRestored()) {
+        return;
+    }
     // Only the stick the page looked at: its name, its backup and what has
     // changed since are all on the page.
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
@@ -877,6 +882,62 @@ void StickBackupController::backUp()
         }
         return result;
     }));
+}
+
+bool StickBackupController::askIfHalfRestored()
+{
+    if (m_stickIdAtRead.isEmpty() || m_halfRestoredConfirmedFor == m_stickIdAtRead) {
+        return false;
+    }
+    const auto found = UnfinishedRestoreStore().find(m_stickIdAtRead);
+    if (found.lookup == UnfinishedRestoreStore::Lookup::None) {
+        return false;
+    }
+    QVariantMap info;
+    if (found.lookup == UnfinishedRestoreStore::Lookup::Unknown) {
+        info[QStringLiteral("unknown")] = true;
+    } else {
+        const QFileInfo restoredFrom(found.restore.archivePath);
+        const QFileInfo updating(m_archivePath);
+        info[QStringLiteral("backupName")] = found.restore.backupName;
+        info[QStringLiteral("sameBackup")] =
+            restoredFrom.absoluteFilePath() == updating.absoluteFilePath()
+            || (restoredFrom.exists() && updating.exists()
+                && restoredFrom.canonicalFilePath() == updating.canonicalFilePath());
+    }
+    emit halfRestoredStick(info);
+    return true;
+}
+
+void StickBackupController::backUpAnyway()
+{
+    if (busy() || m_pending || m_stickIdAtRead.isEmpty()) {
+        return;
+    }
+    m_halfRestoredConfirmedFor = m_stickIdAtRead;
+    backUp();
+}
+
+void StickBackupController::backUpToNewFile()
+{
+    if (busy() || m_pending || m_stickIdAtRead.isEmpty()) {
+        return;
+    }
+    // The first free numbered name: the backup the restore came from, and
+    // every other one in the folder, stays as it is.
+    for (int attempt = 2; attempt < 1000; ++attempt) {
+        const QString candidate = namedArchivePath(attempt);
+        if (!QFileInfo::exists(candidate)) {
+            m_archiveAttempt = attempt;
+            m_archivePath = candidate;
+            forgetArchiveState();
+            emit configuredChanged();
+            backUpAnyway();
+            return;
+        }
+    }
+    setErrorMessage(QStringLiteral("No free name was found for a new backup in %1.").arg(m_backupDirectory));
+    emit actionFeedback(m_errorMessage, true);
 }
 
 void StickBackupController::cancel()

@@ -159,7 +159,15 @@ public:
     Q_INVOKABLE void configure(const QString &stickLabel, const QString &rekordboxPath, const QString &enginePath,
                                const QString &backupDirectory);
     Q_INVOKABLE void refresh();
+    // Asks first, through halfRestoredStick(), when Seabass remembers a
+    // restore onto this stick that did not finish (#232): a backup of it
+    // would keep the half-restored state, and over the very backup the
+    // restore came from it replaces the good copy.
     Q_INVOKABLE void backUp();
+    // The answers to halfRestoredStick(): back it up as asked, or into a
+    // new backup file beside the one the restore came from.
+    Q_INVOKABLE void backUpAnyway();
+    Q_INVOKABLE void backUpToNewFile();
     Q_INVOKABLE void cancel();
     // Renders this archive's history to a text file and hands it to the
     // system's editor. Reports through actionFeedback rather than
@@ -212,6 +220,11 @@ signals:
     // was written. `detail` is one sentence naming what failed. Not raised
     // for a verify the user cancelled.
     void verifyFailed(const QString &detail);
+    // backUp() asked first: this stick is only partly restored, as far as
+    // Seabass knows. `sameBackup` says the backup it would update is the
+    // one the restore came from; `backupName` names that one; `unknown`
+    // says the record could not be read, so Seabass cannot tell.
+    void halfRestoredStick(const QVariantMap &info);
     // How a run ended, once it has, for the bar a job shows on every page
     // (StickJobs, #342): `kind` is "done", "unread" (it finished, but
     // `unread` files, or with 0 a part of the stick, could not be read),
@@ -329,6 +342,10 @@ private:
     // be told for certain (strongStickIdentityAt). A backup of another one
     // is refused, and the page then starts over with the one that is there.
     QString m_stickIdAtRead;
+    // The stick whose half-restored state the user chose to back up
+    // anyway; asked again for another stick (#232).
+    QString m_halfRestoredConfirmedFor;
+    bool askIfHalfRestored();
     QString m_stickIdentifier;
     QString m_legacyStickIdentifier;
     QString m_rekordboxPath;
