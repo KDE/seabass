@@ -118,9 +118,10 @@ TestCase {
             stickFixture.touchpadWheel(view, x, y, 0, 0, 1);
             for (let i = 0; i < 6; ++i) {
                 stickFixture.touchpadWheel(view, x, y, 0, down ? -30 : 30, 2);
-                // The list flicks by the speed of the swipe, timed by the clock; Windows' ticks every
-                // 15 ms, so 10 ms steps read as no speed at all.
-                wait(40);
+                // The list flicks by the speed of the swipe, timed by the clock. Windows' clock ticks
+                // every 15 ms, so 10 ms steps read as no speed there; elsewhere 40 ms steps are too
+                // slow to flick at all.
+                wait(Qt.platform.os === "windows" ? 40 : 10);
             }
             stickFixture.touchpadWheel(view, x, y, 0, 0, 3);
         }
