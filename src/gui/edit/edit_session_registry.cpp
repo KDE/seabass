@@ -1088,10 +1088,48 @@ LibraryEditSession *EditSessionRegistry::ensureSession(const QString &libraryId,
     auto *session = new LibraryEditSession(this, libraryId, stickLabel, mountPoint);
     QQmlEngine::setObjectOwnership(session, QQmlEngine::CppOwnership);
     connect(session, &LibraryEditSession::stateChanged, this, &EditSessionRegistry::stateChanged);
+    connect(session, &LibraryEditSession::stateChanged, this, [this, libraryId, session] {
+        // Save All's save in hand was owed and is dropped without running:
+        // with a reason it did not finish; without one nothing was left to
+        // save, and the next starts.
+        if (!m_saveAllOwed || m_saveAllStarting || m_saveAllQueue.empty() || m_saveAllQueue.front() != libraryId) {
+            return;
+        }
+        if (session->writing()) {
+            m_saveAllOwed = false;  // it runs now: its saveFinished goes on
+            return;
+        }
+        if (session->saveOwed()) {
+            return;
+        }
+        m_saveAllOwed = false;
+        m_saveAllQueue.erase(m_saveAllQueue.begin());
+        if (session->owedSaveDropped().isEmpty()) {
+            saveAllNext();
+        } else {
+            endSaveAll(session, stickNameFor(libraryId, session->stickLabel()), QStringLiteral("failed"));
+        }
+    });
     connect(session, &LibraryEditSession::pendingChanged, this, &EditSessionRegistry::stateChanged);
     connect(session, &LibraryEditSession::saveFinished, this, [this, libraryId, session](const QVariantMap &summary) {
         noteBackgroundResult(libraryId, session, summary);
+        // Save All's save in hand ended: the next starts first, so that
+        // whoever hears of this end sees Save All still going.
+        const bool saveAllsOwn =
+            !m_saveAllStarting && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId && !session->writing();
         emit saveFinished(libraryId, summary);
+        if (saveAllsOwn && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId) {
+            const bool ended = summary.value(QStringLiteral("error")).toString().isEmpty()
+                && !summary.value(QStringLiteral("cancelled")).toBool() && !session->dirty();
+            m_saveAllQueue.erase(m_saveAllQueue.begin());
+            if (ended) {
+                saveAllNext();
+            } else {
+                endSaveAll(session, stickNameFor(libraryId, session->stickLabel()),
+                           summary.value(QStringLiteral("cancelled")).toBool() ? QStringLiteral("cancelled")
+                                                                               : QStringLiteral("failed"));
+            }
+        }
     });
     m_sessions.emplace(libraryId, session);
     emit sessionsChanged();
@@ -2283,16 +2321,159 @@ void EditSessionRegistry::refreshLocks()
     }
 }
 
-void EditSessionRegistry::saveAll(bool carryOnAsked)
+bool EditSessionRegistry::readsFromStick(LibraryEditSession *reader, const QString &root)
 {
-    for (auto &[id, session] : m_sessions) {
-        if (session->dirty() && !session->writing()) {
-            if (carryOnAsked && session->saveFinishesInterruptedFirst()) {
-                session->confirmCarryOn();
+    if (root.isEmpty() || root == reader->stickRoot()) {
+        return false;
+    }
+    for (const auto &change : reader->pendingChanges()) {
+        for (const QString &path : change->libraryReadPaths()) {
+            if (onRoot(path, root)) {
+                return true;
             }
-            session->save();
         }
     }
+    return false;
+}
+
+void EditSessionRegistry::saveAll(bool carryOnAsked)
+{
+    if (!m_saveAllQueue.empty()) {
+        return;  // Save All runs already
+    }
+    // What each dirty session's changes read of the others' sticks.
+    std::vector<std::pair<QString, LibraryEditSession *>> dirty;
+    for (auto &[id, session] : m_sessions) {
+        if (session->dirty() && !session->writing()) {
+            dirty.emplace_back(id, session);
+        }
+    }
+    const auto reads = [](LibraryEditSession *reader, LibraryEditSession *read) {
+        return readsFromStick(reader, read->stickRoot());
+    };
+    // A stick read by another session goes before that session. Taken in
+    // turn: the first whose sticks to read are all placed (or not saved).
+    std::vector<QString> order;
+    std::vector<std::pair<QString, QString>> eachOther;  // not saved, read with
+    std::vector<std::pair<QString, LibraryEditSession *>> left = dirty;
+    while (!left.empty()) {
+        auto next = std::find_if(left.begin(), left.end(), [&](const auto &candidate) {
+            return std::none_of(left.begin(), left.end(), [&](const auto &other) {
+                return other.second != candidate.second && reads(candidate.second, other.second);
+            });
+        });
+        if (next == left.end()) {
+            // Each reads another still unplaced: the first is saved, and
+            // any that it reads and that reads it is not.
+            const auto first = left.front();
+            std::vector<std::pair<QString, LibraryEditSession *>> kept{first};
+            for (std::size_t i = 1; i < left.size(); ++i) {
+                if (reads(left[i].second, first.second) && reads(first.second, left[i].second)) {
+                    eachOther.emplace_back(left[i].first, first.first);
+                } else {
+                    kept.push_back(left[i]);
+                }
+            }
+            left = kept;
+            next = left.begin();
+        }
+        order.push_back(next->first);
+        left.erase(next);
+    }
+    m_saveAllQueue = order;
+    m_saveAllCarryOn = carryOnAsked;
+    if (!m_saveAllQueue.empty()) {
+        emit savingAllChanged();
+    }
+    for (const auto &[id, with] : eachOther) {
+        LibraryEditSession *session = findSession(id);
+        LibraryEditSession *other = findSession(with);
+        const QString name = stickNameFor(id, session ? session->stickLabel() : QString());
+        const QString otherName = stickNameFor(with, other ? other->stickLabel() : QString());
+        emit saveFinished(id, QVariantMap{
+            {QStringLiteral("written"), 0},
+            {QStringLiteral("cancelled"), false},
+            {QStringLiteral("error"),
+             QStringLiteral("Not saved: these changes copy tracks from %1, and the changes to %1 copy tracks from %2, "
+                            "so the two cannot be saved in one go. Seabass saves %1 first: save %2 again once that is done.")
+                 .arg(otherName.isEmpty() ? QStringLiteral("the other stick") : QStringLiteral("USB Stick ") + otherName,
+                      name.isEmpty() ? QStringLiteral("this stick") : QStringLiteral("USB Stick ") + name)}});
+    }
+    saveAllNext();
+}
+
+void EditSessionRegistry::saveAllNext()
+{
+    while (!m_saveAllQueue.empty()) {
+        const QString id = m_saveAllQueue.front();
+        LibraryEditSession *session = findSession(id);
+        if (!session || !session->dirty() || session->writing()) {
+            m_saveAllQueue.erase(m_saveAllQueue.begin());
+            continue;
+        }
+        if (m_saveAllCarryOn && session->saveFinishesInterruptedFirst()) {
+            session->confirmCarryOn();
+        }
+        m_saveAllStarting = true;
+        session->save();
+        m_saveAllStarting = false;
+        if (session->writing() || session->saveOwed()) {
+            // Its end starts the next. A save owed (an import copying
+            // ahead takes it) ends when it has run, or when it is dropped
+            // (see ensureSession).
+            m_saveAllOwed = session->saveOwed() && !session->writing();
+            return;
+        }
+        // Refused before it began: its summary said why. The rest waits.
+        m_saveAllQueue.erase(m_saveAllQueue.begin());
+        endSaveAll(session, stickNameFor(id, session->stickLabel()), QStringLiteral("refused"));
+        return;
+    }
+    emit savingAllChanged();
+}
+
+void EditSessionRegistry::endSaveAll(LibraryEditSession *after, const QString &afterName, const QString &reason)
+{
+    m_saveAllOwed = false;
+    if (reason.isEmpty() || !after) {
+        m_saveAllQueue.clear();
+        emit savingAllChanged();
+        return;
+    }
+    // Only the saves that copy from that stick, or from one of them, are
+    // not started: the queue is in order, so one pass finds them all.
+    // Saves of sticks that do not depend on it go on.
+    const QString name = afterName.isEmpty() ? QStringLiteral("another stick") : QStringLiteral("USB Stick ") + afterName;
+    const QString how = reason == QLatin1String("cancelled") ? QStringLiteral("was cancelled")
+                                                             : QStringLiteral("did not finish");
+    std::vector<QString> stoppedRoots{after->stickRoot()};
+    std::vector<QString> kept;
+    for (const QString &id : std::exchange(m_saveAllQueue, {})) {
+        LibraryEditSession *session = findSession(id);
+        if (!session) {
+            continue;
+        }
+        const bool dependsOnStopped = std::any_of(stoppedRoots.begin(), stoppedRoots.end(), [&](const QString &root) {
+            return readsFromStick(session, root);
+        });
+        if (!dependsOnStopped) {
+            kept.push_back(id);
+            continue;
+        }
+        stoppedRoots.push_back(session->stickRoot());
+        if (!session->dirty()) {
+            continue;
+        }
+        emit saveFinished(id, QVariantMap{
+            {QStringLiteral("written"), 0},
+            {QStringLiteral("cancelled"), false},
+            {QStringLiteral("error"),
+             QStringLiteral("Not saved: the save of %1 before it %2, so Seabass did not start this one. Its "
+                            "changes are still staged")
+                 .arg(name, how)}});
+    }
+    m_saveAllQueue = std::move(kept);
+    saveAllNext();
 }
 
 void EditSessionRegistry::discardAll()
@@ -2415,6 +2596,11 @@ void EditSessionRegistry::setQuitAfterSave(bool value)
     }
     m_quitAfterSave = value;
     emit quitAfterSaveChanged();
+    // The window stays open: Save All starts no more saves.
+    if (!value && !m_saveAllQueue.empty()) {
+        // The one running goes on; it is no longer Save All's.
+        endSaveAll(nullptr, QString(), QString());
+    }
 }
 
 void EditSessionRegistry::setQuitting(bool value)

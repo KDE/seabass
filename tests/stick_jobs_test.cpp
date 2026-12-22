@@ -2628,6 +2628,146 @@ void readsThatDoNotHoldASaveBack()
     closeSessions({&f.stickA, &f.stickB});
 }
 
+// A change naming a place off its stick: refused before anything is
+// written, as any refusal of a save.
+class OffTheStickChange : public seabass::gui::PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:off-the-stick"); }
+    QString description() const override { return QStringLiteral("off the stick"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    QStringList targetPaths() const override { return {QStringLiteral("/nowhere/else")}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override { return seabass::gui::ChangeOutcome::success(); }
+};
+
+// Save All, as Save on quit runs it (#371): what each save's end said, by
+// library id, in the order the ends came, and whether two saves ever ran
+// at once.
+struct SaveAllRun
+{
+    std::vector<std::pair<QString, QVariantMap>> ends;
+    bool overlapped = false;
+};
+SaveAllRun runSaveAll(const std::vector<seabass::gui::LibraryEditSession *> &sessions)
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    SaveAllRun run;
+    const auto connection = QObject::connect(registry, &EditSessionRegistry::saveFinished,
+                                             [&](const QString &id, const QVariantMap &summary) {
+                                                 run.ends.emplace_back(id, summary);
+                                             });
+    const auto writing = [&] {
+        return std::count_if(sessions.begin(), sessions.end(), [](auto *s) { return s->writing(); });
+    };
+    registry->saveAll();
+    run.overlapped = writing() > 1;
+    spinUntil([&] {
+        run.overlapped = run.overlapped || writing() > 1;
+        return !registry->savingAll() && writing() == 0;
+    });
+    QObject::disconnect(connection);
+    return run;
+}
+
+// A stick another session's changes copy from is saved first, then the
+// other, one after the other, whichever was opened first.
+void saveAllSavesAStickBeforeOneCopyingFromIt()
+{
+    for (const bool readerFirst : {false, true}) {
+        Fixture f;
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const auto open = [&](const fs::path &stick, const char *label) {
+            return registry->openSession(libraryIdOf(stick), QString::fromLatin1(label), pathToQString(stick / "PIONEER"));
+        };
+        seabass::gui::LibraryEditSession *b = readerFirst ? open(f.stickB, "STICKB") : nullptr;
+        seabass::gui::LibraryEditSession *a = open(f.stickA, "STICKA");
+        if (!readerFirst) {
+            b = open(f.stickB, "STICKB");
+        }
+        const std::string how = readerFirst ? " (the copying one opened first)" : " (the copied one opened first)";
+        expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                             QStringList{pathToQString(f.stickA / "PIONEER")})),
+               "B copies from A" + how);
+        expect(a->stage(std::make_unique<NothingChange>(QStringLiteral("test:a-own"))), "A has its own change" + how);
+        const SaveAllRun run = runSaveAll({a, b});
+        expect(!run.overlapped, "one save at a time" + how);
+        expect(run.ends.size() == 2 && run.ends[0].first == libraryIdOf(f.stickA) && run.ends[1].first == libraryIdOf(f.stickB),
+               "A first, then B" + how);
+        for (const auto &[id, summary] : run.ends) {
+            expect(summary.value("error").toString().isEmpty(), "each saved" + how, summary.value("error").toString().toStdString());
+        }
+        expect(!a->dirty() && !b->dirty(), "nothing left staged" + how);
+        closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
+// Two sessions copying from each other: one is saved, the other is not
+// and says why; its changes stay staged.
+void saveAllWithTwoCopyingFromEachOther()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    seabass::gui::LibraryEditSession *a =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), pathToQString(f.stickA / "PIONEER"));
+    seabass::gui::LibraryEditSession *b =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    expect(a->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:a-from-b"),
+                                                         QStringList{pathToQString(f.stickB / "PIONEER")})),
+           "A copies from B");
+    expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                         QStringList{pathToQString(f.stickA / "PIONEER")})),
+           "B copies from A");
+    const SaveAllRun run = runSaveAll({a, b});
+    expect(!run.overlapped && run.ends.size() == 2, "two ends, one save at a time");
+    int saved = 0;
+    QString refused;
+    for (const auto &[id, summary] : run.ends) {
+        if (summary.value("error").toString().isEmpty()) {
+            ++saved;
+        } else {
+            refused = summary.value("error").toString();
+        }
+    }
+    expect(saved == 1 && refused.contains(QStringLiteral("so the two cannot be saved in one go")),
+           "one saved, the other says why", refused.toStdString());
+    expect(a->dirty() != b->dirty(), "the one not saved stays staged");
+    closeSessions({&f.stickA, &f.stickB});
+}
+
+// A save of Save All that fails or is refused ends it: the save that would
+// have come next is not started, says so, and stays staged.
+void saveAllStopsAfterASaveThatDoesNotFinish()
+{
+    for (const bool refusedFirst : {false, true}) {
+        Fixture f;
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        seabass::gui::LibraryEditSession *a =
+            registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), pathToQString(f.stickA / "PIONEER"));
+        seabass::gui::LibraryEditSession *b =
+            registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+        const std::string how = refusedFirst ? " (A refused)" : " (A fails)";
+        if (refusedFirst) {
+            expect(a->stage(std::make_unique<OffTheStickChange>()), "A's change is refused when saved" + how);
+        } else {
+            expect(a->stage(std::make_unique<FailingChange>()), "A's change fails when saved" + how);
+        }
+        expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                             QStringList{pathToQString(f.stickA / "PIONEER")})),
+               "B copies from A" + how);
+        const SaveAllRun run = runSaveAll({a, b});
+        expect(run.ends.size() == 2 && run.ends[0].first == libraryIdOf(f.stickA), "A ends first" + how);
+        const QString notStarted = run.ends.size() == 2 ? run.ends[1].second.value("error").toString() : QString();
+        expect(notStarted == QStringLiteral("Not saved: the save of USB Stick STICKA before it did not finish, so Seabass did "
+                                            "not start this one. Its changes are still staged"),
+               "B is not started and says why" + how, notStarted.toStdString());
+        expect(a->dirty() && b->dirty(), "both stay staged" + how);
+        a->discard();
+        b->discard();
+        closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
 // A tag is for one press of Save (#371 review): the save takes it, and a
 // later save from a page that sets none (an import) runs untagged, not
 // under the name of the page that was left during its save.
@@ -2868,6 +3008,9 @@ int main(int argc, char **argv)
     aSaveCopyingFromAStickBeingSavedIsRefused();
     twoSavesCopyingFromEachOtherDoNotBothRun();
     readsThatDoNotHoldASaveBack();
+    saveAllSavesAStickBeforeOneCopyingFromIt();
+    saveAllWithTwoCopyingFromEachOther();
+    saveAllStopsAfterASaveThatDoesNotFinish();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

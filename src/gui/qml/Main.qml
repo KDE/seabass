@@ -252,8 +252,10 @@ ApplicationWindow {
         return label.length > 0 ? "USB Stick " + label : (capital ? "The stick" : "the stick");
     }
     function decideQuitSaves() {
+        // Save All starts its saves one after the other (#371): between
+        // two of them nothing writes, and that is no end.
         if (!EditSessionRegistry.quitAfterSave || window.quitSavesStarting || EditSessionRegistry.anyWriting
-                || EditSessionRegistry.anySaveOwed) {
+                || EditSessionRegistry.anySaveOwed || EditSessionRegistry.savingAll) {
             return;
         }
         const results = window.quitResults;
@@ -617,6 +619,10 @@ ApplicationWindow {
                                  ? "A save has started. Seabass closes once it is done."
                                  : "A save started, so Seabass stays open. Close the window again once it is done.");
             }
+        }
+        // The last of Save All's saves ended, or Save All stopped early.
+        function onSavingAllChanged() {
+            window.quitSavesEnded();
         }
         function onSaveFinished(libraryId, summary) {
             // The save may have rewritten the stick's analysis ledger: the

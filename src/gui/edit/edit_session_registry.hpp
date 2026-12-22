@@ -50,6 +50,9 @@ class EditSessionRegistry : public QObject
     Q_PROPERTY(bool anyWriting READ anyWriting NOTIFY stateChanged)
     // A Save was pressed that runs later (LibraryEditSession::saveOwed).
     Q_PROPERTY(bool anySaveOwed READ anySaveOwed NOTIFY stateChanged)
+    // Save All has saves still to start (saveAll): between two of them
+    // nothing writes, and that is no end of Save All.
+    Q_PROPERTY(bool savingAll READ savingAll NOTIFY savingAllChanged)
     // How many writes run: each session saving, and each direct write held
     // (a hold nested on one library counted as often as it was taken). A
     // shared hold (HoldKind::Shared) is a read: it counts neither here nor
@@ -567,7 +570,19 @@ public:
     // carryOnAsked: the user was told that a session whose last save was
     // cut off first gets that save put back (carryOnBeforeSave). Without
     // it such a session refuses to save, and says why.
+    //
+    // One save after the other (#371): a stick whose library another
+    // session's changes read is saved before that session, and the next
+    // save starts when the one before has ended. Two sessions reading each
+    // other: the second is not saved, and its summary says why. A save
+    // that fails, is refused, is cancelled or meets a pulled stick stops
+    // the saves that copy from its stick (directly or through another):
+    // each ends with a summary saying it was not saved and why
+    // (saveFinished). The saves of other sticks go on. quitAfterSave
+    // turning false (the window stays open) ends Save All, without a
+    // summary.
     Q_INVOKABLE void saveAll(bool carryOnAsked = false);
+    bool savingAll() const { return !m_saveAllQueue.empty(); }
     Q_INVOKABLE void discardAll();
     Q_INVOKABLE void acknowledgeStickReturned();
 
@@ -585,6 +600,7 @@ signals:
     void holdsChanged();
     void locksChanged();
     void sessionsChanged();
+    void savingAllChanged();
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
     void backgroundResultsChanged();
@@ -714,6 +730,21 @@ private:
         LibraryReader reader = LibraryReader::Save;
     };
     std::map<int, LibraryReads> m_libraryReads;
+    // saveAll()'s saves not yet ended, the one running first.
+    std::vector<QString> m_saveAllQueue;
+    bool m_saveAllCarryOn = false;
+    bool m_saveAllStarting = false;
+    // The save in hand is owed and not yet running (saveAllNext).
+    bool m_saveAllOwed = false;
+    // Starts the next of Save All's saves, or ends Save All.
+    void saveAllNext();
+    // After `after`'s save did not finish (`reason`: "failed", "refused",
+    // "cancelled"), the saves that copy from its stick, directly or through
+    // another, are not started and say so; the others go on. Empty reason
+    // or no session: Save All ends silently.
+    void endSaveAll(LibraryEditSession *after, const QString &afterName, const QString &reason);
+    // Whether a change staged in `reader` reads the library on `root`.
+    static bool readsFromStick(LibraryEditSession *reader, const QString &root);
     int m_nextLibraryRead = 0;
     int m_nextSaveRead = 0;
     quint64 m_nextHoldNote = 0;  // see noteHoldActivity()

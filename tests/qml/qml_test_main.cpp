@@ -658,7 +658,8 @@ std::atomic<bool> quitChangesGo{false};
 class QuitChange : public seabass::gui::PendingChange
 {
 public:
-    explicit QuitChange(QString mode) : m_mode(std::move(mode)) {}
+    explicit QuitChange(QString mode, QStringList reads = {}) : m_mode(std::move(mode)), m_reads(std::move(reads)) {}
+    QStringList libraryReadPaths() const override { return m_reads; }
     // One per mode: a session can hold a change that skips beside one
     // that fails.
     QString id() const override { return QStringLiteral("test:quit-change-") + m_mode; }
@@ -687,6 +688,7 @@ public:
 
 private:
     QString m_mode;
+    QStringList m_reads;
 };
 
 // While set, every durable write fails, as on a stick that is gone.
@@ -916,6 +918,17 @@ public:
     {
         auto *registry = seabass::gui::EditSessionRegistry::instance();
         return registry->sessionFor(registry->libraryIdForPath(stickRoot + QStringLiteral("/PIONEER")));
+    }
+    // As stageForQuit(), the change copying tracks from the stick at
+    // `readsFrom`'s library as an export does (#371).
+    Q_INVOKABLE bool stageForQuitReading(const QString &stickRoot, const QString &label, const QString &mode,
+                                         const QString &readsFrom)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        const QString catalog = stickRoot + QStringLiteral("/PIONEER");
+        auto *session = registry->openSession(registry->libraryIdForPath(catalog), label, catalog);
+        return session
+            && session->stage(std::make_unique<QuitChange>(mode, QStringList{readsFrom + QStringLiteral("/PIONEER")}));
     }
 
     // A background save on this stick that stays running until
