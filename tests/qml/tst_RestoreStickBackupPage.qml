@@ -496,6 +496,21 @@ TestCase {
         controller.playerChangedFiles(["PIONEER/rekordbox/exportExt.pdb"]);
         tryVerify(function() { return dialog.visible; });
         verify(dialog.headline.indexOf("PIONEER/rekordbox/exportExt.pdb") >= 0, "the dialog names the file");
+        // Review MUST 3: backing the half-restored stick up would most often
+        // update the very backup being restored. No such advice here.
+        verify(!/back (the stick|it) up|update the backup/i.test(dialog.detailText),
+               "no advice to back the stick up: " + dialog.detailText);
+        dialog.reject();
+        tryVerify(function() { return !dialog.visible; });
+        // Review NIT: hundreds of analysis files make no readable dialog.
+        const many = [];
+        for (let i = 0; i < 40; ++i)
+            many.push("PIONEER/USBANLZ/P0" + i + "/ANLZ0000.DAT");
+        controller.playerChangedFiles(many);
+        tryVerify(function() { return dialog.visible; });
+        verify(dialog.headline.indexOf(many[0]) >= 0, "the first files are named");
+        compare(dialog.headline.indexOf(many[39]), -1, "not all forty");
+        verify(dialog.headline.indexOf("and 35 more") >= 0, "the rest is counted: " + dialog.headline);
         dialog.reject();
         tryVerify(function() { return !dialog.visible; });
         compare(controller.carryOnAnywayCalls, 0, "cancelled: nothing is written");

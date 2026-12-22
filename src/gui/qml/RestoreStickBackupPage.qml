@@ -492,10 +492,17 @@ Page {
         severity: SeabassDialog.Warning
         destructive: true
         title: "A player changed the stick"
+        // Some files and a count: hundreds of analysis files make no
+        // readable dialog.
+        readonly property int shown: 5
         headline: "These files changed on the USB Stick since the restore stopped: "
-            + playerChangedDialog.files.join(", ") + "."
-        detailText: "Carrying on replaces them with the backup's, so what a player wrote there is lost. To keep it, "
-            + "cancel and back the stick up first."
+            + playerChangedDialog.files.slice(0, playerChangedDialog.shown).join(", ")
+            + (playerChangedDialog.files.length > playerChangedDialog.shown
+               ? ", and " + (playerChangedDialog.files.length - playerChangedDialog.shown) + " more" : "")
+            + "."
+        // No advice to back the stick up: that would most often update the
+        // very backup being restored with a half-restored stick (#232).
+        detailText: "Carrying on replaces them with the backup's, so what a player wrote there is lost."
         acceptText: "Carry On"
         rejectText: "Cancel"
         acceptObjectName: "carryOnAnywayButton"
