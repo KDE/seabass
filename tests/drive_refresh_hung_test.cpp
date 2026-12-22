@@ -286,6 +286,79 @@ void checkFormatForgetsAnUnfinishedRestore()
     std::filesystem::remove_all(mount, ec);
     std::cout << "format page: a format forgets a restore that did not finish OK\n";
 }
+// #232: a format that failed once it had begun leaves the drive half
+// formatted. The page says so, never formats again by itself, and drops the
+// pick and the list, so the next Format cannot reach the old device: after a
+// pull the stick may come back with no label or at another device. The text
+// promises nothing about the files. A format refused before it began keeps
+// its own words and the pick. The format task is a stand-in.
+void checkHalfFormatted()
+{
+    seabass::infrastructure::media::setStandInSticksForTesting([]() {
+        DetectedStick disk;
+        disk.devicePath = "/dev/cutdisk1";
+        disk.wholeDiskPath = "/dev/cutdisk";
+        disk.label = "CUT";
+        disk.capacityBytes = 32ull << 30;
+        disk.identity.label = "CUT";
+        disk.identity.filesystemUuid = "CUT-0001";
+        disk.identity.capacityBytes = disk.capacityBytes;
+        return std::vector<DetectedStick>{disk};
+    });
+    struct Row
+    {
+        bool started;
+        bool gone;
+    };
+    static std::atomic<int> runs{0};
+    for (const Row row : {Row{true, true}, Row{true, false}, Row{false, false}}) {
+        FormatUsbController::setFormatTaskForTesting([row] {
+            ++runs;
+            seabass::gui::FormatUsbTaskResult result;
+            result.errorMessage = QStringLiteral("udisks said no");
+            result.startedWriting = row.started;
+            result.driveGone = row.gone;
+            return result;
+        });
+        runs = 0;
+        FormatUsbController controller;
+        int wentAway = 0;
+        QObject::connect(&controller, &FormatUsbController::chosenDriveWentAway, [&wentAway] { ++wentAway; });
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        controller.chooseDrive(QStringLiteral("/dev/cutdisk"));
+        controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
+        assert(waitUntil([&] { return !controller.busy(); }, 8000));
+        const QString said = controller.errorMessage();
+        std::cout << "  format cut (started " << row.started << ", gone " << row.gone << "): " << said.toStdString()
+                  << "\n";
+        const bool half = said.contains(QStringLiteral("half formatted"))
+            && said.contains(QStringLiteral("format it again"))
+            && said.contains(QStringLiteral("pick it"), Qt::CaseInsensitive);
+        assert(half == row.started && "half formatted, and what to do next, only once the format had begun");
+        assert(said.contains(QStringLiteral("disconnected")) == row.gone && "a pull named only when known");
+        assert(!said.contains(QStringLiteral("files")) && "no promise about the files");
+        if (row.started && !row.gone) {
+            assert(said.contains(QStringLiteral("udisks said no")) && "the formatter's own words stay");
+        }
+        if (!row.started) {
+            assert(said == QStringLiteral("udisks said no") && "a refusal keeps its own words");
+        }
+        assert((wentAway > 0) == row.started && "the pick is dropped once the format had begun");
+        // Formatting again at once, with the old path: refused once the format
+        // had begun, and nothing runs by itself.
+        controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
+        if (row.started) {
+            assert(!controller.busy() && controller.errorMessage().startsWith(QStringLiteral("Pick the drive again"))
+                   && "the old device is not formatted again without a new pick");
+        } else {
+            assert(waitUntil([&] { return !controller.busy(); }, 8000));
+        }
+        assert(runs == (row.started ? 1 : 2));
+    }
+    FormatUsbController::setFormatTaskForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::cout << "format page: a format cut once begun says half formatted, pick again OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -305,6 +378,7 @@ int main(int argc, char **argv)
     checkKeepsOtherErrors();
     checkFormatRefusedDuringJob();
     checkFormatForgetsAnUnfinishedRestore();
+    checkHalfFormatted();
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

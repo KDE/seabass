@@ -30,6 +30,11 @@ namespace seabass::gui
 struct FormatUsbTaskResult
 {
     QString errorMessage;  // empty on success
+    // The formatter had begun when it failed: the drive may be half
+    // formatted (#232), so it has to be picked again.
+    bool startedWriting = false;
+    // ...and afterwards the disk was no longer listed.
+    bool driveGone = false;
 };
 
 // Wraps application::FormatUsbStick for QML. `disks` is a plain

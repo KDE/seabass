@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <functional>
 #include <iostream>
 #include <vector>
 
@@ -63,6 +64,7 @@ public:
     UsbFilesystem lastFs = UsbFilesystem::Fat32;
     std::string lastLabel;
     bool formatShouldSucceed = true;
+    std::function<void()> duringFormat;  // runs inside format(), e.g. to pull the stick
 
     std::optional<std::uint64_t> maxSizeFor(UsbFilesystem fs) const override
     {
@@ -77,6 +79,9 @@ public:
         lastLabel = volumeLabel;
         progress.start("test", 0);
         progress.finish();
+        if (duringFormat) {
+            duringFormat();
+        }
         if (!formatShouldSucceed) {
             errorMessage = "fake format failure";
             return false;
@@ -129,6 +134,7 @@ int main()
         assert(!ok);
         assert(!error.empty());
         assert(!formatter.formatCalled);
+        assert(!useCase.startedWriting() && "a refusal touched nothing");
         std::cout << "case 1 (unknown path refused) OK\n";
     }
 
@@ -392,6 +398,28 @@ int main()
         std::cout << "case 13 (two indistinguishable blank sticks: the check cannot help, and says so) OK\n";
     }
 
+    // #232: a format that fails once the formatter has begun says so, and
+    // says whether the disk was gone afterwards (pulled out), which only a
+    // disk no longer listed at all counts as.
+    for (const bool pull : {true, false}) {
+        FakeLocator locator;
+        locator.disks = {makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "STICK", "AAAA-1111")};
+        FakeMounter mounter;
+        FakeFormatter formatter;
+        formatter.formatShouldSucceed = false;
+        if (pull) {
+            formatter.duringFormat = [&locator] { locator.disks.clear(); };
+        }
+        FormatUsbStick useCase(locator, mounter, formatter);
+        std::string error;
+        const bool ok = useCase.execute("/dev/sdb", locator.disks.front().identity, UsbFilesystem::Fat32, "LABEL",
+                                        error, NullProgressReporter::instance());
+        assert(!ok);
+        assert(useCase.startedWriting() && "the formatter had begun");
+        assert(useCase.driveGone() == pull && "gone only when the disk is no longer listed");
+    }
+    std::cout << "case half formatted (started and gone reported) OK\n";
     std::cout << "All format_usb_stick tests passed.\n";
+
     return 0;
 }

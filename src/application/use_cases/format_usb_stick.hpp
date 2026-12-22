@@ -55,6 +55,8 @@ public:
     bool execute(const std::string &wholeDiskPath, const StickIdentity &chosen, domain::UsbFilesystem fs,
                  const std::string &volumeLabel, std::string &errorMessage, ProgressReporter &progress)
     {
+        m_startedWriting = false;
+        m_driveGone = false;
         auto disks = m_locator.detect();
 
         // One disk, one entry per PARTITION: every locator here reports a
@@ -114,7 +116,19 @@ public:
             }
         }
 
+        // From here on a failure may leave the drive half formatted (#232):
+        // the caller says so and makes the drive be picked again.
+        m_startedWriting = true;
         if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, progress)) {
+            // Known gone only when the system no longer lists the disk at
+            // all; a disk still listed may have failed for any reason.
+            m_driveGone = true;
+            for (const auto &disk : m_locator.detect()) {
+                if (disk.wholeDiskPath == wholeDiskPath) {
+                    m_driveGone = false;
+                    break;
+                }
+            }
             return false;
         }
 
@@ -154,6 +168,13 @@ public:
         }
         return true;
     }
+
+    // The last execute() got as far as the formatter: a failure after that
+    // may have left the drive half formatted.
+    bool startedWriting() const { return m_startedWriting; }
+    // The last execute() failed in the formatter and the disk was no longer
+    // listed afterwards: it was pulled out or lost its connection.
+    bool driveGone() const { return m_driveGone; }
 
     // "Still the same drive", for a decision that destroys everything on
     // it. StickIdentity::isSameStick() is the rule wherever there is
@@ -197,6 +218,8 @@ private:
     RemovableMediaLocator &m_locator;
     RemovableMediaMounter &m_mounter;
     UsbFormatter &m_formatter;
+    bool m_startedWriting = false;
+    bool m_driveGone = false;
 };
 
 }  // namespace seabass::application

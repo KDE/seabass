@@ -131,10 +131,21 @@ FormatUsbTaskResult runFormatTask(QString wholeDiskPath, application::StickIdent
         application::FormatUsbStick useCase(*locator, *mounter, *formatter);
 
         std::string errorMessage;
-        bool ok = useCase.execute(wholeDiskPath.toStdString(), chosen, filesystemFromString(filesystem),
-                                   volumeLabel.toStdString(), errorMessage, *reporter);
+        bool ok = false;
+        try {
+            ok = useCase.execute(wholeDiskPath.toStdString(), chosen, filesystemFromString(filesystem),
+                                 volumeLabel.toStdString(), errorMessage, *reporter);
+        } catch (const std::exception &e) {
+            // A throw once the formatter had begun is as half formatted as a
+            // failure it reported (#232).
+            result.errorMessage = QString::fromStdString(e.what());
+            result.startedWriting = useCase.startedWriting();
+            return result;
+        }
         if (!ok) {
             result.errorMessage = QString::fromStdString(errorMessage);
+            result.startedWriting = useCase.startedWriting();
+            result.driveGone = useCase.driveGone();
         }
     } catch (const std::exception &e) {
         result.errorMessage = QString::fromStdString(e.what());
@@ -426,6 +437,32 @@ void FormatUsbController::onFormatFinished()
     m_writeHold.release(result.errorMessage.isEmpty());
     setBusy(false);
     const QStringList formatted = std::exchange(m_formattingStrongIds, {});
+    if (!result.errorMessage.isEmpty() && result.startedWriting) {
+        // Half formatted (#232). Nothing carries on by itself, and the drive
+        // is picked again: after a pull it may come back with no label or at
+        // another device, and the old list may name what is there now.
+        const QString said = result.driveGone
+            ? QStringLiteral("The USB Stick was disconnected while it was being formatted, so it is left half "
+                             "formatted and may not work until it is formatted again. Plug it in, pick it in "
+                             "the list again and format it again.")
+            : QStringLiteral("The format did not finish (%1), so the drive is left half formatted and may not "
+                             "work until it is formatted again. Pick it in the list again and format it again.")
+                  .arg(result.errorMessage);
+        m_chosenPath.clear();
+        m_chosenIdentity = {};
+        m_identities.clear();
+        setDisks({});
+        emit chosenDriveWentAway();
+        if (!m_listing) {
+            m_listing = true;
+            emit listingChanged();
+        }
+        setErrorMessage(said);
+        emit actionFeedback(said, true);
+        m_disksAsk.dropOlder();
+        refresh();
+        return;
+    }
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
         emit actionFeedback(result.errorMessage, true);
