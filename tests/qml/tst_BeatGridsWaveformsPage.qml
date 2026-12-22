@@ -1133,6 +1133,32 @@ TestCase {
         EditSessionRegistry.sessionFor(libraryId).discard();
     }
 
+    // The preview is not worked out while a save writes the page's stick:
+    // the playlist picked meanwhile is worked out once it is done.
+    function test_previewWaitsDuringASave() {
+        // Opened on T73 New: only its three rows are worked out.
+        const o = openOnT73NewOnly();
+        const stick = o.page.rekordboxPath.replace(/\/PIONEER$/, "");
+        try {
+            verify(stickFixture.holdBackgroundSave(stick, "beat-grids"), "a save of the page's stick in the background");
+            showPlaylist(o.page, "");
+            wait(1000);
+            compare(o.c.previewBusy, false, "no preview read while it writes");
+            let pending = 0;
+            for (let i = 0; i < o.c.tracks.count; ++i) {
+                pending += o.c.tracks.get(i).pending ? 1 : 0;
+            }
+            verify(pending > 0, "the picked playlist waits to be worked out");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
+        waitSettled(o.c, "worked out once the save is done");
+        compare(o.c.shownPlaylist, "");
+        for (const l of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(l.id);
+        }
+    }
+
     // Copies T73 New's three rows (all analysed by a player), so their
     // analysis is kept, and leaves them ticked.
     function copyT73New(o) {

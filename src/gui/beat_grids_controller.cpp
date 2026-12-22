@@ -1058,6 +1058,12 @@ void BeatGridsController::onWriteStateChanged()
             m_zoomWantsRekordbox = m_zoomWantsRekordbox || m_zoomReadsRekordbox;
             m_zoomWantsEngine = m_zoomWantsEngine || m_zoomReadsEngine;
         }
+        // The preview reads the stick too: stopped, and worked out again
+        // for what is shown then once the write is over.
+        if (m_preview.busy()) {
+            m_preview.cancel();
+            setPreviewProgress(0, 0);
+        }
         return;
     }
     // This stick's libraries may now say something else about any track.
@@ -1067,6 +1073,7 @@ void BeatGridsController::onWriteStateChanged()
     pumpRowReads();
     pumpEngineReads();
     pumpZoomDetail();
+    schedulePreview();
 }
 
 const BeatGridLibrary::Track *BeatGridsController::libraryTrack(const QString &rekordboxId) const
@@ -2187,6 +2194,12 @@ void BeatGridsController::runPreview()
         if (m_preview.busy()) {
             m_preview.cancel();
         }
+        return;
+    }
+    // Not while a save writes this stick (#371): the preview reads its
+    // database and analysis files. Run again when the write is over
+    // (onWriteStateChanged()), for what is shown then.
+    if (m_rowReadsHeld) {
         return;
     }
     // The tracks shown first, in the list's order, then the ticked ones:
