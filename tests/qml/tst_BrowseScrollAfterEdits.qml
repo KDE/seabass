@@ -118,7 +118,9 @@ TestCase {
             stickFixture.touchpadWheel(view, x, y, 0, 0, 1);
             for (let i = 0; i < 6; ++i) {
                 stickFixture.touchpadWheel(view, x, y, 0, down ? -30 : 30, 2);
-                wait(10);
+                // The list flicks by the speed of the swipe, timed by the clock; Windows' ticks every
+                // 15 ms, so 10 ms steps read as no speed at all.
+                wait(40);
             }
             stickFixture.touchpadWheel(view, x, y, 0, 0, 3);
         }
