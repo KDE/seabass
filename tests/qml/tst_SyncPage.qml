@@ -622,7 +622,7 @@ TestCase {
     // page's toast.
     function test_saveRunsOnBar() {
         const s = stagedOnAStick();
-        compare(s.session.backgroundTag, "sync", "the batch is all this page's");
+        compare(findChild(s.page, "saveOverlay").backgroundTag, "sync", "the batch is all this page's");
         let summary = null;
         const done = (result) => { summary = result; };
         s.session.saveFinished.connect(done);
@@ -694,10 +694,24 @@ TestCase {
         tryCompare(session, "pendingCount", 1, 5000);
         const save = findChild(page, "saveButton");
         tryVerify(() => save.visible && save.enabled, 5000);
-        mouseClick(save);
-        mouseClick(findChild(page, "backButton"));
-        tryCompare(view, "depth", 1, 5000, "the page goes");
+        // Held before it writes anything (#229), as long as the test says:
+        // the page goes while its save runs.
+        verify(stickFixture.holdTheSaveAtItsStart(stick), "a background read the save waits for");
+        let depthAtEnd = -1;
+        const atEnd = () => { depthAtEnd = view.depth; };
+        session.saveFinished.connect(atEnd);
+        try {
+            mouseClick(save);
+            verify(session.writing, "precondition: the save runs");
+            mouseClick(findChild(page, "backButton"));
+            compare(view.depth, 1, "the page goes at once, the save still running");
+            verify(session.writing, "and the save goes on without it");
+        } finally {
+            stickFixture.letTheSaveStart(stick);
+        }
         tryVerify(() => lineFor(id) !== null, 300000, "the save ends, said on the bar");
+        session.saveFinished.disconnect(atEnd);
+        compare(depthAtEnd, 1, "it ended after the page had gone");
         compare(lineFor(id).kind, "whole", lineFor(id).text);
         EditSessionRegistry.dismissBackgroundResult(lineFor(id).id);
     }
@@ -783,9 +797,22 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         verify(session.pendingCount > 0 && session.editorOwner !== "sync", session.editorOwner);
-        compare(session.backgroundTag, "", "not tagged as Sync's");
+        compare(findChild(page, "saveOverlay").backgroundTag, "", "not tagged as Sync's");
         compare(page.ownBatchStaged, false);
-        session.discard();
+        // Save: the modal dialog, no line on the bar.
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        const save = findChild(page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000);
+        mouseClick(save);
+        verify(session.writingPassively !== true, "not passive");
+        tryVerify(() => summary !== null, 300000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.passive, false, "the save ran in the modal dialog");
+        compare(summary.backgroundTag, "");
+        compare(lineFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER")), null, "no line on the bar");
+        tryCompare(controller, "busy", false, 300000);
     }
 
     // Undo Last Save stays modal, after a Sync saved in the background.

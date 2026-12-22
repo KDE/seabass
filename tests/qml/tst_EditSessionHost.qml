@@ -28,6 +28,7 @@ TestCase {
             property bool writing: false
             property bool writingPassively: false
             property string backgroundSaveTag: ""
+            property string backgroundTag: ""
             property int pendingCount: 0
             property var pendingDescriptions: []
             property int playlistsEdited: 0

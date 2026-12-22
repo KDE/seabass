@@ -441,7 +441,7 @@ bool OriginalAnalysisController::startRestore(AnalysisRestoreRequest request, co
         return false;
     }
     if (m_session->writing()) {
-        refuse(QStringLiteral("A save is writing to this stick. Restore when it has finished."));
+        refuse(m_session->writeRefusalText());
         return false;
     }
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());

@@ -34,6 +34,7 @@
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/read_access.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -2019,6 +2020,37 @@ public:
         return m_roots.last();
     }
 
+    // The TESTSHARK stick in step with its export, its record one export
+    // behind (as testshark_t73_test's "t73_insync_behind"): Sync after
+    // rekordbox Export has nothing to do and offers Remember this export.
+    Q_INVOKABLE QString t73InStepRecordBehind(const QString &fixtureRoot)
+    {
+        namespace fs = std::filesystem;
+        const QString root = t73StickCopy(fixtureRoot, QStringLiteral("m-after-R3d.db"));
+        if (root.isEmpty()) {
+            return {};
+        }
+        const fs::path stick = seabass::pathFromUtf8(root.toStdString());
+        const fs::path record = seabass::infrastructure::paths::stickRekordboxBaseline(stick);
+        std::error_code ec;
+        fs::create_directories(record.parent_path(), ec);
+        fs::copy_file(seabass::pathFromUtf8(fixtureRoot.toStdString()) / "baseline" / "rekordbox-baseline-export128.tsv.gz",
+                      record, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            return {};
+        }
+        std::string error;
+        auto old = seabass::infrastructure::local::readRekordboxBaseline(stick, &error);
+        if (!old || !error.empty()) {
+            return {};
+        }
+        old->pdbSequence = 120;
+        if (!seabass::infrastructure::local::writeRekordboxBaseline(stick, *old, [](const std::string &) {}, &error)) {
+            return {};
+        }
+        return root;
+    }
+
     // Takes Engine rows off a stick copy (removeEngineTrackRows), as a
     // stick whose libraries are not in step has them: their rekordbox
     // tracks are then in no Engine row. How many went, -1 on failure.
@@ -3210,6 +3242,31 @@ private:
         std::unique_ptr<std::atomic<bool>> release;
     };
     std::map<QString, Held> m_held;
+    std::map<QString, seabass::application::PrefetchRegistry::Ticket> m_readsBeforeSave;
+    int m_readOwner = 0;
+
+public:
+    // A background read of the stick that a real save waits for before it
+    // writes anything (#229), until letTheSaveStart(): a page's own save
+    // that runs while the test leaves the page (#371).
+    Q_INVOKABLE bool holdTheSaveAtItsStart(const QString &stickRoot)
+    {
+        auto ticket = seabass::application::PrefetchRegistry::instance().begin(
+            (stickRoot + QStringLiteral("/PIONEER")).toStdString(), seabass::application::CancellationToken(),
+            &m_readOwner, "qml-test-hold", nullptr);
+        if (!ticket.admitted()) {
+            return false;
+        }
+        m_readsBeforeSave.insert_or_assign(stickRoot, std::move(ticket));
+        return true;
+    }
+    Q_INVOKABLE void letTheSaveStart(const QString &stickRoot)
+    {
+        if (const auto it = m_readsBeforeSave.find(stickRoot); it != m_readsBeforeSave.end()) {
+            it->second.release();
+            m_readsBeforeSave.erase(it);
+        }
+    }
 };
 
 // Browse's two phases without a stick. While held, every ScanController

@@ -5808,7 +5808,8 @@ int main(int argc, char **argv)
             return said;
         };
         const QLatin1String couldNotRead("a library that could not be read (onelibrary)");
-        const QLatin1String stillWriting("A save is writing to the stick. Try again when it has finished.");
+        // The save that runs, named, and where to cancel it (#371).
+        const QLatin1String stillWriting("Not changed: Seabass is saving changes to");
 
         // Analyse again of the batch that waits.
         int stalled = 0;
@@ -5840,7 +5841,7 @@ int main(int argc, char **argv)
                                           QStringLiteral("Unanalysed"), false);
         };
         assert(meetSave(import, Save::None, true).contains(couldNotRead));
-        assert(meetSave(import, Save::Writing, true) == stillWriting);
+        assert(meetSave(import, Save::Writing, true).startsWith(stillWriting));
         assert(meetSave(import, Save::Done, true).contains(QLatin1String("Offer them again")));
         assert(meetSave(import, Save::Done, false).contains(QLatin1String("Offer them again")));
         assert(controller.stagedCount() == 0 && session->pendingCount() == 0);
@@ -5848,7 +5849,7 @@ int main(int argc, char **argv)
         assert(meetSave(import, Save::None, true).contains(couldNotRead));
         assert(meetSave(import, Save::WentBack, false).contains(QLatin1String("Offer them again")));
         assert(controller.stagedCount() == 1 && "the batch still waits");
-        assert(meetSave(import, Save::Writing, true) == stillWriting);
+        assert(meetSave(import, Save::Writing, true).startsWith(stillWriting));
         assert(controller.stagedCount() == 0);
         waiting();
         assert(meetSave(import, Save::Done, true).contains(QLatin1String("The import that was waiting changed")));
@@ -5858,7 +5859,7 @@ int main(int argc, char **argv)
         // Analyse again of tracks on the stick.
         const auto onStick = [&]() { return controller.analyseAgain(pioneer, engine, QStringLiteral("Unanalysed")); };
         assert(meetSave(onStick, Save::None, true).contains(couldNotRead));
-        assert(meetSave(onStick, Save::Writing, true) == stillWriting);
+        assert(meetSave(onStick, Save::Writing, true).startsWith(stillWriting));
         assert(meetSave(onStick, Save::Done, true).contains(QLatin1String("not analysed again. Try again.")));
         assert(meetSave(onStick, Save::Done, false).contains(QLatin1String("not analysed again. Try again.")));
         assert(session->pendingCount() == 0 && controller.reanalysisCount(QStringLiteral("Unanalysed")) == 0);

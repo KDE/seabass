@@ -1336,7 +1336,7 @@ bool TrackImportController::stagePrepared(bool quiet)
     // That is then what is said, not a stick to check.
     if ((saveMetRead || !thrown.isEmpty() || !prepared.refusal.empty()) && m_session) {
         if (m_session->writing()) {
-            setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
+            setErrorMessage(m_session->writeRefusalText());
             return false;
         }
         if (m_joining && m_staged != m_joined) {
@@ -1785,7 +1785,7 @@ void TrackImportController::onReanalysed()
     }
     // As in onPrepared(): the save is what is said, not a read it broke.
     if ((saveMetRead || !thrown.isEmpty() || !prepared.refusal.empty()) && m_session && m_session->writing()) {
-        setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return;
     }
     if (saveMetRead) {

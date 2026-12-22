@@ -75,16 +75,11 @@ Page {
     // (a save() of the record alone).
     readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
         && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
-    Binding {
-        target: editHost.session
-        property: "backgroundTag"
-        value: root.ownBatchStaged ? "rekordbox-export-sync" : ""
-        when: editHost.session !== null && editHost.session !== undefined
-    }
 
     EditSessionHost {
         id: editHost
         savesInBackground: root.ownBatchStaged
+        backgroundTag: root.ownBatchStaged ? "rekordbox-export-sync" : ""
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
         feature: "rekordbox-export-sync"
         saveLabel: "Sync Engine"

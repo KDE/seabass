@@ -571,35 +571,37 @@ TestCase {
         compare(note.visible, false);
     }
 
-    // Remember this export stays modal (#371): it stages the record, a
-    // change of this page's own, and calls the session's save() itself,
-    // which never runs in the background whatever the page's tag. The
-    // fixture's proposal is never empty, so the button is not offered on
-    // it: the same steps, with this page's own rows staged.
+    // Remember this export stays modal (#371): a short save of the record
+    // alone, pressed on a stick in step with its export whose record is an
+    // export behind; said by the page's toast, never on the bar.
     function test_rememberExportStaysModal() {
-        const page = openOnAFreshCopy(false, true);
-        for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
-                            "cuesToEngine", "restoresToRekordbox"]) {
-            page.controller.setSectionIncluded(name, false);
-        }
-        const create = createRow(page);
-        for (const m of rowsDependingOn(page, rowData(page, create, "key"))) {
-            mouseClick(findChild(rowItem(page, m), "rowCheck"));
-        }
-        mouseClick(findChild(page.header, "stageButton"));
-        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
-        verify(session !== null);
-        compare(session.backgroundTag, "rekordbox-export-sync", "the batch is all this page's");
+        const url = Qt.resolvedUrl("../fixtures/testshark_t73").toString();
+        const t73 = decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.t73InStepRecordBehind(t73);
+        verify(stick.length > 0, "the in-step stick must assemble");
+        const page = createTemporaryObject(pageComponent, testCase,
+            {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => page.controller.analyzed || page.controller.errorMessage.length > 0, 120000, "analysed");
+        tryCompare(page.controller, "busy", false, 120000);
+        verify(page.controller.canRememberExport, "precondition: Remember this export is offered");
+        const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        const button = findChild(page, "rememberExportButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        const session = EditSessionRegistry.sessionFor(id);
+        verify(session !== null, "the page's session");
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
-        session.save();
+        mouseClick(button);
+        verify(session.writing, "saved at once");
         verify(session.writingPassively !== true, "not passive");
-        tryVerify(() => summary !== null, 120000, "the save finishes");
+        tryVerify(() => summary !== null, 120000, "the record is saved");
         session.saveFinished.disconnect(done);
         compare(summary.passive, false, "saved in the modal dialog");
-        compare((EditSessionRegistry.backgroundResults.find(r => r.libraryId === session.libraryId) || null), null,
+        compare(summary.backgroundTag, "");
+        compare((EditSessionRegistry.backgroundResults.find(r => r.libraryId === id) || null), null,
                 "and leaves no line on the bar");
+        tryVerify(() => findChild(page, "savedToast").showing, 5000, "the page's toast says it");
         tryCompare(page.controller, "busy", false, 120000);
     }
 

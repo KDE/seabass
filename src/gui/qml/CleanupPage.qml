@@ -59,12 +59,6 @@ Page {
 
     readonly property bool dedupOnlyStaged: cleanupController.stagedCount > 0 && editHost.session !== null
         && editHost.session !== undefined && editHost.session.pendingCount === cleanupController.stagedCount
-    Binding {
-        target: editHost.session
-        property: "backgroundTag"
-        value: root.dedupOnlyStaged ? "dedup" : ""
-        when: editHost.session !== null && editHost.session !== undefined
-    }
 
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
@@ -77,6 +71,7 @@ Page {
         // DJ is free to leave, and the window says when it is done (#387).
         // Anything else staged with them keeps the modal save.
         savesInBackground: root.dedupOnlyStaged
+        backgroundTag: root.dedupOnlyStaged ? "dedup" : ""
         // "Save" is right on a page that edits one thing; here the
         // button is the moment a stack of removals becomes real, and
         // saying so is worth more than consistency with pages whose

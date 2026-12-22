@@ -70,17 +70,12 @@ Page {
     // Save and the Save in the unsaved-changes dialog.
     readonly property bool ownBatchStaged: editHost.session !== null && editHost.session !== undefined
         && editHost.session.pendingCount > 0 && editHost.session.editorOwner === editHost.feature
-    Binding {
-        target: editHost.session
-        property: "backgroundTag"
-        value: root.ownBatchStaged ? "sync" : ""
-        when: editHost.session !== null && editHost.session !== undefined
-    }
 
     // Edit mode for this library: session, floating Save, leave guard.
     EditSessionHost {
         id: editHost
         savesInBackground: root.ownBatchStaged
+        backgroundTag: root.ownBatchStaged ? "sync" : ""
         // Cancel on the low-space question leaves, as Back does -- see
         // EditSessionHost's backupLocationDeclined for why it must.
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())

@@ -196,6 +196,9 @@ Item {
     // tracks are copied. Anything else staged with them, and the
     // unsaved-changes dialog's Save, keep the modal one.
     property bool savesInBackground: false
+    // The name that save goes by on the bar ("sync", "dedup"): given to the
+    // session at the press of Save only, never left on it (#371).
+    property string backgroundTag: ""
     // A background save of the window's own (Clean Up Duplicates, #387) is
     // writing this stick: it stages nothing of anyone's but its own groups,
     // so any page of the stick can be left at once, and the window says how
@@ -496,6 +499,7 @@ Item {
         session: host.session
         label: host.shownSaveLabel
         savesInBackground: host.savesInBackground
+        backgroundTag: host.backgroundTag
         blockedText: host.saveBlockedText
         blockedToolTip: host.saveBlockedToolTip
         held: host.saveHeld

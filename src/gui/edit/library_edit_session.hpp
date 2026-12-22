@@ -140,6 +140,8 @@ public:
     bool writing() const { return m_writing; }
     bool writingPassively() const { return m_writingPassively; }
     QString backgroundTag() const { return m_backgroundTag; }
+    // For the next saveInBackground() only, which takes it (#371): set at
+    // the press of Save, never left on the session for a later save.
     void setBackgroundTag(const QString &tag) { m_backgroundTag = tag; }
     // The tag the running background save was started with, "" when none runs.
     QString runningBackgroundTag() const { return m_writingPassively ? m_savingTag : QString(); }

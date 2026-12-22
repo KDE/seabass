@@ -812,12 +812,16 @@ void LibraryEditSession::saveInBackground()
     // refused before it starts never set writing, and leaves no flag. A
     // save already writing stays the save it is, and a yes to Carry On
     // given meanwhile is used up here, as save() would (#232).
+    // The tag is the press's (SaveOverlayButton sets it just before): taken
+    // here, whatever comes of it, so no tag outlives the press and a later
+    // save from a page that sets none runs untagged (#371).
+    QString tag = std::exchange(m_backgroundTag, QString());
     if (m_writing) {
         m_carryOnConfirmed = false;
         return;
     }
     m_writingPassively = true;
-    m_savingTag = m_backgroundTag;
+    m_savingTag = std::move(tag);
     m_savingStrongId = m_savingTag.isEmpty() ? QString() : m_registry->strongStickIdentityAt(stickRoot());
     save();
     if (!m_writing) {

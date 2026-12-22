@@ -1807,7 +1807,7 @@ bool CleanupController::stageUnusedFilesRemoval()
         }
     }
     if (writing()) {
-        setErrorMessage(QStringLiteral("A write is running. Stage the removal once it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     if (m_session->hasChange(RemoveUnusedFilesChange::changeId())) {

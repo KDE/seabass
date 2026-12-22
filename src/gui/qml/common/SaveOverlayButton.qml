@@ -28,6 +28,9 @@ Item {
     // background (LibraryEditSession::saveInBackground) with no modal
     // dialog over the page. See EditSessionHost.savesInBackground.
     property bool savesInBackground: false
+    // The name its background save goes by on the bar ("sync"): set on the
+    // session at the press, and taken by that save alone (#371).
+    property string backgroundTag: ""
     // The page asks before its Save writes (EditSessionHost.saveConfirmText:
     // a save that removes something for good). A click, or Ctrl+S, then
     // says saveAsked() and writes nothing; the page calls saveNow() once
@@ -43,6 +46,7 @@ Item {
     }
     function saveNow() {
         if (root.savesInBackground) {
+            root.session.backgroundTag = root.backgroundTag;
             root.session.saveInBackground();
         } else {
             root.session.save();

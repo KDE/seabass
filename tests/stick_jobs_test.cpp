@@ -2234,6 +2234,35 @@ std::string bytesOf(const fs::path &file)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+// A tag is for one press of Save (#371 review): the save takes it, and a
+// later save from a page that sets none (an import) runs untagged, not
+// under the name of the page that was left during its save.
+void aTagIsForOnePressOnly()
+{
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    Fixture f;
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:tagged"))), "a change");
+    session->setBackgroundTag(QStringLiteral("sync"));
+    session->saveInBackground();
+    spinUntil([&] { return finished.count() > 0; });
+    expect(finished.last().value(0).toMap().value("backgroundTag").toString() == QStringLiteral("sync"),
+           "the press's save carries its tag");
+    expect(session->backgroundTag().isEmpty(), "and took it off the session",
+           session->backgroundTag().toStdString());
+    expect(session->stage(std::make_unique<NothingChange>(QStringLiteral("test:import"))), "a later change");
+    session->saveInBackground();
+    spinUntil([&] { return finished.count() > 1; });
+    const QString later = finished.last().value(0).toMap().value("backgroundTag").toString();
+    expect(later.isEmpty(), "a later save with no tag of its own runs untagged", later.toStdString());
+    for (const QVariant &l : registry->backgroundResults()) {
+        registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+    }
+    closeSessions({&f.stickB});
+}
+
 // A stick read while a long save writes it in the background (#371): Browse
 // may be opened on that stick meanwhile, and its Engine reader first looks
 // for an unfinished save to roll back. A save that is writing is no pulled
@@ -2430,6 +2459,7 @@ int main(int argc, char **argv)
     aSaveCopyingFromARestoredStickWaits();
     aRestoreWaitsForASaveCopyingFromIt();
     aFailedSaveCopyingFromALetsARestoreStart();
+    aTagIsForOnePressOnly();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

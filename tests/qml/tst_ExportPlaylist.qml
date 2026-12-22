@@ -805,6 +805,7 @@ TestCase {
             property int saves: 0
             function save() { saves += 1; }
             function saveInBackground() { saves += 1; }
+            property string backgroundTag: ""
             signal saveFinished(var summary)
             signal changesDiscarded()
             function undoLastSave() { undone += 1; }
