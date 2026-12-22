@@ -160,6 +160,10 @@ bool StagedCueEditController::stageChange(int index, const QString &key, std::un
 
 void StagedCueEditController::unstage(int index)
 {
+    // Refused by the session while it writes: the model keeps the row too.
+    if (m_session && m_session->writing()) {
+        return;
+    }
     StagedPlanModel *model = stagedPlanModel();
     if (index < 0 || index >= model->planCount()) {
         return;

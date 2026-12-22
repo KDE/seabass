@@ -1373,7 +1373,9 @@ QString CleanupController::writingRefusalText() const
         return QStringLiteral("Not staged: Seabass is cleaning up duplicates on this stick and does one clean-up at a "
                               "time. Stage more once it has finished.");
     }
-    return QStringLiteral("A write is running. Stage more once it has finished.");
+    // Any other save names itself, and where to cancel it (#371).
+    return m_session ? m_session->writeRefusalText()
+                     : QStringLiteral("A write is running. Stage more once it has finished.");
 }
 
 bool CleanupController::writing() const
@@ -1962,7 +1964,7 @@ LibraryEditSession *CleanupController::sessionToStageIn()
         return nullptr;
     }
     if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is running. Tick more once it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return nullptr;
     }
     // The stick at the place is still the one this page read (#383): a

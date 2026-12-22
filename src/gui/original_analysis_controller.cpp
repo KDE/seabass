@@ -871,7 +871,7 @@ bool KeptAnalysisSpaceController::restage()
                                      "stick again from the stick list."));
     }
     if (m_session->writing()) {
-        return refuse(QStringLiteral("A save is running. Tick more once it has finished."));
+        return refuse(m_session->writeRefusalText());
     }
     // Only for the stick this listing is of (#383), not another stick put
     // in its place since.

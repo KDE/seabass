@@ -1978,7 +1978,7 @@ bool LibraryConsistencyController::ensureSessionForStaging()
         }
     }
     if (m_session->writing()) {
-        setErrorMessage("A save is running. Stage more once it has finished.");
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     return true;

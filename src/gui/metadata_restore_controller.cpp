@@ -1120,7 +1120,7 @@ QString MetadataRestoreController::mergeRuleHelp() const
 void MetadataRestoreController::stageAll()
 {
     if (writing()) {
-        emit actionFeedback(QStringLiteral("A save is running. Stage more once it has finished."), true);
+        emit actionFeedback(m_session->writeRefusalText(), true);
         return;
     }
     // In scope only: the stick and playlist pickers say what this restore

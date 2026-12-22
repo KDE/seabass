@@ -772,7 +772,10 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
 
     // The save's own error, kept beside the pull: the pull may not be what
     // stopped it (#371).
-    const QString stoppedWith = error.isEmpty() ? QString() : QStringLiteral(" It stopped with: ") + withStop(error);
+    // Not when that error is the pull itself: the line says it once.
+    const bool errorIsThePull = error.startsWith(capitalised(stick) + QStringLiteral(" was removed"));
+    const QString stoppedWith = error.isEmpty() || errorIsThePull ? QString()
+                                                                  : QStringLiteral(" It stopped with: ") + withStop(error);
 
     QString kind;
     QString text;

@@ -890,7 +890,7 @@ LibraryEditSession *CueAlignmentController::sessionToStageIn()
         return nullptr;
     }
     if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is running. Stage more once it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return nullptr;
     }
     return m_session;

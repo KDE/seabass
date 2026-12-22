@@ -33,6 +33,7 @@ TestCase {
         writePlaces: EditSessionRegistry.writePlaces
     }
     AppSettingsController { id: realAppSettings }
+    Component { id: addCueComponent; AddCueController {} }
 
     Component {
         id: pageComponent
@@ -666,6 +667,40 @@ TestCase {
             stickFixture.releaseAllBackgroundSaves();
         }
     }
+    // A real Sync save outlives its page (#371 review): Save, Back at once,
+    // and the save still ends, said on the bar.
+    function test_leaveDuringARealSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const view = createTemporaryObject(stackComponent, testCase);
+        const page = view.push(pageComponent, {width: 1100, height: 720,
+                                               rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
+                               StackView.Immediate);
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", false, 300000);
+        const list = listOf(page);
+        let row = null;
+        for (let r = 0; r < list.count && row === null; ++r) {
+            const candidate = list.itemAtIndex(r);
+            if (candidate !== null && !candidate.needsDecision) {
+                row = candidate;
+            }
+        }
+        verify(row !== null, "precondition: a track ready to sync");
+        controller.setAllIncluded(false);
+        controller.setIncluded(row.planIndex, true);
+        controller.stageSelected(false);
+        const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        const session = EditSessionRegistry.sessionFor(id);
+        tryCompare(session, "pendingCount", 1, 5000);
+        const save = findChild(page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000);
+        mouseClick(save);
+        mouseClick(findChild(page, "backButton"));
+        tryCompare(view, "depth", 1, 5000, "the page goes");
+        tryVerify(() => lineFor(id) !== null, 300000, "the save ends, said on the bar");
+        compare(lineFor(id).kind, "whole", lineFor(id).text);
+        EditSessionRegistry.dismissBackgroundResult(lineFor(id).id);
+    }
     Component {
         id: stackComponent
         StackView {
@@ -675,9 +710,9 @@ TestCase {
         }
     }
 
-    // An edit of the stick while its Sync saves: refused, saying what runs
-    // and what to do next.
-    function test_browseEditRefusedWhileSyncing() {
+    // Staging more on the Sync page while its Sync saves: refused, saying
+    // what runs and what to do next.
+    function test_stageRefusedWhileSyncing() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -715,6 +750,44 @@ TestCase {
         }
     }
 
+    // A cue added in Browse (its track panel's AddCueController) while a
+    // Sync of the stick saves in the background: refused, in the words of
+    // what runs and where to cancel it (#371 review).
+    function test_browseEditRefusedWhileSyncing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const addCue = createTemporaryObject(addCueComponent, testCase);
+        try {
+            verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
+            const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+            const before = session.pendingCount;
+            addCue.addCue("rekordbox", stick + "/PIONEER", "1", 1000, "hot", 2, "", "", false, 0, "A track");
+            verify(addCue.errorMessage.indexOf("Seabass is syncing cue points on USB Stick") >= 0, addCue.errorMessage);
+            verify(addCue.errorMessage.indexOf("press Cancel on the bar at the bottom of the window") > 0,
+                   addCue.errorMessage);
+            compare(session.pendingCount, before, "nothing staged");
+        } finally {
+            stickFixture.releaseAllBackgroundSaves();
+        }
+    }
+
+    // A batch another page staged keeps the modal save on the Sync page
+    // (#371 review): not tagged "sync", not on the bar under Sync's name.
+    function test_anotherPagesBatchStaysModal() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const addCue = createTemporaryObject(addCueComponent, testCase);
+        addCue.addCue("rekordbox", stick + "/PIONEER", "1", 1000, "hot", 2, "", "", false, 0, "A track");
+        compare(addCue.errorMessage, "", "precondition: a cue staged as Browse stages it");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", false, 300000);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        verify(session.pendingCount > 0 && session.editorOwner !== "sync", session.editorOwner);
+        compare(session.backgroundTag, "", "not tagged as Sync's");
+        compare(page.ownBatchStaged, false);
+        session.discard();
+    }
+
     // Undo Last Save stays modal, after a Sync saved in the background.
     function test_undoStaysModal() {
         const s = stagedOnAStick();
@@ -723,6 +796,7 @@ TestCase {
         s.session.saveFinished.connect(done);
         mouseClick(findChild(s.page, "saveButton"));
         tryVerify(() => summary !== null, 300000, "the save finishes");
+        compare(summary.passive, true, "the save ran on the bar");
         tryCompare(s.controller, "busy", false, 300000);
         const line = lineFor(s.id);
         if (line !== null) {

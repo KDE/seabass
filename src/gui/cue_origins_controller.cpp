@@ -837,7 +837,7 @@ void CueOriginsController::stage()
         return;
     }
     if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is running. Stage more once it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return;
     }
     std::vector<std::unique_ptr<PendingChange>> changes;

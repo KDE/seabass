@@ -1176,7 +1176,7 @@ void RekordboxExportSyncController::rememberExport()
         return;
     }
     if (s->writing()) {
-        setErrorMessage("A save is running. Try again once it has finished.");
+        setErrorMessage(s->writeRefusalText());
         return;
     }
     // The save writes everything staged; the record is saved alone.

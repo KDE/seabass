@@ -1829,6 +1829,12 @@ void theBarSaysWhatALongSaveDoesAndHowItEnded()
     result(with({{"written", 0}, {"total", 120}, {"cancelled", true}}), true, true, QStringLiteral("pulled"),
            QStringLiteral("USB Stick BLUE was removed during the sync. Nothing was written, and the changes are still "
                           "staged. Plug it back in and press Save on Sync Cue Points."));
+    // The save's own error is the pull itself: said once.
+    result(with({{"written", 0}, {"total", 120},
+                 {"error", QStringLiteral("USB Stick BLUE was removed; nothing was changed.")}}),
+           true, true, QStringLiteral("pulled"),
+           QStringLiteral("USB Stick BLUE was removed during the sync. Nothing was written, and the changes are still "
+                          "staged. Plug it back in and press Save on Sync Cue Points."));
     // Every item there already: said as SaveSummary.js says it.
     result(with({{"written", 0}, {"total", 0}, {"alreadyDone", 3}}), false, false, QStringLiteral("whole"),
            QStringLiteral("3 cue points already there on USB Stick BLUE, nothing synced."));
