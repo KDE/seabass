@@ -31,13 +31,27 @@ inline PadColour engineDefaultPadColour(int pad)
     return palette[((pad - 1) % 4 + 4) % 4];
 }
 
-// The same, spelled as the Engine reader spells a colour.
-inline std::string engineDefaultPadColourHex(int pad)
+// The player's own default for each pad, from the Cue N / Loop N cues it
+// wrote with all eight in one library.
+inline PadColour enginePlayerPadColour(int pad)
 {
-    const PadColour c = engineDefaultPadColour(pad);
-    char buf[8];
-    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", c.r, c.g, c.b);
-    return buf;
+    static constexpr PadColour palette[8] = {
+        {0xF4, 0xD3, 0x38}, {0xEF, 0x81, 0x30}, {0xAA, 0x55, 0xC4}, {0xCE, 0x32, 0x39},
+        {0x86, 0xC6, 0x4B}, {0x20, 0xC6, 0x70}, {0x00, 0xA8, 0xA9}, {0x15, 0x71, 0xE2},
+    };
+    return palette[((pad - 1) % 8 + 8) % 8];
+}
+
+// Whether `hex`, spelled as the Engine reader spells a colour, is a default
+// for the pad: the player's, or what engineDefaultPadColour() writes.
+inline bool isEngineDefaultPadColourHex(int pad, const std::string &hex)
+{
+    const auto spelled = [](const PadColour &c) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", c.r, c.g, c.b);
+        return std::string(buf);
+    };
+    return hex == spelled(enginePlayerPadColour(pad)) || hex == spelled(engineDefaultPadColour(pad));
 }
 
 }  // namespace seabass::domain

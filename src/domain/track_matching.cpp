@@ -293,7 +293,7 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming, const 
 std::vector<CuePoint> keepColoursOverEngineDefaults(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing)
 {
     for (CuePoint &cue : incoming) {
-        if (cue.kind != CuePoint::Kind::Hot || cue.color != engineDefaultPadColourHex(cue.hotCueNumber)) {
+        if (cue.kind != CuePoint::Kind::Hot || !isEngineDefaultPadColourHex(cue.hotCueNumber, cue.color)) {
             continue;
         }
         const CuePoint *had = nullptr;

@@ -2781,6 +2781,36 @@ int main(int argc, char **argv)
     }
     std::cout << "case (Engine's default pad colour is not carried back) OK\n";
 
+    // Pads 5 to 8: the player's own defaults, and pads 1 to 4 over again,
+    // which Seabass wrote there before it knew the player's.
+    {
+        const std::string player[] = {"#86C64B", "#20C670", "#00A8A9", "#1571E2"};
+        const std::string repeated[] = {"#F4D338", "#EF8130", "#AA55C4", "#CE3239"};
+        for (const auto *set : {player, repeated}) {
+            std::vector<CuePoint> rekordbox{CuePoint{CuePoint::Kind::Hot, 1, 10000.0, "#00FF00", ""}};
+            std::vector<CuePoint> engine{CuePoint{CuePoint::Kind::Hot, 1, 11000.0, "#F4D338", ""}};
+            for (int pad = 5; pad <= 8; ++pad) {
+                rekordbox.push_back({CuePoint::Kind::Hot, pad, pad * 10000.0, "", ""});
+                engine.push_back({CuePoint::Kind::Hot, pad, pad * 10000.0, set[pad - 5], ""});
+            }
+            Track r = makeTrack("r1", "song.mp3", 200.0, rekordbox);
+            Track e = makeTrack("e1", "song.mp3", 200.0, engine);
+            r.format = "rekordbox";
+            e.format = "engine";
+            const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
+            assert(plan.needsChoice);
+            int seen = 0;
+            for (const CuePoint &c : plan.cuesIfBWins) {
+                if (c.hotCueNumber >= 5) {
+                    ++seen;
+                    assert(c.color.empty() && "a default on pads 5 to 8 leaves no colour");
+                }
+            }
+            assert(seen == 4);
+        }
+    }
+    std::cout << "case (Engine's defaults on pads 5 to 8, both sets) OK\n";
+
     // The same without a question: Engine's cue goes onto a 0:00 cue
     // rekordbox's export left on the pad, which keeps having no colour.
     {
