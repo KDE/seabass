@@ -32,7 +32,11 @@
 // - case 7: the note now names other records: refused, nothing written.
 // - case 8: the note is gone (undone elsewhere): nothing put back, saved.
 // - case 9: a save in two halves cut off in its second: only the second
-//   half is put back, the first stays saved.
+//   half is put back, the first stays saved, and Undo Last Save takes
+//   back both. Once with room on the stick and once with the stick short
+//   of room, where every save frees room by deleting older automatic
+//   backups: the first half's backup is not one of them. Both measured
+//   as set here, whatever the disk the test runs on has free.
 // - case 10: byte for byte: every file the cut-off save touched, in each
 //   format's folder, is as before it, and the files it made are gone.
 // - case 11: Cancel during the check ends at once.
@@ -68,9 +72,11 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -512,37 +518,43 @@ int main(int argc, char **argv)
     }
 
     // ---- 9. two halves, cut off in the second: the first stays saved -----------------------------------
-    {
-        Stick stick(scratch / "nine");
-        LibraryEditSession *session = open(QStringLiteral("lib-s5-nine"), stick);
+    for (const bool tight : {false, true}) {
+        const std::string c9 = tight ? "case 9b (short of room)" : "case 9";
+        seabass::infrastructure::backup::StickSpace space;
+        space.capacityBytes = std::uint64_t{64} << 30;
+        space.freeBytes = tight ? 1 : std::uint64_t{60} << 30;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        Stick stick(scratch / (tight ? "nine-tight" : "nine"));
+        LibraryEditSession *session = open(QString::fromStdString(tight ? "lib-s5-nine-tight" : "lib-s5-nine"), stick);
         const std::string TreeLine = "the tree edit\n";
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         pulled = false;
         check(session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first"))),
-              "case 9: the first edit stages");
+              c9 + ": the first edit stages");
         check(session->stage(std::make_unique<LineChange>(stick.files(), true, TreeLine, QStringLiteral("test:tree"), true)),
-              "case 9: the tree edit stages");
+              c9 + ": the tree edit stages");
         session->save();
         const QVariantMap cut = finishOne(finished);
         session->setStickPresent(false, QStringLiteral("hardware"));
         check(!cut.value("error").toString().isEmpty() && session->pendingCount() == 1
                   && stick.lines() == std::vector<int>{1, 1, 1} && stick.lines(TreeLine) == std::vector<int>{1, 0, 0},
-              "case 9: the first half is in, the second cut off (lines " + said(stick.lines()) + "/ "
+              c9 + ": the first half is in, the second cut off (lines " + said(stick.lines()) + "/ "
                   + said(stick.lines(TreeLine)) + ")");
         pulled = false;
         session->setStickPresent(true, QStringLiteral("hardware"));
         const QVariantMap summary = carryOn(session);
         check(summary.value("error").toString().isEmpty(),
-              "case 9: the save ends well: " + summary.value("error").toString().toStdString());
+              c9 + ": the save ends well: " + summary.value("error").toString().toStdString());
         check(stick.lines() == std::vector<int>{1, 1, 1} && stick.lines(TreeLine) == std::vector<int>{1, 1, 1},
-              "case 9: the first half stays saved, the second is in once (lines " + said(stick.lines()) + "/ "
+              c9 + ": the first half stays saved, the second is in once (lines " + said(stick.lines()) + "/ "
                   + said(stick.lines(TreeLine)) + ")");
-        check(session->pendingCount() == 0, "case 9: nothing staged");
+        check(session->pendingCount() == 0, c9 + ": nothing staged");
         const QVariantMap undone = undo(session);
         check(undone.value("error").toString().isEmpty() && stick.asBefore(),
-              "case 9: Undo Last Save takes the stick back to before both halves (lines " + said(stick.lines()) + "/ "
+              c9 + ": Undo Last Save takes the stick back to before both halves (lines " + said(stick.lines()) + "/ "
                   + said(stick.lines(TreeLine)) + ") " + undone.value("error").toString().toStdString());
-        std::cout << "case 9 (two halves, cut off in the second: the first stays saved) done\n";
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        std::cout << c9 << " (two halves, cut off in the second: the first stays saved) done\n";
     }
 
     // ---- 10. byte for byte, in every format's folder; made files gone ----------------------------------

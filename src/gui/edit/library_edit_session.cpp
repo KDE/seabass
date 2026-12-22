@@ -1133,10 +1133,20 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // The second half of one click spares the first half's records when
     // the stick is tight, and names them in the stick's note of a save in
     // progress: Undo Last Save restores them too, after a crash as well.
+    // So does Carry On, putting back and then saving the rest of a click
+    // cut off in its second half: onSaveFinished() keeps the first half's
+    // backups first in m_lastBackups as for a second half, and the
+    // records it puts back from (m_carryOnKept) are the ones its undo
+    // needs. Without this the tidy-up of a stick short of room deleted
+    // the first half's record, and Undo Last Save took back only half.
     std::vector<std::string> spare;
-    if (m_savingHalf == SaveHalf::Second) {
-        for (const UndoableBackup &backup : m_lastBackups) {
-            spare.push_back(backup.id.toStdString());
+    if (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Restoring || m_carryOn == CarryOn::Saving) {
+        for (const auto *backups : {&m_lastBackups, &m_carryOnKept}) {
+            for (const UndoableBackup &backup : *backups) {
+                if (std::find(spare.begin(), spare.end(), backup.id.toStdString()) == spare.end()) {
+                    spare.push_back(backup.id.toStdString());
+                }
+            }
         }
     }
     // What Undo Last Save restores as Save is pressed: a prune of old
