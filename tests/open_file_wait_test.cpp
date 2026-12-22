@@ -508,18 +508,14 @@ int main(int argc, char **argv)
             check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before", "which puts m.db back");
         }
     }
-    // The session that made the save still holds it as interrupted: in
-    // Seabass it went with the quit. Its next Save would put the save back
-    // first (#232 S5); it is put back here by its own Undo, from the same
-    // backup, so what follows starts from a whole stick.
-    const auto putBackAsTheRestartDid = [&] {
-        session->discard();
-        finished.clear();
-        session->undoLastSave();
-        ended([&] { return error().empty() && !session->interruptedSave() && read(db) == "before"; },
-              "the session that made the save puts back the same backup");
-    };
-    putBackAsTheRestartDid();
+    // The session that made the save went with the quit in Seabass. Here
+    // it lives on: its cut-off save holds the next Save back until Carry
+    // On (#232 S5), though the restart has already put the stick back.
+    // Discard lets go of the cut-off save, and leaves the stick as it is.
+    check(session->saveFinishesInterruptedFirst() && read(db) == "before",
+          "the session that made the save asks for Carry On before its next save");
+    session->discard();
+    check(!session->saveFinishesInterruptedFirst() && read(db) == "before", "and Discard lets go of the cut-off save");
     // An Undo. Its sentences are its own, and one that is cancelled is
     // offered again, not left behind as a change to save.
     const fs::path pdb = pioneer / "rekordbox" / "export.pdb";
@@ -586,7 +582,7 @@ int main(int argc, char **argv)
         EditSessionRegistry last(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks4"));
         check(!openedAgain(last)->canUndo(), "and is then no longer offered");
     }
-    putBackAsTheRestartDid();
+    check(!session->saveFinishesInterruptedFirst(), "an undo cut off by the quit asks for no Carry On");
 
     // The file an undo removes is in Seabass's own player, which lets go.
     {

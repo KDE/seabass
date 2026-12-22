@@ -83,6 +83,9 @@ class EditSessionRegistry : public QObject
     // library or a blank drive (#342).
     Q_PROPERTY(bool stickJobRunning READ stickJobRunning NOTIFY stateChanged)
     Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY stateChanged)
+    // A dirty session whose last save was cut off (#232): Save All then
+    // first puts back what that save wrote, and the quit dialog says so.
+    Q_PROPERTY(bool carryOnBeforeSave READ carryOnBeforeSave NOTIFY stateChanged)
     // Imports waiting their turn in an import queue (TrackImportController),
     // all pages together: closing the window drops them, so it asks first.
     Q_PROPERTY(int queuedImports READ queuedImports NOTIFY queuedImportsChanged)
@@ -146,6 +149,7 @@ public:
     QString jobStickName(const QString &mountPoint) const;
     QString holdingActivity() const;
     bool anyDirty() const;
+    bool carryOnBeforeSave() const;
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;
     void setMediaController(QObject *controller);
@@ -448,7 +452,10 @@ public:
     void leaveDirectWriteNothingWritten(const QString &libraryId, bool eraseMark);
 
     Q_INVOKABLE void refreshLocks();
-    Q_INVOKABLE void saveAll();
+    // carryOnAsked: the user was told that a session whose last save was
+    // cut off first gets that save put back (carryOnBeforeSave). Without
+    // it such a session refuses to save, and says why.
+    Q_INVOKABLE void saveAll(bool carryOnAsked = false);
     Q_INVOKABLE void discardAll();
     Q_INVOKABLE void acknowledgeStickReturned();
 

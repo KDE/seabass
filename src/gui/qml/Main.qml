@@ -265,8 +265,13 @@ ApplicationWindow {
                  + (EditSessionRegistry.queuedImports > 0 ? " " + window.queuedImportsText() : "")
                  // A page whose Save removes something for good says what
                  // here too: this Save does not ask again.
-                 + ((StackLeave.hostOf(stackView.currentItem)?.asksBeforeSave ?? false)
+                 + ((StackLeave.hostOf(stackView.currentItem)?.saveConfirmText ?? "").length > 0
                     ? " Save means: " + StackLeave.hostOf(stackView.currentItem).saveConfirmText : "")
+                 // Save All puts back a cut-off save first (#232): said
+                 // here, as this Save does not ask again.
+                 + (EditSessionRegistry.carryOnBeforeSave
+                    ? " The last save to the stick did not finish: Save first puts back what it had written, "
+                      + "checks the stick, and then saves your changes." : "")
         saveText: "Save"
         discardText: "Discard Changes"
         goOnText: "Close Seabass"
@@ -279,7 +284,7 @@ ApplicationWindow {
                 return;
             }
             EditSessionRegistry.quitAfterSave = true;
-            EditSessionRegistry.saveAll();
+            EditSessionRegistry.saveAll(EditSessionRegistry.carryOnBeforeSave);
         }
         onDiscardRequested: {
             EditSessionRegistry.discardAll();

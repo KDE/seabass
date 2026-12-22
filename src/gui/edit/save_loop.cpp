@@ -793,6 +793,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     ctx.progress().finish();
     result.unfinished = !result.error.isEmpty() && ctx.noteStands();
     result.backups = ctx.takeBackups();
+    result.carryOnStamps = ctx.carryOnStamps();
     return result;
 }
 

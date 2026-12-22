@@ -44,6 +44,7 @@ TestCase {
             property bool interruptedSave: false
             property bool saveFinishesInterruptedFirst: false
             function save() { calls.push("save"); }
+            function confirmCarryOn() { calls.push("confirmCarryOn"); }
             function saveInBackground() { calls.push("saveInBackground"); }
             signal writeRefused(string message)
             function discard() { calls.push("discard"); dirty = false; pendingCount = 0; state = "idle"; }
@@ -714,12 +715,13 @@ TestCase {
         const confirm = findByObjectName(host, "saveConfirmDialog");
         carryOn.clicked();
         tryVerify(() => confirm.opened, 5000, "Carry On asks first");
-        verify(confirm.headline.indexOf("first puts back") >= 0, confirm.headline);
+        verify(confirm.headline.indexOf("puts back what that save had written") >= 0, confirm.headline);
         verify(confirm.headline.indexOf("checks the stick") >= 0, confirm.headline);
         compare(session.calls.indexOf("save"), -1, "nothing is written before the answer");
         mouseClick(findChild(confirm, "confirmSaveButton"));
         tryCompare(confirm, "opened", false);
         compare(session.calls[session.calls.length - 1], "save");
+        compare(session.calls[session.calls.length - 2], "confirmCarryOn", "the yes is given just before the save");
 
         // Changes another page staged are not this page's to carry on.
         session.editorOwner = "other";

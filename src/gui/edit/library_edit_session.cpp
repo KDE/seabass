@@ -80,6 +80,33 @@ void LibraryEditSession::setFollowUpHookForTesting(std::function<void(FollowUpPo
 
 namespace
 {
+// Set by a test while no save runs; read on the main thread.
+int &carryOnCheckLimit()
+{
+    static int milliseconds = 60000;
+    return milliseconds;
+}
+
+// Set by a test while no save runs; copied into the check's worker.
+LibraryEditSession::CarryOnCheck &carryOnCheckForTesting()
+{
+    static LibraryEditSession::CarryOnCheck check;
+    return check;
+}
+}  // namespace
+
+void LibraryEditSession::setCarryOnCheckLimitForTesting(int milliseconds)
+{
+    carryOnCheckLimit() = milliseconds;
+}
+
+void LibraryEditSession::setCarryOnCheckForTesting(CarryOnCheck check)
+{
+    carryOnCheckForTesting() = std::move(check);
+}
+
+namespace
+{
 
 // Bridges the worker's progress and status lines to the session on the
 // GUI thread (same lifetime rule as QtProgressReporter: owned by the
@@ -802,6 +829,8 @@ void LibraryEditSession::save()
     if (!m_writing && !undoing) {
         emit aboutToSave();
     }
+    // Used up by this call, whatever comes of it.
+    const bool carryOnConfirmed = std::exchange(m_carryOnConfirmed, false);
     if (m_writing || m_changes.empty()) {
         return;
     }
@@ -851,8 +880,17 @@ void LibraryEditSession::save()
     // part of it is on the stick, all of it is still staged. Saved on top,
     // the changes would land twice where they had landed, and the formats
     // would disagree (#232). So first back to before it, then a check of
-    // the stick, then the changes (startCarryOn()).
+    // the stick, then the changes (startCarryOn()). Only once the user
+    // said yes to it (confirmCarryOn()): a save nobody asked about -- Save
+    // All on quit, a background save, the sync baseline -- puts nothing
+    // back.
     if (!undoing && saveFinishesInterruptedFirst()) {
+        if (!carryOnConfirmed) {
+            refuse(QStringLiteral("The last save to this stick did not finish. Nothing was written. Open the page "
+                                  "with your changes and press Carry On: Seabass then puts back what that save "
+                                  "wrote and saves your changes again"));
+            return;
+        }
         startCarryOn();
         return;
     }
@@ -1397,6 +1435,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 result.error = QString::fromStdString(e.what());
                 result.unfinished = ctx->noteStands();
                 result.backups = ctx->takeBackups();
+                result.carryOnStamps = ctx->carryOnStamps();
             }
             save_activity::stage(QStringLiteral("worker: loop returned"));
             // Here, not in onSaveFinished(): the prefetches this save kept
@@ -1571,15 +1610,30 @@ void LibraryEditSession::onSaveFinished()
     // after it, the answer was always "none", and a save that could not go
     // back took the stick's note with it (#278).
     const bool madeBackups = !result.backups.empty();
+    // A save cut off with its rollback failed too, on a stick known by a
+    // strong id: Carry On may put back exactly this save's part (#232).
+    // Its backups are taken before they move below.
+    const bool cutOff = !undoRan && !m_savingUndo && !finished && result.unfinished && madeBackups
+                        && !m_stickIdentity.isEmpty();
+    std::optional<CutOffSave> cutOffSave;
+    if (cutOff) {
+        cutOffSave = CutOffSave{result.backups, {}, {}, m_stickIdentity, result.carryOnStamps};
+        for (const UndoableBackup &backup : result.backups) {
+            cutOffSave->ids.insert(backup.id.toStdString());
+        }
+    }
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && !m_savingUndo && !nothingRun && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
+    } else if (!undoRan && !m_savingUndo && !nothingRun
+               && (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Saving) && (finished || madeBackups)) {
         // The second half of one click, in, or failed with its own way
         // back failed too: Undo Last Save takes back the click, so the
         // first half's backups stay, the second's after them. The undo
         // restores the last first, so a file both halves backed up comes
         // back as the first half found it, before the click. (One that
         // went back whole kept no backups and leaves the first half's.)
+        // The same after a carry on: the backups it kept (m_carryOnKept,
+        // put back into m_lastBackups by its restore) stay first.
         m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
                              std::make_move_iterator(result.backups.end()));
     } else if (!undoRan && !m_savingUndo && !nothingRun && (finished || madeBackups)) {
@@ -1598,6 +1652,27 @@ void LibraryEditSession::onSaveFinished()
         m_interruptedSave = false;
     } else if (!finished && (madeBackups || result.unfinished)) {
         m_interruptedSave = !m_lastBackups.empty();
+    }
+    if (cutOffSave) {
+        m_carryOnKept.clear();
+        for (const UndoableBackup &backup : m_lastBackups) {
+            cutOffSave->allowedIds.insert(backup.id.toStdString());
+            if (!cutOffSave->ids.contains(backup.id.toStdString())) {
+                m_carryOnKept.push_back(backup);
+            }
+        }
+        m_cutOff = std::move(cutOffSave);
+    } else if (m_carryOn == CarryOn::Restoring) {
+        // Said below.
+    } else if (finished && !nothingRun) {
+        m_cutOff.reset();
+        m_carryOnKept.clear();
+    } else if (m_cutOff && !finished && m_savingUndo && madeBackups) {
+        // Undo Last Save failed on top of the cut-off save: the stick holds
+        // part of that undo now, and nothing tells what Carry On would
+        // put back over it.
+        m_cutOff.reset();
+        m_carryOnKept.clear();
     }
     emit canUndoChanged();
 
@@ -1765,6 +1840,47 @@ void LibraryEditSession::onSaveFinished()
         // save wrote is back as it was before it. The changes are saved
         // only once the stick has been looked at (checkBeforeCarryingOn()).
         const bool restored = finished && !result.cancelled && undoRan;
+        if (restored) {
+            // Back to before the cut-off save: what Undo Last Save takes
+            // back now is what stood before it.
+            m_cutOff.reset();
+            m_lastBackups = std::exchange(m_carryOnKept, {});
+            m_interruptedSave = false;
+            emit canUndoChanged();
+        } else if (m_cutOff && (madeBackups || result.unfinished)) {
+            // The restore wrote some of it and could not go back: compared
+            // next time against what the restore left, whose own records
+            // the note names too.
+            for (const UndoableBackup &backup : result.backups) {
+                m_cutOff->allowedIds.insert(backup.id.toStdString());
+            }
+            std::map<std::string, std::size_t> at;
+            for (std::size_t i = 0; i < m_cutOff->stamps.known.size(); ++i) {
+                at[m_cutOff->stamps.known[i].first] = i;
+            }
+            for (const auto &[path, stamp] : result.carryOnStamps.known) {
+                if (const auto it = at.find(path); it != at.end()) {
+                    m_cutOff->stamps.known[it->second].second = stamp;
+                } else {
+                    m_cutOff->stamps.known.emplace_back(path, stamp);
+                }
+                std::erase(m_cutOff->stamps.unknown, path);
+            }
+            for (const std::string &path : result.carryOnStamps.unknown) {
+                if (const auto it = at.find(path); it != at.end()) {
+                    m_cutOff->stamps.known.erase(m_cutOff->stamps.known.begin() + static_cast<std::ptrdiff_t>(it->second));
+                    at.clear();
+                    for (std::size_t i = 0; i < m_cutOff->stamps.known.size(); ++i) {
+                        at[m_cutOff->stamps.known[i].first] = i;
+                    }
+                }
+                if (std::find(m_cutOff->stamps.unknown.begin(), m_cutOff->stamps.unknown.end(), path)
+                    == m_cutOff->stamps.unknown.end()) {
+                    m_cutOff->stamps.unknown.push_back(path);
+                }
+            }
+            emit canUndoChanged();
+        }
         if (restored && !m_cancelRequested) {
             checkBeforeCarryingOn();
             return;
@@ -1772,7 +1888,9 @@ void LibraryEditSession::onSaveFinished()
         const QString why = result.error.trimmed();
         endCarryOn(why.isEmpty()
                        ? QString()
-                       : QStringLiteral("Seabass could not first put back what the interrupted save had written: %1")
+                       : QStringLiteral("Seabass could not first put back what the save that did not finish had "
+                                        "written: %1. Check that the stick is plugged in and press Carry On again, "
+                                        "or discard your changes")
                              .arg(why),
                    result.cancelled || m_cancelRequested, restored);
         return;
@@ -1781,8 +1899,7 @@ void LibraryEditSession::onSaveFinished()
         m_carryOn = CarryOn::None;
         const QString notes = summary.value(QStringLiteral("notes")).toString();
         summary[QStringLiteral("notes")] =
-            QStringLiteral("Seabass first put back what the interrupted save had written, from its backup.")
-            + (notes.isEmpty() ? QString() : QLatin1Char('\n') + notes);
+            std::exchange(m_carryOnNote, {}) + (notes.isEmpty() ? QString() : QLatin1Char('\n') + notes);
     }
     m_lastSummary = summary;
 
@@ -1815,16 +1932,39 @@ void LibraryEditSession::onSaveFinished()
 
 bool LibraryEditSession::saveFinishesInterruptedFirst() const
 {
-    return m_interruptedSave && !m_lastBackups.empty();
+    // Only a save known to be cut off (onSaveFinished() keeps what it
+    // wrote apart): a save that failed and went back whole, or one whose
+    // stick was not known by a strong id, offers no Carry On.
+    return m_cutOff.has_value();
+}
+
+QStringList LibraryEditSession::carryOnUnknownFiles() const
+{
+    QStringList files;
+    if (m_cutOff) {
+        for (const std::string &path : m_cutOff->stamps.unknown) {
+            files << pathToQString(pathFromUtf8(path).filename());
+        }
+    }
+    return files;
+}
+
+void LibraryEditSession::confirmCarryOn()
+{
+    // Used up by the next save() (and by no other): the user said yes to
+    // putting back what the cut-off save wrote.
+    m_carryOnConfirmed = true;
 }
 
 void LibraryEditSession::startCarryOn()
 {
-    // The same restore Undo Last Save runs, while the changes stay staged
-    // as they are: m_changes is not touched, and the restore is the only
-    // change of this first step. Said as the user's save throughout.
-    m_carryOn = CarryOn::Restoring;
-    ++m_carryOnGeneration;
+    // First the stick is compared with what the cut-off save left: its
+    // note, its files. Only a stick still as it was gets that save put
+    // back, by the same restore Undo Last Save runs, while the changes
+    // stay staged as they are (m_changes is not touched). Said as the
+    // user's save throughout.
+    m_carryOn = CarryOn::Comparing;
+    const quint64 generation = ++m_carryOnGeneration;
     m_savingUnit = m_changes.front()->unit();
     m_savingVerb = m_changes.front()->verb();
     m_savingOwner = m_changes.front()->owner();
@@ -1834,22 +1974,127 @@ void LibraryEditSession::startCarryOn()
     m_savingHalf = SaveHalf::None;
     m_barFrom = 0;
     m_barTo = 0;
-    qCInfo(lcSave) << "session: the last save was interrupted, putting back what it wrote before saving";
-    startSave({std::make_shared<RestoreBackupsChange>(m_lastBackups)});
+    qCInfo(lcSave) << "session: the last save was cut off, comparing the stick with what it left";
+    setWriting(true);
+    setWriteProgress(QStringLiteral("Checking what the save that did not finish left on the stick"), 0, 0);
+
+    const std::string backupDir = m_cutOff->backups.front().backupDir.toStdString();
+    const std::set<std::string> ids = m_cutOff->ids;
+    const std::set<std::string> allowed = m_cutOff->allowedIds;
+    const auto known = m_cutOff->stamps.known;
+    QtConcurrent::run([backupDir, ids, allowed, known]() -> CarryOnComparison {
+        CarryOnComparison cmp{CarryOnComparison::Found::Same, {}};
+        try {
+            const std::vector<std::string> records = infrastructure::backup::interruptedSaveRecords(backupDir);
+            if (records.empty()) {
+                cmp.found = CarryOnComparison::Found::NoteGone;
+                return cmp;
+            }
+            const std::set<std::string> named(records.begin(), records.end());
+            const bool allThere = std::all_of(ids.begin(), ids.end(), [&](const std::string &id) {
+                return named.contains(id);
+            });
+            const bool onlyOurs = std::all_of(named.begin(), named.end(), [&](const std::string &id) {
+                return ids.contains(id) || allowed.contains(id);
+            });
+            if (!allThere || !onlyOurs) {
+                cmp.found = CarryOnComparison::Found::NoteOther;
+                return cmp;
+            }
+            for (const auto &[path, stamp] : known) {
+                const auto now = SaveContext::stampForCarryOn(path);
+                if (!now || !(*now == stamp)) {
+                    cmp.found = CarryOnComparison::Found::Changed;
+                    cmp.changed << pathToQString(pathFromUtf8(path).filename());
+                }
+            }
+        } catch (const std::exception &e) {
+            cmp.found = CarryOnComparison::Found::Changed;
+            cmp.changed << QStringLiteral("the backups folder (%1)").arg(QString::fromUtf8(e.what()));
+        }
+        return cmp;
+    }).then(this, [this, generation](const CarryOnComparison &cmp) {
+        carryOnCompared(generation, cmp);
+    });
+    // As for the check below: no answer in time is no stick to save to.
+    // The worker keeps running until its read returns; what it says then
+    // is dropped by the generation.
+    QTimer::singleShot(carryOnCheckLimit(), this, [this, generation] {
+        carryOnCompared(generation,
+                        CarryOnComparison{CarryOnComparison::Found::Changed,
+                                          {QStringLiteral("the stick, which could not be read in time")}});
+    });
+}
+
+void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnComparison &cmp)
+{
+    if (m_carryOn != CarryOn::Comparing || generation != m_carryOnGeneration) {
+        return;
+    }
+    ++m_carryOnGeneration;
+    if (m_cancelRequested) {
+        endCarryOn(QString(), true, false);
+        return;
+    }
+    switch (cmp.found) {
+    case CarryOnComparison::Found::NoteGone:
+        // Undone or finished elsewhere (another computer, an older
+        // Seabass): nothing of that save is left to put back, and the
+        // backups this session kept no longer describe the stick.
+        m_cutOff.reset();
+        m_carryOnKept.clear();
+        m_lastBackups.clear();
+        m_interruptedSave = false;
+        emit canUndoChanged();
+        m_carryOnNote = QStringLiteral("The save that did not finish had already been dealt with elsewhere, so "
+                                       "Seabass put nothing back before saving.");
+        m_carryOn = CarryOn::Saving;
+        m_savingUndo = false;
+        m_sourceReads.reset();
+        beginSave();
+        return;
+    case CarryOnComparison::Found::NoteOther:
+        m_cutOff.reset();
+        m_lastBackups = std::exchange(m_carryOnKept, {});
+        m_interruptedSave = false;
+        emit canUndoChanged();
+        endCarryOn(QStringLiteral("The backup of the save that did not finish is no longer on the stick as Seabass "
+                                  "left it, so Seabass cannot put back what that save wrote. Save again to save "
+                                  "your changes over it, or discard them"),
+                   false, false);
+        return;
+    case CarryOnComparison::Found::Changed:
+        // Kept: nothing was written, and the user decides.
+        endCarryOn(QStringLiteral("Since the save that did not finish, something else changed %1 on the stick. "
+                                  "Seabass did not write anything. To keep the stick as it is now, discard your "
+                                  "changes. To go back to before that save, discard your changes and use Undo "
+                                  "Last Save")
+                       .arg(cmp.changed.join(QStringLiteral(", "))),
+                   false, false);
+        return;
+    case CarryOnComparison::Found::Same:
+        break;
+    }
+    m_carryOn = CarryOn::Restoring;
+    qCInfo(lcSave) << "session: putting back what the save that did not finish wrote before saving";
+    startSave({std::make_shared<RestoreBackupsChange>(m_cutOff->backups)});
 }
 
 void LibraryEditSession::checkBeforeCarryingOn()
 {
-    // Still writing, and still holding what the save holds: nothing gets
-    // in between the restore and the changes.
+    // Still writing as far as this session goes, but the stick write
+    // locks went with the restore's worker (unless a caller holds them in
+    // m_heldStickLocks): another program could write in this window. The
+    // refusal asked again below, and the save's own checks, are what
+    // stand between the check and the changes.
     m_carryOn = CarryOn::Checking;
     const quint64 generation = ++m_carryOnGeneration;
     setWriteProgress(QStringLiteral("Checking the stick before saving your changes"), 0, 0);
     const std::string rekordbox = m_rekordboxPath.toStdString();
     const std::string engine = m_enginePath.toStdString();
-    QtConcurrent::run([rekordbox, engine]() -> std::vector<std::string> {
+    QtConcurrent::run([rekordbox, engine, check = carryOnCheckForTesting()]() -> std::vector<std::string> {
         try {
-            return stickProblemsBeforeCarryingOn(rekordbox, engine);
+            return check ? check(rekordbox, engine) : stickProblemsBeforeCarryingOn(rekordbox, engine);
         } catch (const std::exception &e) {
             return {std::string("the stick could not be checked (") + e.what() + ")"};
         } catch (...) {
@@ -1860,7 +2105,10 @@ void LibraryEditSession::checkBeforeCarryingOn()
     });
     // A stick that hangs the read is no stick to save to: no answer in
     // time counts as one that could not be checked.
-    QTimer::singleShot(kCarryOnCheckLimit, this, [this, generation] {
+    // The worker keeps running until its read returns, after endCarryOn()
+    // let go of m_writing and the locks. It only reads, holds nothing of
+    // this session's, and what it says then is dropped by the generation.
+    QTimer::singleShot(carryOnCheckLimit(), this, [this, generation] {
         carryOnChecked(generation, {std::string("the stick could not be checked in time")});
     });
 }
@@ -1898,6 +2146,8 @@ void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<st
         return;
     }
     m_carryOn = CarryOn::Saving;
+    m_carryOnNote = QStringLiteral("Seabass first put back what the save that did not finish had written, from "
+                                   "its backup.");
     m_sourceReads.reset();
     beginSave();
 }
@@ -2059,6 +2309,13 @@ void LibraryEditSession::discard()
     }
     bool hadChanges = !m_changes.empty();
     m_changes.clear();
+    // Nothing left to carry on with: what the cut-off save wrote stays,
+    // and Undo Last Save takes it back.
+    if (m_cutOff) {
+        m_cutOff.reset();
+        m_carryOnKept.clear();
+        emit canUndoChanged();
+    }
     // Discarded after a return that could not be trusted: if the stick at
     // the root now verifies as this one, the page can stage again.
     reverifyReturn();
@@ -2079,6 +2336,12 @@ void LibraryEditSession::cancelWrite()
     }
     m_cancelRequested = true;
     m_writeCancel.cancel();
+    // Comparing or checking writes nothing: it ends now, not when a slow
+    // read returns.
+    if (m_carryOn == CarryOn::Comparing || m_carryOn == CarryOn::Checking) {
+        endCarryOn(QString(), true, m_carryOn == CarryOn::Checking);
+        return;
+    }
     // A save waiting for background reads to let go of the stick sees it
     // at once (#229).
     application::PrefetchRegistry::instance().wakeWriters();

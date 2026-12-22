@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <atomic>
 #include <memory>
@@ -92,8 +94,14 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(bool interruptedSave READ interruptedSave NOTIFY canUndoChanged)
     // Save first puts back what that interrupted save wrote, from its
     // backups, checks the stick, and only then saves what is staged
-    // (#232): a page asks before it, and says so.
+    // (#232): a page asks before it, and says so. Only for a save of this
+    // session cut off on a stick known by a strong id (m_cutOff): one
+    // adopted from the stick's note is offered as Undo, never carried on.
     Q_PROPERTY(bool saveFinishesInterruptedFirst READ saveFinishesInterruptedFirst NOTIFY canUndoChanged)
+    // The files the cut-off save touched whose state Seabass could not see
+    // when it stopped (names only): the page's question names them, since
+    // Carry On cannot tell whether something else wrote them since.
+    Q_PROPERTY(QStringList carryOnUnknownFiles READ carryOnUnknownFiles NOTIFY canUndoChanged)
     Q_PROPERTY(bool stickPresent READ stickPresent NOTIFY stickPresenceChanged)
     Q_PROPERTY(QString stickIdentityStrength READ stickIdentityStrength NOTIFY stickPresenceChanged)
     // {written, total, unit, cancelled, error} of the last save.
@@ -190,6 +198,18 @@ public:
     const std::vector<UndoableBackup> &lastSaveBackups() const { return m_lastBackups; }
     bool interruptedSave() const { return m_interruptedSave; }
     bool saveFinishesInterruptedFirst() const;
+    QStringList carryOnUnknownFiles() const;
+    // The user said yes to Carry On: the next save() may put back what the
+    // cut-off save wrote. Without it save() refuses while
+    // saveFinishesInterruptedFirst() holds, whoever calls it (Save All on
+    // quit, a background save, the sync baseline), so nothing is put back
+    // that the user was not asked about. One save() uses it up.
+    Q_INVOKABLE void confirmCarryOn();
+    // For tests: the time limit of the checks before a carry on, and the
+    // check of the stick itself (nullptr for the real one).
+    static void setCarryOnCheckLimitForTesting(int milliseconds);
+    using CarryOnCheck = std::function<std::vector<std::string>(const std::string &, const std::string &)>;
+    static void setCarryOnCheckForTesting(CarryOnCheck check);
     bool stickPresent() const { return m_stickPresent; }
     QString stickIdentityStrength() const { return m_stickIdentityStrength; }
     // The returned stick is known to be the very one that was pulled: its
@@ -377,10 +397,19 @@ private:
     void startSave(std::vector<std::shared_ptr<PendingChange>> changes);
     // save() past its refusals: the halves, then startSave().
     void beginSave();
-    // Save after an interrupted save (#232): the restore, the check, then
+    // Save after an interrupted save (#232): the comparison of the stick
+    // with what the cut-off save left, the restore, the check, then
     // beginSave(); any step that does not go ends the save with the
     // changes still staged (endCarryOn()).
     void startCarryOn();
+    struct CarryOnComparison
+    {
+        enum class Found { Same, NoteGone, NoteOther, Changed };
+        Found found = Found::Same;
+        QStringList changed;  // file names, Found::Changed
+    };
+    void carryOnCompared(quint64 generation, const CarryOnComparison &comparison);
+    void restoreForCarryOn();
     void checkBeforeCarryingOn();
     void carryOnChecked(quint64 generation, const std::vector<std::string> &problems);
     void endCarryOn(const QString &error, bool cancelled, bool restored);
@@ -422,11 +451,29 @@ private:
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;
     // Where a Save after an interrupted save is (startCarryOn()).
-    enum class CarryOn { None, Restoring, Checking, Saving };
+    enum class CarryOn { None, Comparing, Restoring, Checking, Saving };
     CarryOn m_carryOn = CarryOn::None;
-    // Which answer of the check (or its time limit) is still awaited.
+    // Which answer of a check (or its time limit) is still awaited.
     quint64 m_carryOnGeneration = 0;
-    static constexpr int kCarryOnCheckLimit = 60000;
+    // A save of this session that a pull (or a write error) cut off and
+    // whose rollback could not run either: what Carry On needs to put it
+    // back, and only it. In a save of two halves that is the half that was
+    // cut off: the first stands, and was reported as saved.
+    struct CutOffSave
+    {
+        std::vector<UndoableBackup> backups;     // this save's, restored by Carry On
+        std::set<std::string> ids;               // their record ids, all in the note
+        std::set<std::string> allowedIds;        // what else the note may name
+        QString strongId;                        // the stick it was cut off on
+        CarryOnStamps stamps;                    // its files, as it last saw them
+    };
+    std::optional<CutOffSave> m_cutOff;
+    // m_lastBackups that are no part of m_cutOff (a first half's): after a
+    // carry on they stay, so Undo Last Save still takes back the click.
+    std::vector<UndoableBackup> m_carryOnKept;
+    bool m_carryOnConfirmed = false;
+    // Said at the head of the carry-on save's summary.
+    QString m_carryOnNote;
     // Offers Undo for a save a pulled stick left unfinished, found by the
     // note the save leaves in the stick's backups folder.
     void adoptInterruptedSave();

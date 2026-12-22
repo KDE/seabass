@@ -348,6 +348,16 @@ bool EditSessionRegistry::anyDirty() const
     return false;
 }
 
+bool EditSessionRegistry::carryOnBeforeSave() const
+{
+    for (const auto &[id, session] : m_sessions) {
+        if (session->dirty() && session->saveFinishesInterruptedFirst()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
 {
     const std::string mount = mountPoint.toStdString();
@@ -1432,10 +1442,13 @@ void EditSessionRegistry::refreshLocks()
     }
 }
 
-void EditSessionRegistry::saveAll()
+void EditSessionRegistry::saveAll(bool carryOnAsked)
 {
     for (auto &[id, session] : m_sessions) {
         if (session->dirty() && !session->writing()) {
+            if (carryOnAsked && session->saveFinishesInterruptedFirst()) {
+                session->confirmCarryOn();
+            }
             session->save();
         }
     }

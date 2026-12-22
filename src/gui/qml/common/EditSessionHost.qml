@@ -100,8 +100,17 @@ Item {
     // staged (#232). Asked first, every time, with the same question.
     readonly property bool saveFinishesInterruptedFirst: !!host.session
         && host.session.saveFinishesInterruptedFirst === true && host.ownsStagedChanges
-    readonly property string interruptedFirstText: "The last save to this stick did not finish. Seabass first puts back "
-        + "what it had written, from the backup it made, checks the stick, and then saves your changes."
+    // The files that save had no reading of when it was cut off: Seabass
+    // cannot tell whether something else changed them since.
+    readonly property var carryOnUnknownFiles: host.session && host.session.carryOnUnknownFiles !== undefined
+        ? host.session.carryOnUnknownFiles : []
+    readonly property string interruptedFirstText: "The last save to this stick did not finish. Seabass first checks "
+        + "that nothing else changed the stick since, puts back what that save had written, from the backup it made, "
+        + "checks the stick, and then saves your changes."
+        + (host.carryOnUnknownFiles.length > 0
+           ? " Seabass cannot tell whether something else changed " + host.carryOnUnknownFiles.join(", ")
+             + " since then; those are put back as they were before that save too."
+           : "")
     readonly property bool asksBeforeSave: (host.saveConfirmText.length > 0 || host.saveFinishesInterruptedFirst)
         && host.ownsStagedChanges
     signal saveBlockedClicked()
@@ -440,11 +449,15 @@ Item {
                 wrapMode: Text.WordWrap
                 text: "The last save to this stick did not finish. Undo Last Save puts back everything it had "
                     + "written, from the backup it made first."
-                    + (host.dirty ? " The " + host.plural(host.session.pendingCount, "change still staged is", "changes still staged are")
-                                    + " the rest of "
-                                    + "that save; undoing discards them." : "")
-                    + (host.saveFinishesInterruptedFirst ? " Carry On puts back what it had written, checks the stick, "
-                                    + "and then saves them." : "")
+                    // Only a save this session saw cut off has its changes
+                    // still staged; after one found on the stick, what is
+                    // staged is the user's own, newer work.
+                    + (host.saveFinishesInterruptedFirst
+                       ? " The " + host.plural(host.session.pendingCount, "change still staged includes", "changes still staged include")
+                         + " that save's; undoing discards them. Carry On puts back what that save had written, "
+                         + "checks the stick, and then saves all of them."
+                       : host.dirty ? " Undoing first discards the "
+                         + host.plural(host.session.pendingCount, "change", "changes") + " still staged." : "")
             }
             // Save after the interrupted one, offered where it is explained:
             // the same question as the Save button asks.
@@ -619,6 +632,11 @@ Item {
         onAccepted: {
             if (!host.session || host.writing) {
                 return;
+            }
+            // The yes to putting back the cut-off save, used up by the
+            // save that follows (and by no other).
+            if (host.saveFinishesInterruptedFirst) {
+                host.session.confirmCarryOn();
             }
             if (saveConfirmDialog.leaving) {
                 host.session.save();

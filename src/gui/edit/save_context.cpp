@@ -1240,6 +1240,10 @@ void SaveContext::discardBackupsTakenThisSave()
 
 bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 {
+    // Every file a save backs up is one Carry On compares (#232).
+    if (!file.empty()) {
+        trackForCarryOn(file);
+    }
     // See backupAllNow()'s own comment: keyed by normalizedPathKey(), not
     // the raw string, so a file already backed up under one spelling of
     // its path is recognised under another.
@@ -1304,6 +1308,10 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 
 bool SaveContext::backupOnceRemovable(const std::string &file, const std::string &label)
 {
+    // Every file a save backs up is one Carry On compares (#232).
+    if (!file.empty()) {
+        trackForCarryOn(file);
+    }
     if (file.empty() || m_backedUp.contains(application::normalizedPathKey(file))) {
         protectForThisChange(file);
         return false;
@@ -1376,6 +1384,10 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
 
 std::string SaveContext::setAside(const std::string &file, const std::string &label)
 {
+    // Every file a save backs up is one Carry On compares (#232).
+    if (!file.empty()) {
+        trackForCarryOn(file);
+    }
     const fs::path from = infrastructure::longPathSafe(pathFromUtf8(file));
     const std::string key = application::normalizedPathKey(file);
     if (m_protected.contains(key) || m_saveProtected.contains(key)) {
@@ -1731,6 +1743,7 @@ void SaveContext::protectFiles(const std::vector<std::string> &files, std::vecto
 
 void SaveContext::protectFile(const std::string &file, std::vector<std::string> *damaged)
 {
+    trackForCarryOn(file);
     const std::string target = writeTargetFor(file);
     // A SQLite database is its sidecars too. Absent ones are recorded as
     // absent, so one the change created is removed again.
@@ -1935,6 +1948,11 @@ void SaveContext::endChange(bool done)
     for (auto &hook : m_changeEndHooks) {
         hook(true);
     }
+    // What the change wrote, as it stands now.
+    for (const std::string &key : m_carryOnUnstamped) {
+        restampForCarryOn(key);
+    }
+    m_carryOnUnstamped.clear();
     m_checkpoints.clear();
     m_protected.clear();
     m_checkpointDir.reset();
@@ -2046,8 +2064,83 @@ std::function<infrastructure::MayReplace()> SaveContext::replaceGuard(const std:
     return [this, path] { return mayReplace(path); };
 }
 
+void SaveContext::trackForCarryOn(const std::string &liveFile)
+{
+    if (isScratchCopy(liveFile)) {
+        return;
+    }
+    std::vector<std::string> members{liveFile};
+    if (pathFromUtf8(liveFile).extension() == ".db") {
+        members.push_back(liveFile + "-wal");
+        members.push_back(liveFile + "-journal");
+    }
+    for (const std::string &member : members) {
+        const std::string key = application::normalizedPathKey(member);
+        m_carryOnFiles.try_emplace(key, CarryOnFile{member, std::nullopt});
+        m_carryOnUnstamped.insert(key);
+    }
+}
+
+void SaveContext::restampForCarryOn(const std::string &key)
+{
+    const auto file = m_carryOnFiles.find(key);
+    if (file == m_carryOnFiles.end()) {
+        return;
+    }
+    // What cannot be seen now keeps what was seen before: a pulled stick
+    // does not undo what was written while it was there.
+    if (auto now = stampForCarryOn(file->second.path)) {
+        file->second.stamp = std::move(now);
+    }
+}
+
+std::optional<infrastructure::StickDatabaseStamp::File> SaveContext::stampForCarryOn(const std::string &path)
+{
+    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+    std::error_code ec;
+    const fs::file_status status = fs::status(file, ec);
+    if (status.type() == fs::file_type::not_found) {
+        std::error_code folderEc;
+        if (!fs::is_directory(file.parent_path(), folderEc)) {
+            return std::nullopt;
+        }
+        return infrastructure::StickDatabaseStamp::File{};
+    }
+    if (ec || status.type() != fs::file_type::regular) {
+        return std::nullopt;
+    }
+    auto stamp = stampOf(path, true);
+    if (!stamp.headRead || (!stamp.present && databaseOf(path) == path)) {
+        return std::nullopt;
+    }
+    return stamp;
+}
+
+CarryOnStamps SaveContext::carryOnStamps() const
+{
+    CarryOnStamps out;
+    for (const auto &[key, file] : m_carryOnFiles) {
+        // Seen now beats seen before; neither leaves it unknown.
+        auto stamp = stampForCarryOn(file.path);
+        if (!stamp && !m_carryOnUnstamped.contains(key)) {
+            stamp = file.stamp;
+        }
+        if (stamp) {
+            out.known.emplace_back(file.path, *stamp);
+        } else {
+            out.unknown.push_back(file.path);
+        }
+    }
+    return out;
+}
+
 void SaveContext::noteOwnPutBack(const std::string &path, const std::string &from)
 {
+    if (!isScratchCopy(path)) {
+        const std::string key = application::normalizedPathKey(path);
+        restampForCarryOn(key);
+        m_carryOnUnstamped.erase(key);
+    }
     const std::string database = databaseOf(path);
     const auto source = m_scratchSources.find(application::normalizedPathKey(database));
     if (source == m_scratchSources.end()) {
@@ -2698,6 +2791,20 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
         return outcome;
     }
     m_hooksRan = true;
+    // Their commits write live files: what was seen of them before says
+    // nothing any more (carryOnStamps()). After a failed save the format
+    // commits discard their copies and write nothing; only a writer's fold
+    // still writes its database and sidecars (change_helpers.cpp), so the
+    // stamps of every other file stand. Those are what Carry On compares
+    // after a pull, when nothing on the stick can be seen at the end.
+    for (auto &[key, file] : m_carryOnFiles) {
+        const bool database =
+            file.path.ends_with(".db") || file.path.ends_with(".db-wal") || file.path.ends_with(".db-journal");
+        if (!m_saveFailed || database) {
+            file.stamp.reset();
+            m_carryOnUnstamped.insert(key);
+        }
+    }
     // The commits write the stick: the undo copy is complete first. One
     // that failed fails the save here, if nothing has already, and the
     // hooks then commit nothing.

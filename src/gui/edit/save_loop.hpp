@@ -75,6 +75,9 @@ struct SaveLoopResult
     // whose note offers the way back (SaveContext::noteStands()).
     bool unfinished = false;
     std::vector<UndoableBackup> backups;
+    // The files the save touched, as it last saw them: what a carry on
+    // after an unfinished save compares the stick with (#232 S5).
+    CarryOnStamps carryOnStamps;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth
     // surfacing because the user's undo history just got shorter -- but

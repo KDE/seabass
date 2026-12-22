@@ -95,6 +95,19 @@ public:
 //   has no use. Round 11 found a junk-cue save stopped at 202 of 283 that
 //   left Engine and OneLibrary rewritten and the analysis files not, which
 //   is the three formats of one library disagreeing because of Seabass.
+
+// What the files on the stick a save touched looked like when it last
+// knew them (#232 S5): a save cut off by a pulled stick is only carried on
+// over a stick nothing else wrote since. `known` pairs a file with its
+// stamp (absent is a stamp too); `unknown` are files whose state the save
+// could not see at the end, such as a database whose commit the pull cut
+// off, or one another program held unreadable.
+struct CarryOnStamps
+{
+    std::vector<std::pair<std::string, infrastructure::StickDatabaseStamp::File>> known;
+    std::vector<std::string> unknown;
+};
+
 class SaveContext
 {
 public:
@@ -731,7 +744,30 @@ public:
 
     std::vector<UndoableBackup> takeBackups();
 
+    // The files this save touched, each as it last saw it; see
+    // CarryOnStamps. Taken at the end of the save, after any rollback.
+    CarryOnStamps carryOnStamps() const;
+    // A file's stamp as carryOnStamps() takes it: none when its state
+    // cannot be seen (its folder is gone, it cannot be read, or another
+    // program holds it unreadable). Absent counts as seen only while the
+    // folder it would be in is there.
+    static std::optional<infrastructure::StickDatabaseStamp::File> stampForCarryOn(const std::string &path);
+
 private:
+    // For carryOnStamps(): normalizedPathKey -> the live file and its last
+    // known stamp, none while unknown. A file goes in when it is
+    // protected, unknown until its change ends (endChange() stamps it) or
+    // the rollback puts it back (noteOwnPutBack()). The finish hooks'
+    // commits write live files, so they make every file unknown again.
+    struct CarryOnFile
+    {
+        std::string path;
+        std::optional<infrastructure::StickDatabaseStamp::File> stamp;
+    };
+    std::map<std::string, CarryOnFile> m_carryOnFiles;
+    std::set<std::string> m_carryOnUnstamped;  // keys, since the change began
+    void trackForCarryOn(const std::string &liveFile);
+    void restampForCarryOn(const std::string &key);
     std::optional<infrastructure::backup::StickSpace> m_spaceForTesting;
     StickWriteCosts m_writeCosts;
     WriteMeasurements m_measured;
