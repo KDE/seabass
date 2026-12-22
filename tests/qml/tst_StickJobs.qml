@@ -519,6 +519,7 @@ TestCase {
         verify(dialog.headline.indexOf("backing up STICKA") >= 0, dialog.headline);
         verify(dialog.detailText.indexOf("Seabass is also syncing cue points on USB Stick BLUE.") >= 0, dialog.detailText);
         verify(dialog.detailText.indexOf("what it did not write is dropped") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("Close when done waits for it too.") >= 0, dialog.detailText);
         findChild(dialog, "stopAndCloseButton").clicked();
         compare(jobs.stopCalls, 1, "the backup stops");
         compare(save.cancelRequested, true, "and the Sync it named");

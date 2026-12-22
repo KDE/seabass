@@ -76,12 +76,15 @@ ColumnLayout {
             readonly property string notice: row.modelData.writeNotice ?? ""
             // The stick went (#371): said at once, also before the save
             // has its own words for it, never "Do not remove the stick".
+            // Once the save writes, a pull cuts it off: no carrying on.
             readonly property bool gone: row.modelData.stickPresent === false
+            readonly property bool cutOff: row.gone && row.modelData.writeStarted === true
             running: true
-            summary: row.notice.length > 0 ? row.notice
-                : row.gone ? (row.stickName.length > 0 ? row.stickName : "The stick")
-                    + " was removed. Plug the same stick back in to carry on, or press Cancel."
-                : root.registry !== null ? root.registry.backgroundSaveSummary(row.tag, row.stickName) : ""
+            summary: root.registry === null ? row.notice
+                : row.cutOff ? root.registry.backgroundSaveGone(row.tag, row.stickName, true)
+                : row.notice.length > 0 ? row.notice
+                : row.gone ? root.registry.backgroundSaveGone(row.tag, row.stickName, false)
+                : root.registry.backgroundSaveSummary(row.tag, row.stickName)
             done: row.modelData.writeCurrent
             total: row.modelData.writeTotal
             hasDetail: false
@@ -138,7 +141,9 @@ ColumnLayout {
                     return resultRow.staged ? [open, close] : [details, close];
                 case "cancelled":
                 case "pulled":
-                    return resultRow.staged ? [open, discard, close] : [close];
+                    // Not when something was staged since: its page decides.
+                    return !resultRow.staged ? [close]
+                        : resultRow.modelData.discardable === false ? [open, close] : [open, discard, close];
                 default:
                     return [close];
                 }

@@ -212,6 +212,9 @@ public:
     Q_INVOKABLE QString backgroundSaveCloseQuestion(const QString &tag, const QString &name) const;
     // backgroundSaveDoing(), for QML: "syncing cue points on".
     Q_INVOKABLE QString backgroundSaveDoingText(const QString &tag) const { return backgroundSaveDoing(tag); }
+    // The row of a long save whose stick was pulled: cut off when it
+    // writes, waiting for the stick before that (#229).
+    Q_INVOKABLE static QString backgroundSaveGone(const QString &tag, const QString &name, bool writeStarted);
     // The sessions running one of those long saves now (barReportsSave),
     // for the window's close question.
     Q_PROPERTY(QVariantList longBackgroundSaves READ longBackgroundSaves NOTIFY stateChanged)
@@ -695,10 +698,20 @@ private:
         QVariantMap summary;
         bool pulled = false;
         QPointer<LibraryEditSession> session;
-        QStringList restIds;  // what the save left staged
+        // What the save left staged, by identity: a change staged again
+        // under the same id later is another staging, not this rest.
+        std::vector<std::weak_ptr<PendingChange>> rest;
+        // It failed with the stick still listed: a pull reported just
+        // after may be what failed it (see onStickRemoved).
+        bool mayBePulled = false;
+        qint64 endedAtMs = 0;
     };
-    QStringList restStillStaged(const BackgroundResult &result) const;
+    // The rest still staged, and whether it is all that is staged.
+    std::vector<std::shared_ptr<PendingChange>> restStillStaged(const BackgroundResult &result) const;
+    bool restIsAllStaged(const BackgroundResult &result) const;
     std::vector<BackgroundResult> m_backgroundResults;
+    // How long after a failed save a pull is taken as what failed it.
+    static constexpr qint64 PulledAfterFailureMs = 10000;
     int m_nextBackgroundResult = 0;
     void noteBackgroundResult(const QString &libraryId, LibraryEditSession *session, const QVariantMap &summary);
     int m_writeSettleMs = 3000;

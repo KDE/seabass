@@ -7,6 +7,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QStorageInfo>
 #include <QThread>
@@ -765,7 +766,7 @@ QVariantMap EditSessionRegistry::backgroundSaveResult(const QVariantMap &summary
     // The save failed and could not be rolled back (the session marks it
     // interrupted): part of it may be on the stick. Undo Last Save on the
     // page puts it back; Save writes the rest (#232).
-    const QString undoOrSave = QStringLiteral(" Undo Last Save there puts the stick back as it was, and Save writes the "
+    const QString undoOrSave = QStringLiteral(" it offers to put the stick back as it was, and Save there writes the "
                                               "rest.");
     const QString count = QString::number(written) + QLatin1Char(' ') + unitFor(written, unit) + QLatin1Char(' ') + verb;
 
@@ -865,11 +866,27 @@ void EditSessionRegistry::noteBackgroundResult(const QString &libraryId, Library
     result.summary = summary;
     result.pulled = !session->stickPresent();
     result.session = session;
-    // What this save left staged, by change id: its rest, and only that.
-    result.restIds = session->pendingIds();
+    // What this save left staged, the changes themselves: its rest, and
+    // only that.
+    for (const auto &change : session->pendingChanges()) {
+        result.rest.push_back(change);
+    }
+    result.mayBePulled = !summary.value(QStringLiteral("error")).toString().isEmpty() && session->stickPresent();
+    result.endedAtMs = QDateTime::currentMSecsSinceEpoch();
     m_backgroundResults.push_back(std::move(result));
     emit backgroundResultsChanged();
     emit stateChanged();
+}
+
+QString EditSessionRegistry::backgroundSaveGone(const QString &tag, const QString &name, bool writeStarted)
+{
+    const QString stick = name.isEmpty() ? QStringLiteral("the stick") : name;
+    if (writeStarted) {
+        return capitalised(stick) + QStringLiteral(" was removed while ") + backgroundSaveNoun(tag)
+            + QStringLiteral(" was writing. Seabass is stopping it; the bar then says what is on the stick and what "
+                             "to do.");
+    }
+    return capitalised(stick) + QStringLiteral(" was removed. Plug the same stick back in to carry on, or press Cancel.");
 }
 
 QVariantList EditSessionRegistry::backgroundResults() const
@@ -880,7 +897,7 @@ QVariantList EditSessionRegistry::backgroundResults() const
         if (r.session && r.session->writing()) {
             continue;
         }
-        const bool staged = !restStillStaged(r).isEmpty();
+        const bool staged = !restStillStaged(r).empty();
         const bool interrupted = r.session && r.session->interruptedSave();
         QVariantMap line = backgroundSaveResult(r.summary, r.stickName, r.pulled, staged, interrupted);
         line[QStringLiteral("interrupted")] = interrupted;
@@ -891,6 +908,9 @@ QVariantList EditSessionRegistry::backgroundResults() const
         line[QStringLiteral("strongId")] = r.strongId;
         line[QStringLiteral("stickName")] = r.stickName;
         line[QStringLiteral("staged")] = staged;
+        // Discard the rest from the bar only when the rest is all that is
+        // staged: a discard of the session, which every page hears of.
+        line[QStringLiteral("discardable")] = staged && restIsAllStaged(r);
         line[QStringLiteral("summary")] = r.summary;
         lines.append(line);
     }
@@ -909,29 +929,38 @@ void EditSessionRegistry::dismissBackgroundResult(int id)
     }
 }
 
-QStringList EditSessionRegistry::restStillStaged(const BackgroundResult &result) const
+std::vector<std::shared_ptr<PendingChange>> EditSessionRegistry::restStillStaged(const BackgroundResult &result) const
 {
     if (!result.session || result.session->writing()) {
         return {};
     }
-    const QStringList pending = result.session->pendingIds();
-    QStringList rest;
-    for (const QString &changeId : result.restIds) {
-        if (pending.contains(changeId)) {
-            rest << changeId;
+    std::vector<std::shared_ptr<PendingChange>> rest;
+    for (const auto &change : result.session->pendingChanges()) {
+        const bool ours = std::any_of(result.rest.begin(), result.rest.end(),
+                                      [&change](const auto &mine) { return mine.lock() == change; });
+        if (ours) {
+            rest.push_back(change);
         }
     }
     return rest;
+}
+
+bool EditSessionRegistry::restIsAllStaged(const BackgroundResult &result) const
+{
+    return result.session && !result.session->writing()
+           && restStillStaged(result).size() == result.session->pendingChanges().size();
 }
 
 void EditSessionRegistry::discardBackgroundRest(int id)
 {
     for (const BackgroundResult &r : m_backgroundResults) {
         if (r.id == id) {
-            // Only what this save left: an edit another page staged since
-            // stays (#371).
-            if (const QStringList rest = restStillStaged(r); !rest.isEmpty()) {
-                r.session->unstageAll(rest);
+            // Only what this save left, and only when that is all that is
+            // staged: then it is a discard of the session, which the pages
+            // hear of (changesDiscarded). Anything staged since stays; the
+            // line then offers its page instead (#371).
+            if (!restStillStaged(r).empty() && restIsAllStaged(r)) {
+                r.session->discard();
             }
             break;
         }
@@ -2118,12 +2147,18 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
     if (session->writing() && barReportsSave(session->runningBackgroundTag()) && session->writeStarted()) {
         return;
     }
-    // Its save already ended, failed, before the stick was reported gone:
-    // the line says it went, and no notice is raised as well.
+    // Its save just ended, failed, before the stick was reported gone,
+    // and nothing was staged or discarded since: the line says it went,
+    // and no notice is raised as well. Any other pull is not the save's
+    // and gets the notice, the line left as it was (#371).
     if (!session->writing()) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
         for (BackgroundResult &r : m_backgroundResults) {
-            if (r.libraryId == libraryId && r.session == session
-                && !r.summary.value(QStringLiteral("error")).toString().isEmpty()) {
+            const bool sameStaged = restIsAllStaged(r)
+                && std::all_of(r.rest.begin(), r.rest.end(), [](const auto &mine) { return !mine.expired(); });
+            if (r.libraryId == libraryId && r.session == session && r.mayBePulled && sameStaged
+                && now - r.endedAtMs < PulledAfterFailureMs) {
+                r.mayBePulled = false;
                 r.pulled = true;
                 emit backgroundResultsChanged();
                 emit stateChanged();

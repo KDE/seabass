@@ -24,6 +24,7 @@ TestCase {
             property string stickLabel: "BLUE"
             property string backgroundSaveTag: "dedup"
             property bool stickPresent: true
+            property bool writeStarted: false
             property string writeNotice: ""
             property int writeCurrent: 1
             property int writeTotal: 4
@@ -164,6 +165,12 @@ TestCase {
         const nothingLeft = createTemporaryObject(barComponent, testCase, {results: [line("cancelled", false)]});
         waitForRendering(nothingLeft);
         compare(actionKeys(resultRows(nothingLeft)[0]), "close", "nothing staged: nothing to open or discard");
+        // Something staged since beside the rest (#371 review round 2): the
+        // page decides, the bar discards nothing.
+        const mixed = createTemporaryObject(barComponent, testCase,
+                                            {results: [line("cancelled", true, {discardable: false})]});
+        waitForRendering(mixed);
+        compare(actionKeys(resultRows(mixed)[0]), "open,close");
     }
 
     // A pulled stick is said on the bar, never run again by itself: open
@@ -194,5 +201,18 @@ TestCase {
             + "on, or cancel.";
         compare(label.text, session.writeNotice);
         verify(findChild(bar, "passiveProgressAction_cancel").enabled, "Cancel stays");
+    }
+
+    // Pulled once the save writes (#371 review round 2): it does not wait
+    // for the stick, it is cut off. The row says so, never "carry on".
+    function test_aStickPulledMidWriteIsSaidOnTheRow() {
+        const session = createTemporaryObject(sessionComponent, testCase,
+                                              {backgroundSaveTag: "sync", stickPresent: false, writeStarted: true,
+                                               writeNotice: "Waiting for another program"});
+        const bar = createTemporaryObject(barComponent, testCase, {saves: [session]});
+        waitForRendering(bar);
+        compare(findChild(bar, "passiveProgressSummary").text,
+                "USB Stick BLUE was removed while the sync was writing. Seabass is stopping it; the bar then says "
+                + "what is on the stick and what to do.");
     }
 }

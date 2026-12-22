@@ -77,7 +77,8 @@ Item {
                           + " " + ((s.stickLabel || "").length > 0 ? "USB Stick " + s.stickLabel : "the stick") + ".")
             .join(" ")
             + " Stop and close stops " + (one ? "that save" : "those saves") + " too, after the item in hand; what "
-            + (one ? "it" : "they") + " did not write is dropped.";
+            + (one ? "it" : "they") + " did not write is dropped. Close when done waits for " + (one ? "it" : "them")
+            + " too.";
     }
     // What ran when Stop and close was pressed, for the line while it stops.
     property string stoppedKind: ""

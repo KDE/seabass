@@ -85,6 +85,9 @@ class LibraryEditSession : public QObject
     // That wait is the rollback's: there is nothing left to cancel, and
     // the window may be closed.
     Q_PROPERTY(bool waitingToPutBack READ waitingToPutBack NOTIFY writeProgressChanged)
+    // The save is past its wait for the stick's background reads and
+    // writes: a pull now cuts it off (#371).
+    Q_PROPERTY(bool writeStarted READ writeStarted NOTIFY writeProgressChanged)
     Q_PROPERTY(int writeCurrent READ writeCurrent NOTIFY writeProgressChanged)
     Q_PROPERTY(int writeTotal READ writeTotal NOTIFY writeProgressChanged)
     Q_PROPERTY(bool cancelRequested READ cancelRequested NOTIFY writeProgressChanged)
