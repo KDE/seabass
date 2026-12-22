@@ -381,7 +381,7 @@ struct CrateStick
     // Health's order (rekordbox, Engine, OneLibrary): Engine's alignment
     // is written before OneLibrary's.
     std::shared_ptr<AlignPlaylistChange> followFrom(const std::vector<std::string> &titles,
-                                                    const std::string &reference) const
+                                                    const std::string &reference, bool fold = true) const
     {
         std::string path;
         for (const auto &t : titles) {
@@ -397,7 +397,9 @@ struct CrateStick
         const auto engineCatalog = std::find_if(catalogs.begin(), catalogs.end(),
                                                 [](const auto &c) { return c.format == "engine"; });
         for (auto &c : catalogs) {
-            foldPairedTracksChildren(c.tracks, c.format, pioneerText, &engineCatalog->tracks);
+            if (fold) {
+                foldPairedTracksChildren(c.tracks, c.format, pioneerText, &engineCatalog->tracks);
+            }
         }
         const auto key = [](const std::string &f) { return application::normalizedPathKey(f); };
         for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
@@ -408,6 +410,104 @@ struct CrateStick
             }
         }
         return nullptr;
+    }
+    // What Library Health shows as a conflict (#411).
+    std::vector<TracksChildConflict> conflicts() const
+    {
+        const std::string pioneerText = pathToUtf8(pioneer);
+        std::vector<domain::Track> engineRows;
+        const bool withEngine = fs::exists(engine / "Database2" / "m.db");
+        if (withEngine) {
+            engineRows = infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine)).readTracks();
+        }
+        std::vector<domain::UnsureTracksChild> unsure;
+        const auto fold = [&](const std::string &format, std::vector<domain::Track> rows) {
+            foldPairedTracksChildren(rows, format, pioneerText, withEngine ? &engineRows : nullptr,
+                                     withEngine ? pathToUtf8(engine) : std::string(), &unsure);
+        };
+        if (withPdb) {
+            fold("rekordbox", infrastructure::rekordbox::KaitaiRekordboxReader(pioneerText).readTracks());
+        }
+        fold("onelibrary", infrastructure::onelibrary::OneLibraryReader(pioneerText).readTracks());
+        return tracksChildConflicts(unsure);
+    }
+    // The folder "Crate" renamed on the Pioneer side.
+    void renameFolder(const std::string &name) const
+    {
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            assert(rows.renamePlaylist(idIn(rows.playlistTree(), 0, "Crate"), name));
+            assert(rows.commit());
+        }
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).renamePlaylist("Crate", name));
+    }
+    // A track taken out of the playlist `name` in Crate, everywhere.
+    void takeFromChild(const std::string &name, std::uint32_t pdbTrack, const char *file) const
+    {
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            const auto child = idIn(rows.playlistTree(), idIn(rows.playlistTree(), 0, "Crate"), name);
+            assert(rows.removePlaylistEntries(child, {pdbTrack}) == 1);
+            assert(rows.commit());
+        }
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer))
+                   .removeFromPlaylist("Crate/" + name, pathToUtf8(root / "Contents" / file)));
+    }
+    // "Crate tracks" renamed on the Pioneer side, in every library there.
+    void renameChild(const std::string &name) const
+    {
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            const auto folder = idIn(rows.playlistTree(), 0, "Crate");
+            assert(rows.renamePlaylist(idIn(rows.playlistTree(), folder, "Crate tracks"), name));
+            assert(rows.commit());
+        }
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).renamePlaylist("Crate/Crate tracks", name));
+    }
+    // Browse's own changes for the playlist `name` in Crate.
+    std::shared_ptr<PendingChange> renameInBrowse(const std::string &name, const std::string &to) const
+    {
+        return std::make_shared<RenamePlaylistChange>(pathToQString(pioneer), pathToQString(engine), "Crate/" + name, to,
+                                                      pioneerFormats(), std::vector<std::string>{"Crate", name});
+    }
+    std::shared_ptr<PendingChange> moveOut(const std::string &name) const
+    {
+        return std::make_shared<MovePlaylistChange>(pathToQString(pioneer), pathToQString(engine),
+                                                    std::vector<std::string>{"Crate", name}, std::vector<std::string>{},
+                                                    std::string(), pioneerFormats());
+    }
+    QStringList pioneerFormats() const
+    {
+        return withPdb ? QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}
+                       : QStringList{QStringLiteral("onelibrary")};
+    }
+    // A track added to the playlist `name` in Crate, in every library there.
+    void addToChild(const std::string &name, const std::string &leaf, const char *file) const
+    {
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            const auto child = idIn(rows.playlistTree(), idIn(rows.playlistTree(), 0, "Crate"), name);
+            std::uint32_t id = 0;
+            for (const auto &row : rows.trackPathRows()) {
+                id = row.filePath.ends_with(leaf) ? row.id : id;
+            }
+            assert(id != 0);
+            assert(rows.appendPlaylistEntries(child, {id}) == 1);
+            assert(rows.commit());
+        }
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer))
+                   .addToPlaylist("Crate/" + name, pathToUtf8(root / "Contents" / file)));
+    }
+    std::vector<std::string> engineChildren(const std::string &name) const
+    {
+        std::vector<std::string> names;
+        auto db = djinterop::engine::load_database(pathToUtf8(engine));
+        if (const auto list = db.root_playlist_by_name(name)) {
+            for (const auto &child : list->children()) {
+                names.push_back(child.name());
+            }
+        }
+        return names;
     }
     std::size_t engineCount(const std::string &name) const
     {
@@ -705,6 +805,205 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         }
         is(stick.inOneLibrary(), Children{{"Mine", 2}, {"Inner", 0}, {"(itself)", 0}},
            tag + "no second Crate tracks, OneLibrary as it was");
+        fs::remove_all(stick.root);
+    }
+    // n. #411: the renamed child of i ("Mine", holding a03 too), followed
+    //    into Engine as a playlist of its own. Seabass cannot tell whether
+    //    it is Crate's own tracks, so the save makes no "Crate/Mine" in
+    //    Engine either, and writes nothing.
+    for (const bool withPdb : {true, false}) {
+        const std::string tag = withPdb ? "n (with export.pdb): " : "n (OneLibrary alone): ";
+        CrateStick stick(pdbFixtures, olFixture, withPdb ? "own" : "own_ol", Has::Folder, withPdb);
+        stick.makeBoth("Crate", "Inner", false);
+        const auto first = stick.save(stick.follow(crate));
+        check(first.error.isEmpty(), tag + "made: " + first.error.toStdString());
+        stick.renameChild("Mine");
+        stick.addToChild("Mine", "a03.mp3", A03);
+        const std::string mdbBefore = stick.bytesOf(stick.engine / "Database2" / "m.db");
+        const std::string pdbBefore = stick.bytesOf(stick.pdbFile());
+        const auto change = stick.followFrom({"Crate", "Mine"}, withPdb ? "rekordbox" : "onelibrary");
+        if (change) {  // a scan that shows a conflict offers nothing here
+            const auto result = stick.save(change);
+            check(result.appliedIds.empty() && result.error.contains(QStringLiteral("\"Mine\"")),
+                  tag + "refused, naming Mine: " + result.error.toStdString());
+        }
+        check(stick.engineChildren("Crate") == std::vector<std::string>{"Inner"}, tag + "no Crate/Mine in Engine");
+        check(stick.bytesOf(stick.engine / "Database2" / "m.db") == mdbBefore, tag + "m.db as it was, byte for byte");
+        check(stick.bytesOf(stick.pdbFile()) == pdbBefore, tag + "export.pdb as it was");
+        fs::remove_all(stick.root);
+    }
+    // o. #411: what Library Health shows for a paired child renamed "Mine",
+    //    in every state. Unsure: one conflict for "Crate", said once for
+    //    both Pioneer libraries, and the save makes no playlist of its own
+    //    of it in Engine. Not unsure: no conflict.
+    {
+        const auto engineDb = [](const CrateStick &s) { return djinterop::engine::load_database(pathToUtf8(s.engine)); };
+        const QString both = QStringLiteral("In rekordbox and OneLibrary the folder ");
+        const QString asked = QStringLiteral("If it is still that playlist, rename it to ");
+        struct State
+        {
+            std::string name;
+            std::function<void(const CrateStick &)> make;
+            QString why;                       // empty: no conflict
+            std::vector<std::string> child;    // followed as a playlist of its own
+            QString next;
+        };
+        const auto mine = [](const CrateStick &s) { s.renameChild("Mine"); };
+        const State states[] = {
+            {"foreign", [&](const CrateStick &s) { mine(s); s.addToChild("Mine", "a03.mp3", A03); },
+             QStringLiteral("it holds tracks that \"Crate\" in Engine DJ does not."), {"Crate", "Mine"}, asked},
+            {"empty", [&](const CrateStick &s) { mine(s); s.takeFromChild("Mine", 1, A01); s.takeFromChild("Mine", 2, A02); },
+             QStringLiteral("it holds no tracks that would show it."), {}, asked},
+            {"engine_gone", [&](const CrateStick &s) {
+                 mine(s);
+                 auto db = engineDb(s);
+                 db.remove_playlist(*db.root_playlist_by_name("Crate"));
+             },
+             QStringLiteral("\"Crate\" is gone from Engine DJ, so there is nothing to compare it with."), {"Crate", "Mine"},
+             QStringLiteral("If you want \"Crate\" back in Engine DJ, rename \"Mine\" to \"Crate tracks\" in Browse.")},
+            {"engine_renamed", [&](const CrateStick &s) { mine(s); engineDb(s).root_playlist_by_name("Crate")->set_name("Box"); },
+             QStringLiteral("the folder, or \"Crate\" in Engine DJ, was renamed or moved since."), {"Crate", "Mine"}, asked},
+            {"folder_renamed", [&](const CrateStick &s) { mine(s); s.renameFolder("Box"); },
+             QStringLiteral("the folder, or \"Crate\" in Engine DJ, was renamed or moved since."), {"Box", "Mine"}, asked},
+            {"both_renamed", [&](const CrateStick &s) {
+                 mine(s);
+                 s.renameFolder("Box");
+                 engineDb(s).root_playlist_by_name("Crate")->set_name("Box");
+             },
+             QStringLiteral("the folder, or \"Crate\" in Engine DJ, was renamed or moved since."), {"Box", "Mine"}, asked},
+            {"named", [&](const CrateStick &s) { s.addToChild("Crate tracks", "a03.mp3", A03); }, {}, {}, {}},
+            {"own", mine, {}, {}, {}},
+            {"moved_out", [&](const CrateStick &s) {
+                 mine(s);
+                 s.addToChild("Mine", "a03.mp3", A03);
+                 const auto moved = s.save(s.moveOut("Mine"));
+                 assert(moved.error.isEmpty() && moved.appliedIds.size() == 1);
+             }, {}, {}, {}},
+            // The folder's and the child's ids at another place, with
+            // nothing of Engine's Crate: numbered anew, the user's own.
+            {"ids_reused", [&](const CrateStick &s) {
+                 mine(s);
+                 s.addToChild("Mine", "a03.mp3", A03);
+                 s.takeFromChild("Mine", 1, A01);
+                 s.takeFromChild("Mine", 2, A02);
+                 s.renameFolder("Box");
+             }, {}, {}, {}},
+            {"no_engine", [&](const CrateStick &s) { mine(s); fs::remove_all(s.engine); }, {}, {}, {}},
+        };
+        for (const State &state : states) {
+            const std::string tag = "o (" + state.name + "): ";
+            CrateStick stick(pdbFixtures, olFixture, "state_" + state.name, Has::Folder);
+            stick.makeBoth("Crate", "Inner", false);
+            const auto first = stick.save(stick.follow(crate));
+            check(first.error.isEmpty(), tag + "made: " + first.error.toStdString());
+            state.make(stick);
+            const auto conflicts = stick.conflicts();
+            if (state.why.isEmpty()) {
+                check(conflicts.empty(), tag + "no conflict");
+            } else {
+                check(conflicts.size() == 1 && conflicts.front().enginePath == "Crate", tag + "one conflict, for Crate");
+                if (conflicts.size() == 1) {
+                    const QString &text = conflicts.front().text;
+                    check(text.startsWith(both) && text.count(QStringLiteral("In rekordbox")) == 1
+                              && text.contains(state.why) && text.contains(state.next),
+                          tag + "says why and what next");
+                    check(!text.contains(QStringLiteral("\u2014")) && !text.contains(QStringLiteral("--")), tag + "no dashes");
+                    const std::string folder = state.child.empty() ? "Crate" : state.child.front();
+                    std::set<std::string> covers{"Crate", folder, folder + "/Mine"};
+                    if (state.name == "engine_renamed") {
+                        covers.insert("Box");
+                    }
+                    check(conflicts.front().covers == covers,
+                          tag + "in place of the rows for Crate, wherever Engine has it now, the folder and Mine");
+                }
+            }
+            if (!state.child.empty()) {
+                const std::string mdb = stick.bytesOf(stick.engine / "Database2" / "m.db");
+                const std::string pdb = stick.bytesOf(stick.pdbFile());
+                const auto time = fs::last_write_time(stick.engine / "Database2" / "m.db");
+                for (const char *reference : {"rekordbox", "onelibrary"}) {
+                    const auto change = stick.followFrom(state.child, reference);
+                    check(change != nullptr, tag + "there to follow");
+                    if (change) {
+                        const auto result = stick.save(change);
+                        check(result.appliedIds.empty() && result.error.contains(state.why)
+                                  && result.error.contains(QStringLiteral("nothing was changed")),
+                              tag + "Save refuses it: " + result.error.toStdString());
+                    }
+                }
+                check(stick.bytesOf(stick.engine / "Database2" / "m.db") == mdb
+                          && fs::last_write_time(stick.engine / "Database2" / "m.db") == time,
+                      tag + "m.db never written");
+                check(stick.bytesOf(stick.pdbFile()) == pdb, tag + "export.pdb as it was");
+            }
+            fs::remove_all(stick.root);
+        }
+    }
+    // p. #411: a renamed child Seabass can show is its own, followed by a
+    //    change from before the pairing was known: not made in Engine.
+    {
+        const std::string tag = "p: ";
+        CrateStick stick(pdbFixtures, olFixture, "own_followed", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        stick.renameChild("Mine");
+        const auto change = stick.followFrom({"Crate", "Mine"}, "rekordbox", /*fold=*/false);
+        check(change != nullptr, tag + "there to follow");
+        if (change) {
+            const auto result = stick.save(change);
+            check(result.appliedIds.empty() && result.error.contains(QStringLiteral("holds the tracks of Engine's playlist \"Crate\"")),
+                  tag + "refused: " + result.error.toStdString());
+        }
+        check(stick.engineChildren("Crate") == std::vector<std::string>{"Inner"}, tag + "no Crate/Mine in Engine");
+        fs::remove_all(stick.root);
+    }
+    // q. #411: rekordbox's child cannot be told, OneLibrary's can: still a
+    //    conflict, naming rekordbox alone.
+    {
+        const std::string tag = "q: ";
+        CrateStick stick(pdbFixtures, olFixture, "one_unsure", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        stick.renameChild("Mine");
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto child = CrateStick::idIn(rows.playlistTree(), CrateStick::idIn(rows.playlistTree(), 0, "Crate"), "Mine");
+            assert(rows.appendPlaylistEntries(child, {3}) == 1);  // a03
+            assert(rows.commit());
+        }
+        const auto conflicts = stick.conflicts();
+        check(conflicts.size() == 1 && conflicts.front().text.startsWith(QStringLiteral("In rekordbox the folder ")),
+              tag + "one conflict, for rekordbox");
+        fs::remove_all(stick.root);
+    }
+    // r. #411, the ways out it names, by Browse's own changes: renamed back
+    //    it is Crate's again, moved out it is a playlist of its own; and
+    //    with Engine's playlist gone, renamed back it can be made there.
+    for (const std::string way : {"rename", "move", "rename_gone"}) {
+        const std::string tag = "r (" + way + "): ";
+        CrateStick stick(pdbFixtures, olFixture, "way_" + way, Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        stick.renameChild("Mine");
+        if (way == "rename_gone") {
+            auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+            db.remove_playlist(*db.root_playlist_by_name("Crate"));
+        } else {
+            stick.addToChild("Mine", "a03.mp3", A03);
+        }
+        check(stick.conflicts().size() == 1, tag + "a conflict first");
+        const auto out = stick.save(way == "move" ? stick.moveOut("Mine") : stick.renameInBrowse("Mine", "Crate tracks"));
+        check(out.error.isEmpty() && out.appliedIds.size() == 1, tag + "done in Browse: " + out.error.toStdString());
+        check(stick.conflicts().empty(), tag + "no conflict after it");
+        const auto next = stick.followFrom(way == "move" ? std::vector<std::string>{"Mine"} : crate, "rekordbox");
+        check(next != nullptr, tag + "a plain difference then");
+        if (next) {
+            const auto result = stick.save(next);
+            check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "followed: " + result.error.toStdString());
+            check(stick.engineCount(way == "move" ? "Mine" : "Crate") == (way == "rename_gone" ? 2u : 3u),
+                  tag + "Engine has its tracks");
+            check(stick.conflicts().empty(), tag + "and still no conflict");
+        }
         fs::remove_all(stick.root);
     }
     // b. No export.pdb: the same in OneLibrary alone.

@@ -74,6 +74,83 @@ inline bool tracksChildFits(const PlaylistTracksChild &pair, const std::string &
     return folderPath == pair.enginePath || childLeaf == playlistTracksChildName(folderLeaf);
 }
 
+// #411. A paired child that no longer has the name Seabass gave it: its
+// own still, not to be told (a conflict: neither written nor offered as a
+// playlist of its own), or no concern of the pairing's.
+enum class TracksChildIs { Own, Unsure, NotOurs };
+
+// Why it cannot be told.
+enum class TracksChildUnsure {
+    ForeignTracks,  // it holds a track Engine's playlist does not
+    NoTracks,       // it holds none that would show it
+    EngineGone,     // Engine's playlist is gone, nothing to compare with
+    Moved,          // the folder or Engine's playlist was renamed or moved
+};
+
+// What is known of a child still directly in its folder, renamed.
+struct RenamedTracksChild
+{
+    bool folderAtEnginePath = false;  // at the pairing's enginePath
+    bool engineAtPath = false;        // Engine has a playlist there
+    bool engineAtFolder = false;      // the paired one, by its id, where the folder is now
+    std::string engineNow;            // the path of the paired one, by its id; empty when it is gone
+    std::size_t tracks = 0;
+    std::size_t inEngineAtPath = 0;  // of them, in Engine's playlist at enginePath
+    bool sharesTracks = false;       // any in that playlist or in the paired one
+};
+
+struct TracksChildVerdict
+{
+    TracksChildIs is = TracksChildIs::NotOurs;
+    TracksChildUnsure why = TracksChildUnsure::ForeignTracks;
+};
+
+// Asked only with Engine's playlists read. A folder elsewhere whose child
+// has nothing in common with Engine's playlist is a reused id: ids are
+// given anew by a re-export, and that playlist is the user's.
+inline TracksChildVerdict judgeRenamedTracksChild(const RenamedTracksChild &child)
+{
+    if (!child.folderAtEnginePath) {
+        return child.engineAtFolder || child.sharesTracks
+                   ? TracksChildVerdict{TracksChildIs::Unsure, TracksChildUnsure::Moved}
+                   : TracksChildVerdict{};
+    }
+    if (!child.engineAtPath) {
+        return {TracksChildIs::Unsure, child.engineNow.empty() ? TracksChildUnsure::EngineGone : TracksChildUnsure::Moved};
+    }
+    if (child.tracks == 0) {
+        return {TracksChildIs::Unsure, TracksChildUnsure::NoTracks};
+    }
+    return child.inEngineAtPath == child.tracks
+               ? TracksChildVerdict{TracksChildIs::Own}
+               : TracksChildVerdict{TracksChildIs::Unsure, TracksChildUnsure::ForeignTracks};
+}
+
+// A child that cannot be told, as the scan found it.
+struct UnsureTracksChild
+{
+    std::string format;
+    std::string folderPath;
+    std::string folderName;
+    std::string childPath;
+    std::string childName;
+    std::string enginePath;
+    TracksChildUnsure why = TracksChildUnsure::ForeignTracks;
+    std::string engineNow;  // where the paired Engine playlist is now; empty when it is gone
+};
+
+// What the fold asks of Engine to find those, and where it lists them.
+struct UnsureTracksChildren
+{
+    // Fills engineAtPath, engineAtFolder and engineNow for the pair's
+    // folder, now at the path given.
+    std::function<void(const PlaylistTracksChild &, const std::string &folderPath, RenamedTracksChild &)> askEngine;
+    // Whether the track is in the pair's Engine playlist, at its path or
+    // by its id.
+    std::function<bool(const PlaylistTracksChild &, const Track &)> shares;
+    std::vector<UnsureTracksChild> found;
+};
+
 // A node of a Pioneer library's playlist tree, as
 // foldTracksChildMemberships() reads it: its id, its spelled path, and
 // its titles from the top level down (a title may hold a "/", so the
@@ -98,10 +175,12 @@ struct TracksChildNode
 // test the same (pairedChildIn()), so what is folded here is what a save
 // writes. Ids and the path alone cannot tell a renamed child from a
 // playlist of the user's that took its id after a re-export: its tracks
-// can. Returns how many memberships moved.
+// can. With `unsure`, a child that cannot be told is listed there and
+// stays where it is (#411). Returns how many memberships moved.
 inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::string &format,
                                       const PlaylistTracksChildren &pairs, const std::vector<TracksChildNode> &tree,
-                                      const std::function<bool(const PlaylistTracksChild &, const Track &)> &inEngine)
+                                      const std::function<bool(const PlaylistTracksChild &, const Track &)> &inEngine,
+                                      UnsureTracksChildren *unsure = nullptr)
 {
     const auto nodeOf = [&tree](std::int64_t id) -> const TracksChildNode * {
         const auto at = std::find_if(tree.begin(), tree.end(), [id](const TracksChildNode &n) { return n.id == id; });
@@ -120,18 +199,26 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
                    && membership.name == child->path;  // path-ok: beside the id
         };
         if (child->titles.back() != playlistTracksChildName(folder->titles.back())) {
-            if (folder->path != pair.enginePath) {
-                continue;
-            }
-            bool any = false;
-            bool onlyEngine = true;
+            RenamedTracksChild renamed;
+            renamed.folderAtEnginePath = folder->path == pair.enginePath;
             for (const auto &track : tracks) {
                 if (std::any_of(track.playlists.begin(), track.playlists.end(), inChild)) {
-                    any = true;
-                    onlyEngine = onlyEngine && inEngine && inEngine(pair, track);
+                    ++renamed.tracks;
+                    renamed.inEngineAtPath += inEngine && inEngine(pair, track) ? 1 : 0;
+                    renamed.sharesTracks = renamed.sharesTracks || (unsure && unsure->shares(pair, track));
                 }
             }
-            if (!any || !onlyEngine) {
+            // Tracks in it are in a playlist that is there.
+            renamed.engineAtPath = renamed.inEngineAtPath > 0;
+            if (unsure) {
+                unsure->askEngine(pair, folder->path, renamed);
+            }
+            const TracksChildVerdict verdict = judgeRenamedTracksChild(renamed);
+            if (unsure && verdict.is == TracksChildIs::Unsure) {
+                unsure->found.push_back({format, folder->path, folder->titles.back(), child->path, child->titles.back(),
+                                         pair.enginePath, verdict.why, renamed.engineNow});
+            }
+            if (verdict.is != TracksChildIs::Own) {
                 continue;
             }
         }

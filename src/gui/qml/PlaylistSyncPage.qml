@@ -195,6 +195,7 @@ HealthCheckPage {
                 delegate: ColumnLayout {
                     id: playlistRow
                     required property var modelData
+                    readonly property string conflict: modelData.conflict ?? ""
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.tightSpacing
                     spacing: Theme.tightSpacing
@@ -215,6 +216,16 @@ HealthCheckPage {
                             text: root.sideLine(modelData)
                         }
                     }
+                    // Seabass cannot tell which playlist this is (#411):
+                    // why, and what to do in Browse. Nothing to press.
+                    Label {
+                        objectName: "playlistConflict"
+                        visible: playlistRow.conflict.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnText
+                        text: "Conflict: " + playlistRow.conflict
+                    }
                     // Two playlists of one spelling are one row (#324):
                     // why following leaves one of them alone.
                     Label {
@@ -231,6 +242,7 @@ HealthCheckPage {
                     // and came back after every save; following a library
                     // now creates it, and Delete Playlist removes it.
                     RowLayout {
+                        visible: playlistRow.conflict.length === 0
                         spacing: Theme.rowSpacing
                         Repeater {
                             model: playlistRow.modelData.references

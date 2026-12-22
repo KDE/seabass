@@ -12,6 +12,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -337,6 +338,16 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         // which goes by the child's id.
         std::map<std::string, PioneerTracksChild> plannedChild;
         QString unsureChild;
+        // #411: the playlist itself is a paired child under another name.
+        // Followed anywhere as a playlist of its own it might be a twin of
+        // Engine's tracks: refused where Seabass cannot tell.
+        const auto askRenamedChild = [&](const char *format, const std::vector<PioneerPlaylistNode> &tree,
+                                         const std::function<std::vector<std::string>(std::int64_t)> &filesOf) {
+            const RenamedTracksChildAt child =
+                renamedTracksChildAt(ctx, m_pioneerRoot, m_enginePath, format, tree, m_playlist, filesOf);
+            pioneerTracksChild = pioneerTracksChild || (engineCreates && child.own);
+            unsureChild = unsureChild.isEmpty() ? child.refusal : unsureChild;
+        };
         // export.pdb as planned from, for the files of a paired child.
         std::optional<infrastructure::rekordbox::PdbRowWriter> planRows;
         if (!pioneer.empty() && present(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb")) {
@@ -378,6 +389,10 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             pioneerTracksChild = pioneerTracksChild
                                  || (engineCreates
                                      && isPioneerTracksChildPath(ctx, m_pioneerRoot, "rekordbox", tree, m_playlist));
+            askRenamedChild("rekordbox", tree, [&](std::int64_t id) {
+                return pdbPlaylistFiles(rows, infrastructure::paths::normalStickRootForCatalogPath(pioneer),
+                                        static_cast<std::uint32_t>(id));
+            });
         }
         if (!pioneer.empty()
             && present(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)))) {
@@ -393,6 +408,9 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                                      || (engineCreates
                                          && isPioneerTracksChildPath(ctx, m_pioneerRoot, "onelibrary",
                                                                      pioneerTreeOf(writer->playlistTree()), m_playlist));
+                askRenamedChild("onelibrary", pioneerTrees["onelibrary"], [&](std::int64_t id) {
+                    return oneLibraryPlaylistFiles(*writer, infrastructure::paths::normalStickRootForCatalogPath(pioneer), id);
+                });
             } else {
                 const auto paths = infrastructure::onelibrary::oneLibraryPlaylistPaths(pioneer);
                 count("onelibrary", static_cast<int>(std::count(paths.begin(), paths.end(), m_playlist)));
@@ -406,6 +424,17 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                         && isPioneerTracksChildPath(ctx, m_pioneerRoot, "onelibrary",
                                                     pioneerTreeOf(infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer)),
                                                     m_playlist));
+                askRenamedChild("onelibrary", pioneerTrees["onelibrary"], [&](std::int64_t id) {
+                    std::vector<std::string> files;
+                    for (const auto &track : infrastructure::onelibrary::OneLibraryReader(pioneer).readTracks()) {
+                        for (const auto &membership : track.playlists) {
+                            if (membership.playlistId != 0 && membership.playlistId == static_cast<std::uint32_t>(id)) {
+                                files.push_back(track.filePath);
+                            }
+                        }
+                    }
+                    return files;
+                });
             }
         }
         if (!enginePath.empty() && present(pathFromUtf8(enginePath) / "Database2" / "m.db")) {

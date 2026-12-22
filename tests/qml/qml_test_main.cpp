@@ -2385,6 +2385,30 @@ public:
         return result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty();
     }
 
+    // A playlist renamed in the libraries named, by Browse's own change,
+    // outside any edit session. False on failure.
+    Q_INVOKABLE bool renamePlaylistIn(const QString &stickRoot, const QStringList &libraries, const QStringList &titles,
+                                      const QString &name)
+    {
+        namespace gui = seabass::gui;
+        const QString engine = stickRoot + QStringLiteral("/Engine Library");
+        std::vector<std::string> spelled;
+        for (const QString &title : titles) {
+            spelled.push_back(title.toStdString());
+        }
+        seabass::application::CancellationToken token;
+        gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), nullptr, {}, engine);
+        const gui::SaveLoopResult result = gui::runSaveLoop(
+            {std::make_shared<gui::RenamePlaylistChange>(stickRoot + QStringLiteral("/PIONEER"), engine,
+                                                         titles.join(QLatin1Char('/')).toStdString(), name.toStdString(),
+                                                         libraries, spelled)},
+            ctx);
+        if (!result.error.isEmpty()) {
+            qWarning() << "renamePlaylistIn:" << result.error;
+        }
+        return result.error.isEmpty() && result.appliedIds.size() == 1;
+    }
+
     // Playlists made in one library of a stick copy in the order given, each
     // last among its siblings, so the library's own order is the order given
     // (#350). A path with one "/" is "<folder>/<playlist>": the folder is made

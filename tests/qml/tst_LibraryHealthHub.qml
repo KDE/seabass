@@ -1163,6 +1163,50 @@ TestCase {
         compare(controller.playlistDifferences.length, 0, "nothing compared");
     }
 
+    // #411: the paired "Holder tracks" renamed "Mine" and holding tracks
+    // Engine's Holder does not: Seabass cannot tell whether it is still
+    // Holder's. One conflict, for Holder, in place of the rows for Holder
+    // and Mine; following or deleting it stages nothing.
+    function test_aRenamedTracksChildThatCannotBeToldIsAConflict() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2,
+                                                   ["Holder", "Holder tracks"]);
+        compare(files.length, 2);
+        compare(stickFixture.shareWithEngine(stick, files).length, 2, "Engine lists the two tracks, not in Holder");
+        verify(stickFixture.pairTracksChild(stick, "Holder"), "paired");
+        verify(stickFixture.renamePlaylistIn(stick, ["rekordbox", "onelibrary"], ["Holder", "Holder tracks"], "Mine"));
+        const database = stick + "/Engine Library/Database2/m.db";
+        const before = stickFixture.sha256(database);
+        // Each on a page of its own, so the text is the act's own.
+        for (const act of [(controller) => controller.alignPlaylist("Holder", "rekordbox"),
+                           (controller) => controller.deletePlaylistEverywhere("Holder")]) {
+            const page = createTemporaryObject(stickPageComponent, testCase,
+                                               {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            const rows = controller.playlistDifferences.filter((d) => d.name.indexOf("Holder") === 0);
+            compare(rows.length, 1, JSON.stringify(rows.map((r) => r.name)));
+            compare(rows[0].name, "Holder");
+            verify(rows[0].conflict.indexOf("In rekordbox and OneLibrary the folder \"Holder\" holds \"Mine\"") === 0,
+                   rows[0].conflict);
+            compare(rows[0].references.length, 0, "nothing to follow");
+            compare(controller.playlistDifferenceCount, controller.playlistDifferences.length, "counted");
+            verify(controller.playlistDifferences.some((d) => d.conflict === ""), "the other rows are no conflicts");
+            const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+            compare(controller.errorMessage, "", "nothing said yet");
+            act(controller);
+            compare(controller.errorMessage, rows[0].conflict, "it says why");
+            compare(controller.deletingPlaylist, "", "no delete begins");
+            verify(session === null || session.pendingCount === 0, "nothing staged");
+        }
+        compare(stickFixture.sha256(database), before, "Engine's database as it was");
+    }
+
     // #327/#328: a playlist inside a folder, followed from rekordbox, is
     // made inside that folder in OneLibrary. Only Engine builds folders it
     // lacks, and the fixture's Engine shares no tracks with the other two,

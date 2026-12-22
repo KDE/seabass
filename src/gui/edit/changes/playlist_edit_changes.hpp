@@ -277,8 +277,22 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
 // `engineTracks`, the Engine catalog of the same stick (nullptr when there
 // is none): a child renamed on the Pioneer side folds only while it holds
 // nothing but tracks of its Engine playlist (#392).
+// `unsure`, if given with the Engine library's path, gets the renamed
+// children Seabass cannot tell are still its own (#411).
 int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::string &format,
-                             const std::string &pioneerPath, const std::vector<domain::Track> *engineTracks);
+                             const std::string &pioneerPath, const std::vector<domain::Track> *engineTracks,
+                             const std::string &enginePath = {}, std::vector<domain::UnsureTracksChild> *unsure = nullptr);
+
+// #411: one Engine playlist whose tracks may or may not be in a renamed
+// playlist on the Pioneer side: a conflict, in place of the findings for
+// the paths it `covers`. `text` says why and what the user can do.
+struct TracksChildConflict
+{
+    std::string enginePath;
+    std::set<std::string> covers;
+    QString text;
+};
+std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each
@@ -877,6 +891,19 @@ std::vector<std::string> oneLibraryPlaylistFiles(infrastructure::onelibrary::One
 // holds as the folder's playlist, never a playlist of its own there.
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                               const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+// #411: the same for a child that was renamed, by the scan's rule
+// (domain::judgeRenamedTracksChild()): `own`, or `refusal` when Seabass
+// cannot tell, neither for any other playlist. Read before the first
+// write; `filesOf` gives a playlist's files by its id.
+struct RenamedTracksChildAt
+{
+    bool own = false;
+    QString refusal;
+};
+RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
+                                          const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
+                                          const std::string &path,
+                                          const std::function<std::vector<std::string>(std::int64_t)> &filesOf);
 // The Pioneer libraries where following a reference for the playlist
 // `titles` (from the top level down) fills a folder's "<name> tracks"
 // playlist rather than a playlist of that name (#361), as the change

@@ -629,8 +629,13 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                         engineTracks = &catalog.tracks;
                     }
                 }
+                // #411: a renamed one Seabass cannot tell is still that
+                // playlist is a conflict, in place of the findings for it
+                // and for Engine's playlist: nothing is offered there.
+                std::vector<domain::UnsureTracksChild> unsure;
                 for (auto &catalog : catalogs) {
-                    foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString(), engineTracks);
+                    foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString(), engineTracks,
+                                             enginePath.toStdString(), &unsure);
                 }
                 const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };
                 // The rekordbox playlist's files, for the rule that
@@ -650,6 +655,13 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 });
                 const auto stopBetween = [&cancel]() { cancel.throwIfCancelled(); };
                 auto differences = domain::findPlaylistDifferences(index, stopBetween);
+                for (const TracksChildConflict &conflict : tracksChildConflicts(unsure)) {
+                    std::erase_if(differences, [&](const auto &d) { return conflict.covers.contains(d.name); });
+                    PlaylistFinding finding;
+                    finding.difference.name = conflict.enginePath;
+                    finding.conflict = conflict.text;
+                    result.playlistFindings.push_back(std::move(finding));
+                }
                 // Read once, and only when there is something to align:
                 // the paths several playlists spell in each library.
                 const PlaylistTwins twins =
@@ -2654,6 +2666,7 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
         QVariantMap m;
         m["name"] = QString::fromStdString(d.name);
         m["missingSomewhere"] = d.missingSomewhere();
+        m["conflict"] = finding.conflict;
         QVariantList sides;
         for (const auto &side : d.sides) {
             QVariantMap sm;
@@ -2805,6 +2818,10 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     if (finding == nullptr) {
         return;
     }
+    if (!finding->conflict.isEmpty()) {
+        setErrorMessage(finding->conflict);
+        return;
+    }
     const auto alignments = finding->byReference.find(ref);
     if (alignments == finding->byReference.end() || alignments->second.empty()) {
         return;
@@ -2871,6 +2888,10 @@ void LibraryConsistencyController::deletePlaylistEverywhere(const QString &playl
         }
     }
     if (finding == nullptr) {
+        return;
+    }
+    if (!finding->conflict.isEmpty()) {
+        setErrorMessage(finding->conflict);
         return;
     }
     QStringList formats;

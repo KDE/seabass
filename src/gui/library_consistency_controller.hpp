@@ -230,6 +230,10 @@ struct PlaylistFinding
     // folder's "<name> tracks" playlist, made with the folder where they
     // are missing (#361): what the page says before Save.
     std::map<std::string, std::vector<std::string>> tracksChildByReference;
+    // Not empty: a conflict (#411), saying why and what the user can do.
+    // Nothing else of the finding is filled but its name, and nothing is
+    // offered or staged for it.
+    QString conflict;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted
@@ -495,7 +499,8 @@ private:
     // creates: [library names the playlist is made in], createdTracks:
     // the most any of those copies gets}], staged: the
     // reference format followed, "delete", or ""}. `adds` counts the rows
-    // a created copy gets too.
+    // a created copy gets too. `conflict`: "" or why Seabass cannot tell
+    // which playlist this is (#411), with no sides and no references.
     Q_PROPERTY(QVariantList playlistDifferences READ playlistDifferences NOTIFY playlistsChanged)
     // The playlist whose "Delete Playlist" is being looked up on the stick
     // (deletePlaylistEverywhere, off the GUI thread), or "": the page shows

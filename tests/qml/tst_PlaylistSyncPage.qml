@@ -162,6 +162,31 @@ TestCase {
         verify(tip.indexOf("Engine stays as it is: another playlist there.") >= 0, tip);
     }
 
+    // A conflict (#411) says why and what to do, and offers nothing to
+    // press; the other rows are as they were.
+    function test_aConflictSaysWhyAndOffersNothing() {
+        const why = "In rekordbox the folder \"Crate\" holds \"Mine\". Then check the library again.";
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.playlistDifferences = [{name: "Crate", missingSomewhere: false, staged: "", conflict: why, sides: [],
+                                           references: []}].concat(controller.playlistDifferences);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        verify(findChild(page, "playlistsSummary").text.indexOf("3 playlists do not") === 0, "it is counted");
+        const rows = findChild(page, "playlistDifferences");
+        compare(rows.count, 3);
+        const conflict = findChild(rows.itemAt(0), "playlistConflict");
+        verify(conflict !== null && conflict.visible, "the conflict shows");
+        compare(conflict.text, "Conflict: " + why);
+        verify(conflict.height > 0 && conflict.width <= rows.itemAt(0).width, "inside its row");
+        for (const name of ["match_rekordbox", "match_engine", "deletePlaylistButton", "unstagePlaylistButton",
+                            "stagedPlaylistNote", "anotherPlaylistNote"]) {
+            const item = findChild(rows.itemAt(0), name);
+            verify(item === null || !item.visible, name + " does not show on a conflict");
+        }
+        verify(!findChild(rows.itemAt(1), "playlistConflict").visible, "another row has none");
+        verify(findChild(rows.itemAt(1), "deletePlaylistButton").visible, "and keeps its buttons");
+    }
+
     // Following Engine for a playlist that holds playlists there fills a
     // folder's "<name> tracks" on the Pioneer side: said before Save (#361).
     function test_theTipSaysWhereATracksPlaylistIsMade() {
