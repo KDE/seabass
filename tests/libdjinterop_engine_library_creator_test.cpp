@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -1401,6 +1402,113 @@ int main()
         assert(result.copyBegan && "a failure in the copy counts as written (#232)");
         assert(nothingLeft(target) && "a copy that stopped takes back what it had put on the target");
         std::cout << "case (#296: a read that stops in the copy fails it, nothing on the target) OK\n";
+
+        // #232 S4b: what the copy made is recorded, taken back or not.
+        using seabass::infrastructure::engine::findMadeOnTarget;
+        const auto &made = result.madeOnTarget;
+        const auto at = [&](const fs::path &place) {
+            return std::find_if(made.begin(), made.end(),
+                                [&](const auto &m) { return m.path == pathToUtf8(place); });
+        };
+        assert(at(target) != made.end() && at(target)->folder && "the Engine Library folder is recorded");
+        assert(at(target.parent_path()) != made.end() && at(target.parent_path())->folder
+               && "a missing parent the copy made is recorded");
+        assert(at(target.parent_path().parent_path()) == made.end() && "a folder that was there is not");
+        const auto database = at(target / "Database2" / "m.db");
+        assert(database != made.end() && !database->folder && database->bytesSent == 4096
+               && "the cut database is recorded with the bytes sent into it");
+        assert(database->openedAt <= database->doneAt);
+        for (const auto &m : made) {
+            assert(pathToUtf8(fs::path(m.path)).find(pathToUtf8(target.parent_path())) == 0);
+        }
+        const auto found = findMadeOnTarget(made);
+        assert(found.present.empty() && found.refusal.empty() && "all taken back: nothing left, nothing refused");
+        std::cout << "case (#232 S4b: the copy records what it made) OK\n";
+    }
+
+    // #232 S4b: a Carry On after a pull removes only what that copy made,
+    // and only while it is as the copy left it.
+    {
+        using seabass::infrastructure::engine::findMadeOnTarget;
+        using seabass::infrastructure::engine::MadeOnTarget;
+        using seabass::infrastructure::engine::removeMadeOnTarget;
+        const fs::path stick = root / "left on the stick";
+        const fs::path library = stick / "Engine Library";
+        const fs::path database = library / "Database2" / "m.db";
+        const auto leave = [&](std::size_t onStick) {
+            fs::remove_all(stick);
+            fs::create_directories(library / "Database2");
+            fs::create_directories(stick / "PIONEER");
+            std::vector<MadeOnTarget> made;
+            made.push_back({pathToUtf8(library), true, 0, {}, {}});
+            made.push_back({pathToUtf8(library / "Database2"), true, 0, {}, {}});
+            MadeOnTarget file{pathToUtf8(database), false, 100, fs::file_time_type::clock::now(), {}};
+            {
+                std::ofstream out(database, std::ios::binary);
+                const std::string bytes(onStick, 'd');
+                out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            }
+            file.doneAt = fs::file_time_type::clock::now();
+            made.push_back(file);
+            // Sent, but it never reached the stick.
+            const auto now = fs::file_time_type::clock::now();
+            made.push_back({pathToUtf8(library / "Database2" / "m.db-journal"), false, 10, now, now});
+            return made;
+        };
+        const auto untouched = [&] { return fs::exists(database) && fs::exists(stick / "PIONEER"); };
+
+        {
+            const auto made = leave(100);
+            const auto found = findMadeOnTarget(made);
+            assert(found.refusal.empty());
+            assert((found.present == std::vector<std::string>{pathToUtf8(database), pathToUtf8(library / "Database2"),
+                                                               pathToUtf8(library)})
+                   && "files first, then folders deepest first; a file that never arrived is not there");
+            assert(removeMadeOnTarget(made).empty());
+            assert(!fs::exists(library) && fs::exists(stick / "PIONEER") && "only what the copy made is gone");
+        }
+        {
+            const auto made = leave(40);
+            assert(findMadeOnTarget(made).refusal.empty() && "a file cut short by the pull is as the copy left it");
+            assert(removeMadeOnTarget(made).empty() && !fs::exists(library));
+        }
+        {
+            const auto made = leave(100);
+            { std::ofstream(library / "notes.txt") << "mine"; }
+            const auto found = findMadeOnTarget(made);
+            assert(found.refusal.find("notes.txt") != std::string::npos
+                   && "a file appeared in the Engine folder in between: named");
+            const std::string said = removeMadeOnTarget(made);
+            assert(said.find("notes.txt") != std::string::npos && untouched() && fs::exists(library / "notes.txt")
+                   && "a file appeared in the Engine folder in between: nothing is removed");
+        }
+        {
+            const auto made = leave(100);
+            { std::ofstream(library / "Database2" / "stray.db") << "x"; }
+            assert(findMadeOnTarget(made).refusal.find("stray.db") != std::string::npos);
+            assert(!removeMadeOnTarget(made).empty() && untouched() && "a new file deeper down: nothing removed");
+        }
+        {
+            const auto made = leave(100);
+            { std::ofstream(database, std::ios::binary | std::ios::app) << "more"; }
+            assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
+            assert(!removeMadeOnTarget(made).empty() && untouched() && "bigger than sent: nothing removed");
+        }
+        for (const auto shift : {-std::chrono::hours(1), std::chrono::hours(1)}) {
+            const auto made = leave(100);
+            fs::last_write_time(database, made[2].openedAt + shift);
+            assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
+            assert(!removeMadeOnTarget(made).empty() && untouched() && "a time outside the copy: nothing removed");
+        }
+        {
+            const auto made = leave(100);
+            fs::remove(database);
+            fs::create_directory(database);
+            assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
+            assert(!removeMadeOnTarget(made).empty() && fs::is_directory(database) && "a folder for a file: refused");
+        }
+        fs::remove_all(stick);
+        std::cout << "case (#232 S4b: a Carry On removes only what the copy left, as it left it) OK\n";
     }
 
     // #296: a cover that does not read whole is left out, as one that

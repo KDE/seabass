@@ -52,6 +52,12 @@ class EngineLibraryCreatorController : public QObject
     Q_PROPERTY(double writeSpeed READ writeSpeed NOTIFY writeSpeedChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    // A create pulled out in its copy onto the stick, the very stick back
+    // and checked: it can carry on (#232). carryOnRemoves lists what of
+    // the stopped copy is still on the stick and goes before the create
+    // runs again; the page shows it and asks first.
+    Q_PROPERTY(bool canCarryOn READ canCarryOn NOTIFY carryOnChanged)
+    Q_PROPERTY(QStringList carryOnRemoves READ carryOnRemoves NOTIFY carryOnChanged)
 
 public:
     explicit EngineLibraryCreatorController(QObject *parent = nullptr);
@@ -66,6 +72,8 @@ public:
     double writeSpeed() const { return m_writeSpeed; }
     QString errorMessage() const { return m_errorMessage; }
     QString statusMessage() const { return m_statusMessage; }
+    bool canCarryOn() const;
+    QStringList carryOnRemoves() const { return m_carryOnRemoves; }
 
     // rekordboxPath: the stick's PIONEER root, scanned fresh (so the
     // library created reflects the current state of the rekordbox
@@ -81,6 +89,17 @@ public:
     Q_INVOKABLE void create(const QString &rekordboxPath, int schemaGeneration, const QString &stickLabel = {});
     // Stops the build before the next track; nothing is left on the stick.
     Q_INVOKABLE void cancelWrite();
+    // "Carry on": the stick there must be the one the create wrote to.
+    // Then what the stopped copy left is looked at: when any of it is not
+    // as the copy left it, nothing happens but a message that says what
+    // is there. When some of it is there, carryOnRemoves lists it and
+    // confirmCarryOn() is the OK; when none is, the create runs again.
+    Q_INVOKABLE void carryOn();
+    // The OK: the same stick still, the leftovers looked at once more and
+    // removed under the stick's lock, then the create runs again.
+    Q_INVOKABLE void confirmCarryOn();
+    // Not now: the list goes, the offer stays.
+    Q_INVOKABLE void keepCarryOnForLater();
 
     // Runs again by itself when the stick was pulled before the copy onto
     // it began and that very stick is back (#232).
@@ -104,6 +123,7 @@ signals:
     void writeSpeedChanged();
     void errorMessageChanged();
     void statusMessageChanged();
+    void carryOnChanged();
 
 private:
     void onCreateFinished();
@@ -136,6 +156,16 @@ private:
     int m_lastSchema = 0;
     QString m_lastLabel;
     PulledTaskRerun m_rerun;
+    // What the last copy that was stopped made on the stick, and what of it
+    // the page was shown (#232).
+    std::vector<infrastructure::engine::MadeOnTarget> m_madeOnStick;
+    // create(), with what a stopped copy left removed first, in the worker
+    // and under the hold (#232).
+    void startCreate(const QString &rekordboxPath, int schemaGeneration, const QString &stickLabel,
+                     std::vector<infrastructure::engine::MadeOnTarget> removeFirst);
+    // The stick at the page's path is the one read, by its strong identity.
+    bool sameStickAsRead() const;
+    QStringList m_carryOnRemoves;
     int m_scanCurrent = 0;
     int m_scanTotal = 0;
     // Scan, then create, then copy-to-stick share one continuous bar

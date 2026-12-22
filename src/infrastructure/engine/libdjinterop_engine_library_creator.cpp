@@ -1066,8 +1066,12 @@ fs::file_type foundAt(const fs::path &place, bool followLinks)
 // each file and each folder this run made is removed again, and only
 // those, so the stick is as it was and nothing is in the way of a retry.
 // A folder is only removed while it is empty.
+// Every folder and file it makes goes into `record` as it is made, and
+// stays there whether it is taken back or not (#232): a pull can make a
+// removal look done when it was not.
 void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destination,
-                             application::ProgressReporter &reporter, const application::CancellationToken &cancel)
+                             application::ProgressReporter &reporter, const application::CancellationToken &cancel,
+                             std::vector<MadeOnTarget> &record)
 {
     std::vector<fs::path> folders;
     std::vector<fs::path> files;
@@ -1197,12 +1201,22 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
         std::error_code error;
         if (fs::create_directory(folder, error)) {
             madeFolders.push_back(folder);
+            record.push_back({pathToUtf8(folder), true, 0, {}, {}});
         } else if (error) {
             throwFolderFailed(folder, error);
         }
     };
     std::vector<std::string> databasesWritten;
     std::vector<char> chunk(CopyChunk);
+    // The file being written, by its place in `record`; its time window
+    // closes when it is closed, or when the copy stops.
+    std::optional<std::size_t> writing;
+    const auto doneWriting = [&] {
+        if (writing) {
+            record[*writing].doneAt = fs::file_time_type::clock::now();
+            writing.reset();
+        }
+    };
     try {
         for (auto folder = foldersToMake.rbegin(); folder != foldersToMake.rend(); ++folder) {
             makeFolder(*folder);
@@ -1226,11 +1240,14 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                                          + systemSaid(error) + ". Try again.");
             }
             errno = 0;
+            const fs::file_time_type openedAt = fs::file_time_type::clock::now();
             std::ofstream out(to, std::ios::binary);
             if (!out) {
                 throwCopyFailed(to, errno);
             }
             made.push_back(to);
+            record.push_back({pathToUtf8(to), false, 0, openedAt, openedAt});
+            writing = record.size() - 1;
             // Counted against the size of the copy in scratch: a read that
             // stops early looks like the end of the file to the stream,
             // and part of a database would go onto the stick for the
@@ -1270,6 +1287,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                     throwCopyFailed(to, errno);
                 }
                 fileCopied += static_cast<std::uintmax_t>(got);
+                record[*writing].bytesSent = fileCopied;
                 copied += static_cast<std::uintmax_t>(got);
                 if (copied - flushedAt >= CopyFlushWindow) {
                     errno = 0;
@@ -1292,6 +1310,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
             }
             errno = 0;
             out.close();
+            doneWriting();
             if (!out) {
                 throwCopyFailed(to, errno);
             }
@@ -1305,6 +1324,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
         }
         flush();
     } catch (const application::OperationCancelled &) {
+        doneWriting();
         const std::string left = takeBack();
         if (left.empty()) {
             throw;
@@ -1312,6 +1332,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
         throw std::runtime_error("The copy onto the stick was stopped, but these parts of the new library could not "
                                  "be removed again: " + left + ". Remove them before you create the library again.");
     } catch (const std::exception &e) {
+        doneWriting();
         const std::string left = takeBack();
         if (left.empty()) {
             throw;
@@ -1319,6 +1340,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
         throw std::runtime_error(std::string(e.what()) + " These parts of the new library could not be removed "
                                  "again: " + left + ". Remove them before you try again.");
     } catch (...) {
+        doneWriting();
         takeBack();
         throw;
     }
@@ -1721,7 +1743,7 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
         // of the many small fsync'd writes the per-track loop above would
         // otherwise have done directly against it.
         result.copyBegan = true;
-        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter, cancel);
+        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter, cancel, result.madeOnTarget);
         reporter.finish();
     } catch (const application::OperationCancelled &) {
         // From beforeCopy, or from the copy itself, which has taken back
@@ -1734,6 +1756,116 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
     }
 
     return result;
+}
+
+}  // namespace seabass::infrastructure::engine
+
+namespace seabass::infrastructure::engine
+{
+
+namespace
+{
+// A FAT stick keeps a file's time to two seconds.
+constexpr auto MadeOnTargetSlack = std::chrono::seconds(2);
+
+std::string madeOnTargetRefused(const std::string &why)
+{
+    return "Seabass removed nothing: " + why
+           + ". Something else may have written to the stick since the copy stopped. Look at the stick, remove "
+             "what is not wanted yourself, then create the library again.";
+}
+}  // namespace
+
+MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made)
+{
+    MadeOnTargetFound found;
+    std::vector<fs::path> listed;
+    listed.reserve(made.size());
+    for (const MadeOnTarget &entry : made) {
+        listed.push_back(pathFromUtf8(entry.path).lexically_normal());
+    }
+    const auto isListed = [&](const fs::path &place) {
+        const fs::path normal = place.lexically_normal();
+        return std::find(listed.begin(), listed.end(), normal) != listed.end();
+    };
+    const auto refuse = [&](const std::string &why) {
+        found.present.clear();
+        found.refusal = madeOnTargetRefused(why);
+        return found;
+    };
+    std::vector<std::string> files;
+    std::vector<std::string> folders;
+    for (const MadeOnTarget &entry : made) {
+        const fs::path place = pathFromUtf8(entry.path);
+        std::error_code error;
+        const fs::file_status status = fs::symlink_status(place, error);
+        if (status.type() == fs::file_type::not_found) {
+            continue;  // taken back, or it never reached the stick
+        }
+        if (error || status.type() == fs::file_type::none || status.type() == fs::file_type::unknown) {
+            return refuse(entry.path + " could not be looked at" + (error ? " (" + error.message() + ")" : ""));
+        }
+        if (entry.folder) {
+            if (status.type() != fs::file_type::directory) {
+                return refuse(entry.path + " is no longer the folder the copy made");
+            }
+            fs::directory_iterator it(place, error);
+            for (; !error && it != fs::directory_iterator(); it.increment(error)) {
+                if (!isListed(it->path())) {
+                    return refuse(pathToUtf8(it->path()) + " is there now, and the copy did not put it there");
+                }
+            }
+            if (error) {
+                return refuse("what is in " + entry.path + " could not be read (" + error.message() + ")");
+            }
+            folders.push_back(entry.path);
+            continue;
+        }
+        if (status.type() != fs::file_type::regular) {
+            return refuse(entry.path + " is no longer the file the copy made");
+        }
+        const std::uintmax_t size = fs::file_size(place, error);
+        if (error) {
+            return refuse("the size of " + entry.path + " is not known (" + error.message() + ")");
+        }
+        if (size > entry.bytesSent) {
+            return refuse(entry.path + " is bigger than the copy made it");
+        }
+        const fs::file_time_type changed = fs::last_write_time(place, error);
+        if (error) {
+            return refuse("the time of " + entry.path + " is not known (" + error.message() + ")");
+        }
+        if (changed < entry.openedAt - MadeOnTargetSlack || changed > entry.doneAt + MadeOnTargetSlack) {
+            return refuse(entry.path + " was changed after the copy stopped");
+        }
+        files.push_back(entry.path);
+    }
+    // Files first, then folders, deepest first: the copy made a folder
+    // before what is in it.
+    found.present = std::move(files);
+    found.present.insert(found.present.end(), folders.rbegin(), folders.rend());
+    return found;
+}
+
+std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made)
+{
+    const MadeOnTargetFound found = findMadeOnTarget(made);
+    if (!found.refusal.empty()) {
+        return found.refusal;
+    }
+    std::string left;
+    for (const std::string &place : found.present) {
+        std::error_code error;
+        fs::remove(pathFromUtf8(place), error);  // a folder only while it is empty
+        if (error) {
+            left += (left.empty() ? "" : ", ") + place + " (" + error.message() + ")";
+        }
+    }
+    if (left.empty()) {
+        return {};
+    }
+    return "Seabass could not remove all of what the stopped copy left on the stick: " + left
+           + ". Check that the stick is in and can be written to, then try again.";
 }
 
 }  // namespace seabass::infrastructure::engine

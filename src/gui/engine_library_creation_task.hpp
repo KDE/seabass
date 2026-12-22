@@ -7,9 +7,12 @@
 #include <QString>
 #include <QStringList>
 
+#include <vector>
+
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
+#include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 
 namespace seabass::gui
 {
@@ -28,6 +31,9 @@ struct EngineLibraryCreationTaskResult
     // have changed even when the run then failed. False for every end
     // before it, which leaves the stick as it was (#232).
     bool stickWritten = false;
+    // With stickWritten: every file and folder the copy made on the stick,
+    // as it recorded them, for a Carry On that removes only those (#232).
+    std::vector<infrastructure::engine::MadeOnTarget> madeOnStick;
     QString errorMessage;  // empty on success
     // The library was made from a rekordbox export but could not be told
     // so (issue #42): a player may offer to import over it on first insert.

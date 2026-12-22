@@ -9,7 +9,9 @@
 // identity is the registry's test probe.
 //
 // A create cut short by a pulled stick before its copy onto the stick
-// began runs again by itself once that very stick is back (#232).
+// began runs again by itself once that very stick is back (#232). One
+// pulled in its copy offers "Carry on", which removes only what that copy
+// left, as it left it, after an OK, and then runs again.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -18,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -205,6 +208,115 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
     }
 }
 
+// A create pulled out in its copy onto the stick, that very stick back
+// and checked: "Carry on" shows what the stopped copy left, removes it on
+// the OK and only then runs again (#232 S4b). Anything not as the copy
+// left it, or another stick, and nothing is removed.
+void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
+{
+    using seabass::gui::EngineLibraryCreationTaskResult;
+    using seabass::infrastructure::engine::MadeOnTarget;
+    const QString root = seabass::gui::pathToQString(stick);
+    const fs::path library = stick / "Engine Library";
+    const fs::path database = library / "Database2" / "m.db";
+    const auto pathOf = [](const fs::path &place) { return seabass::gui::pathToQString(place); };
+
+    enum class Then { Clean, AppearedBeforeCarryOn, AppearedBeforeOk, AnotherStick };
+    struct Way {
+        const char *what;
+        Then then;
+    };
+    for (const Way way : {Way{"carry on, clean: ", Then::Clean},
+                          Way{"carry on, a file appeared in the Engine folder in between: ", Then::AppearedBeforeCarryOn},
+                          Way{"carry on, a file appeared between the list and the OK: ", Then::AppearedBeforeOk},
+                          Way{"carry on, another stick there: ", Then::AnotherStick}}) {
+        const std::string what = way.what;
+        fs::remove_all(library);
+        std::atomic<int> runs{0};
+        std::atomic<bool> libraryThereAtRunAgain{true};
+        EngineLibraryCreatorController::setRunForTesting([&, root](const QString &) {
+            EngineLibraryCreationTaskResult result;
+            if (++runs > 1) {
+                libraryThereAtRunAgain = fs::exists(library);
+                result.tracksCreated = 1;
+                result.tracksTotal = 1;
+                result.stickWritten = true;
+                return result;
+            }
+            // The copy got as far as part of the database, then the stick went.
+            fs::create_directories(library / "Database2");
+            MadeOnTarget file{seabass::pathToUtf8(database), false, 100, fs::file_time_type::clock::now(), {}};
+            { std::ofstream(database, std::ios::binary) << std::string(60, 'd'); }
+            file.doneAt = fs::file_time_type::clock::now();
+            result.madeOnStick = {{seabass::pathToUtf8(library), true, 0, {}, {}},
+                                  {seabass::pathToUtf8(library / "Database2"), true, 0, {}, {}}, file};
+            QMetaObject::invokeMethod(
+                qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                Qt::QueuedConnection);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            result.errorMessage = QStringLiteral("could not write the database");
+            result.stickWritten = true;
+            return result;
+        });
+        setStick("one");
+        EngineLibraryCreatorController controller;
+        controller.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.readStick(rekordbox);
+        controller.create(rekordbox, 2, QStringLiteral("T"));
+        check(waitUntil([&] { return runs == 1 && !controller.busy(); }), what + "the first run ends");
+        processFor(100);
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
+        check(waitUntil([&] { return controller.canCarryOn(); }, 3000), what + "Carry on is offered");
+
+        if (way.then == Then::AppearedBeforeCarryOn) {
+            std::ofstream(library / "notes.txt") << "mine";
+        }
+        if (way.then == Then::AnotherStick) {
+            setStick("two");
+        }
+        controller.carryOn();
+        processFor(100);
+        if (way.then == Then::AppearedBeforeCarryOn || way.then == Then::AnotherStick) {
+            const QString message = controller.errorMessage();
+            const bool named = way.then == Then::AnotherStick ? message.contains(QStringLiteral("not the one"))
+                                                              : message.contains(QStringLiteral("notes.txt"));
+            check(named, what + "the page says why: \"" + message.toStdString() + "\"");
+            check(controller.carryOnRemoves().isEmpty() && fs::exists(database) && runs == 1,
+                  what + "nothing is listed, nothing removed, nothing runs");
+            processFor(300);
+            check(fs::exists(database) && runs == 1, what + "still nothing removed");
+            controller.rerunForTesting().cancel();
+            continue;
+        }
+        const QStringList removes = controller.carryOnRemoves();
+        check(removes.contains(pathOf(database)) && removes.contains(pathOf(library)),
+              what + "the list names what goes: " + removes.join(QStringLiteral(", ")).toStdString());
+        check(fs::exists(database) && runs == 1, what + "nothing is removed before the OK");
+        if (way.then == Then::AppearedBeforeOk) {
+            std::ofstream(library / "notes.txt") << "mine";
+        }
+        controller.confirmCarryOn();
+        if (way.then == Then::AppearedBeforeOk) {
+            waitUntil([&] { return controller.errorMessage().contains(QStringLiteral("notes.txt")); }, 3000);
+            processFor(200);
+            check(controller.errorMessage().contains(QStringLiteral("notes.txt")),
+                  what + "the page says what is there: \"" + controller.errorMessage().toStdString() + "\"");
+            check(fs::exists(database) && fs::exists(library / "notes.txt") && runs == 1,
+                  what + "nothing is removed, nothing runs");
+            controller.rerunForTesting().cancel();
+            continue;
+        }
+        check(waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000), what + "it runs again");
+        check(!libraryThereAtRunAgain && fs::exists(stick / "PIONEER"),
+              what + "what the copy left went first, the rest of the stick stayed");
+        check(controller.errorMessage().isEmpty() && !controller.canCarryOn() && controller.carryOnRemoves().isEmpty(),
+              what + "it ended well, nothing more is offered");
+    }
+    EngineLibraryCreatorController::setRunForTesting({});
+    fs::remove_all(library);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -237,6 +349,7 @@ int main(int argc, char **argv)
     after.release();
 
     pulledCreateRunsAgain(stick, rekordbox);
+    pulledCreateCarriesOn(stick, rekordbox);
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 
     fs::remove_all(scratch);

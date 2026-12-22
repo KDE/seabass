@@ -23,6 +23,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "application/phased_progress.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
@@ -79,12 +80,13 @@ EngineLibraryCreatorController::EngineLibraryCreatorController(QObject *parent) 
         }
     });
     connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &EngineLibraryCreatorController::setErrorMessage);
-    // No "Carry on" here yet: an offer made after a written run is let go
-    // at once, so none is left lying about for later.
+    // A run that had written offers "Carry on" once the same stick is back
+    // and checked; the list of what goes is only good while it is offered.
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, [this] {
-        if (m_rerun.carryOnOffered()) {
-            m_rerun.cancel();
+        if (!m_rerun.carryOnOffered()) {
+            m_carryOnRemoves.clear();
         }
+        emit carryOnChanged();
     });
 }
 
@@ -131,6 +133,76 @@ void EngineLibraryCreatorController::cancelWrite()
     emit cancellableChanged();
 }
 
+bool EngineLibraryCreatorController::canCarryOn() const
+{
+    return m_rerun.carryOnOffered() && !m_busy;
+}
+
+bool EngineLibraryCreatorController::sameStickAsRead() const
+{
+    auto *registry = EditSessionRegistry::instance();
+    const QString now = registry->strongStickIdentityAt(registry->mountPointForPath(m_rekordboxPath));
+    return !now.isEmpty() && now == m_strongIdAtRead;
+}
+
+// The same stick first, then what the stopped copy left, looked at here
+// on the GUI thread: a few looks at the folders it made, no more.
+void EngineLibraryCreatorController::carryOn()
+{
+    if (!canCarryOn()) {
+        return;
+    }
+    if (!sameStickAsRead()) {
+        setErrorMessage(QStringLiteral("This USB stick is not the one the library was being created on. Put that "
+                                       "stick in to carry on."));
+        return;
+    }
+    const infrastructure::engine::MadeOnTargetFound found = infrastructure::engine::findMadeOnTarget(m_madeOnStick);
+    if (!found.refusal.empty()) {
+        setErrorMessage(QString::fromStdString(found.refusal));
+        return;
+    }
+    if (found.present.empty()) {
+        m_rerun.takeCarryOn();
+        startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, {});
+        return;
+    }
+    setErrorMessage({});
+    m_carryOnRemoves.clear();
+    for (const std::string &place : found.present) {
+        m_carryOnRemoves.append(pathToQString(pathFromUtf8(place)));
+    }
+    emit carryOnChanged();
+}
+
+void EngineLibraryCreatorController::confirmCarryOn()
+{
+    if (!canCarryOn() || m_carryOnRemoves.isEmpty()) {
+        return;
+    }
+    if (!sameStickAsRead()) {
+        m_carryOnRemoves.clear();
+        emit carryOnChanged();
+        setErrorMessage(QStringLiteral("This USB stick is not the one the library was being created on. Put that "
+                                       "stick in to carry on."));
+        return;
+    }
+    // Looked at once more in the worker, under the hold, right before
+    // anything goes: what is listed here is only what was there a moment ago.
+    std::vector<infrastructure::engine::MadeOnTarget> removeFirst = m_madeOnStick;
+    m_rerun.takeCarryOn();
+    startCreate(m_rekordboxPath, m_lastSchema, m_lastLabel, std::move(removeFirst));
+}
+
+void EngineLibraryCreatorController::keepCarryOnForLater()
+{
+    if (m_carryOnRemoves.isEmpty()) {
+        return;
+    }
+    m_carryOnRemoves.clear();
+    emit carryOnChanged();
+}
+
 void EngineLibraryCreatorController::readStick(const QString &rekordboxPath)
 {
     // Another stick now: what waited for the old one to come back is off.
@@ -144,6 +216,13 @@ void EngineLibraryCreatorController::readStick(const QString &rekordboxPath)
 
 void EngineLibraryCreatorController::create(const QString &rekordboxPath, int schemaGeneration,
                                             const QString &stickLabel)
+{
+    startCreate(rekordboxPath, schemaGeneration, stickLabel, {});
+}
+
+void EngineLibraryCreatorController::startCreate(const QString &rekordboxPath, int schemaGeneration,
+                                                 const QString &stickLabel,
+                                                 std::vector<infrastructure::engine::MadeOnTarget> removeFirst)
 {
     if (m_busy) {
         return;
@@ -176,6 +255,7 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
     m_cancel = application::CancellationToken();
     setBusy(true);
     emit cancellableChanged();
+    emit carryOnChanged();
     // Awake while the library is written: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Creating an Engine library on a USB stick"));
     // Preferences' copy of rekordbox's analysis, read here on the GUI
@@ -187,7 +267,25 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
     analysis.waveforms = application::SyncAnalysisPolicy::copyWaveforms();
     m_watcher.setFuture(QtConcurrent::run(
         [keepAwake, rekordboxPath, schemaGeneration, analysis, reporter = makeReporter(), cancel = m_cancel,
-         run = runForTesting()]() {
+         run = runForTesting(), removeFirst = std::move(removeFirst)]() {
+            // What a stopped copy left goes first, and only as it left it:
+            // anything else there, and nothing is removed and nothing runs.
+            if (!removeFirst.empty()) {
+                const auto found = infrastructure::engine::findMadeOnTarget(removeFirst);
+                if (!found.refusal.empty()) {
+                    EngineLibraryCreationTaskResult refused;
+                    refused.errorMessage = QString::fromStdString(found.refusal);
+                    return refused;
+                }
+                if (const std::string left = infrastructure::engine::removeMadeOnTarget(removeFirst);
+                    !left.empty()) {
+                    EngineLibraryCreationTaskResult stopped;
+                    stopped.errorMessage = QString::fromStdString(left);
+                    stopped.stickWritten = true;  // some of it may be gone: Carry on again later
+                    stopped.madeOnStick = removeFirst;
+                    return stopped;
+                }
+            }
             if (run) {
                 return run(rekordboxPath);
             }
@@ -210,8 +308,16 @@ void EngineLibraryCreatorController::onCreateFinished()
     // Written, it waits for the stick only to say what the check finds;
     // its "Carry on" comes later.
     m_rerun.end(!result.stickWritten, true, result.cancelled || result.errorMessage.isEmpty());
+    // What a written run that failed left on the stick, for its Carry on.
+    if (result.stickWritten && !result.errorMessage.isEmpty()) {
+        m_madeOnStick = std::move(result.madeOnStick);
+    } else {
+        m_madeOnStick.clear();
+    }
+    m_carryOnRemoves.clear();
     setBusy(false);
     emit cancellableChanged();
+    emit carryOnChanged();
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
     } else if (result.cancelled) {

@@ -252,6 +252,60 @@ Page {
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
+            // #232: the stick came back after a pull during the copy, and is
+            // checked. Carry On lists what the stopped copy left; only the
+            // OK removes it, and then the library is created again.
+            RowLayout {
+                objectName: "carryOnRow"
+                Layout.fillWidth: true
+                visible: controller.canCarryOn === true && controller.carryOnRemoves.length === 0
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "The USB Stick is back and checked. Carry On shows what the stopped copy left on it; "
+                        + "nothing is removed until you say OK."
+                }
+                Button {
+                    objectName: "carryOnButton"
+                    text: "Carry On"
+                    onClicked: controller.carryOn()
+                }
+            }
+            ColumnLayout {
+                objectName: "carryOnPreview"
+                Layout.fillWidth: true
+                visible: controller.canCarryOn === true && controller.carryOnRemoves.length > 0
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: "The stopped copy left these on the USB Stick. OK removes them, and only them, then "
+                        + "creates the library again:"
+                }
+                Repeater {
+                    model: controller.carryOnRemoves
+                    delegate: Label {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        elide: Text.ElideMiddle
+                        text: modelData
+                    }
+                }
+                RowLayout {
+                    spacing: 12
+                    Button {
+                        objectName: "carryOnOkButton"
+                        text: "OK"
+                        onClicked: controller.confirmCarryOn()
+                    }
+                    Button {
+                        objectName: "carryOnNotNowButton"
+                        text: "Not Now"
+                        onClicked: controller.keepCarryOnForLater()
+                    }
+                }
+            }
         }
     }
 

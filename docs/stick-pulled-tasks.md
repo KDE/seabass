@@ -28,7 +28,7 @@ must be confirmed against the code in the slice that wires that task.
 | Clone stick (`clone_stick`) | yes, target | A before first write, B after (the archive on either stick counts as written) | A done. B done (S4): "Carry On" plans the copy again; nothing is copied until the user starts it |
 | Clean up recordings (`clean_up_recordings`) | yes, deletes | A before first delete, B after | A done. B done (S4): "Carry On" lists the stick again and ticks what is left of the choice; nothing goes until the user deletes |
 | Keep recording (`keep_recording`) | no: reads the recording, the FLAC goes to a folder off the stick | A: a job that failed with nothing left in its folder, or that the window stopped when it heard the pull first (`stickPulledFor`), and the jobs behind it that found the stick gone | A done (S3c). Kept, or cancelled by the user (even after the pull was heard first), never runs again. Each job runs again at most once. Any job that starts before the rerun (another stick's, or one kept by hand) drops the jobs put aside |
-| Create Engine library (`EngineLibraryCreator`) | yes | A before the database copy starts (`copyBegan`), B after | A done (S3c). A summary still open closes when the run starts again. B: back with problems says so (S4); its "Carry On" is S4b, as a part-made library is refused by the create |
+| Create Engine library (`EngineLibraryCreator`) | yes | A before the database copy starts (`copyBegan`), B after | A done (S3c). A summary still open closes when the run starts again. B: back with problems says so (S4); B done (S4b): "Carry On" lists what the stopped copy left, and OK removes only that, then creates again |
 | Anonymize library, sync libraries, onelibrary sync, carry cues, consolidate cues, copy beat grids, fill durations/file sizes, collapse catalog rows, archive rewrite | yes, catalog | A before first write, B after | provisional |
 | Compact, vacuum, open, advise, manage stick backups | backup archive only | R for the stick | provisional |
 | Scan library, find unreferenced files, unreferenced tracks, measure duplicate cue shifts, plan/summarize engine update, real file sizes, export rekordbox XML | no | R | provisional |
@@ -53,6 +53,23 @@ on the page withdraws the offer. Back with problems, either class, the page
 says what the check found and points to Check and Repair or a backup; nothing
 runs and nothing is offered. A run the user stopped, one refused or one that
 succeeded waits for nothing.
+
+Create Engine Library (S4b) cannot just plan again: the create refuses a
+target where any of its files is already there, and the stopped copy may have
+left some (a file cut by the pull, a removal that only looked done). So the
+copy records every folder and file it made, as it makes it, with the bytes it
+sent and the clock before the open and after the close
+(`EngineLibraryCreationResult::madeOnTarget`). "Carry On" first checks the
+stick is the one read (strong identity), then `findMadeOnTarget` lists what of
+that record is still there; the page shows the list, and only OK removes it,
+looked at once more in the worker under the write hold
+(`removeMadeOnTarget`), right before the create runs again. Nothing is
+removed, and the page says what is there, when anything differs: a file the
+copy did not make inside a folder it made, a file bigger than the bytes sent,
+a time outside the copy's window (two seconds of slack for FAT), a file now a
+folder or the other way round, or a place that cannot be looked at. A file
+that is shorter than sent is accepted: a pull cuts writes, and unflushed
+bytes never arrive. A path that existed before the run is never in the record.
 
 ## Slice 1 behaviour
 

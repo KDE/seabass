@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -110,6 +111,49 @@ std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry);
 // says what to do next. Empty for an empty list. The caller logs every path.
 std::string describeCoversNotReadWhole(const std::vector<std::string> &covers);
 
+// One file or folder the copy of a new library made on its target, as
+// the copy recorded it (#232). A stick pulled in the copy keeps whatever
+// of it reached the stick: a file may come back shorter than what was
+// sent into it, or not at all, but never bigger, and never with a time
+// outside the stretch it was written in.
+struct MadeOnTarget
+{
+    std::string path;  // UTF-8
+    bool folder = false;
+    // Files: the bytes sent into it. What reached the stick is no more.
+    std::uintmax_t bytesSent = 0;
+    // Files: the clock right before it was opened and once the copy had
+    // done with it (closed, or stopped). Its time on the stick lies in
+    // between, give or take what the filesystem rounds to.
+    std::filesystem::file_time_type openedAt{};
+    std::filesystem::file_time_type doneAt{};
+};
+
+// What is on the target now of what one copy made there.
+struct MadeOnTargetFound
+{
+    // The listed paths still there: files first, then folders, deepest
+    // first. What a Carry On removes, in the order it removes it.
+    std::vector<std::string> present;
+    // Not empty when anything is not as the copy left it: a file bigger
+    // than what was sent, a time outside its stretch, a file where a
+    // folder was or the other way round, anything in a folder the copy
+    // made that the copy did not make, or a place that could not be looked
+    // at. Says what is there; nothing is removed then.
+    std::string refusal;
+};
+
+// Looks at each listed path. Never removes anything and never throws. A
+// listed path that is gone is fine: it never reached the stick, or the
+// copy took it back.
+MadeOnTargetFound findMadeOnTarget(const std::vector<MadeOnTarget> &made);
+
+// Looks again (findMadeOnTarget) and, only when all of it is as the copy
+// left it, removes what is there: files, then folders deepest first, each
+// folder only while it is empty. Answers empty when it is all gone, or
+// the refusal, or what went wrong and what is still there.
+std::string removeMadeOnTarget(const std::vector<MadeOnTarget> &made);
+
 struct EngineLibraryCreationResult
 {
     // The copy onto `directory` began: from here on the target may have
@@ -118,6 +162,10 @@ struct EngineLibraryCreationResult
     // before it (a refusal, a failure or a cancel while building in
     // scratch), which leaves `directory` as it was (#232).
     bool copyBegan = false;
+    // Once the copy began: every file and folder it made on `directory`,
+    // whether it took it back or not (a stick pulled mid-copy cannot be
+    // asked). Only these, and only as recorded, may a Carry On remove.
+    std::vector<MadeOnTarget> madeOnTarget;
     int tracksCreated = 0;
     int tracksSkipped = 0;  // e.g. no resolved local file to reference
     int cuesCopied = 0;
