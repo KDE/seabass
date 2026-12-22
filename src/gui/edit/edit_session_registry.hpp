@@ -157,6 +157,9 @@ public:
     QString jobStickName(const QString &mountPoint) const;
     QString holdingActivity() const;
     bool anyDirty() const;
+    // Every session with changes not saved: {libraryId, stickLabel}, for
+    // the window to name after Save on quit.
+    Q_INVOKABLE QVariantList dirtySessions() const;
     bool carryOnBeforeSave() const;
     QStringList carryOnUnknownFiles() const;
     QStringList lockedByOther() const { return m_lockedByOther; }

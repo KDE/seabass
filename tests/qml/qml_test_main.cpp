@@ -652,6 +652,34 @@ private:
     std::atomic<bool> *m_release;
 };
 
+// A change staged for Save on quit: "ok" saves, "fail" fails as a write
+// that could not be made, "held" waits for quitChangesGo and then saves.
+std::atomic<bool> quitChangesGo{false};
+class QuitChange : public seabass::gui::PendingChange
+{
+public:
+    explicit QuitChange(QString mode) : m_mode(std::move(mode)) {}
+    QString id() const override { return QStringLiteral("test:quit-change"); }
+    QString description() const override { return QStringLiteral("quit change"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        if (m_mode == QLatin1String("held")) {
+            while (!quitChangesGo.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        if (m_mode == QLatin1String("fail")) {
+            return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the test change"));
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_mode;
+};
+
 // While set, every durable write fails, as on a stick that is gone.
 std::atomic<bool> cutOffPulled{false};
 
@@ -838,6 +866,17 @@ public:
             [answer](const std::string &) { return std::optional<std::uint64_t>(answer); });
     }
 
+
+    // A change staged on the stick at `stickRoot`, its session labelled
+    // `label`, that Save on quit saves as `mode` says (QuitChange).
+    Q_INVOKABLE bool stageForQuit(const QString &stickRoot, const QString &label, const QString &mode)
+    {
+        auto *registry = seabass::gui::EditSessionRegistry::instance();
+        const QString catalog = stickRoot + QStringLiteral("/PIONEER");
+        auto *session = registry->openSession(registry->libraryIdForPath(catalog), label, catalog);
+        return session && session->stage(std::make_unique<QuitChange>(mode));
+    }
+    Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
 
     // A background save on this stick that stays running until
     // releaseBackgroundSave(): what the stick's pages see while a save

@@ -209,6 +209,62 @@ ApplicationWindow {
         });
     }
 
+    // Save on quit: how each session's save ended, by library id, while
+    // the saves the quit question started run. The window closes only when
+    // every one of them saved and nothing is left unsaved; otherwise it
+    // stays open and says which stick was not saved, why, and what next.
+    // Nothing is discarded unless Discard Changes is chosen.
+    property var quitResults: ({})
+    // Set while saveAll() starts the saves: a save refused at once ends
+    // before the others have begun, and is no reason to decide yet.
+    property bool quitSavesStarting: false
+    function quitSavesEnded() {
+        if (!EditSessionRegistry.quitAfterSave || window.quitSavesStarting || EditSessionRegistry.anyWriting) {
+            return;
+        }
+        const results = window.quitResults;
+        window.quitResults = ({});
+        let last = null;
+        let cancelled = false;
+        for (const id in results) {
+            last = results[id];
+            cancelled = cancelled || results[id].cancelled === true;
+        }
+        const unsaved = EditSessionRegistry.dirtySessions();
+        if (unsaved.length === 0 && !cancelled) {
+            if (last !== null) {
+                quitSummaryDialog.show(last);
+            } else {
+                window.quitNow();  // nothing was left to save
+            }
+            return;
+        }
+        // Stays open: a later save of a page must not close it.
+        EditSessionRegistry.quitAfterSave = false;
+        if (unsaved.length === 0) {
+            return;  // cancelled, and nothing left to save: asked to stay
+        }
+        const lines = [];
+        for (const one of unsaved) {
+            const name = one.stickLabel.length > 0 ? "USB Stick " + one.stickLabel : "the stick";
+            const summary = results[one.libraryId];
+            let why = "it was not saved";
+            if (summary !== undefined && (summary.error ?? "").length > 0) {
+                why = summary.error.replace(/[.\s]+$/, "");
+            } else if (summary !== undefined && summary.cancelled === true) {
+                why = "the save was cancelled";
+            }
+            lines.push(name + ": " + why + ".");
+        }
+        quitNotSavedDialog.headline = unsaved.length === 1
+            ? "Seabass is still open: the changes to "
+              + (unsaved[0].stickLabel.length > 0 ? "USB Stick " + unsaved[0].stickLabel : "the stick") + " were not saved."
+            : "Seabass is still open: the changes to " + unsaved.length + " sticks were not saved.";
+        quitNotSavedDialog.detailText = lines.join("\n") + "\n\nThey are still staged. To try again, close the "
+            + "window and choose Save. To close Seabass without them, close the window and choose Discard Changes.";
+        quitNotSavedDialog.open();
+    }
+
     function quitNow() {
         // Before anything posted meanwhile runs: nothing new starts.
         EditSessionRegistry.quitting = true;
@@ -294,8 +350,12 @@ ApplicationWindow {
             if (quitDialog.saveHeld) {
                 return;
             }
+            window.quitResults = ({});
             EditSessionRegistry.quitAfterSave = true;
+            window.quitSavesStarting = true;
             EditSessionRegistry.saveAll(quitDialog.carryOnFirst);
+            window.quitSavesStarting = false;
+            window.quitSavesEnded();
         }
         onDiscardRequested: {
             EditSessionRegistry.discardAll();
@@ -380,6 +440,15 @@ ApplicationWindow {
         }
     }
 
+    MessageDialog {
+        id: quitNotSavedDialog
+        objectName: "quitNotSavedDialog"
+        severity: SeabassDialog.Warning
+        title: "Not everything was saved"
+        showReject: false
+        acceptText: "OK"
+    }
+
     OperationSummaryDialog {
         id: quitSummaryDialog
         objectName: "quitSummaryDialog"
@@ -408,8 +477,11 @@ ApplicationWindow {
             if (summary.backgroundTag === "dedup" && !EditSessionRegistry.quitAfterSave) {
                 dedupReport.saveEnded(libraryId, summary);
             }
-            if (EditSessionRegistry.quitAfterSave && !EditSessionRegistry.anyWriting) {
-                quitSummaryDialog.show(summary);
+            if (EditSessionRegistry.quitAfterSave) {
+                const results = window.quitResults;
+                results[libraryId] = summary;
+                window.quitResults = results;
+                window.quitSavesEnded();
             }
         }
     }
