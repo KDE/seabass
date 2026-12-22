@@ -110,6 +110,31 @@ int main()
     changed = filesChangedSinceRestore(root, stamps);
     expect(changed == expected, "a database as the restore itself left it is not");
 
+    // Cut while the restore placed the database (review SHOULD): the
+    // main file as before, or as in the backup, with its -wal set aside
+    // or not yet placed. The stamps knew the set with a log.
+    const auto fp = seabass::infrastructure::stick_backup::fingerprintDbSet(db);
+    expect(fp && !fp->hasWal && !fp->hasJournal, "the fixture database has no log beside it");
+    auto withLog = *fp;
+    withLog.hasWal = true;
+    withLog.walSize = 4152;
+    withLog.walSalt1 = 7;
+    withLog.walSalt2 = 9;
+    stamps.back().finishedFingerprint.clear();
+    stamps.back().startFingerprint = withLog.toHex();
+    changed = filesChangedSinceRestore(root, stamps);
+    expect(changed == expected, "the main file as before, its -wal set aside, is not a player's change");
+    stamps.back().startFingerprint = "not-this-one";
+    stamps.back().backupFingerprint = withLog.toHex();
+    changed = filesChangedSinceRestore(root, stamps);
+    expect(changed == expected, "the backup's main file placed, its -wal not yet, is not a player's change");
+    auto otherCounter = withLog;
+    otherCounter.changeCounter += 1;
+    stamps.back().backupFingerprint = otherCounter.toHex();
+    changed = filesChangedSinceRestore(root, stamps);
+    expect(changed.size() == 4 && changed.back() == "Engine Library/Database2/m.db",
+           "a main file neither as before nor as the backup is still named");
+
     fs::remove_all(root);
     std::cout << (failures == 0 ? "restore_library_stamps: all cases pass" : "restore_library_stamps: FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

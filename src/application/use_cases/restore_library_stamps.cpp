@@ -35,6 +35,16 @@ bool sameWithoutCase(const std::string &a, const std::string &b)
     return true;
 }
 
+// The main file's part of DbSetFingerprint::toHex(): change counter,
+// schema cookie and size, the first 8 + 8 + 16 digits.
+constexpr std::size_t MainPartDigits = 32;
+
+bool sameMainFile(const std::string &live, const std::string &known)
+{
+    return live.size() > MainPartDigits && known.size() > MainPartDigits
+        && live.compare(0, MainPartDigits, known, 0, MainPartDigits) == 0;
+}
+
 }  // namespace
 
 bool isPlayerWrittenPath(const std::string &relative)
@@ -57,8 +67,16 @@ std::vector<std::string> filesChangedSinceRestore(const fs::path &targetRoot, co
             const std::optional<infrastructure::stick_backup::DbSetFingerprint> live =
                 infrastructure::stick_backup::fingerprintDbSet(path);
             const std::string hex = live ? live->toHex() : std::string();
-            const bool known = !hex.empty()
+            bool known = !hex.empty()
                 && (hex == stamp.startFingerprint || hex == stamp.backupFingerprint || hex == stamp.finishedFingerprint);
+            // Cut while the restore placed the set (review SHOULD): the
+            // old -wal set aside, or the backup's main file placed and its
+            // -wal not yet. A main file as before or as in the backup with
+            // no log beside it is that; a player writing makes a log, or
+            // changes the main file's counter.
+            if (!known && live && !live->hasWal && !live->hasJournal) {
+                known = sameMainFile(hex, stamp.startFingerprint) || sameMainFile(hex, stamp.backupFingerprint);
+            }
             if (!known) {
                 changed.push_back(stamp.relative);
             }
