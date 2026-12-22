@@ -961,11 +961,17 @@ Page {
                     trackRow.built = true;
                 }
                 Component.onDestruction: {
+                    // The page itself may be going (Back during a save,
+                    // #371): its controller goes with it, nothing to tell.
+                    const controller = root ? root.controller : null;
+                    if (!controller) {
+                        return;
+                    }
                     if (trackRow.askedFor.length > 0) {
-                        root.controller.releaseRowAnalysis(trackRow.askedFor);
+                        controller.releaseRowAnalysis(trackRow.askedFor);
                     }
                     if (trackRow.engineAskedFor.length > 0) {
-                        root.controller.releaseEngineAnalysis(trackRow.engineAskedFor);
+                        controller.releaseEngineAnalysis(trackRow.engineAskedFor);
                     }
                 }
                 Connections {
