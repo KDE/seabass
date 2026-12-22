@@ -561,38 +561,80 @@ bool MetadataBackupController::stickBeingSaved(const QString &libraryPath) const
     return !libraryPath.isEmpty() && EditSessionRegistry::instance()->writingAt(stickRootOf(libraryPath));
 }
 
-void MetadataBackupController::stopWaitingForStick()
+bool MetadataBackupController::stopWaitingForStick()
 {
-    if (!m_scanWaitsForStick && !m_saveWaitsForStick) {
-        return;
+    if (!m_scanWaitsForStick && !m_saveWaitsForStick && !m_recountWaitsForStick) {
+        return false;
     }
+    const bool save = m_saveWaitsForStick;
     m_scanWaitsForStick = false;
     m_scanWaitsForStickBar.reset();
     m_saveWaitsForStick = false;
+    m_recountWaitsForStick = false;
     emit busyChanged();
+    return save;
+}
+
+QString MetadataBackupController::sourceStickName() const
+{
+    return m_sourceStickLabel.isEmpty() ? QStringLiteral("the stick") : QStringLiteral("USB Stick ") + m_sourceStickLabel;
 }
 
 void MetadataBackupController::onStickWritesChanged()
 {
-    if ((!m_scanWaitsForStick && !m_saveWaitsForStick) || stickBeingSaved(m_sourceLibraryPath)) {
+    const bool written = !m_browsingStore && stickBeingSaved(m_sourceLibraryPath);
+    // A save of the stick started while the page reads it (#371): the read
+    // is stopped, nothing of it lands on the list, and it runs again once
+    // the save is over. What the page had picked to keep stays.
+    if (written && m_scan.busy() && !m_scanWaitsForStick) {
+        const std::set<std::string> kept = m_keptStaging;
+        const bool refreshing = m_refreshingAfterSave;
+        m_scan.cancel();
+        m_keptStaging = kept;
+        m_refreshingAfterSave = refreshing;
+        m_scanCancelled = false;
+        m_scanWaitsForStick = true;
+        setCurrentPhase(QStringLiteral("Reading this stick"));
+        emit analysisChanged();
+        emit busyChanged();
+        return;
+    }
+    if (written && m_recount.busy() && !m_recountWaitsForStick) {
+        m_recount.cancel();
+        m_recountWaitsForStick = true;
+        setCurrentPhase(QStringLiteral("Comparing beat grids and waveforms"));
+        emit busyChanged();
+        return;
+    }
+    if ((!m_scanWaitsForStick && !m_saveWaitsForStick && !m_recountWaitsForStick) || written) {
         return;
     }
     const bool scan = m_scanWaitsForStick;
+    const bool recount = m_recountWaitsForStick;
     const std::optional<ContinuedBar> bar = m_scanWaitsForStickBar;
-    stopWaitingForStick();
+    const bool save = stopWaitingForStick();
     // Pulled while it was saved: nothing to read. The page shows the
-    // stick unread, as after a read that was stopped.
+    // stick unread, as after a read that was stopped, and a Save that
+    // waited says it did not run.
     std::error_code ec;
     if (!std::filesystem::exists(pathFromQString(m_sourceLibraryPath), ec)) {
         setCurrentPhase({});
         if (scan) {
             endScanWithoutAPlan({});
         }
+        if (save) {
+            setErrorMessage(QStringLiteral("Nothing was backed up: %1 was taken out while the Save waited for a "
+                                           "save of it to finish. What you picked stays picked: put the stick back "
+                                           "and press Save again.")
+                                .arg(sourceStickName()));
+        }
         return;
     }
     if (scan) {
         launchScan(bar);
-    } else {
+    } else if (recount) {
+        startRecount(beatGridsAndWaveforms());
+    } else if (save) {
         beginSave();
     }
 }
@@ -799,8 +841,10 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_refreshingAfterSave = false;
     m_keptStaging.clear();
     // The last choice wins: a read waiting for another stick's save is
-    // no longer wanted.
-    stopWaitingForStick();
+    // no longer wanted, nor a Save that waited for it, which is said once
+    // the page has moved on.
+    const QString leftName = sourceStickName();
+    const bool saveDropped = stopWaitingForStick();
     // A save is writing the store: the stick is read once it is over,
     // from the save's own ending. Dropped here, as it used to be, the page
     // was told yes and then shown the stick it had just left.
@@ -823,6 +867,11 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     }
     m_recount.cancel();
     setErrorMessage({});
+    if (saveDropped) {
+        setErrorMessage(QStringLiteral("Nothing was backed up from %1: another stick was picked while the Save "
+                                       "waited for a save of it to finish. Pick it again to back it up.")
+                            .arg(leftName));
+    }
     m_sourceLibraryPath = libraryPath;
     m_sourceLibraryId = libraryId;
     m_sourceStickLabel = stickLabel;
@@ -903,7 +952,8 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     // The store is the last choice: a stick asked for during a save is
     // not read after it.
     m_scanAfterSave.reset();
-    stopWaitingForStick();
+    const QString leftName = sourceStickName();
+    const bool saveDropped = stopWaitingForStick();
     // A stick still being read is not what the list shows any more; its
     // plan must not land over the store's rows.
     m_scan.cancel();
@@ -932,6 +982,12 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     emit filterChanged();
     emit analysisChanged();
     refresh();
+    if (saveDropped) {
+        setErrorMessage(QStringLiteral("Nothing was backed up from %1: the backups on this computer were opened "
+                                       "while the Save waited for a save of it to finish. Pick the stick again to "
+                                       "back it up.")
+                            .arg(leftName));
+    }
 }
 
 infrastructure::local::AnalysisBackupOptions MetadataBackupController::stickAnalysisOptions() const
@@ -973,6 +1029,11 @@ void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
         emit selectionChanged();
         return;
     }
+    startRecount(on);
+}
+
+void MetadataBackupController::startRecount(bool on)
+{
     // Only the count of what there is to keep turns on it: not a scan,
     // which would drop every tick on the list.
     setProgress(0, 0);
@@ -1017,7 +1078,7 @@ void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
 
 void MetadataBackupController::cancel()
 {
-    if (m_scanWaitsForStick || m_saveWaitsForStick) {
+    if (m_scanWaitsForStick || m_saveWaitsForStick || m_recountWaitsForStick) {
         const bool scan = m_scanWaitsForStick;
         stopWaitingForStick();
         setCurrentPhase({});
@@ -1216,12 +1277,18 @@ void MetadataBackupController::beginSave()
     }
     m_storeBar.reset();
     m_cancel = application::CancellationToken();
+    // From here until the worker is done, a save of the stick is refused
+    // (#371): the Save reads the stick throughout and cannot be started
+    // over. Asked and set on this thread, before anything reads.
+    m_storeReadMark = EditSessionRegistry::instance()->holdLibraryReads(
+        QStringList{stickRootOf(m_sourceLibraryPath)}, QString(), m_sourceLibraryId, m_sourceStickLabel,
+        EditSessionRegistry::LibraryReader::MetadataBackup);
     setSaving(true);
     setWriting(true);
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
+        [keepAwake, readMark = m_storeReadMark, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
          scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
@@ -1240,6 +1307,8 @@ void MetadataBackupController::onSaveFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
+    // The worker is done reading; its own copy of the mark goes with it.
+    m_storeReadMark.reset();
     setSaving(false);
     setWriting(false);
     setCurrentPhase({});

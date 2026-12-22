@@ -497,8 +497,12 @@ public:
     // A save of the stick at `readerRoot` reads the libraries at `paths`
     // (PendingChange::libraryReadPaths) for as long as the returned token
     // is held (#371). Set and let go on the GUI thread, by the session.
+    // `reader`: what reads them, which the refusal names. The token may
+    // be let go on any thread: a worker's copy goes when the worker does.
+    enum class LibraryReader { Save, MetadataBackup };
     std::shared_ptr<void> holdLibraryReads(const QStringList &paths, const QString &readerRoot,
-                                           const QString &readerId, const QString &readerLabel);
+                                           const QString &readerId, const QString &readerLabel,
+                                           LibraryReader reader = LibraryReader::Save);
     // Why a save of the stick at `ownRoot` whose changes read the
     // libraries at `paths` may not start now: a session saves the stick
     // one of them is on. Places on the own stick never refuse. What, why
@@ -701,6 +705,7 @@ private:
         QString readerRoot;
         QString readerId;
         QString readerLabel;
+        LibraryReader reader = LibraryReader::Save;
     };
     std::map<int, LibraryReads> m_libraryReads;
     int m_nextLibraryRead = 0;

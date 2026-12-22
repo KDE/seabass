@@ -47,6 +47,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -855,6 +856,229 @@ int main(int argc, char **argv)
         check(written > 0 && controller.errorMessage().isEmpty(),
               "8g: then the Save runs and stores (" + std::to_string(written) + " rows added or updated: "
                   + controller.errorMessage().toStdString() + ")");
+        registry->closeSession(session->libraryId());
+    }
+
+    // 9. The other way round (#371): a save of the stick that starts while
+    //    the page reads it stops the read, which runs again after it; while
+    //    the Save reads the stick, a save of it is refused, and the mark
+    //    that refuses it goes however the Save ends, and with the page,
+    //    but never while the Save's worker still reads. And a Save that
+    //    waited and did not run says so.
+    {
+        auto *registry = gui::EditSessionRegistry::instance();
+        gui::LibraryEditSession *session =
+            registry->openSession(registry->libraryIdForPath(gui::pathToQString(root)), QStringLiteral("FIX149"), libraryPath);
+        check(session != nullptr, "9: the stick has an edit session");
+        const QString stickRoot = gui::pathToQString(root);
+        const auto holdASave = [&](bool fails) {
+            saveEntered = false;
+            saveGo = false;
+            saveFails = fails;
+            session->stage(std::make_unique<HeldSaveChange>());
+            session->save();
+            return waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing();
+        };
+        const auto letTheSaveGo = [&] {
+            saveGo = true;
+            waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+            if (session->dirty()) {
+                session->discard();
+            }
+        };
+        const auto settle = [] {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 400) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+        };
+        const QString id = QStringLiteral("library-149");
+        const QString label = QStringLiteral("FIX149");
+
+        // 9a. A scan running when the stick's save starts.
+        controller.discardStagingAndSelectStick(libraryPath, id, label);
+        check(controller.busy() && !controller.hasScanned(), "9a: the stick is being read");
+        check(holdASave(false), "9a: a save of it starts meanwhile");
+        settle();
+        check(controller.busy() && !controller.hasScanned() && !controller.scanCancelled(),
+              "9a: the read stops, nothing of it lands, the page stays busy");
+        letTheSaveGo();
+        waitFor([&] { return controller.hasScanned() || controller.scanCancelled(); }, 900, "the read again");
+        check(controller.hasScanned(), "9a: read again once the save is over");
+
+        // 9b. The count of what there is to keep, running when the save starts.
+        if (controller.detailedWaveformsOffered()) {
+            controller.setBeatGridsAndWaveforms(false);
+            controller.setBeatGridsAndWaveforms(true);
+            check(controller.busy(), "9b: the count runs");
+            check(holdASave(false), "9b: a save of the stick starts meanwhile");
+            settle();
+            check(controller.busy(), "9b: the count waits for the save");
+            letTheSaveGo();
+            waitFor([&] { return !controller.busy(); }, 300, "the count again");
+            check(!controller.busy(), "9b: counted once the save is over");
+        }
+
+        // A Save held in its worker until let go; `throws` fails it there.
+        std::atomic<bool> storeEntered{false};
+        std::atomic<bool> storeGo{false};
+        std::atomic<bool> storeThrows{false};
+        MetadataBackupController::setStoreGateForTesting([&] {
+            storeEntered = true;
+            while (!storeGo) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (storeThrows) {
+                throw std::runtime_error("the test store fails");
+            }
+        });
+        const auto stageOne = [&](MetadataBackupController &page) {
+            {
+                local::MetadataStore store;
+                const auto all = store.readAll();
+                if (!all.empty()) {
+                    store.removeTracks({std::stoll(all.front().sourceId)});
+                }
+            }
+            page.discardStagingAndSelectStick(libraryPath, id, label);
+            waitFor([&] { return page.hasScanned() || page.scanCancelled(); }, 900, "the scan");
+            page.stageAllForAdd();
+            return page.pendingCount() > 0;
+        };
+        const auto startHeldStore = [&](MetadataBackupController &page, bool throws) {
+            storeEntered = false;
+            storeGo = false;
+            storeThrows = throws;
+            page.save();
+            return waitFor([&] { return storeEntered.load(); }, 60, "the Save's worker");
+        };
+        const auto markGone = [&] {
+            return waitFor([&] { return registry->libraryReadRefusal(stickRoot).isEmpty(); }, 60, "the mark to go");
+        };
+
+        // 9c. While the Save reads the stick, a save of it is refused.
+        check(stageOne(controller), "9c: a row to back up");
+        check(startHeldStore(controller, false), "9c: the Save reads the stick");
+        session->stage(std::make_unique<HeldSaveChange>());
+        QVariantMap refused;
+        const auto connection = QObject::connect(session, &gui::LibraryEditSession::saveFinished,
+                                                 [&](const QVariantMap &summary) { refused = summary; });
+        session->save();
+        settle();
+        QObject::disconnect(connection);
+        const QString expected = QStringLiteral(
+            "Not saved: Seabass is backing up the metadata of FIX149 to this computer right now, and a write to "
+            "FIX149 now would mix the stick before and after in that backup. Nothing was written: save again when "
+            "the backup is done, or press Cancel on the Metadata Backup page first.");
+        check(refused.value(QStringLiteral("error")).toString() == expected && !session->writing()
+                  && session->pendingCount() == 1,
+              "9c: the stick's save is refused, its change stays staged: "
+                  + refused.value(QStringLiteral("error")).toString().toStdString());
+        storeGo = true;
+        waitFor([&] { return !controller.busy(); }, 900, "the Save");
+        check(markGone(), "9c: after a whole Save the stick may be saved");
+        saveGo = true;
+        session->save();
+        waitFor([&] { return !session->writing(); }, 60, "the stick's save");
+        check(session->pendingCount() == 0, "9c: and its change is saved");
+
+        // 9d. A Save that fails lets go of the mark.
+        check(stageOne(controller), "9d: a row to back up");
+        check(startHeldStore(controller, true), "9d: the Save reads the stick");
+        check(!registry->libraryReadRefusal(stickRoot).isEmpty(), "9d: marked while it reads");
+        storeGo = true;
+        waitFor([&] { return !controller.busy(); }, 900, "the failing Save");
+        check(!controller.errorMessage().isEmpty() && markGone(), "9d: failed, the mark goes");
+
+        // 9e. Cancel.
+        check(stageOne(controller), "9e: a row to back up");
+        check(startHeldStore(controller, false), "9e: the Save reads the stick");
+        controller.cancel();
+        settle();
+        check(!registry->libraryReadRefusal(stickRoot).isEmpty(), "9e: Cancel pressed, the worker still runs: marked");
+        storeGo = true;
+        waitFor([&] { return !controller.busy(); }, 900, "the cancelled Save");
+        check(markGone(), "9e: cancelled, the mark goes once the worker is done");
+
+        // 9f. Pulled during the Save.
+        check(stageOne(controller), "9f: a row to back up");
+        check(startHeldStore(controller, false), "9f: the Save reads the stick");
+        const fs::path away = scratch / "stick-away-9";
+        std::error_code pullEc;
+        fs::rename(root, away, pullEc);
+        check(!pullEc, "9f: the stick taken away");
+        storeGo = true;
+        waitFor([&] { return !controller.busy(); }, 900, "the Save on a stick that went");
+        check(markGone(), "9f: the mark goes");
+        fs::rename(away, root, pullEc);
+        check(!pullEc, "9f: and put back");
+
+        // 9g. The page closes during the Save: the mark lasts until the
+        //     worker is done, which the page's going waits for.
+        {
+            auto *page = new MetadataBackupController;
+            check(stageOne(*page), "9g: a row to back up");
+            check(startHeldStore(*page, false), "9g: the Save reads the stick");
+            std::thread letGo([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                check(!registry->libraryReadRefusal(stickRoot).isEmpty(), "9g: marked while the worker reads");
+                storeGo = true;
+            });
+            delete page;
+            letGo.join();
+            check(markGone(), "9g: the page gone and its worker done, the mark goes");
+        }
+        MetadataBackupController::setStoreGateForTesting({});
+
+        // 9h. A Save waiting for a save of a stick that is pulled says so,
+        //     and keeps what was picked.
+        check(stageOne(controller), "9h: a row to back up");
+        const int picked = controller.pendingCount();
+        check(holdASave(false), "9h: the stick is being saved");
+        controller.save();
+        settle();
+        check(controller.busy(), "9h: the Save waits");
+        fs::rename(root, away, pullEc);
+        letTheSaveGo();
+        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        check(controller.errorMessage()
+                  == QStringLiteral("Nothing was backed up: USB Stick FIX149 was taken out while the Save waited for a "
+                                    "save of it to finish. What you picked stays picked: put the stick back and press "
+                                    "Save again."),
+              "9h: the page says what happened and what next: " + controller.errorMessage().toStdString());
+        check(controller.pendingCount() == picked, "9h: what was picked stays picked");
+        fs::rename(away, root, pullEc);
+        check(!pullEc, "9h: the stick put back");
+
+        // 9i. A Save waiting while another stick is picked says so; and
+        //     while the backups on this computer are opened (9j).
+        const fs::path second = scratch / "stick2";
+        std::error_code copyEc;
+        testing::copyPioneerFixture(fixture / "rekordbox", second / "PIONEER", copyEc);
+        check(!copyEc, "9i: a second stick");
+        check(stageOne(controller), "9i: a row to back up");
+        check(holdASave(false), "9i: the stick is being saved");
+        controller.save();
+        settle();
+        check(controller.busy(), "9i: the Save waits");
+        controller.discardStagingAndSelectStick(gui::pathToQString(second / "PIONEER"), QStringLiteral("second"),
+                                                QStringLiteral("SECOND"));
+        check(controller.errorMessage()
+                  == QStringLiteral("Nothing was backed up from USB Stick FIX149: another stick was picked while the "
+                                    "Save waited for a save of it to finish. Pick it again to back it up."),
+              "9i: the page says the Save did not run: " + controller.errorMessage().toStdString());
+        waitFor([&] { return !controller.busy(); }, 900, "the other stick's read");
+        letTheSaveGo();
+        check(stageOne(controller), "9j: a row to back up");
+        check(holdASave(false), "9j: the stick is being saved");
+        controller.save();
+        settle();
+        controller.discardStagingAndBrowseStore();
+        check(controller.errorMessage().startsWith(QStringLiteral("Nothing was backed up from USB Stick FIX149: the "
+                                                                  "backups on this computer were opened")),
+              "9j: the page says the Save did not run: " + controller.errorMessage().toStdString());
+        letTheSaveGo();
         registry->closeSession(session->libraryId());
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

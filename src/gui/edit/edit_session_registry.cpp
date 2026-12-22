@@ -1827,17 +1827,31 @@ QString EditSessionRegistry::saveReadingRefusal(const QString &targetRoot) const
 }
 
 std::shared_ptr<void> EditSessionRegistry::holdLibraryReads(const QStringList &paths, const QString &readerRoot,
-                                                            const QString &readerId, const QString &readerLabel)
+                                                            const QString &readerId, const QString &readerLabel,
+                                                            LibraryReader reader)
 {
     if (paths.isEmpty()) {
         return {};
     }
     const int key = ++m_nextLibraryRead;
-    m_libraryReads[key] = LibraryReads{paths, readerRoot, readerId, readerLabel};
+    m_libraryReads[key] = LibraryReads{paths, readerRoot, readerId, readerLabel, reader};
     QPointer<EditSessionRegistry> self(this);
+    // Let go where the registry lives: the last owner may be a worker
+    // that read the stick, as with holdSaveReadingFrom().
     return std::shared_ptr<void>(nullptr, [self, key](void *) {
-        if (self) {
-            self->m_libraryReads.erase(key);
+        const auto release = [self, key] {
+            if (self) {
+                self->m_libraryReads.erase(key);
+                emit self->stateChanged();
+            }
+        };
+        if (!self) {
+            return;
+        }
+        if (QThread::currentThread() == self->thread()) {
+            release();
+        } else {
+            QMetaObject::invokeMethod(self.data(), release, Qt::QueuedConnection);
         }
     });
 }
@@ -1893,6 +1907,17 @@ QString EditSessionRegistry::libraryReadRefusal(const QString &root) const
         for (const QString &path : reads.paths) {
             if (!onRoot(path, root)) {
                 continue;
+            }
+            if (reads.reader == LibraryReader::MetadataBackup) {
+                QString stick = stickNameFor(reads.readerId, reads.readerLabel);
+                if (stick.isEmpty()) {
+                    stick = jobStickName(root);
+                }
+                return QStringLiteral("Not saved: Seabass is backing up the metadata of %1 to this computer right "
+                                      "now, and a write to %1 now would mix the stick before and after in that "
+                                      "backup. Nothing was written: save again when the backup is done, or press "
+                                      "Cancel on the Metadata Backup page first.")
+                    .arg(stick);
             }
             QString reader = stickNameFor(reads.readerId, reads.readerLabel);
             if (reader.isEmpty()) {

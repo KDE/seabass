@@ -306,7 +306,8 @@ public:
     // A scan outstanding (see AsyncRequest) or a save running.
     bool busy() const
     {
-        return m_scan.busy() || m_recount.busy() || m_saving || m_scanWaitsForStick || m_saveWaitsForStick;
+        return m_scan.busy() || m_recount.busy() || m_saving || m_scanWaitsForStick || m_saveWaitsForStick
+            || m_recountWaitsForStick;
     }
     bool refreshing() const { return m_refreshingAfterSave && m_scan.busy() && !m_saving; }
     int progressCurrent() const { return m_progressCurrent; }
@@ -602,10 +603,21 @@ private:
     bool m_scanWaitsForStick = false;
     std::optional<ContinuedBar> m_scanWaitsForStickBar;
     bool m_saveWaitsForStick = false;
+    // And the other way round: a save of the stick that starts while the
+    // page reads it stops the read, which runs again once the save is
+    // over; the count of what there is to keep too.
+    bool m_recountWaitsForStick = false;
+    // While the Save reads the stick, a save of it is refused (the
+    // registry's read mark). Held by the worker too, so it goes only
+    // once nothing reads the stick any more.
+    std::shared_ptr<void> m_storeReadMark;
     bool stickBeingSaved(const QString &libraryPath) const;
     void onStickWritesChanged();
     void launchScan(std::optional<ContinuedBar> continuing);
-    void stopWaitingForStick();
+    void startRecount(bool on);
+    // Ends any wait; true when a Save was waiting, which then did not run.
+    bool stopWaitingForStick();
+    QString sourceStickName() const;
 
     // Last, so it is destroyed first: its destructor cancels the scan and
     // lets its worker go before anything the endings touch is gone.
