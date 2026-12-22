@@ -7,7 +7,9 @@
 // while it goes back. Cancel, a pulled stick and quitting end the wait.
 //
 // On Windows the file is really open. Elsewhere, where an open file can be
-// replaced, the refusal comes from fileIsOpenForTesting().
+// replaced, the refusal comes from fileIsOpenForTesting(). On both that hook
+// counts the tries: how soon a wait ends is told in tries, not in time,
+// which a loaded machine stretches.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -81,13 +83,15 @@ class OtherProgram
 public:
     explicit OtherProgram(fs::path file) : m_file(std::move(file))
     {
-#if !defined(_WIN32)
         infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
             const bool refused = m_open && path == pathToUtf8(m_file);
-            m_met = m_met || refused;
+            m_asked += refused ? 1 : 0;
+#if defined(_WIN32)
+            return false;  // the open file refuses by itself
+#else
             return refused;
-        };
 #endif
+        };
     }
     ~OtherProgram() { infrastructure::fileIsOpenForTesting() = nullptr; }
     void open()
@@ -95,19 +99,12 @@ public:
 #if defined(_WIN32)
         m_in = std::make_unique<std::ifstream>(m_file, std::ios::binary);
 #endif
-        m_met = false;
+        m_asked = 0;
         m_open = true;
     }
-    // Whether anybody asked for the file while it was open. On Windows
-    // nobody tells, so as soon as it is open.
-    bool met() const
-    {
-#if defined(_WIN32)
-        return m_open;
-#else
-        return m_met;
-#endif
-    }
+    // How often the file was asked for since it was opened: a try that
+    // fails asks twice, before it and after.
+    int asked() const { return m_asked; }
     void close()
     {
         m_in.reset();
@@ -117,7 +114,7 @@ public:
 private:
     fs::path m_file;
     std::atomic<bool> m_open{false};
-    std::atomic<bool> m_met{false};
+    std::atomic<int> m_asked{0};
     std::unique_ptr<std::ifstream> m_in;
 };
 
@@ -172,7 +169,8 @@ private:
     std::string m_engine;
 };
 
-bool waitUntil(const std::function<bool()> &there, std::chrono::milliseconds limit = 20s)
+// The limit only ends a test that hangs: nothing is measured by it.
+bool waitUntil(const std::function<bool()> &there, std::chrono::milliseconds limit = 60s)
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!there()) {
@@ -235,6 +233,11 @@ int main(int argc, char **argv)
     // Past the 5 s every replace has, and still waiting.
     const auto stillWaits = [&] {
         return !waitUntil(done, infrastructure::ReplaceRetryFor + 2s) && session->writing();
+    };
+    // The open file is tried twice more, and the save has not ended.
+    const auto triedOn = [&] {
+        const int enough = other.asked() + 4;
+        return waitUntil([&] { return other.asked() >= enough || done(); }) && !done();
     };
     const auto start = [&](std::unique_ptr<PendingChange> change, std::unique_ptr<PendingChange> second = nullptr) {
         finished.clear();
@@ -415,22 +418,22 @@ int main(int argc, char **argv)
     other.close();
 
     // Cancel and quitting end that wait at its next try, not once the 5 s
-    // every replace has are over: the notice comes after one of them, so
-    // half of the 5 s is far from both.
+    // every replace has are over: those are some 25 tries. Counted from
+    // after it was told, so a slow machine can only make the count smaller.
     for (const bool quits : {false, true}) {
         const std::string what = quits ? "quitting" : "Cancel";
         write(db, "before");
         start(openThenReplace());
         check(noticeSays("carries on as soon as"), "open halfway, for " + what);
-        const auto told = std::chrono::steady_clock::now();
         if (quits) {
             PrefetchRegistry::instance().beginShutdown();
         } else {
             session->cancelWrite();
         }
+        const int told = other.asked();
         ended([&] { return read(db) == "before"; }, what + " goes back");
-        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - told);
-        check(took < infrastructure::ReplaceRetryFor / 2, what + " ends the wait: " + std::to_string(took.count()) + " ms");
+        const int more = other.asked() - told;
+        check(more <= 8, what + " ends the wait: the file was asked for " + std::to_string(more) + " times more");
         other.close();
         if (quits) {
             PrefetchRegistry::instance().resetForTesting();
@@ -460,9 +463,10 @@ int main(int argc, char **argv)
         session->cancelWrite();
         other.open();
         held = true;
-        // Short, from when the commit has met the file: let go of it has to
-        // be well within the 5 s, on a loaded machine too.
-        check(waitUntil([&] { return other.met() || done(); }) && !waitUntil(done, 300ms) && read(db) == "before",
+        // Let go as soon as the commit has met it and tried again: that has
+        // to be within the 5 s of ReplaceRetryFor, a limit of the save
+        // itself.
+        check(triedOn() && read(db) == "before",
               "cancelled, the commit of it is still tried");
         other.close();
         ended([&] { return error().empty() && read(db) == "after"; }, "let go, what landed is on the stick");
@@ -484,7 +488,9 @@ int main(int argc, char **argv)
     writeThenFail();
     check(noticeSays("as it was"), "open while it goes back, and Seabass quits");
     PrefetchRegistry::instance().beginShutdown();
-    check(!waitUntil(done, 1s), "it is still tried");
+    // Let go within those 5 s, a limit of the save itself: right after the
+    // tries that show it goes on.
+    check(triedOn(), "it is still tried");
     other.close();
     ended([&] { return read(db) == "before"; }, "let go in time, it is back as it was");
     PrefetchRegistry::instance().resetForTesting();
