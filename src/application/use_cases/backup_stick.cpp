@@ -820,7 +820,9 @@ struct PendingBackup::Impl
     BackupStickOutcome rollBack(const std::exception &e)
     {
         BackupStickOutcome outcome;
-        outcome.message = dynamic_cast<const ArchiveDiskFullError *>(&e) != nullptr
+        const bool diskFull = dynamic_cast<const ArchiveDiskFullError *>(&e) != nullptr;
+        outcome.archiveWriteFailed = !diskFull;
+        outcome.message = diskFull
             ? std::string("The disk with the backups is full, so ")
                 + (firstBackup ? "no backup was made" : "the backup was not changed") + ". Free up some space and try again."
             : std::string("The backup could not be written, so ") + (firstBackup ? "no backup was made: " : "it was not changed: ")

@@ -234,4 +234,24 @@ TestCase {
                + resultRows(bar)[0].height, "inside its row");
         verify(close.visible);
     }
+
+    // A backup cut off by a pull, whose page was closed, does not run again
+    // by itself (#232): the row says so, also after the page had already
+    // shown how the run ended.
+    function test_aDroppedRerunIsSaidOnTheRow() {
+        const told = "With its page closed, the backup of USB Stick BLUE does not run again by itself: "
+            + "open Full Stick Backup to start it again.";
+        const item = createTemporaryQmlObject(
+            "import QtQuick; QtObject { property string kind: \"backup\"; property var controller: null; "
+            + "property string stickName: \"BLUE\"; property var result: ({kind: \"notRerun\", message: \""
+            + told + "\"}); property int shown: 0; function resultShown() { shown += 1; } }", testCase);
+        const bar = createTemporaryObject(barComponent, testCase, {jobs: [item]});
+        waitForRendering(bar);
+        verify(bar.visible);
+        const row = findChild(bar, "stickJobRow");
+        verify(row !== null);
+        const label = findChild(row, "passiveProgressSummary");
+        compare(label.text, told);
+        verify(findChild(row, "passiveProgressAction_open") !== null, "Open Full Stick Backup is offered");
+    }
 }

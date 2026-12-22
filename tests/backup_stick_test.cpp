@@ -24,6 +24,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -988,6 +989,25 @@ int main()
         assert(f.manifest().status == BackupStatus::PartialSkipped);
         std::cout << "case 21 (#402: a journal that appears beside a database during the backup is caught) OK\n";
     }
+    // Case 22 (#232): a write that fails for a read or write error says so,
+    // so a pull of the drive the backup is on can still be told late; a
+    // full disk does not.
+    for (const bool full : {false, true}) {
+        Fixture f(full ? "write-failed-full" : "write-failed-io");
+        assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
+        writeFile(f.stick / "Contents" / "a.mp3", pseudoRandom(100'000, 31), 1'700'000'700);
+        archiveWriteForTesting = [full] {
+            if (full) {
+                throw seabass::infrastructure::stick_backup::ArchiveDiskFullError("No space left on device");
+            }
+            throw seabass::infrastructure::stick_backup::ArchiveIoError("Input/output error");
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        archiveWriteForTesting = nullptr;
+        assert(outcome.status == BackupOutcomeStatus::Failed && !outcome.stickGone);
+        assert(outcome.archiveWriteFailed == !full && "only a write that is not a full disk says so");
+    }
+    std::cout << "case 22 (#232: a failed archive write says whether the disk was full) OK\n";
 
     std::cout << "all cases passed\n";
     return 0;

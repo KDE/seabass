@@ -77,13 +77,6 @@ void StickJobItem::setResult(const QVariantMap &result)
     }
 }
 
-void StickJobItem::appendToMessage(const QString &sentence)
-{
-    const QString message = m_result.value(QStringLiteral("message")).toString();
-    m_result.insert(QStringLiteral("message"), message.isEmpty() ? sentence : message + QLatin1Char(' ') + sentence);
-    emit changed();
-}
-
 StickJobs *StickJobs::instance()
 {
     // Never destroyed, as ListenPasses: a controller still running at the
@@ -522,14 +515,22 @@ void StickJobs::settle()
         const QString name = backup->stickLabel().isEmpty() ? QStringLiteral("the USB Stick")
                                                             : QStringLiteral("USB Stick %1").arg(backup->stickLabel());
         const QString told = QStringLiteral("With its page closed, the backup of %1 does not run again by itself: "
-                                            "open Back Up to start it again.")
+                                            "open Full Stick Backup to start it again.")
                                  .arg(name);
-        if (job.resultOpen && job.item) {
-            job.item->appendToMessage(told);
-        } else {
+        // On the bar, where the user is now, whether or not the page had
+        // already shown how the run ended; and for the page, when it is
+        // opened again (Close on the bar takes both away).
+        // A row that newly shows a result takes back what it said from
+        // the page's list (resultShown()); one already showing does not.
+        if (!job.resultOpen) {
             job.unseen.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("feedback")},
                                           {QStringLiteral("message"), told},
                                           {QStringLiteral("isError"), false}});
+        }
+        if (job.item) {
+            job.resultOpen = true;
+            job.item->setResult({{QStringLiteral("kind"), QStringLiteral("notRerun")},
+                                 {QStringLiteral("message"), told}});
         }
     }
     // Let go of what has nothing left to show and no page.

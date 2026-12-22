@@ -32,6 +32,7 @@
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/archive_file.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -739,7 +740,12 @@ void spinUntil(F done, int ms = 5000)
 // #232 S6 review: what a pulled backup does when the stick comes back to a
 // page that runs something else, when a catalog went missing meanwhile,
 // when the archive sits on another listed stick, when both sticks went, and
-// when the run again is pulled in its turn.
+// when the run again is pulled in its turn. ArchiveOnAnotherStick,
+// BothPulled and SecondPull pass with or without the archive-write check
+// tested in archiveStickPulledDuringTheWrite: they guard what S6 already
+// did (the archive's stick counts as written to, two sticks gone wait
+// for nothing, a pulled run again does not run a third time) against a
+// later change.
 void pulledBackupComesBackToABusyPage()
 {
     enum class Case {
@@ -954,6 +960,94 @@ void pulledBackupComesBackToABusyPage()
     }
 }
 
+// #232 S6 delta review: the archive is on another stick, and writing it
+// fails (a read or write error, as when that stick is pulled mid-write);
+// the pull is heard only after the run ended, as it usually is. Carry On
+// once that very stick is back. A full disk, a cancel, or a drive that
+// cannot be told apart from another waits for nothing.
+void archiveStickPulledDuringTheWrite()
+{
+    enum class Case { PulledLate, DiskFullThenPull, UserStopped, DriveWithoutId };
+    for (const Case c : {Case::PulledLate, Case::DiskFullThenPull, Case::UserStopped, Case::DriveWithoutId}) {
+        const std::string what = c == Case::PulledLate         ? "archive stick pulled mid-write, heard late: "
+                                 : c == Case::DiskFullThenPull ? "archive disk full, then its stick pulled: "
+                                 : c == Case::UserStopped      ? "backup stopped by the user, ends failed, then pulled: "
+                                                               : "archive on a drive without an id, pulled mid-write: ";
+        Fixture f;
+        f.certain = true;
+        const fs::path arch = f.root / "ARCH";
+        if (c == Case::DriveWithoutId) {
+            fs::create_directories(arch);
+        } else {
+            writeFile(arch / "arch-R", "R");
+        }
+        const QString mountRoot = pathToQString(f.mount);
+        const QString archRoot = pathToQString(arch);
+        EditSessionRegistry::setStickRootOfFolderForTesting([mountRoot, archRoot](const QString &folder) {
+            for (const QString &root : {mountRoot, archRoot}) {
+                if (folder == root || folder.startsWith(root + QLatin1Char('/'))) {
+                    return root;
+                }
+            }
+            return QString();
+        });
+        const fs::path backups = arch / "Backups";
+        f.backUpA(backups / "MYSTICK.zip");
+        writeFile(f.mount / "Contents" / "new.mp3", std::string(5'000, 'n'));
+        f.page = std::make_unique<StickBackupController>();
+        QObject::connect(f.page.get(), &StickBackupController::previewChanged, [&f] { ++f.previews; });
+        f.page->configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(backups));
+        f.settle();
+        StickBackupController &page = *f.page;
+        page.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        int runs = 0;
+        bool wasBackingUp = false;
+        QObject::connect(&page, &StickBackupController::busyChanged, &page, [&page, &runs, &wasBackingUp] {
+            if (page.backingUp() && !wasBackingUp) {
+                ++runs;
+            }
+            wasBackingUp = page.backingUp();
+        });
+        StickBackupController *pagePtr = &page;
+        archiveWriteForTesting = [c, pagePtr] {
+            if (c == Case::DiskFullThenPull) {
+                throw seabass::infrastructure::stick_backup::ArchiveDiskFullError("No space left on device");
+            }
+            if (c == Case::UserStopped) {
+                QMetaObject::invokeMethod(pagePtr, [pagePtr] { pagePtr->cancel(); }, Qt::BlockingQueuedConnection);
+            }
+            throw seabass::infrastructure::stick_backup::ArchiveIoError("Input/output error");
+        };
+        f.backUp();
+        archiveWriteForTesting = {};
+        expect(runs == 1 && !page.busy(), what + "the run ran and failed");
+        // Only now, with the run over, is the pull heard.
+        fs::rename(arch, f.root / "ARCH-away");
+        seabass::gui::StickEvents::instance().announceStickGone(archRoot);
+        spinUntil([] { return false; }, 300);
+        if (c != Case::PulledLate) {
+            expect(!page.rerunForTesting().waiting() && !page.canCarryOn(), what + "nothing waits for the stick");
+        } else {
+            expect(page.rerunForTesting().waiting() && !page.canCarryOn(),
+                   what + "it waits for the archive's stick, no Carry On while it is away");
+        }
+        fs::rename(f.root / "ARCH-away", arch);
+        seabass::gui::StickEvents::instance().announceStickBack(archRoot, QStringLiteral("hardware"),
+                                                                c == Case::DriveWithoutId ? QString()
+                                                                                          : QStringLiteral("uuid-R"));
+        if (c == Case::PulledLate) {
+            spinUntil([&] { return page.canCarryOn(); });
+            expect(runs == 1 && page.canCarryOn(), what + "back: Carry On, nothing runs by itself");
+        } else {
+            spinUntil([] { return false; }, 1000);
+            expect(runs == 1 && !page.canCarryOn() && !page.rerunForTesting().carryOnOffered(),
+                   what + "back: nothing runs, nothing offered");
+        }
+        EditSessionRegistry::setStickRootOfFolderForTesting({});
+    }
+}
+
 void backupPullHeardLateCountsOnlyWhenItBrokeOff()
 {
     using Backup = seabass::application::BackupOutcomeStatus;
@@ -994,6 +1088,7 @@ int main(int argc, char **argv)
     pulledBackupRunsAgainWhenTheStickIsBack();
     backupPullHeardLateCountsOnlyWhenItBrokeOff();
     pulledBackupComesBackToABusyPage();
+    archiveStickPulledDuringTheWrite();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);

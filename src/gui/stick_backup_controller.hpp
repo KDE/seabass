@@ -317,8 +317,6 @@ private:
     // A backup cut off by a pull runs again, or offers Carry On, once the
     // very stick is back (#232).
     PulledTaskRerun m_rerun;
-    // The rerun was asked while the page ran something else (a verify the
-    // user started): backUp() once that has finished.
     // archiveStamp() when Carry On was offered.
     QString m_archiveAtOffer;
     // The run's archive is written onto a stick (this one or another):

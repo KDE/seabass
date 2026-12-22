@@ -235,6 +235,10 @@ struct BackupStickOutcome
     // The stick went while the run read it (pulled, or unmounted): a
     // KeptPartial kept what was copied, a Failed left the backup as it was.
     bool stickGone = false;
+    // Writing the archive failed for a reason other than a full disk (a
+    // read or write error, a drive gone): a Failed that a pulled drive with
+    // the archive on it ends in, though it does not say so itself.
+    bool archiveWriteFailed = false;
     std::uint64_t bytesRead = 0;
     std::uint64_t archiveBytes = 0;
     std::uint64_t deadBytes = 0;

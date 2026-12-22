@@ -347,13 +347,23 @@ void aClosedBackupPageDropsItsRerun()
     jobs->close(backup);
     spinABit();
     expect(backup && !backup->rerunPending(), "page closed: nothing is left to run again");
+    const QString told = QStringLiteral("With its page closed, the backup of USB Stick STICKA does not run again by "
+                                        "itself: open Full Stick Backup to start it again.");
+    // Said on the bar, where the user is: the page had nothing open to say
+    // it on (its result, if any, was shown on the page).
+    seabass::gui::StickJobItem *item = backup ? itemOf(jobs, backup) : nullptr;
+    const QVariantMap row = item ? item->result() : QVariantMap();
+    expect(row.value(QStringLiteral("kind")).toString() == QStringLiteral("notRerun")
+               && row.value(QStringLiteral("message")).toString() == told,
+           "the bar's row says it will not run again by itself", row.value(QStringLiteral("message")).toString().toStdString());
     const QVariantList unseen = backup ? jobs->takeUnseen(backup) : QVariantList();
     const QString message = unseen.isEmpty() ? QString() : unseen.first().toMap().value(QStringLiteral("message")).toString();
-    expect(unseen.size() == 1
-               && message == QStringLiteral("With its page closed, the backup of USB Stick STICKA does not run again by "
-                                            "itself: open Back Up to start it again."),
-           "the user is told it will not run again by itself", message.toStdString());
-    expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "then the job goes");
+    expect(unseen.size() == 1 && message == told, "and the page says it when opened again", message.toStdString());
+    expect(jobs->countForTesting() == 1, "the row keeps the job");
+    if (item) {
+        item->dismiss();
+    }
+    expect(spinUntil([&] { return backup.isNull(); }) && jobs->countForTesting() == 0, "Closed, the job goes");
 }
 
 void aSecondJobIsRefused()

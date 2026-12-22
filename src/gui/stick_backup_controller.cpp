@@ -1332,12 +1332,16 @@ void StickBackupController::onRunFinished()
         // the check. A run that ended for its own reasons waits for nothing.
         // Only a pull counts: the run said its stick went, or a pull was
         // heard while it ran. A full disk or a locked archive is not one.
+        // Writing an archive on a stick failed: that stick may have gone,
+        // and the pull is usually heard only after the run ended, so it
+        // waits a moment for one; with none heard, nothing waits.
         const BackupStickOutcome *backup = result ? result->backup.get() : nullptr;
         const bool stickWent = backup && backup->stickGone;
-        const bool pulled = stickWent || m_rerun.pulledWhileRunning();
+        const bool archiveStickMayHaveGone = backup && m_archiveOnAStick && backup->archiveWriteFailed;
+        const bool pulled = stickWent || archiveStickMayHaveGone || m_rerun.pulledWhileRunning();
         const bool ownEnd = !thrown.isEmpty() || !result || !result->refusal.isEmpty() || !backup
                             || !endedByAPull(backup->status) || !pulled;
-        m_rerun.end(!m_archiveOnAStick, stickWent, ownEnd);
+        m_rerun.end(!m_archiveOnAStick, stickWent || archiveStickMayHaveGone, ownEnd);
     }
     setActivity({});
     m_lastFeedback.clear();
@@ -1466,9 +1470,14 @@ void StickBackupController::carryOn()
         return;
     }
     if (archiveStamp() != m_archiveAtOffer) {
+        // The stamp starts with the path: another name picks another backup.
+        // Read before cancel(), which clears the stamp.
+        const bool otherBackup = !m_archiveAtOffer.startsWith(m_archivePath + QLatin1Char('|'));
         m_rerun.cancel();
-        const QString message =
-            QStringLiteral("The backup changed since Carry On was offered. Press Back Up Now to start the backup again.");
+        const QString message = otherBackup
+            ? QStringLiteral("Carry On was for the backup that stopped, and another backup name is picked now. Press "
+                             "Back Up Now to back up to it.")
+            : QStringLiteral("The backup changed since Carry On was offered. Press Back Up Now to start the backup again.");
         setErrorMessage(message);
         emit actionFeedback(message, true);
         return;
