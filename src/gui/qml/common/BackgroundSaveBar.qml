@@ -118,6 +118,7 @@ ColumnLayout {
             readonly property bool staged: resultRow.modelData.staged === true
             running: true
             summary: resultRow.modelData.text ?? ""
+            wrapsSummary: true
             done: resultRow.kind === "whole" || resultRow.kind === "partial" ? 1 : 0
             total: 1
             hasDetail: false

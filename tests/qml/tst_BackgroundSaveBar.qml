@@ -215,4 +215,23 @@ TestCase {
                 "USB Stick BLUE was removed while the sync was writing. Seabass is stopping it; the bar then says "
                 + "what is on the stick and what to do.");
     }
+
+    // A result line says what happened, why and what next: all of it, on
+    // as many lines as it takes, never cut off with "..." (#371 shots).
+    function test_aLongResultLineIsShownWhole() {
+        const text = "USB Stick BLUE was removed during the sync, partway through. It stopped with: The stick could "
+            + "not be written. Part of it may be on the stick. Plug it back in and open Sync Cue Points: it offers to "
+            + "put the stick back as it was, and Save there writes the rest.";
+        const bar = createTemporaryObject(barComponent, testCase,
+                                          {results: [line("pulled", true, {interrupted: true, text: text})]});
+        waitForRendering(bar);
+        const label = findChild(resultRows(bar)[0], "passiveProgressSummary");
+        compare(label.text, text);
+        compare(label.truncated, false, "nothing cut off");
+        verify(label.lineCount > 1, "it wraps");
+        const close = findChild(resultRows(bar)[0], "passiveProgressAction_close");
+        verify(label.mapToItem(bar, 0, 0).y + label.height <= resultRows(bar)[0].mapToItem(bar, 0, 0).y
+               + resultRows(bar)[0].height, "inside its row");
+        verify(close.visible);
+    }
 }

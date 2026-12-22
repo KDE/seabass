@@ -39,6 +39,9 @@ Rectangle {
     // Off for work that never has one: the open panel then keeps no room
     // for it.
     property bool hasDetail: true
+    // The summary on as many lines as it takes rather than cut off with
+    // "...": for a line that says how a job ended, and what next (#371).
+    property bool wrapsSummary: false
     // What is in hand right now, a line each: "Analysing a.mp3".
     property var activity: []
     // A line of small print at the foot of the open panel; "" for none.
@@ -273,7 +276,8 @@ Rectangle {
                 objectName: "passiveProgressSummary"
                 Layout.fillWidth: true
                 text: root.summary
-                elide: Text.ElideRight
+                wrapMode: root.wrapsSummary ? Text.WordWrap : Text.NoWrap
+                elide: root.wrapsSummary ? Text.ElideNone : Text.ElideRight
                 font.pointSize: root.expanded ? Theme.fontNormal : Theme.fontSmall
                 font.bold: root.expanded
                 font.underline: root.titleOpens && (titleArea.containsMouse || titleLink.activeFocus)
