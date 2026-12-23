@@ -5610,11 +5610,11 @@ if(TARGET seabass_edit)
         )
         target_include_directories(analysis_workflows_test PRIVATE src tests)
         target_link_libraries(analysis_workflows_test PRIVATE seabass_gui_edit_session_testing seabass_edit
-            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+            seabass_taglib DjInterop Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
         if(TARGET seabass_audio_qt)
             target_link_libraries(analysis_workflows_test PRIVATE seabass_audio_qt)
         endif()
-        foreach(_analysis_case restore interrupted sync plain-sync grids)
+        foreach(_analysis_case restore interrupted sync plain-sync grids grids-again)
             add_test(NAME analysis_workflows_${_analysis_case}_test COMMAND analysis_workflows_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_analysis_case})
             set_tests_properties(analysis_workflows_${_analysis_case}_test PROPERTIES LABELS "integration"

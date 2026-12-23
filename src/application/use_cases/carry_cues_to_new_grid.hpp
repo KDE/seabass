@@ -124,19 +124,35 @@ enum class GridAtCues {
 GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                       const std::vector<double> &newBeats);
 
-// Whether that grid may go in while these cues stay: there are none
-// but junk, or none is at a beat it moves. False too where the old grid cannot be
-// compared: unsure is left alone (#414).
-bool cuesStayOnNewGrid(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
-                       const std::vector<double> &newBeats);
+// Those of `after`, Engine's cues as a save leaves them, that were set
+// against Engine's grid and not rekordbox's (#414): each that rekordbox has
+// not within a millisecond as it stores places, a loop's end too, whatever
+// its pad (a memory cue is on one in Engine); and each both have, that is, or
+// ends, on a beat of Engine's grid and on none of rekordbox's: Seabass may
+// have copied it there from Engine. All of them where Engine's grid is not
+// known. Junk (domain::isJunkCue) is no cue to the planners and is not among
+// them.
+std::vector<domain::CuePoint> cuesOfEnginesGrid(const std::vector<domain::CuePoint> &after,
+                                                const std::vector<domain::CuePoint> &rekordboxCues,
+                                                const std::vector<double> &engineBeats,
+                                                const std::vector<double> &rekordboxBeats);
 
-// Those of `after`, Engine's cues as a save leaves them, that rekordbox has
-// not: none within a millisecond as rekordbox stores places, a loop's end
-// too, whatever its pad (a memory cue is on one in Engine). rekordbox's own
-// belong to its grid; these were set against Engine's (#414). Junk
-// (domain::isJunkCue) is no cue to the planners and is not among them.
-std::vector<domain::CuePoint> cuesRekordboxHasNot(const std::vector<domain::CuePoint> &after,
-                                                  const std::vector<domain::CuePoint> &rekordboxCues);
+// Whether rekordbox's grid may go over Engine's while Engine's cues stay
+// where they are (#414).
+enum class GridOverCues {
+    // No cue of Engine's grid is at a beat it moves.
+    GoesIn,
+    // One would be off its beats.
+    OffTheBeat,
+    // The grids cannot be compared there: unsure is left alone.
+    CannotTell,
+};
+GridOverCues gridOverCues(const std::vector<domain::CuePoint> &after, const std::vector<domain::CuePoint> &rekordboxCues,
+                          const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats);
+
+// `cues` without the main cue at `mainCueMs`, one the player set by itself
+// and nobody moved: no one set it to a beat.
+std::vector<domain::CuePoint> withoutMainCueAt(std::vector<domain::CuePoint> cues, std::optional<double> mainCueMs);
 
 // Where rekordbox has Engine's cues, against where `plan` writes them
 // (cuesWrittenWithGrid(), #236). rekordbox's were set against its own

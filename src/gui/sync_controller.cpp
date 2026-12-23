@@ -157,7 +157,8 @@ struct AnalysisPreview
     std::map<std::string, SyncRiderAnalysis> riders;
     int unchecked = 0;
     // Of the tracks without a row: the grid left out for the cues (#414).
-    int gridsLeftOut = 0;
+    QStringList gridsLeftOut;
+    QStringList gridsNotCompared;
 };
 
 AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTracks,
@@ -273,19 +274,23 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         infrastructure::local::CachedSampleRates &rates;
         ~SaveRates() { rates.save(); }
     } saveRates{rates};
-    const auto gridKeepsCues = [&](const domain::Track &engineRow, const domain::Track &rekordboxRow,
-                                   const application::RekordboxAnalysis &analysis) {
+    const auto untouchedMainCue = [&](const domain::Track &engineRow) {
+        std::optional<double> ms = writer.untouchedMainCueMs(engineRow.sourceId);
+        return ms ? std::optional<double>(*ms + engineRow.cueTimelineShiftMs) : ms;
+    };
+    const auto gridOverCuesOf = [&](const domain::Track &engineRow, const domain::Track &rekordboxRow,
+                                    const application::RekordboxAnalysis &analysis) {
         if (writer.gridFingerprintOf(engineRow.sourceId).empty()) {
-            return true;
+            return application::GridOverCues::GoesIn;
         }
         if (domain::unreadAmong({&engineRow}) != nullptr || engineRow.cueRateUnverified) {
-            return false;
+            return application::GridOverCues::CannotTell;
         }
         const auto row = leftByRow.find(engineRow.sourceId);
         const std::vector<domain::CuePoint> cues =
-            application::cuesRekordboxHasNot(row == leftByRow.end() ? engineRow.cues : row->second, rekordboxRow.cues);
+            application::withoutMainCueAt(row == leftByRow.end() ? engineRow.cues : row->second, untouchedMainCue(engineRow));
         if (cues.empty()) {
-            return true;
+            return application::GridOverCues::GoesIn;
         }
         std::vector<double> engineBeats;
         for (const domain::Beat &beat : infrastructure::engine::readTrackAnalysis(read.rootUtf8(), engineRow.sourceId).beats) {
@@ -295,7 +300,7 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         for (const domain::Beat &beat : analysis.beats) {
             newBeats.push_back(beat.timeMs);
         }
-        return application::cuesStayOnNewGrid(cues, engineBeats, newBeats);
+        return application::gridOverCues(cues, rekordboxRow.cues, engineBeats, newBeats);
     };
     for (size_t i = 0; i < plan.items.size(); ++i) {
         if (cancel.cancelled()) {
@@ -312,7 +317,11 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
                     pioneer, item, index.get(), options.grids, options.waveforms);
                 application::AnalysisItemOutcome outcome =
                     application::importAnalysisItem(item, analysis, writer, ledger, options, facts);
-                const bool leftOut = outcome.result.grid.outcome == Outcome::Written && !gridKeepsCues(*engine->second, *rekordbox->second, analysis);
+                const auto overCues = outcome.result.grid.outcome == Outcome::Written
+                    ? gridOverCuesOf(*engine->second, *rekordbox->second, analysis)
+                    : application::GridOverCues::GoesIn;
+                const bool leftOut = overCues != application::GridOverCues::GoesIn;
+                const bool notCompared = overCues == application::GridOverCues::CannotTell;
                 if (leftOut) {
                     // The waveform alone, as it goes without the grid.
                     application::AnalysisCopyOptions rest = options;
@@ -321,7 +330,8 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
                 }
                 const bool grid = outcome.result.grid.outcome == Outcome::Written;
                 const bool waveform = outcome.result.waveform == Waveform::Written;
-                const SyncRowAnalysis parts{grid, waveform, outcome.result.completedRow, leftOut};
+                const SyncRowAnalysis parts{grid, waveform, outcome.result.completedRow, leftOut, notCompared,
+                                            grid ? untouchedMainCue(*engine->second) : std::nullopt};
                 // The digest of what the save reads: the parts it gets.
                 application::RekordboxAnalysis staged = analysis;
                 if (!grid) {
@@ -337,7 +347,11 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
                 if (!parts.any() && !(leftOut && rides)) {
                     // Nothing it would write: no row. Only a grid left out
                     // is said, on the page.
-                    out.gridsLeftOut += leftOut ? 1 : 0;
+                    if (leftOut) {
+                        const domain::Track &track = *rekordbox->second;
+                        const QString title = QString::fromStdString(track.title.empty() ? track.filename : track.title);
+                        (notCompared ? out.gridsNotCompared : out.gridsLeftOut) << QStringLiteral("\"%1\"").arg(title);
+                    }
                 } else if (riderEngineIds.count(item.engineTrackId)) {
                     out.riders[item.engineTrackId] = SyncRiderAnalysis{parts, digest};
                 } else {
@@ -824,6 +838,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                 result.riders = std::move(preview.riders);
                 result.analysisUnchecked = preview.unchecked;
                 result.gridsLeftOut = preview.gridsLeftOut;
+                result.gridsNotCompared = preview.gridsNotCompared;
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
@@ -978,6 +993,7 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     m_analysedWaveforms = result.analysedWaveforms;
     m_analysisUnchecked = result.analysisUnchecked;
     m_gridsLeftOut = result.gridsLeftOut;
+    m_gridsNotCompared = result.gridsNotCompared;
     m_analysisCheckFailed = result.analysisCheckFailed;
     m_unreadCuesText = gui::unreadCuesText(result.unreadCues);
     m_model.setAnalysis(std::move(result.plans), std::move(result.conflicts), result.analysisOnly, result.riders);
@@ -1138,6 +1154,8 @@ bool SyncController::stageAnalysisOnly(int index, const SyncAnalysisStaging &sta
     track.analysisDigest = m_model.analysisDigest(index);
     track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
     track.gridLeftOut = parts.gridLeftOut;
+    track.gridNotCompared = parts.gridNotCompared;
+    track.untouchedMainCueMs = parts.untouchedMainCueMs;
     // Exactly the parts the row said: a switch on since that it did not
     // preview, or a part already the same, is not written.
     auto change = std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), m_rekordboxPath, m_enginePath,
@@ -1186,12 +1204,18 @@ QString SyncController::analysisUncheckedText() const
                      ? QStringLiteral("Beat grids and waveforms could not be checked for 1 track.")
                      : QStringLiteral("Beat grids and waveforms could not be checked for %1 tracks.").arg(m_analysisUnchecked));
     }
-    if (m_gridsLeftOut > 0) {
-        text << (m_gridsLeftOut == 1 ? QStringLiteral("rekordbox's beat grid is left out for 1 track")
-                                     : QStringLiteral("rekordbox's beat grid is left out for %1 tracks").arg(m_gridsLeftOut))
-                + QStringLiteral(": Engine's cue points would be off its beats. Sync after rekordbox Export can move them "
-                                 "with it, when it writes to the track.");
-    }
+    const auto leftOut = [&text](const QStringList &titles, const QString &why) {
+        if (!titles.isEmpty()) {
+            text << (titles.size() == 1 ? QStringLiteral("rekordbox's beat grid is left out for 1 track (%1)")
+                                        : QStringLiteral("rekordbox's beat grid is left out for %1 tracks (%2)").arg(titles.size()))
+                        .arg(namedTracks(titles))
+                    + why;
+        }
+    };
+    leftOut(m_gridsLeftOut,
+            QStringLiteral(": Engine's cue points would be off its beats. Sync after rekordbox Export can move them with it, "
+                           "but only for a track that has another change there too."));
+    leftOut(m_gridsNotCompared, QStringLiteral(": it could not be compared with Engine's at its cue points."));
     return text.join(QLatin1Char(' '));
 }
 
@@ -1212,7 +1236,8 @@ int SyncController::startCueOverEngineCount() const
 void SyncController::setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed)
 {
     m_analysisUnchecked = tracks;
-    m_gridsLeftOut = 0;
+    m_gridsLeftOut.clear();
+    m_gridsNotCompared.clear();
     m_analysisCheckFailed = wholeCheckFailed;
     emit analysisChanged();
 }
@@ -1793,6 +1818,8 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
             track.analysisDigest = m_model.analysisDigest(index);
             track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
             track.gridLeftOut = parts.gridLeftOut;
+            track.gridNotCompared = parts.gridNotCompared;
+            track.untouchedMainCueMs = parts.untouchedMainCueMs;
             if (source.format == "onelibrary") {
                 // Its id is not export.pdb's: its analysis is read from the
                 // file its row names, and a row naming none is left alone.

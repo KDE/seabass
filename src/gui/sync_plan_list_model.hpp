@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,11 @@ struct SyncRowAnalysis
     // rekordbox's beat grid would be written and is not: Engine's cue
     // points would be off its beats (#414). The row says so.
     bool gridLeftOut = false;
+    // With it: the two grids could not be compared at Engine's cues.
+    bool gridNotCompared = false;
+    // Engine's main cue, one nobody set (Track::untouchedMainCueMs of
+    // SyncAnalysisChange).
+    std::optional<double> untouchedMainCueMs;
     bool any() const { return grid || waveform; }
 };
 

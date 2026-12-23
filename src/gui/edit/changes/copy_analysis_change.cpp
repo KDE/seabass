@@ -21,6 +21,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -611,7 +612,9 @@ void AnalysisNoteCounts::add(const AnalysisSaveTally::Row &row)
     same += row.alreadySame ? 1 : 0;
     cannotKeep += row.cannotKeep && !row.grid && !row.waveform ? 1 : 0;
     differs += row.differs ? 1 : 0;
-    gridsLeftOut += row.gridLeftOut ? 1 : 0;
+    if (row.gridLeftOut) {
+        (row.gridNotCompared ? gridsNotCompared : gridsLeftOut) << row.title;
+    }
     cuesMoved += row.cuesMoved;
     tracksWithCuesMoved += row.cuesMoved > 0 ? 1 : 0;
     if (!row.otherReason.isEmpty()) {
@@ -969,16 +972,19 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     if (!m_track.leaveAloneBecause.isEmpty()) {
         return leftAlone(m_track.leaveAloneBecause);
     }
-    const auto gridLeftOut = [&]() {
+    const auto gridLeftOut = [&](bool notCompared) {
         AnalysisSaveTally &tally = saveTallyOf(ctx, m_owner);
         AnalysisSaveTally::Row row = tally.rowFor(id()).value_or(AnalysisSaveTally::Row{});
         row.gridLeftOut = true;
+        row.gridNotCompared = notCompared;
+        row.title = subject();
         tally.record(id(), row);
         ctx.log().record("beat grids: left rekordbox's beat grid of " + subject().toStdString()
-                         + " out: Engine's cue points would be off its beats");
+                         + (notCompared ? " out: it could not be compared with Engine's at its cue points"
+                                        : " out: Engine's cue points would be off its beats"));
     };
     if (m_track.gridLeftOut && !m_options.grids && !m_options.waveforms) {
-        gridLeftOut();
+        gridLeftOut(m_track.gridNotCompared);
         return ChangeOutcome::skip();
     }
     // Staged while Preferences asked for these parts: a part whose switch,
@@ -1045,7 +1051,7 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     int cuesMoved = 0;
     if (over) {
         own = {{item.ledgerKey, over->engineGrid}};
-        QString why = changedSincePage(writer, engineId);
+        QString why = changedSincePage(writer, session.writeRoot(), engineId, analysis);
         if (why.isEmpty() && over->move) {
             why = moveEngineCues(ctx, writer, engineId, item, analysis, own, facts, cuesMoved);
         }
@@ -1054,11 +1060,15 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
         }
     }
     application::AnalysisCopyOptions options = m_options;
-    if (m_track.gridPermission == Track::GridPermission::Chosen && options.grids
-        && !cuesStayOnGrid(writer, session.writeRoot(), engineId, analysis)) {
+    bool notCompared = m_track.gridNotCompared;
+    const auto overCues = m_track.gridPermission == Track::GridPermission::Chosen && options.grids
+        ? gridOverCuesNow(writer, session.writeRoot(), engineId, analysis)
+        : application::GridOverCues::GoesIn;
+    if (overCues != application::GridOverCues::GoesIn) {
         options.grids = false;
+        notCompared = overCues == application::GridOverCues::CannotTell;
         if (!options.waveforms) {
-            gridLeftOut();
+            gridLeftOut(notCompared);
             return ChangeOutcome::skip();
         }
     }
@@ -1079,22 +1089,22 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
         tally.record(id(), row);
     }
     if (m_track.gridLeftOut || (m_options.grids && !options.grids)) {
-        gridLeftOut();
+        gridLeftOut(notCompared);
     }
     return landed;
 }
 
-bool SyncAnalysisChange::cuesStayOnGrid(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
-                                        const std::string &engineRoot, const std::string &engineId,
-                                        const application::RekordboxAnalysis &analysis) const
+application::GridOverCues SyncAnalysisChange::gridOverCuesNow(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                                                             const std::string &engineRoot, const std::string &engineId,
+                                                             const application::RekordboxAnalysis &analysis) const
 {
     try {
         if (writer.gridFingerprintOf(engineId).empty()) {
-            return true;  // no grid there: no cue was set against it
+            return application::GridOverCues::GoesIn;  // no grid there: no cue was set against it
         }
         auto cues = writer.storedCues(engineId);
         if (!cues) {
-            return false;
+            return application::GridOverCues::CannotTell;
         }
         const double readShiftMs = writer.storedCuesShiftMs(engineId);
         for (domain::CuePoint &cue : *cues) {
@@ -1103,7 +1113,10 @@ bool SyncAnalysisChange::cuesStayOnGrid(infrastructure::engine::LibdjinteropEngi
                 cue.loopEndMs += readShiftMs;
             }
         }
-        *cues = application::cuesRekordboxHasNot(*cues, m_track.rekordbox.cues);
+        auto mainCue = m_track.untouchedMainCueMs;
+        if (const auto now = writer.untouchedMainCueMs(engineId)) {
+            mainCue = *now + readShiftMs;
+        }
         const double shiftMs = writer.cueTimelineShiftMs(engineId);
         std::vector<double> engineBeats;
         for (const domain::Beat &beat : infrastructure::engine::readTrackAnalysis(engineRoot, engineId).beats) {
@@ -1113,14 +1126,16 @@ bool SyncAnalysisChange::cuesStayOnGrid(infrastructure::engine::LibdjinteropEngi
         for (const domain::Beat &beat : analysis.beats) {
             newBeats.push_back(beat.timeMs);
         }
-        return application::cuesStayOnNewGrid(*cues, engineBeats, newBeats);
+        return application::gridOverCues(application::withoutMainCueAt(std::move(*cues), mainCue),
+                                         m_track.rekordbox.cues, engineBeats, newBeats);
     } catch (const std::exception &) {
-        return false;  // unsure: Engine keeps its grid
+        return application::GridOverCues::CannotTell;  // Engine keeps its grid
     }
 }
 
 QString SyncAnalysisChange::changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
-                                             const std::string &engineId) const
+                                             const std::string &engineRoot, const std::string &engineId,
+                                             const application::RekordboxAnalysis &analysis) const
 {
     const Track::OverEngineGrid &order = *m_track.overEngineGrid;
     const QString stay = order.move
@@ -1134,6 +1149,12 @@ QString SyncAnalysisChange::changedSincePage(infrastructure::engine::Libdjintero
             return QStringLiteral("rekordbox's beat grid changed since it was checked") + stay;
         }
         if (order.cuesFromRekordbox) {
+            // Settled by rekordbox's cues alone, and their row may have been
+            // left alone at this save: then Engine's own are still there.
+            if (order.onlyWithCueRow
+                && gridOverCuesNow(writer, engineRoot, engineId, analysis) != application::GridOverCues::GoesIn) {
+                return QStringLiteral("rekordbox's cue points did not go to Engine") + stay;
+            }
             return {};
         }
         const auto now = writer.storedCues(engineId);
@@ -1320,9 +1341,17 @@ QString analysisSummaryNote(const AnalysisNoteCounts &c)
                          QStringLiteral("tracks whose beat grid or waveform on Engine differs from rekordbox's, "
                                         "conflicts for you to answer"));
     }
-    if (c.gridsLeftOut > 0) {
-        alone << counted(c.gridsLeftOut, QStringLiteral("one beat grid that Engine's cue points would be off"),
-                         QStringLiteral("beat grids that Engine's cue points would be off"));
+    if (!c.gridsLeftOut.isEmpty()) {
+        alone << counted(static_cast<int>(c.gridsLeftOut.size()),
+                         QStringLiteral("one beat grid, as Engine's cue points would be off its beats ("),
+                         QStringLiteral("beat grids, as Engine's cue points would be off their beats ("))
+                + namedTracks(c.gridsLeftOut) + QLatin1Char(')');
+    }
+    if (!c.gridsNotCompared.isEmpty()) {
+        alone << counted(static_cast<int>(c.gridsNotCompared.size()), QStringLiteral("one beat grid"),
+                         QStringLiteral("beat grids"))
+                + QStringLiteral(" that could not be compared with Engine's at its cue points (")
+                + namedTracks(c.gridsNotCompared) + QLatin1Char(')');
     }
     if (c.noAnalysis > 0) {
         alone << counted(c.noAnalysis, QStringLiteral("one track rekordbox has no analysis of"),

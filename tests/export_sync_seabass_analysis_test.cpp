@@ -677,6 +677,25 @@ int main(int argc, char **argv)
             asItWas(name, "before the sync");
         }
 
+        // s two's cue row is left alone at the save (a folder where its record
+        // goes): its grid stays out too.
+        analyze();
+        onlyOurRatings();
+        controller.resolveAllConflicts(false);
+        syncNow();
+        const fs::path record = local::cueOriginsFile(stick.root, keyOf("s two.wav"));
+        fs::create_directories(record);
+        savedNow();
+        fs::remove_all(record);
+        require(logText().find("where its cue points were first could not be recorded") != std::string::npos
+                    || logText().find("its cue origins could not be recorded") != std::string::npos,
+                "s two's cue row was left alone");
+        moved("s one.wav");
+        asItWas("s two.wav", "when its cue row was left alone");
+        undoNow();
+        waitUntilIdle(controller);
+        invalidate();
+
         // One answer, Engine's; s two's cue row unticked: its grid would leave
         // Engine's cue behind. s eighteen's cue moved after the page was read.
         analyze();

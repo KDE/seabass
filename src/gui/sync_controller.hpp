@@ -79,8 +79,10 @@ struct SyncTaskResult
     // Tracks whose analysis the preview could not check, and whether the
     // whole preview failed: unsure, said on the page, never "in step".
     int analysisUnchecked = 0;
-    // Tracks without a row whose grid was left out for Engine's cues (#414).
-    int gridsLeftOut = 0;
+    // Tracks without a row whose grid was left out for Engine's cues (#414),
+    // by title: off its beats, and not to be compared.
+    QStringList gridsLeftOut;
+    QStringList gridsNotCompared;
     bool analysisCheckFailed = false;
     // The tracks left alone for their unread cues (#263).
     std::vector<domain::Track> unreadCues;
@@ -372,7 +374,8 @@ private:
     bool m_analysedGrids = false;
     bool m_analysedWaveforms = false;
     int m_analysisUnchecked = 0;
-    int m_gridsLeftOut = 0;
+    QStringList m_gridsLeftOut;
+    QStringList m_gridsNotCompared;
     bool m_analysisCheckFailed = false;
     QString m_unreadCuesText;
     infrastructure::engine::RekordboxImportState m_importState;

@@ -600,25 +600,37 @@ int main()
     // 20. Whether a grid may go in under cues that stay, and which of the
     //     cues a save leaves on Engine are not rekordbox's (#414).
     {
-        using application::cuesRekordboxHasNot;
+        using application::GridOverCues;
+        using application::gridOverCues;
         using domain::CuePoint;
-        using application::cuesStayOnNewGrid;
         const std::vector<double> old = grid(1100.0, 500.0, 40);
+        const std::vector<double> later = grid(1200.0, 500.0, 40);
         std::vector<double> tail = old;
         for (std::size_t i = 20; i < tail.size(); ++i) {
             tail[i] += 200.0;  // beats 20 on, from 11100
         }
         tail.resize(24);  // most beats as they were
-        assert(cuesStayOnNewGrid({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, tail));
-        assert(!cuesStayOnNewGrid({hot(1, 11100.0)}, old, tail));
-        assert(!cuesStayOnNewGrid({loop(5100.0, 11100.0)}, old, tail));  // its end alone
-        assert(cuesStayOnNewGrid({}, old, grid(1300.0, 500.0, 40)));
-        assert(cuesStayOnNewGrid({hot(1, 300.0)}, old, grid(1300.0, 500.0, 40)));  // a stray press
-        assert(!cuesStayOnNewGrid({hot(1, 2100.0)}, old, grid(1300.0, 500.0, 40)));
-        assert(!cuesStayOnNewGrid({hot(1, 2100.0)}, {}, old));
+        assert(gridOverCues({hot(1, 2100.0), loop(5100.0, 7100.0)}, {}, old, tail) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 11100.0)}, {}, old, tail) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({loop(5100.0, 11100.0)}, {}, old, tail) == GridOverCues::OffTheBeat);  // its end alone
+        assert(gridOverCues({}, {}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 300.0)}, {}, old, later) == GridOverCues::GoesIn);  // a stray press
+        assert(gridOverCues({hot(1, 2100.0)}, {}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2250.0)}, {}, old, later) == GridOverCues::OffTheBeat);  // on no beat, between two that move
+        assert(gridOverCues({hot(1, 2250.0)}, {}, old, grid(1300.0, 500.0, 40)) == GridOverCues::CannotTell);
+        assert(gridOverCues({hot(1, 2100.0)}, {}, {}, old) == GridOverCues::CannotTell);
+        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, {}, old) == GridOverCues::CannotTell);
 
-        const auto left = [](const std::vector<CuePoint> &after, const std::vector<CuePoint> &rekordbox) {
-            return cuesRekordboxHasNot(after, rekordbox).size();
+        // Both have the cue. On rekordbox's beat, or on nobody's, it is no
+        // reason; on Engine's alone it is, however it came to rekordbox.
+        assert(gridOverCues({hot(1, 2200.0)}, {hot(1, 2200.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2250.0)}, {hot(1, 2250.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({loop(2250.0, 4100.0)}, {loop(2250.0, 4100.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, grid(1103.0, 500.0, 40)) == GridOverCues::GoesIn);
+
+        const auto left = [&](const std::vector<CuePoint> &after, const std::vector<CuePoint> &rekordbox) {
+            return application::cuesOfEnginesGrid(after, rekordbox, old, old).size();
         };
         assert(left({hot(1, 2100.0), hot(2, 3100.4)}, {hot(1, 2100.0), memory(3100.0)}) == 0);  // on a pad in Engine
         assert(left({hot(1, 2100.0), hot(2, 3103.0)}, {hot(1, 2100.0), memory(3100.0)}) == 1);
@@ -627,6 +639,12 @@ int main()
         assert(left({loop(5100.0, 7100.0)}, {hot(1, 5100.0)}) == 1);
         assert(left({hot(1, 5100.0)}, {loop(5100.0, 7100.0)}) == 1);
         assert(left({memory(300.0)}, {}) == 0);
+
+        // The player's own main cue, and only that.
+        const std::vector<CuePoint> mixed{memory(1224.0), hot(1, 1224.0), memory(2100.0)};
+        assert(application::withoutMainCueAt(mixed, 1224.4).size() == 2);
+        assert(application::withoutMainCueAt(mixed, 1224.4).front().kind == CuePoint::Kind::Hot);
+        assert(application::withoutMainCueAt(mixed, std::nullopt).size() == 3);
         std::cout << "case 20 (a grid under cues that stay, and those that are not rekordbox's) OK\n";
     }
 

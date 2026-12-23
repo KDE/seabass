@@ -79,6 +79,13 @@ public:
     // whose cues are there already (Track::engineCuesOnRekordboxTimeline).
     double storedCuesShiftMs(const std::string &trackSourceId);
 
+    // The row's main cue where the player's own analysis put it and nobody
+    // moved it since: at its default place, and not marked as adjusted. Every
+    // main cue Seabass writes is marked, and so is one set on the player. On
+    // the timeline and at the rate of storedCues(). Nothing for any other
+    // row, or one that cannot be read.
+    std::optional<double> untouchedMainCueMs(const std::string &trackSourceId);
+
     // Memory cues left out, over every write so far, because the lead-in
     // shift alone put them at or before Engine's 0 (#50): a cue in the
     // first 51 ms of a LAME MP3. Engine reads a main cue at 0 as none, so

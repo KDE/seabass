@@ -16,6 +16,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "application/use_cases/carry_cues_to_new_grid.hpp"
 #include "application/ports/analysis_writer.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
 #include "application/ports/track_metadata_probe.hpp"
@@ -68,6 +69,9 @@ public:
         // rekordbox's grid was not written for Engine's cue points, which
         // would be off its beats (#414).
         bool gridLeftOut = false;
+        // The same, for want of knowing: the two could not be compared.
+        bool gridNotCompared = false;
+        QString title;
         // Engine's cues that moved with rekordbox's grid (#236).
         int cuesMoved = 0;
         QString otherReason;
@@ -111,7 +115,9 @@ struct AnalysisNoteCounts
     int same = 0;
     int cannotKeep = 0;
     int differs = 0;
-    int gridsLeftOut = 0;
+    // By title: the grids left out for Engine's cue points (#414).
+    QStringList gridsLeftOut;
+    QStringList gridsNotCompared;
     int cuesMoved = 0;
     int tracksWithCuesMoved = 0;
     // Left for the player, by what kept the row from being completed.
@@ -340,6 +346,11 @@ public:
         // The preview left the grid out for the cues (#414): counted in the
         // summary, with whatever else the change writes.
         bool gridLeftOut = false;
+        bool gridNotCompared = false;
+        // Engine's main cue where the preview found that nobody set it
+        // (untouchedMainCueMs()), on rekordbox's timeline: a cue row of this
+        // save writes it again, and it then looks like one set.
+        std::optional<double> untouchedMainCueMs;
         // With GridPermission::Settled: the grid on Engine is one Seabass
         // left there, its own (#236) or one it copied from rekordbox before
         // (#414), and what the page read of the track. It is
@@ -424,11 +435,10 @@ public:
 private:
     // #236: why the track is left alone, a grid or Engine's cues no longer
     // being what the page read (Track::overEngineGrid); empty when they are.
-    QString changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineId) const;
-    // #414: whether Engine's cues, as this save has them by now, stay on the
-    // beats of rekordbox's grid. Those that are rekordbox's too are where it
-    // has them on that grid.
-    bool cuesStayOnGrid(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
+    QString changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
+                             const std::string &engineId, const application::RekordboxAnalysis &analysis) const;
+    // #414: rekordbox's grid over Engine's cues as this save has them by now.
+    application::GridOverCues gridOverCuesNow(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
                         const std::string &engineId, const application::RekordboxAnalysis &analysis) const;
     // Engine's cues onto rekordbox's grid (OverEngineGrid::move), recorded
     // first; empty when done, `movedCount` then how many, else why the track is

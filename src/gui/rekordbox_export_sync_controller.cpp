@@ -433,14 +433,6 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         if (pair.engine.cues.empty()) {
             return settledUnlessAsked();
         }
-        // rekordbox's cues go over Engine's in this save, and they belong to
-        // rekordbox's grid. None of Engine's own is left beside them.
-        if (const auto after = cuesAfterRow.find(pair.pathKey); !mustAsk && after != cuesAfterRow.end()
-            && domain::unreadAmong({&pair.rekordbox}) == nullptr && !domain::rekordboxCuesUnread(pair.rekordbox)
-            && application::cuesRekordboxHasNot(after->second, pair.rekordbox.cues).empty()) {
-            over.onlyWithCueRow = true;
-            return settledUnlessAsked();
-        }
         // Engine's beats where the cues are: the reader puts an MP3's cues on
         // rekordbox's timeline, and gives the grid as Engine has it (#50).
         std::vector<double> engineBeats;
@@ -455,6 +447,14 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         std::vector<double> newBeats;
         for (const domain::Beat &beat : analysis.beats) {
             newBeats.push_back(beat.timeMs);
+        }
+        // rekordbox's cues go over Engine's in this save, and they belong to
+        // rekordbox's grid. None of Engine's own is left beside them.
+        if (const auto after = cuesAfterRow.find(pair.pathKey); !mustAsk && after != cuesAfterRow.end()
+            && domain::unreadAmong({&pair.rekordbox}) == nullptr && !domain::rekordboxCuesUnread(pair.rekordbox)
+            && application::cuesOfEnginesGrid(after->second, pair.rekordbox.cues, engineBeats, newBeats).empty()) {
+            over.onlyWithCueRow = true;
+            return settledUnlessAsked();
         }
         using application::GridAtCues;
         switch (application::gridAtCues(pair.engine.cues, engineBeats, newBeats)) {

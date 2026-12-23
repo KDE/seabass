@@ -1134,6 +1134,33 @@ bool LibdjinteropEngineCueWriter::overviewFileThere(const RowNow &now, std::int6
     }
 }
 
+std::optional<double> LibdjinteropEngineCueWriter::untouchedMainCueMs(const std::string &trackSourceId)
+{
+    std::string error;
+    const auto blobs = rowAccess().readCueBlobs(std::stoll(trackSourceId), &error);
+    if (!blobs || !holdsCues(blobs->quickCues)) {
+        return std::nullopt;
+    }
+    const auto quickCues = decoded<QuickCuesBlob>(blobs->quickCues);
+    if (!quickCues || quickCues->is_main_cue_adjusted || !(quickCues->adjusted_main_cue > 0.0)
+        || quickCues->adjusted_main_cue != quickCues->default_main_cue) {
+        return std::nullopt;
+    }
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        return std::nullopt;
+    }
+    double sampleRate = 44100.0;
+    try {
+        if (const auto rate = track->sample_rate(); rate && *rate > 0.0) {
+            sampleRate = *rate;
+        }
+    } catch (const std::exception &) {
+        // the default above
+    }
+    return quickCues->adjusted_main_cue / sampleRate * 1000.0;
+}
+
 struct LibdjinteropEngineCueWriter::GridMarkPlan
 {
     bool takeOffMark = false;
