@@ -147,9 +147,20 @@ TestCase {
         edited(t);
     }
 
+    // The pointer on the track list, clear of the sidebar, where the case
+    // before may have left it: resting on a playlist there it brings up that
+    // playlist's summary card, over the rows a press is for. The card goes
+    // once the pointer has left, as it does for a person on the way here.
+    function pointerToTheTracks(t) {
+        mouseMove(t.list, t.list.width - 40, t.list.height / 2);
+        tryVerify(() => !t.sidebar.summaryShown && (t.sidebar.summaryPopup === null || !t.sidebar.summaryPopup.visible),
+                  5000, "no summary card over the tracks");
+    }
+
     // A real drag of track row `from` to the line above row `to`, held there
     // until the gap opens, let go, and the card's Move chosen.
     function moveTrackByDrag(t, from, to) {
+        pointerToTheTracks(t);
         const before = t.session.pendingCount;
         const row = trackRow(t, from);
         const start = grabPoint(row);
@@ -173,6 +184,7 @@ TestCase {
 
     // Right click on track row `index`, and "Remove from" in its menu.
     function removeTrackByMenu(t, index) {
+        pointerToTheTracks(t);
         const before = t.session.pendingCount;
         const row = trackRow(t, index);
         const start = grabPoint(row);
