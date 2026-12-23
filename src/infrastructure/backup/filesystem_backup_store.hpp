@@ -330,6 +330,8 @@ private:
                        const OpenedArchive &opened) const;
     std::uint64_t restoreSpaceNeeded(const std::vector<std::pair<std::string, std::string>> &entries,
                                      const OpenedArchive &opened) const;
+    // False, with the reason, when the stick has less than `needed`.
+    bool roomFor(std::uint64_t needed, std::size_t files, const std::vector<std::string> &overwritten);
     // Before the restored bytes `contents` take the name of the database
     // `target`: a -wal or -journal beside it with content is settled into
     // it first, so a pull between the rename and their removal leaves
@@ -380,6 +382,12 @@ private:
     std::vector<std::string> m_lastRestoreKept;
     std::vector<std::string> m_lastRestoreUncopied;
     std::set<std::string> m_moveBackChanged;
+    // What restore() looks at before it asks for room, reads the checksums and
+    // writes: the record, its archive, the moves and what it will overwrite.
+    // Reads only.
+    struct PreparedRestore;
+    bool prepareRestore(const std::string &id, PreparedRestore &record);
+    void forgetLastRestore();
     // restore() without its catch-all; see restore().
     bool restoreUnguarded(const std::string &id);
 

@@ -592,6 +592,22 @@ struct FilesystemBackupStore::OpenedArchive
     std::vector<std::size_t> indexes;                 // one per manifest entry, in order
 };
 
+struct FilesystemBackupStore::PreparedRestore
+{
+    struct PendingMove
+    {
+        fs::path from;  // where the save found the file, where it goes back
+        fs::path to;    // where the save put it, where it is now
+        std::uintmax_t sizeBytes = 0;
+    };
+    fs::path dir;
+    Manifest manifest;
+    OpenedArchive opened;
+    std::vector<PendingMove> moves;
+    std::set<std::string> keep;  // path keys `absent` lists and that stay
+    std::vector<std::string> currentPaths;
+};
+
 // A record that stayed on removal, told on stderr: prune, release and
 // remove answer with counts and a yes or no, and a refusal must still say
 // what stayed, why, and what to do.
@@ -1815,7 +1831,7 @@ FilesystemBackupStore::BackedUpReader FilesystemBackupStore::backedUpReader(cons
     };
 }
 
-bool FilesystemBackupStore::restore(const std::string &id)
+void FilesystemBackupStore::forgetLastRestore()
 {
     m_lastRestoreError.clear();
     m_lastRestoreUnwritten.reset();
@@ -1828,6 +1844,11 @@ bool FilesystemBackupStore::restore(const std::string &id)
     m_lastRestoreLeftMoves = false;
     m_lastRestoreKept.clear();
     m_lastRestoreUncopied.clear();
+}
+
+bool FilesystemBackupStore::restore(const std::string &id)
+{
+    forgetLastRestore();
     // An answer, never an exception: the callers decide on the bool and
     // say lastRestoreError(). restoreUnguarded() catches what it can put
     // right itself (a move note that cannot be written, below); this is
@@ -1840,15 +1861,21 @@ bool FilesystemBackupStore::restore(const std::string &id)
     }
 }
 
-bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
+bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestore &record)
 {
-    fs::path dir = recordDirFor(m_baseDirectory, id);
+    fs::path &dir = record.dir;
+    Manifest &manifest = record.manifest;
+    OpenedArchive &opened = record.opened;
+    std::vector<PreparedRestore::PendingMove> &moves = record.moves;
+    std::set<std::string> &keep = record.keep;
+    std::vector<std::string> &currentPaths = record.currentPaths;
+    dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         m_lastRestoreError = "backup " + id + " is not on the stick";
         return false;
     }
-    auto manifest = readManifest(dir);
+    manifest = readManifest(dir);
     if (manifest.entries.empty() && manifest.absent.empty() && manifest.moved.empty()) {
         m_lastRestoreError = "backup " + id + " lists no files";
         return false;  // nothing was ever backed up for this id
@@ -1872,7 +1899,6 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // nothing else done -- the pre-restore copy below used to be made
     // first, and stayed on the stick, a permanent record of files that
     // were never touched.
-    OpenedArchive opened;
     if (!openArchive(dir, manifest.entries, &m_lastRestoreError, opened)) {
         m_lastRestoreBackupUnreadable = true;
         return false;
@@ -1893,14 +1919,6 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // the save moved: a rekordbox export or a person has put another file
     // there since. A note from before sizes were recorded is taken as it
     // stands, as it always was.
-    struct PendingMove
-    {
-        fs::path from;  // where the save found the file, where it goes back
-        fs::path to;    // where the save put it, where it is now
-        std::uintmax_t sizeBytes = 0;
-    };
-    std::vector<PendingMove> moves;
-    std::set<std::string> keep;  // path keys `absent` lists and that stay
     for (std::size_t i = manifest.moved.size(); i > 0; --i) {
         const MovedNote &note = manifest.moved[i - 1];
         const fs::path from = resolveRecordedPath(note.from);
@@ -1975,7 +1993,6 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // own backup (label "pre-restore") before being overwritten. Same for
     // both layouts -- it is keyed on the recorded original path, which v3
     // did not change.
-    std::vector<std::string> currentPaths;
     for (const auto &[onDisk, originalPath] : manifest.entries) {
         const fs::path target = resolveRecordedPath(originalPath);
         // A file whose stat FAILS is included, not dropped. This list is
@@ -2000,6 +2017,21 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             currentPaths.push_back(pathToUtf8(target));
         }
     }
+    return true;
+}
+
+bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
+{
+    PreparedRestore record;
+    if (!prepareRestore(id, record)) {
+        return false;
+    }
+    const fs::path &dir = record.dir;
+    const Manifest &manifest = record.manifest;
+    const OpenedArchive &opened = record.opened;
+    const std::vector<PreparedRestore::PendingMove> &moves = record.moves;
+    const std::set<std::string> &keep = record.keep;
+    std::vector<std::string> &currentPaths = record.currentPaths;
 
     // Refused up front when the stick cannot hold it: putting the files
     // back writes each one whole beside the old (writeFileDurablyAtomic,
@@ -2007,33 +2039,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // overwrites, so the room it needs is known before it starts. On a
     // nearly full stick that copy used to be the thing that made the
     // restore impossible, and the failure then read as a damaged backup
-    // (issue #27). Measured on every volume involved -- the backups
-    // directory's, and each target's, since a recorded path can be
-    // absolute and off the stick -- and the smallest counts.
-    // A volume that cannot be measured is left out rather than read as
-    // full: before this check existed such a restore simply ran, and a
-    // write that then fails still says so.
-    const std::uint64_t needed = restoreSpaceNeeded(manifest.entries, opened);
-    std::optional<std::uint64_t> available;
-    const auto measure = [&](const fs::path &path) {
-        std::error_code spaceEc;
-        const fs::space_info space = fs::space(path, spaceEc);
-        if (!spaceEc) {
-            available = std::min<std::uint64_t>(available.value_or(space.available), space.available);
-        }
-    };
-    measure(m_baseDirectory);
-    for (const std::string &path : currentPaths) {
-        measure(pathFromUtf8(path).parent_path());
-    }
-    if (roomForTesting()) {
-        available = roomForTesting();
-    }
-    if (available && *available < needed) {
-        m_lastRestoreShortOfRoom = {needed, *available};
-        m_lastRestoreError = "not enough space on the stick to put " + std::to_string(manifest.entries.size()) +
-                             " file(s) back: needs about " + megabytes(needed) + " MB, " + megabytes(*available) +
-                             " MB free";
+    // (issue #27).
+    if (!roomFor(restoreSpaceNeeded(manifest.entries, opened), manifest.entries.size(), currentPaths)) {
         return false;
     }
     // Only now inflate every entry to check it: a record refused for space
@@ -2161,8 +2168,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // happen, which is nothing to do. All or nothing: a note that cannot
     // be written or a rename that fails moves back what this restore had
     // already moved, before it answers.
-    std::vector<const PendingMove *> made;
-    for (const PendingMove &move : moves) {
+    std::vector<const PreparedRestore::PendingMove *> made;
+    for (const PreparedRestore::PendingMove &move : moves) {
         if (!restored) {
             break;
         }
@@ -2228,7 +2235,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         }
         made.clear();
     }
-    for (const PendingMove *move : made) {
+    for (const PreparedRestore::PendingMove *move : made) {
         m_lastRestoreMoves.push_back({pathToUtf8(move->to), pathToUtf8(move->from), move->sizeBytes});
     }
     if (!restored && filesWritten == 0 && m_lastPreRestoreId) {
@@ -2240,6 +2247,38 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         m_lastPreRestoreId.reset();
     }
     return restored;
+}
+
+bool FilesystemBackupStore::roomFor(std::uint64_t needed, std::size_t files, const std::vector<std::string> &overwritten)
+{
+    // Measured on every volume involved -- the backups directory's, and
+    // each target's, since a recorded path can be absolute and off the
+    // stick -- and the smallest counts. A volume that cannot be measured is
+    // left out rather than read as full: before this check existed such a
+    // restore simply ran, and a write that then fails still says so.
+    std::optional<std::uint64_t> available;
+    const auto measure = [&](const fs::path &path) {
+        std::error_code spaceEc;
+        const fs::space_info space = fs::space(path, spaceEc);
+        if (!spaceEc) {
+            available = std::min<std::uint64_t>(available.value_or(space.available), space.available);
+        }
+    };
+    measure(m_baseDirectory);
+    for (const std::string &path : overwritten) {
+        measure(pathFromUtf8(path).parent_path());
+    }
+    if (roomForTesting()) {
+        available = roomForTesting();
+    }
+    if (available && *available < needed) {
+        m_lastRestoreShortOfRoom = {needed, *available};
+        m_lastRestoreError = "not enough space on the stick to put " + std::to_string(files) +
+                             " file(s) back: needs about " + megabytes(needed) + " MB, " + megabytes(*available) +
+                             " MB free";
+        return false;
+    }
+    return true;
 }
 
 bool FilesystemBackupStore::openArchive(const fs::path &dir, const std::vector<std::pair<std::string, std::string>> &entries,
