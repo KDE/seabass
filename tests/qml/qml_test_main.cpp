@@ -4822,9 +4822,12 @@ public:
         } else if (kind == QLatin1String("unread")) {
             outcome.status = seabass::application::BackupOutcomeStatus::Complete;
             outcome.keptOld = 3;
+            outcome.filesNotRead = true;
+            outcome.notAllRead = true;
         } else if (kind == QLatin1String("partNotRead")) {
             outcome.status = seabass::application::BackupOutcomeStatus::Complete;
             outcome.partOfStickNotRead = true;
+            outcome.notAllRead = true;
         } else if (kind == QLatin1String("removedUnchanged")) {
             outcome.status = seabass::application::BackupOutcomeStatus::Failed;
             outcome.stickGone = true;
