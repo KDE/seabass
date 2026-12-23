@@ -905,6 +905,9 @@ private:
     size_t m_undoCopyFiles = 0;
     // Set by a join that found the copy failed: what every later join throws.
     std::optional<std::string> m_undoCopyFailed;
+    // It failed because the stick is full: the next join says so (#416).
+    bool m_undoCopyFoundStickFull = false;
+    [[noreturn]] void throwUndoCopyFailed() const;
     // What that copy was to hold, as it was when the copy began. Nothing of
     // it is written before the join, so one that differs at a retake was
     // changed by another program (#271).

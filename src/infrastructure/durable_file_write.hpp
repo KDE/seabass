@@ -75,6 +75,14 @@ private:
 void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
 void noteDurableWriteLanded(const std::string &path) noexcept;
 
+// Why the last writeFileDurablyAtomic() on this thread failed, as far as
+// the device said (#416): empty after one that landed, or one whose
+// failure came with no reason. A caller that only gets false back tells a
+// full stick by it.
+std::error_code lastDurableWriteFailure() noexcept;
+// A full device: no room, or the user's quota used up.
+bool meansNoRoom(const std::error_code &error) noexcept;
+
 // Tests: the errno a write or a flush of `path` fails with, 0 for none.
 enum class DurableStep { Write, Flush };
 using DurableStepFailureForTests = std::function<int(const std::string &path, DurableStep step)>;

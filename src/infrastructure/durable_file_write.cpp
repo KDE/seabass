@@ -83,6 +83,17 @@ DurableStepFailureForTests &durableStepFailureForTests()
     return failure;
 }
 
+// See lastDurableWriteFailure(): set by the steps of writeFileDurably(),
+// cleared by each writeAtomic().
+thread_local std::error_code lastWriteFailure;
+
+void noteWriteFailure(std::error_code error) noexcept
+{
+    if (error) {
+        lastWriteFailure = error;
+    }
+}
+
 // True, with errno set, where a test makes the step fail. Every way: the
 // sweeps that pull a stick count the steps and fail each in turn (#380).
 bool failsForTests(const fs::path &path, DurableStep step)
@@ -108,13 +119,27 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
     HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
+        noteWriteFailure(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
         return false;
     }
     DWORD written = 0;
-    BOOL ok = failsForTests(path, DurableStep::Write) ? FALSE
-                                                      : WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    BOOL ok = FALSE;
+    if (failsForTests(path, DurableStep::Write)) {
+        noteWriteFailure(std::error_code(errno, std::generic_category()));
+    } else {
+        ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+        if (!ok) {
+            noteWriteFailure(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
+        }
+    }
     if (ok && written == data.size()) {
-        ok = flush ? FlushFileBuffers(h) != 0 && !failsForTests(path, DurableStep::Flush) : TRUE;
+        if (flush && !FlushFileBuffers(h)) {
+            noteWriteFailure(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
+            ok = FALSE;
+        } else if (flush && failsForTests(path, DurableStep::Flush)) {
+            noteWriteFailure(std::error_code(errno, std::generic_category()));
+            ok = FALSE;
+        }
     } else {
         ok = FALSE;
     }
@@ -425,6 +450,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
 {
     int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) {
+        noteWriteFailure(std::error_code(errno, std::generic_category()));
         return false;
     }
     const char *p = data.data();
@@ -435,6 +461,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
         if (n <= 0) {
             const int why = n < 0 ? errno : 0;
             noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
+            noteWriteFailure(std::error_code(why, std::generic_category()));
             ok = false;
             break;
         }
@@ -456,6 +483,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
             ok = false;
         }
         noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
+        noteWriteFailure(std::error_code(why, std::generic_category()));
     }
     if (ok && closeLaterAllowed) {
         DeferredCloses::instance().add(fd, pathToUtf8(path));
@@ -1145,6 +1173,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     refused = Refused::No;
     DurableWriteObserver *const observer = writeObserver;
     const std::string digest = observer ? observer->digest(path, data) : std::string();
+    lastWriteFailure = {};
     const fs::path target = pathFromUtf8(path);
     fs::path tempPath = target;
     tempPath += ".tmp-seabass-write";
@@ -1189,6 +1218,24 @@ void noteSettledInPlace(const std::string &path, const std::string &whole)
     if (writeObserver) {
         writeObserver->settled(path, whole);
     }
+}
+
+std::error_code lastDurableWriteFailure() noexcept
+{
+    return lastWriteFailure;
+}
+
+bool meansNoRoom(const std::error_code &error) noexcept
+{
+    if (error == std::errc::no_space_on_device) {
+        return true;
+    }
+#if defined(EDQUOT)
+    if (error == std::error_condition(EDQUOT, std::generic_category())) {
+        return true;
+    }
+#endif
+    return false;
 }
 
 bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen)

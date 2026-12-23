@@ -5,6 +5,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "gui/edit/stick_full.hpp"
 #include <QStandardPaths>
 #include "infrastructure/backup/interrupted_save.hpp"
 
@@ -1027,15 +1028,17 @@ namespace
 class UndoCopyFailed : public std::runtime_error
 {
 public:
-    UndoCopyFailed(const std::string &what, int made, int removed, std::vector<std::string> stayed, bool metOpenFile)
+    UndoCopyFailed(const std::string &what, int made, int removed, std::vector<std::string> stayed, bool metOpenFile,
+                   bool stickFull)
         : std::runtime_error(what), made(made), removed(removed), stayed(std::move(stayed)),
-          metOpenFile(metOpenFile)
+          metOpenFile(metOpenFile), stickFull(stickFull)
     {
     }
     int made;
     int removed;
     std::vector<std::string> stayed;
     bool metOpenFile;
+    bool stickFull;
 };
 // The database a -wal or -journal belongs to; any other file itself.
 std::string databaseOf(const std::string &path);
@@ -1177,7 +1180,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
                     }
                 }
                 throw UndoCopyFailed(e.what(), static_cast<int>(done.size()), removed, std::move(stayed),
-                                     infrastructure::openFileWaits() != waitsBefore);
+                                     infrastructure::openFileWaits() != waitsBefore, isStickFull(e));
             }
             return done;
         });
@@ -1194,10 +1197,21 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     return true;
 }
 
+// Before the commits: nothing of the stick's own is written yet. The
+// detail is in the log; a full stick is said in its own words, and in the
+// type, so that isStickFull() still tells it further up.
+void SaveContext::throwUndoCopyFailed() const
+{
+    if (m_undoCopyFoundStickFull) {
+        throw infrastructure::stick_backup::ArchiveDiskFullError(stickFullMessage(true));
+    }
+    throw std::runtime_error(*m_undoCopyFailed);
+}
+
 void SaveContext::joinUndoCopy()
 {
     if (m_undoCopyFailed) {
-        throw std::runtime_error(*m_undoCopyFailed);
+        throwUndoCopyFailed();
     }
     if (m_undoCopy.valid()) {
         collectUndoCopy();
@@ -1258,8 +1272,9 @@ void SaveContext::retakeUndoCopy()
         m_changeNotEditSeconds = notEditBefore;
     } catch (const std::exception &e) {
         m_undoCopyFailed = std::string("could not back up before saving: ") + e.what();
+        m_undoCopyFoundStickFull = isStickFull(e);
         log().record("save: " + *m_undoCopyFailed);
-        throw std::runtime_error(*m_undoCopyFailed);
+        throwUndoCopyFailed();
     }
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
                  + " file(s) taken again, after another program had one of them open");
@@ -1316,10 +1331,12 @@ void SaveContext::collectUndoCopy()
     std::future<std::vector<UndoCopyDone>> copy = std::move(m_undoCopy);
     std::vector<UndoCopyDone> done;
     std::optional<std::string> failure;
+    bool stickFull = false;
     try {
         done = copy.get();
     } catch (const UndoCopyFailed &e) {
         failure = e.what();
+        stickFull = e.stickFull;
         m_undoCopyOwed = e.metOpenFile;
         if (e.made > 0) {
             log().record("backup failed: removed " + std::to_string(e.removed) + " of " + std::to_string(e.made)
@@ -1330,6 +1347,7 @@ void SaveContext::collectUndoCopy()
         }
     } catch (const std::exception &e) {
         failure = e.what();
+        stickFull = isStickFull(e);
     } catch (...) {
         failure = "unknown error";
     }
@@ -1350,8 +1368,9 @@ void SaveContext::collectUndoCopy()
     m_undoCopyPending.clear();
     if (failure) {
         m_undoCopyFailed = "could not back up before saving: " + *failure;
+        m_undoCopyFoundStickFull = stickFull;
         log().record("save: " + *m_undoCopyFailed);
-        throw std::runtime_error(*m_undoCopyFailed);
+        throwUndoCopyFailed();
     }
     for (const UndoCopyDone &made : done) {
         m_recordByLabel[made.label] = made.record.id;
@@ -3136,8 +3155,12 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
             }
         } catch (const std::exception &e) {
             if (!outcome.error) {
-                outcome.error = QString::fromStdString(e.what());
+                // A commit may have written part of the stick: not "nothing
+                // was changed", though the save goes back.
+                outcome.error = isStickFull(e) ? QString::fromStdString(stickFullMessage(false))
+                                               : QString::fromStdString(e.what());
             }
+            log().record(std::string("save: ") + e.what());
             // The save goes back whole (rollBackSave()), so the hooks still
             // to run commit nothing: a scratch copy written onto the stick
             // only to be put back is two whole databases written to a stick

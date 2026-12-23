@@ -316,6 +316,18 @@ std::string originValue(BackupOrigin origin)
 // all of it or none -- a partial one would have restore() put back
 // fewer files than were backed up. One writer for backup() and
 // addToArchive(), so the format has one source beside readManifest().
+// A write of a record's own file that failed (writeFileDurablyAtomic()
+// said false): a full stick says so in the type, as the archive's writes
+// do (#416), so that a save can tell the person the stick is full.
+[[noreturn]] void throwRecordWriteFailed(const std::string &what)
+{
+    const std::error_code why = lastDurableWriteFailure();
+    if (meansNoRoom(why)) {
+        throw stick_backup::ArchiveDiskFullError(what + ": " + why.message());
+    }
+    throw std::runtime_error(what);
+}
+
 bool writeManifest(const fs::path &dir, const Manifest &manifest)
 {
     std::ostringstream out;
@@ -849,7 +861,7 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
         // Before the manifest, which makes the record one: a record
         // listed has its identity.
         if (!writeFileDurablyAtomic(pathToUtf8(dir / IdentityFileName), identity + "\n")) {
-            throw std::runtime_error("could not write the identity of backup " + id + " under " + pathToUtf8(m_baseDirectory));
+            throwRecordWriteFailed("could not write the identity of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
         std::tie(written, archiveBytes) = writeArchiveEntries(dir, filePaths, mayLeaveOut);
         Manifest manifest;
@@ -858,7 +870,7 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
         manifest.entries = written;
         manifest.absent = absentOnly.absent;
         if (!writeManifest(dir, manifest)) {
-            throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
+            throwRecordWriteFailed("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
     } catch (...) {
         // A failure cleanup: no link is followed, and what stays is not
@@ -1303,7 +1315,7 @@ BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const st
         // whole from what was read, never spliced onto raw bytes.
         manifest.entries.insert(manifest.entries.end(), written.begin(), written.end());
         if (!writeManifest(dir, manifest)) {
-            throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
+            throwRecordWriteFailed("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
     } catch (...) {
         cutArchiveBackTo(m_baseDirectory, dir, archiveBefore);
@@ -1341,7 +1353,7 @@ void FilesystemBackupStore::recordAbsent(const std::string &id, const std::vecto
     }
     noteAbsentIn(manifest, filePaths, [this](const fs::path &file) { return recordedPathFor(file); });
     if (!writeManifest(dir, manifest)) {
-        throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
+        throwRecordWriteFailed("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
     }
 }
 
@@ -1365,7 +1377,7 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
     }
     manifest.moved.push_back({recordedPathFor(pathFromUtf8(from)), recordedPathFor(pathFromUtf8(to)), sizeBytes});
     if (!writeManifest(dir, manifest)) {
-        throw std::runtime_error("could not write the manifest of backup " + id);
+        throwRecordWriteFailed("could not write the manifest of backup " + id);
     }
 }
 

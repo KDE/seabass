@@ -41,6 +41,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/sleep_inhibitor.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -648,6 +649,45 @@ int main()
             assert(refused.error.contains(QStringLiteral("could not back up before saving"))
                    && refused.error.contains(QStringLiteral("write failed")) && refused.appliedIds.isEmpty()
                    && refused.backups.empty() && "an error sending the copy on to the stick stops the save");
+        }
+        // A full stick says so, in words that tell what to do, whichever
+        // write of the undo copy met it: the archive, or the record's
+        // identity. Nothing is written yet, so it says nothing was changed.
+        // (#416)
+        {
+            const auto saysStickFull = [](const QString &error) {
+                return error.contains(QStringLiteral("the stick is full"))
+                       && error.contains(QStringLiteral("Nothing was changed"))
+                       && error.contains(QStringLiteral("take the stick out"))
+                       && !error.contains(QStringLiteral("could not write the identity"))
+                       && !error.contains(QStringLiteral("could not back up"));
+            };
+            const auto saveOnce = [&] {
+                Log fullLog;
+                RecordingReporter fullProgress;
+                SaveContext full(token, fullProgress, [&](const QString &s) { fullLog.statuses << s; }, rb, {});
+                std::vector<std::shared_ptr<PendingChange>> again = {
+                    std::make_shared<BacksUpFiles>("b", std::vector<std::string>{pathToUtf8(big)}),
+                };
+                return runSaveLoop(again, full);
+            };
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = [] { return ENOSPC; };
+            const auto archiveFull = saveOnce();
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = nullptr;
+            assert(saysStickFull(archiveFull.error) && archiveFull.appliedIds.isEmpty() && archiveFull.backups.empty()
+                   && "a full stick met by the archive says the stick is full");
+
+            seabass::infrastructure::setDurableStepFailureForTests(
+                [](const std::string &path, seabass::infrastructure::DurableStep step) {
+                    return fs::path(path).filename() == ".identity"
+                                   && step == seabass::infrastructure::DurableStep::Write
+                               ? ENOSPC
+                               : 0;
+                });
+            const auto identityFull = saveOnce();
+            seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+            assert(saysStickFull(identityFull.error) && identityFull.appliedIds.isEmpty()
+                   && identityFull.backups.empty() && "a full stick met by the record says the stick is full");
         }
         std::error_code ec;
         fs::remove(big, ec);

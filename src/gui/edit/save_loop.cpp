@@ -4,6 +4,7 @@
 
 #include "gui/edit/save_loop.hpp"
 #include "gui/edit/save_activity.hpp"
+#include "gui/edit/stick_full.hpp"
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -331,7 +332,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
             // user nothing and protects everything.
-            result.error = QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
+            ctx.log().record(std::string("save: could not back up before saving: ") + e.what());
+            result.error = isStickFull(e)
+                ? QString::fromStdString(stickFullMessage(true))
+                : QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
             ctx.progress().finish();
             return result;
         }
@@ -536,7 +540,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 }
             }
         } catch (const std::exception &e) {
-            outcome = ChangeOutcome::failure(QString::fromStdString(e.what()));
+            // Changes before it may have written: not "nothing was changed".
+            outcome = ChangeOutcome::failure(isStickFull(e) ? QString::fromStdString(stickFullMessage(false))
+                                                            : QString::fromStdString(e.what()));
+            if (isStickFull(e)) {
+                ctx.log().record(std::string("save: ") + e.what());
+            }
         }
         // A OneLibrary write whose read-back could not be made recorded
         // itself on the context while this change applied (#161): the
