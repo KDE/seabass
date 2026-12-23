@@ -6636,7 +6636,7 @@ endif()
     if(NOT WIN32)
         target_link_libraries(stale_cues_after_return_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case copies cleanup metadata exportsync)
+    foreach(_case copies cleanup metadata control rating samesave unreadable twin exportsync)
         add_test(NAME stale_cues_after_return_${_case}
                  COMMAND stale_cues_after_return_test ${_case} ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(stale_cues_after_return_${_case} PROPERTIES LABELS "integration"

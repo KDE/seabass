@@ -17,6 +17,11 @@
 //   copies     Duplicate Copies (CopyCuesChange), rekordbox
 //   cleanup    Clean Up duplicates (CleanupGroupChange), rekordbox
 //   metadata   Restore Metadata (RestoreMetadataChange), rekordbox
+//   control    Restore Metadata with nothing changed on the stick: it writes
+//   rating     Restore Metadata of a rating the player changed (pdb byte)
+//   samesave   two changes on one track in one save: both write
+//   unreadable a track whose analysis file cannot be read again: left alone
+//   twin       Clean Up whose doomed twin got a cue: the group is left alone
 //   exportsync Sync after Rekordbox Export, driven through
 //              RekordboxExportSyncController on the anonymized_library stick
 //              (argv[2] is that fixture folder); the player writes Engine.
@@ -61,6 +66,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
 
@@ -148,6 +154,21 @@ double clearPosition(const std::vector<CuePoint> &cues, double durationMs)
 bool notesSay(const SaveLoopResult &result, const QString &words)
 {
     return result.notes.join(QLatin1Char(' ')).contains(words);
+}
+
+// The save left exactly one change alone and said why in the words the
+// page shows (#424 condition 1), and counted it where the summary counts.
+void expectLeftAlone(const std::string &caseName, const SaveLoopResult &result, const QString &what)
+{
+    const QString words = QStringLiteral(" was left alone: its %1 changed on the stick after you chose this. "
+                                         "Look at it again on this page and choose anew.")
+                              .arg(what);
+    if (!notesSay(result, words)) {
+        fail(caseName, "no note \"..." + words.toStdString() + "\"");
+    }
+    if (result.leftAloneIds.size() != 1) {
+        fail(caseName, "left alone " + std::to_string(result.leftAloneIds.size()) + " change(s), not 1");
+    }
 }
 
 struct Stick
@@ -265,6 +286,7 @@ void runRekordboxCase(const std::string &caseName,
         fail(caseName, "the player's pad " + std::to_string(pad) + " was written over silently"
                            + (said ? " (a note names the track, but the cue is gone)" : ""));
     }
+    expectLeftAlone(caseName, result, QStringLiteral("cues"));
 }
 
 std::vector<CuePoint> withExtra(const Track &row)
@@ -318,6 +340,202 @@ void metadataCase()
         return std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
                                                        QString::fromStdString(row.sourceId), proposal, 1);
     });
+}
+
+std::shared_ptr<PendingChange> restoreOf(const Stick &stick, const domain::MetadataRestoreProposal &proposal,
+                                         int id)
+{
+    return std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                   QString::fromStdString(proposal.stickTrack.sourceId), proposal, id);
+}
+
+// Nothing changed on the stick between staging and Save: the restore
+// writes, and no note is made. Without this the other cases would pass for
+// a check that leaves everything alone.
+void controlCase()
+{
+    const std::string caseName = "control";
+    const Stick stick = freshStick(caseName);
+    const auto staged = rekordboxRow(stick);
+    assert(staged);
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = *staged;
+    proposal.cues = withExtra(*staged);
+    proposal.cuesOffered = true;
+    const SaveLoopResult result = save(stick, {restoreOf(stick, proposal, 1)});
+    const auto after = rekordboxRow(stick);
+    if (!result.error.isEmpty() || !after) {
+        fail(caseName, "the save failed or the row is gone");
+        return;
+    }
+    if (after->cues.size() != proposal.cues.size()) {
+        fail(caseName, "the restore did not write: " + describe(after->cues));
+    }
+    if (!result.leftAloneIds.isEmpty() || notesSay(result, QStringLiteral("was left alone"))) {
+        fail(caseName, "a change was left alone with nothing changed: \""
+                           + result.notes.join(QLatin1Char(' ')).toStdString() + "\"");
+    }
+}
+
+// The track's rating as export.pdb holds it now, 0 for none.
+std::optional<int> pdbRating(const Stick &stick, const Track &)
+{
+    const auto row = rekordboxRow(stick);
+    if (!row) {
+        return std::nullopt;
+    }
+    return row->rating.value_or(0);
+}
+
+// A rating restore staged from the row as read; the player then rates the
+// track itself. The player's rating stays, and the note says "rating".
+void ratingCase()
+{
+    const std::string caseName = "rating";
+    const Stick stick = freshStick(caseName);
+    const auto staged = rekordboxRow(stick);
+    assert(staged);
+    const int before = pdbRating(stick, *staged).value_or(-1);
+    const int players = before == 3 ? 4 : 3;
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = *staged;
+    proposal.rating = 5;
+    proposal.ratingOffered = true;
+    auto change = restoreOf(stick, proposal, 1);
+    {
+        infrastructure::rekordbox::PdbRowWriter pdb(
+            pathToUtf8(stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+        if (!pdb.setTrackRating(static_cast<uint32_t>(std::stoul(staged->sourceId)), players) || !pdb.commit()) {
+            fail(caseName, "the player could not rate the track");
+            return;
+        }
+    }
+    const SaveLoopResult result = save(stick, {change});
+    const int after = pdbRating(stick, *staged).value_or(-1);
+    std::cout << "case rating: was " << before << ", player " << players << ", after save " << after << "\n";
+    if (after != players) {
+        fail(caseName, "the player's rating " + std::to_string(players) + " became " + std::to_string(after));
+    }
+    expectLeftAlone(caseName, result, QStringLiteral("rating"));
+}
+
+// Two changes on one track, staged from the same read and saved together:
+// the first one's write must not make the second look changed (#424
+// condition 6). Cues first, then the rating, then the other way round.
+void sameSaveCase()
+{
+    for (const bool cuesFirst : {true, false}) {
+        const std::string caseName = cuesFirst ? "samesave cues-first" : "samesave rating-first";
+        const Stick stick = freshStick(cuesFirst ? "samesave_a" : "samesave_b");
+        const auto staged = rekordboxRow(stick);
+        assert(staged);
+        domain::MetadataRestoreProposal cues;
+        cues.stickTrack = *staged;
+        cues.cues = withExtra(*staged);
+        cues.cuesOffered = true;
+        domain::MetadataRestoreProposal rating;
+        rating.stickTrack = *staged;
+        rating.rating = pdbRating(stick, *staged).value_or(0) == 5 ? 4 : 5;
+        rating.ratingOffered = true;
+        auto a = restoreOf(stick, cues, 1);
+        auto b = restoreOf(stick, rating, 2);
+        const SaveLoopResult result = save(stick, cuesFirst ? std::vector{a, b} : std::vector{b, a});
+        const auto after = rekordboxRow(stick);
+        if (!result.error.isEmpty() || !after) {
+            fail(caseName, "the save failed or the row is gone");
+            continue;
+        }
+        if (!result.leftAloneIds.isEmpty()) {
+            fail(caseName, "our own write made the other change look changed: \""
+                               + result.notes.join(QLatin1Char(' ')).toStdString() + "\"");
+        }
+        if (after->cues.size() != cues.cues.size()) {
+            fail(caseName, "the cues were not written: " + describe(after->cues));
+        }
+        if (pdbRating(stick, *staged).value_or(-1) != rating.rating.value_or(-2)) {
+            fail(caseName, "the rating was not written");
+        }
+    }
+}
+
+// The track's analysis file cannot be read again at Save (here every file
+// of its ANLZ folder is a symlink to itself): that counts as changed, not as
+// unchanged, and the track is left alone (#424 condition 5).
+void unreadableCase()
+{
+    const std::string caseName = "unreadable";
+    const Stick stick = freshStick(caseName);
+    const auto staged = rekordboxRow(stick);
+    assert(staged);
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = *staged;
+    proposal.cues = withExtra(*staged);
+    proposal.cuesOffered = true;
+    auto change = restoreOf(stick, proposal, 1);
+    std::string relative = staged->analysisFile;
+    while (!relative.empty() && (relative.front() == '/' || relative.front() == '\\')) {
+        relative.erase(relative.begin());
+    }
+    const fs::path folder = (stick.root / pathFromUtf8(relative)).parent_path();
+    int looped = 0;
+    for (const auto &entry : fs::directory_iterator(folder)) {
+        const fs::path file = entry.path();
+        fs::remove(file);
+        fs::create_symlink(file.filename(), file);
+        ++looped;
+    }
+    if (looped == 0) {
+        fail(caseName, "no analysis file to make unreadable in " + pathToUtf8(folder));
+        return;
+    }
+    const SaveLoopResult result = save(stick, {change});
+    if (!result.error.isEmpty()) {
+        // A failed save is not "left alone and said so", but it wrote
+        // nothing either; say which it was.
+        std::cout << "case unreadable: save error " << result.error.toStdString() << "\n";
+    }
+    expectLeftAlone(caseName, result, QStringLiteral("cues"));
+}
+
+// Clean Up: the survivor is as read, but the twin to be removed got a hot
+// cue from the player. The whole group is left alone before anything is
+// removed, so the twin and its cue are still there (#424 condition 3).
+void twinCase()
+{
+    const std::string caseName = "twin";
+    const Stick stick = freshStick(caseName);
+    const auto survivor = rekordboxRow(stick);
+    const char *const twinFile = "beats-A-notag-44100.mp3";
+    const auto twin = rekordboxRowOf(stick, twinFile);
+    assert(survivor && twin);
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = *survivor;
+    plan.toRemove = {*twin};
+    plan.group.tracks = {plan.survivor, *twin};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = withExtra(*survivor);
+    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
+
+    std::vector<CuePoint> cues = twin->cues;
+    const int pad = freePad(cues);
+    assert(pad != 0);
+    cues.push_back(hot(pad, clearPosition(cues, twin->durationSeconds * 1000.0)));
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(twin->analysisFile, cues);
+
+    const SaveLoopResult result = save(stick, {change});
+    const auto twinAfter = rekordboxRowOf(stick, twinFile);
+    const auto survivorAfter = rekordboxRow(stick);
+    if (!result.error.isEmpty()) {
+        fail(caseName, "the save failed: " + result.error.toStdString());
+        return;
+    }
+    if (!twinAfter || !hasPad(twinAfter->cues, pad)) {
+        fail(caseName, "the twin or the player's cue on it is gone");
+    }
+    if (!survivorAfter || survivorAfter->cues.size() != survivor->cues.size()) {
+        fail(caseName, "the survivor was written although its group was left alone");
+    }
+    expectLeftAlone(caseName, result, QStringLiteral("cues"));
 }
 
 // ---- Sync after Rekordbox Export, through its controller ----
@@ -449,7 +667,7 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|exportsync [fixture]\n";
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|twin|exportsync [fixture]\n";
         return 2;
     }
     const std::string which = argv[1];
@@ -459,6 +677,16 @@ int main(int argc, char **argv)
         cleanupCase();
     } else if (which == "metadata") {
         metadataCase();
+    } else if (which == "control") {
+        controlCase();
+    } else if (which == "rating") {
+        ratingCase();
+    } else if (which == "samesave") {
+        sameSaveCase();
+    } else if (which == "unreadable") {
+        unreadableCase();
+    } else if (which == "twin") {
+        twinCase();
     } else if (which == "exportsync" && argc >= 3) {
         exportSyncCase(pathFromUtf8(argv[2]));
     } else {
