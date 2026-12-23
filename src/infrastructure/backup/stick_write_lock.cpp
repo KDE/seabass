@@ -94,7 +94,7 @@ void makeLockFolder(const fs::path &lockFilePath)
         const fs::path root = folder.parent_path().parent_path();
         std::error_code ec;
         if (!root.empty() && !fs::is_directory(root, ec)) {
-            throw std::runtime_error("Could not open stick lock file: the stick is no longer there (" + pathToUtf8(root) + ")");
+            throw StickGoneError("Could not open stick lock file: the stick is no longer there (" + pathToUtf8(root) + ")");
         }
     }
     fs::create_directories(folder);

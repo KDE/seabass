@@ -1442,14 +1442,19 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         bool writtenBeside = false;
         std::string why;
+        const auto notWritten = [&] {
+            return recordStillThere(recordDir) ? whyNotWritten() : "the stick was taken out";
+        };
         std::function<MayReplace()> stillSame;
         if (target.extension() == ".db"
             && !settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
             *failure = why;
+            m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
             return false;
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {
             // A write, not a read: the archive was fine, the volume was not.
+            m_lastRestoreUnwritten = {pathToUtf8(target), notWritten()};
             // Nor the volume when another program has the file open or
             // changed it, or it cannot be looked at: the room on the stick
             // would point at the wrong cause.
@@ -1797,6 +1802,7 @@ FilesystemBackupStore::BackedUpReader FilesystemBackupStore::backedUpReader(cons
 bool FilesystemBackupStore::restore(const std::string &id)
 {
     m_lastRestoreError.clear();
+    m_lastRestoreUnwritten.reset();
     m_lastArchiveRepair.clear();
     m_lastPreRestoreId.reset();
     m_lastRestoreMoves.clear();

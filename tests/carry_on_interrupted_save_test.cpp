@@ -2862,6 +2862,9 @@ int main(int argc, char **argv)
             const QString first = undo(session).value("error").toString();
             infrastructure::setDurableStepFailureForTests(
                 [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            check(first.startsWith(QStringLiteral("Undo Last Save stopped: the rekordbox library could not be put back: "
+                                                  "the stick is full.")),
+                  "case 29d: says what and why, without a path (#418): " + first.toStdString());
             check(failedOnce && !first.isEmpty() && stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
                   "case 29d: the undo failed and went back whole (lines " + said(stick->lines()) + "): "
                       + first.toStdString());
@@ -3824,6 +3827,25 @@ int main(int argc, char **argv)
               "case 33: undone without a question (" + rowsOf(db) + "): " + undone.value("undoQuestion").toString().toStdString()
                   + " / " + undone.value("error").toString().toStdString());
         std::cout << "case 33 (a failed save settled the log: the earlier save's Undo still knows it) done\n";
+    }
+
+    // ---- 34. the stick is gone when the save takes its lock (#418) --------------------------------------
+    if (runs(2)) {
+        Stick stick(scratch / "thirty-four", Pullable::Yes);
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-34"), stick);
+        pulled = false;
+        check(session->stage(std::make_unique<LineChange>(stick.files(), false)), "case 34: staged");
+        // The session has not heard of it yet.
+        pull(stick.root);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        const std::string error = finishOne(finished).value("error").toString().toStdString();
+        check(error == "USB Stick S5 was removed; nothing was changed. Plug the same stick back in and try again.",
+              "case 34: said as elsewhere, and no lock file: " + error);
+        check(!fs::exists(stick.root), "case 34: nothing is made where it was");
+        putBack(stick.root);
+        check(stick.asBefore() && session->pendingCount() == 1, "case 34: nothing is written, the change stays staged");
+        std::cout << "case 34 (the stick is gone at the lock) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

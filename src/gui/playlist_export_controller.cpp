@@ -271,7 +271,13 @@ bool PlaylistExportController::attachSession()
     }
     m_session->setLibraryPaths(rekordbox, engine);
     if (m_session->writing()) {
-        setErrorMessage(tr("A save is writing to the other stick. Try again when it has finished."));
+        const QString doing = EditSessionRegistry::backgroundSaveDoing(m_session->runningBackgroundTag());
+        setErrorMessage(doing.isEmpty()
+                            ? tr("Seabass is saving changes to %1 right now. Export to it when the save is done.")
+                                  .arg(m_session->stickName())
+                            : tr("Seabass is %1 %2 right now. Export to it when that is done, or press Cancel on the "
+                                 "bar at the bottom of the window.")
+                                  .arg(doing, m_session->stickName()));
         return false;
     }
     return true;

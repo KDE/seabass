@@ -989,10 +989,10 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     std::size_t kept = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
         // The root the backup came with; failing that, the one its folder's spelling gives.
-        infrastructure::backup::FilesystemBackupStore store(
-            it->backupDir.toStdString(),
-            it->stickRoot.isEmpty() ? infrastructure::backup::stickRootForBackupDir(it->backupDir.toStdString())
-                                    : it->stickRoot.toStdString());
+        const std::string root = it->stickRoot.isEmpty()
+            ? infrastructure::backup::stickRootForBackupDir(it->backupDir.toStdString())
+            : it->stickRoot.toStdString();
+        infrastructure::backup::FilesystemBackupStore store(it->backupDir.toStdString(), root);
         // A record whose last addition was torn (a crash or a pull during
         // that save) restores what it had recorded before it; said in the
         // stick's log, whichever way the restore goes.
@@ -1027,11 +1027,19 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             // and then the store's own message names the files instead.
             // Nor is it said with a damaged file among them: replaced, that
             // one stays, and the rollback names it (#295).
-            return ChangeOutcome::failure(
-                QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
-                    .arg(it->id,
-                         QString::fromStdString(store.lastRestoreError()),
-                         store.lastRestoreLeftFilesMoved() || !uncopied.empty() ? QString() : QStringLiteral(" Nothing it had restored was kept.")));
+            const QString keptNothing = store.lastRestoreLeftFilesMoved() || !uncopied.empty()
+                ? QString()
+                : KeptNothing;
+            if (const auto &unwritten = store.lastRestoreUnwritten()) {
+                // By what it is; the paths are in the log.
+                ctx.log().record("undo: stopped at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                return ChangeOutcome::failure((m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
+                                              + QStringLiteral("%1 could not be put back: %2.%3")
+                                                  .arg(namedOnStick({unwritten->file}, root),
+                                                       QString::fromStdString(unwritten->why), keptNothing));
+            }
+            return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
+                                              .arg(it->id, QString::fromStdString(store.lastRestoreError()), keptNothing));
         }
         restored++;
         for (const std::string &file : store.lastRestoreUncopied()) {

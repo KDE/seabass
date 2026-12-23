@@ -359,8 +359,8 @@ SaveLoopResult undo(const Stick &stick, std::chrono::milliseconds time)
 
 int main()
 {
-    const auto named = [](const SaveLoopResult &result) {
-        return result.error.contains("m.db") && result.error.contains("another program has it open");
+    const auto named = [](const SaveLoopResult &result, const char *what) {
+        return result.error.contains(what) && result.error.contains("another program has it open");
     };
     {
         const Stick stick("undo");
@@ -370,7 +370,8 @@ int main()
     {
         const Stick stick("undo_for_good");
         const SaveLoopResult result = undo(stick, ForGood);
-        check(named(result) && !result.error.contains("MB free"), "an undo names the open file: " + result.error.toStdString());
+        check(named(result, "the Engine library could not be put back: ") && !result.error.contains("MB free"),
+              "an undo names the open file: " + result.error.toStdString());
         check(result.rolledBack && read(stick.pdb) == "pdb saved" && read(stick.db) == "db saved", "and goes back whole");
     }
     {
@@ -396,7 +397,8 @@ int main()
     {
         const Stick stick("rollback_for_good");
         const SaveLoopResult result = failingSave(stick, ForGood);
-        check(!result.rolledBack && named(result) && result.error.contains("Undo Last Save"),
+        check(!result.rolledBack && named(result, "the Engine library could not be put back: ")
+                  && result.error.contains("Undo Last Save"),
               "a rollback that cannot says why: " + result.error.toStdString());
     }
     {
@@ -808,9 +810,13 @@ int main()
             infrastructure::setDurableStepFailureForTests(nullptr);
             const std::string said = undone.error.toStdString();
             check(theyWrite ? wrote && read(stick.db) == "theirs" : fails, what + "it went wrong as meant");
-            check(undone.error.contains(theyWrite ? "another program changed m.db while Seabass waited"
+            check(undone.error.contains(theyWrite ? "the Engine library could not be put back: another program changed it while "
+                                                    "Seabass waited for it; Seabass left that as it is now. The other"
                                                   : "putting the stick back as it was before this undo failed"),
                   what + said);
+            check(undone.error.count("another program changed") == (theyWrite ? 1 : 0)
+                      && !undone.error.contains("was kept") && said.starts_with("Undo Last Save stopped: ") == !carryOn,
+                  what + "nothing twice, nor what is not so: " + said);
             check(said.find("this save") == std::string::npos && said.find("Discard") == std::string::npos,
                   what + "nothing of a save or of changes to discard: " + said);
             check((said.find("press Undo Last Save again") != std::string::npos) == !carryOn,
@@ -870,7 +876,7 @@ int main()
         });
         other.reset();
         check(read(stick.db) == "theirs", "changed in the wait of a write, m.db stays theirs");
-        leftToThem(stick, result, "m.db", time == 800ms ? "let go" : "never let go");
+        leftToThem(stick, result, "the Engine library", time == 800ms ? "let go" : "never let go");
         undoPutsBack(stick, result);
     }
     {
@@ -887,7 +893,7 @@ int main()
         });
         other.reset();
         check(read(stick.db) == "theirs", "changed in the wait of the rollback, m.db stays theirs");
-        leftToThem(stick, result, "m.db", "in the rollback");
+        leftToThem(stick, result, "the Engine library", "in the rollback");
         undoPutsBack(stick, result);
     }
     {
@@ -904,7 +910,7 @@ int main()
         })});
         other.reset();
         check(fs::exists(cover) && read(cover) == "theirs", "a created file changed meanwhile is not removed");
-        leftToThem(stick, result, "cover.jpg", "a created file");
+        leftToThem(stick, result, "the rekordbox library", "a created file");
     }
     {
         // Written by the save already, and changed while it waits for
@@ -921,7 +927,7 @@ int main()
         });
         other.reset();
         check(read(stick.db) == "theirs", "changed while the save waited for export.pdb, m.db stays theirs");
-        leftToThem(stick, result, "m.db", "beside the wait");
+        leftToThem(stick, result, "the Engine library", "beside the wait");
     }
     {
         // Seabass's own writes before, in and after a wait are no change
@@ -954,7 +960,7 @@ int main()
             result = largeSave(stick, [&] { other = std::make_unique<HeldAndChanged>(stick.db, stick.db); });
         }
         check(read(stick.db) == "theirs", "changed before the commit of a large save, m.db stays theirs");
-        leftToThem(stick, result, "m.db", "a large save");
+        leftToThem(stick, result, "the Engine library", "a large save");
     }
     // Changed after the scratch copy was made, and let go of before the
     // commit: nothing is left to wait for, and it is still theirs (#271).
@@ -1015,7 +1021,7 @@ int main()
             }
             check(fs::exists(wal) == (theirs == Theirs::Log) && (theirs != Theirs::Log || read(wal) == "their log"),
                   "with the log they left");
-            leftToThem(stick, result, "m.db", when);
+            leftToThem(stick, result, "the Engine library", when);
             undoPutsBack(stick, result);
         }
     }
@@ -1078,7 +1084,7 @@ int main()
             write(stick.pdb, "theirs");
             return ChangeOutcome::success();
         })});
-        check(read(stick.pdb) == "theirs" && result.error.contains("another program changed export.pdb"),
+        check(read(stick.pdb) == "theirs" && result.error.contains("another program changed the rekordbox library"),
               "export.pdb written before the commit stays theirs: " + result.error.toStdString());
     }
     // Seabass's own writes are nobody else's: m.db and its log in place
@@ -1226,7 +1232,7 @@ int main()
             return writes(stick.db, "db after");
         })});
         other.reset();
-        leftToThem(stick, result, "m.db", inRollback ? (lateBy > 0ms ? "a log, in a rollback begun late" : "a log, in the rollback") : "a log, in the write");
+        leftToThem(stick, result, "the Engine library", inRollback ? (lateBy > 0ms ? "a log, in a rollback begun late" : "a log, in the rollback") : "a log, in the write");
         check(read(stick.db) == "theirs", "m.db stays theirs");
         if (inRollback) {
             check(!fs::exists(wal), "the log put back before that is not left beside it");
@@ -1304,7 +1310,7 @@ int main()
             break;
         case Pull::BackChanged:
             check(read(stick.db) == "theirs", what + "m.db stays theirs");
-            leftToThem(stick, result, "m.db", what);
+            leftToThem(stick, result, "the Engine library", what);
             break;
         case Pull::OtherStick:
             check(read(stick.db) == "other db" && read(stick.pdb) == "other pdb", what + "nothing is written over on it");
@@ -1312,7 +1318,7 @@ int main()
             break;
         case Pull::LogFolded:
             check(read(stick.db) == "db after" && !fs::exists(wal), what + "m.db stays as it is");
-            leftToThem(stick, result, "m.db", what);
+            leftToThem(stick, result, "the Engine library", what);
             break;
         }
         std::error_code ec;

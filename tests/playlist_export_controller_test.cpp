@@ -151,6 +151,20 @@ public:
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
 };
 
+// A change whose save is held in its apply() until heldGo.
+std::atomic<bool> heldGo{false};
+class HeldChange : public NothingChange
+{
+public:
+    ChangeOutcome apply(SaveContext &) override
+    {
+        for (int i = 0; i < 6000 && !heldGo; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ChangeOutcome::success();
+    }
+};
+
 std::atomic<bool> prepareEntered{false};
 std::atomic<bool> prepareGo{false};
 std::atomic<bool> prepareThrows{false};
@@ -510,6 +524,32 @@ int main(int argc, char **argv)
     }
     std::cout << "case 8 (what is saved is what the answers now given come to) OK\n";
 
+    // 8b. A save of the other stick runs: the refusal names the stick and
+    //     what runs, a save in the background by what it does (#418).
+    for (const bool background : {false, true}) {
+        LibraryEditSession *there = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
+        heldGo = false;
+        require(there->stage(std::make_unique<HeldChange>()), "a change of B");
+        if (background) {
+            there->setBackgroundTag(QStringLiteral("sync"));
+            there->saveInBackground();
+        } else {
+            there->save();
+        }
+        require(there->writing(), "B's save runs");
+        PlaylistExportController c;
+        require(!c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
+                "no export to B while it is written");
+        const QString expected =
+            background ? QStringLiteral("Seabass is syncing cue points on %1 right now. Export to it when that is done, or "
+                                        "press Cancel on the bar at the bottom of the window.")
+                       : QStringLiteral("Seabass is saving changes to %1 right now. Export to it when the save is done.");
+        require(c.errorMessage() == expected.arg(there->stickName()), "says so: " + c.errorMessage().toStdString());
+        heldGo = true;
+        require(waitUntil([&] { return !there->writing(); }), "the save ends in time");
+        require(there->pendingCount() == 0, "and saved its change");
+    }
+    std::cout << "case 8b (the other stick is being written: named, with what runs) OK\n";
 
     // 9. While an export from A is prepared, a save of A is refused
     //    (#371, S2): the staged rows would mix A before and after it. The

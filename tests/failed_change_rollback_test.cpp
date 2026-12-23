@@ -553,7 +553,7 @@ int main()
             // Said out loud, in the save's own error and in the stick's
             // log: a rollback that could not tell is not a rollback that
             // succeeded, and the backup is what to go back to.
-            assert(result.error.contains("putting back what it had already written failed")
+            assert(result.error.contains("putting the stick back as it was before this save failed")
                    && "the save says the rollback failed");
             if (!result.error.contains("could not tell whether")) {
                 std::cerr << "case 7: " << result.error.toStdString() << "\n";

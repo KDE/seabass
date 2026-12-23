@@ -183,7 +183,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 return MayReplace::Changed;
             case Since::CannotTell:
                 failure = since->notLookedAt();
-                return MayReplace::NotNow;
+                return MayReplace::CannotTell;
             case Since::Same:
                 break;
             }
@@ -279,6 +279,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             failure += lastReplaceNote();
         } else {
             failure += ": " + since.notLookedAt();
+            noteCouldNotLook();
         }
         undoSetAside();
         return PutBackPrepared::Failed;

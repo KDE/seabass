@@ -697,10 +697,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // would have kept was kept, so the save reads as the failure it is
         // and not as a cancel (the pages decide on `cancelled` first).
         result.cancelled = false;
-        if (changeUndoError && rollbackError && ctx.onlyLeftToOthers().isEmpty()) {
+        if (rollbackError) {
+            result.error.remove(RestoreBackupsChange::KeptNothing);  // not so
             while (result.error.endsWith(QLatin1Char('.'))) {
                 result.error.chop(1); // one sentence with what follows
             }
+        }
+        // Not when the save's own rollback, told of below, failed at the same.
+        if (changeUndoError && rollbackError && *changeUndoError != *rollbackError && ctx.onlyLeftToOthers().isEmpty()) {
             result.error += QStringLiteral(", and putting back what it had already written failed (%1)")
                                 .arg(*changeUndoError);
         }
@@ -803,10 +807,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // back, the session says what to press.
             const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
-                result.error += QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left "
-                                               "that as it is now. The other library files are back as they were "
-                                               "before %2, so the libraries on the stick may not match each other. ")
-                                    .arg(left, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                // An undo stopped by that has said it just now.
+                result.error += result.error.contains(left + QStringLiteral(" could not be put back: another program changed it"))
+                    ? QStringLiteral("; Seabass left that as it is now. ")
+                    : QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left that as it is now. ")
+                          .arg(left);
+                result.error += QStringLiteral("The other library files are back as they were before %1, so the "
+                                               "libraries on the stick may not match each other. ")
+                                    .arg(undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
                 if (!undo) {
                     result.error += QStringLiteral("To put them all back as they were before this save, close the other "
                                                    "program, then press Discard and Undo Last Save. It discards your "
@@ -831,6 +839,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                                    "again. It restores the backup made before that save");
                 }
             }
+            result.error += QLatin1Char('.');
         } else {
             // Everything went back, so the records this save took are
             // copies of a stick that never changed. Round 5 found one left

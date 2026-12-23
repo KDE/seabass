@@ -23,6 +23,13 @@ public:
     }
 };
 
+// Thrown when the stick the lock would be on is not there any more.
+class StickGoneError : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // Whether opening the lock file failed because another process holds it,
 // from the Windows error code (GetLastError()) of the failed CreateFileW.
 // A holder that opened the file with no sharing makes the open itself

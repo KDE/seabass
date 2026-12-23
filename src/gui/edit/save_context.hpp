@@ -1149,7 +1149,7 @@ private:
     // WaitWatch::settle() of the save's own, if there is one, and the stick
     // did not go: also outside a wait.
     bool settled() { return (!m_waitWatch || m_waitWatch->settle()) && !stickWent(); }
-    // What the rollback leaves to another program: key -> name.
+    // What the rollback leaves to another program: key -> path.
     std::map<std::string, std::string> m_leftToOthers;
     QString leftToOthers() const;
     // `error`, with the files left to another program, if any.

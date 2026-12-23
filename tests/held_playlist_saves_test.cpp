@@ -1469,7 +1469,7 @@ int main(int argc, char **argv)
         assert(contains(log, "has a log beside it; not committing") && "the commit refused");
         assert(!contains(log, "committed the onelibrary scratch copy"));
         assert(failed.error.contains(QStringLiteral("changed during the save")));
-        assert(failed.error.contains(QStringLiteral("another program changed exportLibrary.db")) && !failed.rolledBack);
+        assert(failed.error.contains(QStringLiteral("another program changed the rekordbox library")) && !failed.rolledBack);
         const Catalogs after = catalogsOf(s);
         assert(after.pdb == before.pdb && "export.pdb the bytes it was");
         assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db the bytes it was");
@@ -1628,7 +1628,7 @@ int main(int argc, char **argv)
         assert(contains(log, "was written since the scratch copy was taken") && "the commit refused");
         assert(!contains(log, "committed the engine scratch copy"));
         assert(failed.error.contains(QStringLiteral("changed during the save")));
-        assert(failed.error.contains(QStringLiteral("another program changed m.db")) && !failed.rolledBack);
+        assert(failed.error.contains(QStringLiteral("another program changed the Engine library")) && !failed.rolledBack);
         assert(sidecarsOf(s).empty());
         {
             sqlite3 *db = nullptr;

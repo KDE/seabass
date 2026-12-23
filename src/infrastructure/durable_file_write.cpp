@@ -613,6 +613,8 @@ thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
 thread_local DurableWriteObserver *writeObserver = nullptr;
 thread_local Refused refused = Refused::No;
+// The last try was not made because the target could not be looked at.
+thread_local bool couldNotLook = false;
 // Whether tryWhileOpen() gave up right after its attempt failed, rather
 // than refusing before it tried: only then is the attempt's error the
 // reason it gave up (#416).
@@ -708,6 +710,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
                   const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {})
 {
     refused = Refused::No;
+    couldNotLook = false;
     endedOnFailedAttempt = false;
     OpenFilesWait longer;
     WatchedWait watched;
@@ -736,6 +739,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             }
         }
         const MayReplace may = mayTry ? mayTry() : MayReplace::Yes;
+        couldNotLook = may == MayReplace::CannotTell;
         if (may == MayReplace::Changed) {
             refused = Refused::FileChanged;
             endedOnFailedAttempt = false;
@@ -820,6 +824,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return !ec;
         },
         whenOpen != WhenOpen::Fail, stillFine, mayReplace);
+    couldNotLook = couldNotLook || (cannotTell && !replaced);
     if (error && !endedOnFailedAttempt) {
         // Refused before the last try: an earlier try's error is not why.
         *error = {};
@@ -855,6 +860,7 @@ OpenFileWaitWatcher::~OpenFileWaitWatcher()
 void noteChangedByAnother(const std::vector<std::string> &files)
 {
     refused = Refused::FileChanged;
+    couldNotLook = false;
     if (waitWatcher) {
         waitWatcher->begins(files);
         (void)waitWatcher->changed(true);
@@ -1117,6 +1123,23 @@ std::string lastReplaceNote()
     return "";
 }
 
+void noteCouldNotLook()
+{
+    couldNotLook = true;
+}
+
+std::string whyNotWritten()
+{
+    if (couldNotLook) {
+        return "Seabass could not check it for changes first";
+    }
+    if (refused != Refused::No) {
+        return refused == Refused::FileOpen ? "another program has it open"
+                                            : "another program changed it while Seabass waited for it";
+    }
+    return meansNoRoom(lastDurableWriteFailure()) ? "the stick is full" : "it could not be written";
+}
+
 std::function<bool(const std::string &path)> &fileIsOpenForTesting()
 {
     static std::function<bool(const std::string &)> hook;
@@ -1211,6 +1234,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
 {
     WorkCounters::instance().noteDurableFileWrite();
     refused = Refused::No;
+    couldNotLook = false;
     DurableWriteObserver *const observer = writeObserver;
     const std::string digest = observer ? observer->digest(path, data) : std::string();
     lastWriteFailure = {};
@@ -1562,6 +1586,7 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
     // FileEntrySource::readFailed(), fixed for the same reason): what
     // was read has to equal what the file says it holds.
     refused = Refused::No;
+    couldNotLook = false;
     const fs::path source = longPathSafe(pathFromUtf8(sourcePath));
     std::error_code sizeEc;
     const std::uintmax_t declared = fs::file_size(source, sizeEc);

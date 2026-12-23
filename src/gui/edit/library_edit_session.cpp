@@ -1651,6 +1651,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             if (writeKey && result.error.isEmpty() && !result.cancelled) {
                 recordStickWriteMeasurements(*writeKey, ctx->writeMeasurements());
             }
+        } catch (const infrastructure::backup::StickGoneError &) {
+            result.error = StickName + " was removed; " + nothingChanged
+                           + ". Plug the same stick back in and try again.";
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
         }
@@ -2171,7 +2174,10 @@ void LibraryEditSession::onSaveFinished()
             checkBeforeCarryingOn();
             return;
         }
-        const QString why = result.error.trimmed();
+        QString why = result.error.trimmed();
+        while (why.endsWith(QLatin1Char('.'))) {
+            why.chop(1);  // the sentence below ends it
+        }
         if (!restored && result.undoRecordsGone) {
             // A record of the cut-off save is gone, or not the one it made,
             // with the stick there: nothing was put back, and Carry On again

@@ -50,6 +50,8 @@ enum class MayReplace {
     Yes,
     // Not now: counts as a try that failed.
     NotNow,
+    // The same, because the target could not be looked at (whyNotWritten()).
+    CannotTell,
     // Another program changed the target: stop.
     Changed,
 };
@@ -230,6 +232,11 @@ bool lastReplaceFoundFileChanged();
 // " (another program has it open)", or that it changed it; nothing for any
 // other failure. For the end of a message that names the file.
 std::string lastReplaceNote();
+// Right after a write on this thread failed: why, in plain words, for a
+// message that names the file.
+std::string whyNotWritten();
+// Nothing was put over a file because it could not be looked at first.
+void noteCouldNotLook();
 
 // For tests: whether somebody has the file open. It is then refused as
 // Windows refuses it.

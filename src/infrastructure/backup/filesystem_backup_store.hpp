@@ -174,6 +174,14 @@ public:
     // backup that could not be read is not a stick that has no room for
     // its files, and the user is told which (issue #27).
     const std::string &lastRestoreError() const { return m_lastRestoreError; }
+    // The file the last restore() failed to write, if that was the reason,
+    // and why in plain words: lastRestoreError() is the technical account.
+    struct Unwritten
+    {
+        std::string file;
+        std::string why;
+    };
+    const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
     // The pre-restore record the last restore() made, if it made one and
     // kept it.
     const std::optional<std::string> &lastPreRestoreId() const { return m_lastPreRestoreId; }
@@ -335,6 +343,7 @@ private:
     std::filesystem::path m_stickRoot;  // empty: not on a stick
     infrastructure::paths::FolderIdentity m_rootAsGiven;
     std::string m_lastRestoreError;
+    std::optional<Unwritten> m_lastRestoreUnwritten;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;
     std::optional<std::string> m_lastPreRestoreId;

@@ -49,6 +49,9 @@ public:
     // wrote, for the first half's fingerprints (SaveContext::keepWrittenTimes()).
     void keepWrittenTimes() { m_keepWrittenTimes = true; }
     bool isCarryOnsPutBack() const { return m_keepWrittenTimes; }
+    // Said by one that stopped halfway; the save loop takes it out again when
+    // its own rollback fails.
+    static constexpr QLatin1String KeptNothing{" Nothing it had restored was kept."};
     // `after`: what the files looked like when the save ended
     // (afterFingerprintsOf()). Before writing anything, under the undo's
     // lock, every file the records would restore, remove or move back is

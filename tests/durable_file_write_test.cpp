@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -20,6 +21,7 @@
 #include <sstream>
 #include <system_error>
 #include <string>
+#include <utility>
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -458,6 +460,23 @@ int main()
         assert(lastDurableWriteFailure() && "the failed rename's error is kept");
         assert(fs::is_directory(target) && readFile(target / "inside") == "x");
         std::cout << "case 12 (a refusal after a failed rename keeps no old error) OK\n";
+    }
+
+    // 13. Why a write failed, in plain words (#418).
+    {
+        const std::string file = seabass::pathToUtf8(root / "why");
+        for (const auto &[error, why] : {std::pair{ENOSPC, "the stick is full"}, std::pair{EIO, "it could not be written"}}) {
+            setDurableStepFailureForTests([error = error](const std::string &, DurableStep) { return error; });
+            assert(!writeFileDurablyAtomic(file, "x"));
+            setDurableStepFailureForTests(nullptr);
+            assert(whyNotWritten() == why);
+        }
+        // Nobody is blamed for a file that could not be looked at.
+        assert(!writeFileDurablyAtomic(file, "x", WhenOpen::Wait, [] { return MayReplace::CannotTell; }));
+        assert(whyNotWritten() == "Seabass could not check it for changes first");
+        assert(writeFileDurablyAtomic(file, "x"));
+        assert(whyNotWritten() == "it could not be written" && "the next write forgets it");
+        std::cout << "case 13 (why a write failed) OK\n";
     }
 
     fs::remove_all(root);

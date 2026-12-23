@@ -5,6 +5,7 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/stick_full.hpp"
 #include <QStandardPaths>
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -2331,7 +2332,7 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
                                             std::tuple{&now.journal, &before.journal, "-journal"}}) {
         if (!file->looked || !was->looked) {
             m_notLookedAt = pathToUtf8(pathFromUtf8(database + suffix).filename());
-            return MayReplace::NotNow;
+            return MayReplace::CannotTell;
         }
     }
     const bool logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
@@ -2631,16 +2632,11 @@ bool SaveContext::changedByOthers(const std::string &path) const
 
 QString SaveContext::leftToOthers() const
 {
-    QStringList names;
-    for (const auto &[key, name] : m_leftToOthers) {
-        if (names.size() == 3) {
-            names << QStringLiteral("%1 more").arg(m_leftToOthers.size() - 3);
-            break;
-        }
-        names << QString::fromStdString(name);
+    std::vector<std::string> files;
+    for (const auto &[key, file] : m_leftToOthers) {
+        files.push_back(file);
     }
-    const QString last = names.isEmpty() ? QString() : names.takeLast();
-    return names.isEmpty() ? last : names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+    return namedOnStick(files, stickRoot());
 }
 
 std::optional<QString> SaveContext::withLeftToOthers(const std::optional<QString> &error) const
@@ -2662,7 +2658,10 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
     const auto leave = [&](const std::string &file) {
         const std::string database = databaseOf(file);
         notPutBack.insert(application::normalizedPathKey(file));
-        m_leftToOthers[application::normalizedPathKey(database)] = pathToUtf8(pathFromUtf8(database).filename());
+        m_leftToOthers[application::normalizedPathKey(database)] = database;
+        if (hasStick()) {
+            log().record("put back: left " + database + " as it is, which another program changed");
+        }
     };
     // Where cues were first goes back after the cues: a stick pulled in
     // between still says it for every cue that is moved yet (#241).
@@ -2714,6 +2713,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             notPutBack.insert(application::normalizedPathKey(it->original));
             continue;
         }
+        bool copying = !mayWrite;  // the copy is what could not be put back
         try {
             if (!mayWrite) {
                 throw std::runtime_error("could not put back " + it->original + ": the stick is not there");
@@ -2802,12 +2802,16 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 leave(it->original);
                 continue;
             }
+            copying = true;
             putCopyBack(it->copy, it->original);
+            copying = false;
             noteOwnPutBack(it->original, it->copy);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
             notePutBackTime(*it);
         } catch (const std::exception &e) {
+            // Why, asked before anything else writes.
+            const std::string why = infrastructure::whyNotWritten();
             // Changed in the wait of this very put-back.
             if (changedByOthers(it->original)) {
                 leave(it->original);
@@ -2823,7 +2827,16 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                     m_leftWhole.insert(application::normalizedPathKey(it->original));
                 }
             }
-            if (!firstError) {
+            if (copying && hasStick() && mayWrite && !stickWent()) {
+                log().record(std::string("put back: ") + e.what());
+            }
+            if (!firstError && copying) {
+                // By what it is; the path is in the log.
+                firstError = QStringLiteral("%1 could not be put back: %2")
+                                 .arg(namedOnStick({it->original}, stickRoot()),
+                                      !mayWrite || stickWent() ? QStringLiteral("the stick was taken out")
+                                                               : QString::fromStdString(why));
+            } else if (!firstError) {
                 firstError = QString::fromStdString(e.what());
             }
         }

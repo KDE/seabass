@@ -730,7 +730,8 @@ int main(int argc, char **argv)
             check(infrastructure::sidecarHasContent(beside(library.db, "-wal")), "case 7: the database keeps its own log");
             check(stateNow(library) == "after change 2", "case 7 " + kind(encrypted) + ": ends " + stateNow(library));
             check(!ran.result.rolledBack && ran.result.error.contains(QStringLiteral("press Discard and Undo Last Save. It discards your changes"))
-                      && !ran.result.backups.empty(),
+                      && ran.result.error.count(QStringLiteral(" library could not be put back: the stick is full")) == 1
+                      && !ran.result.error.contains(QStringLiteral(".seabass-restored")) && !ran.result.backups.empty(),
                   "case 7: said so, and the backup is there to undo: " + ran.result.error.toStdString());
             for (const UndoableBackup &backup : ran.result.backups) {
                 FilesystemBackupStore store(backup.backupDir.toStdString(), pathToUtf8(library.stick));
@@ -1002,6 +1003,8 @@ int main(int argc, char **argv)
                 std::cout << "  " << what << ": said: " << ran.result.error.toStdString() << "\n";
                 check(!ran.result.rolledBack && !ran.result.backups.empty(), what + ": not back, and the backup stays");
                 check(!ran.result.error.contains(QStringLiteral("another program")), what + ": nobody is blamed");
+                check(ran.result.error.contains(QStringLiteral(" library could not be put back: Seabass could not check it for changes first")),
+                      what + ": says why");
                 check(!itsLog.empty() && read(log) == itsLog, what + ": its log is as it was, byte for byte");
                 for (const char *other : {"-wal.seabass-stale", "-wal.seabass-aside", ".seabass-restored"}) {
                     check(!fs::exists(beside(library.db, other)), what + ": no " + name + other);
