@@ -128,6 +128,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         }
         why = "refused for a test";
         if (!settleHooks().fails && settleSidecarsInPlace(target, why)) {
+            // SQLite does not flush the folder after removing its log. A
+            // pull must not find that log again beside the older database.
+            fsyncDirectoryContaining(pathToUtf8(target));
             return settled();
         }
     }
