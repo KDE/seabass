@@ -14,6 +14,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
@@ -2780,12 +2781,14 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 continue;
             }
             notPutBack.insert(application::normalizedPathKey(it->original));
-            // Still a file, or out of sight with the stick: as it was, with
-            // its own log. Something else in its place is not.
-            std::error_code ec;
-            if (it->original.ends_with(".db")
-                && (stickWent() || fs::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(it->original)), ec))) {
-                m_leftWhole.insert(application::normalizedPathKey(it->original));
+            // Still a file, or out of sight (with the stick, or because it
+            // cannot be looked at): as it was, with its own log. Something
+            // else in its place, or nothing, is not.
+            if (it->original.ends_with(".db")) {
+                const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(it->original));
+                if (looked.isFile() || looked.cannotTell() || stickWent()) {
+                    m_leftWhole.insert(application::normalizedPathKey(it->original));
+                }
             }
             if (!firstError) {
                 firstError = QString::fromStdString(e.what());
@@ -2878,10 +2881,11 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         if (othersChangedIt && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
             continue;
         }
-        std::error_code ec;
-        if (!fs::exists(side, ec) || ec) {
+        // One that cannot be looked at may well be there.
+        if (infrastructure::lookAt(side).notThere()) {
             continue;
         }
+        std::error_code ec;
         fs::path stale = side;
         stale += ".seabass-stale";
         fs::remove(stale, ec);
@@ -2889,6 +2893,8 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         if (!ec) {
             moved.push_back(pathToUtf8(side.filename()));
             m_setAsideThisSave.push_back(pathToUtf8(stale));
+        } else if (hasStick()) {
+            log().record("save: could not move " + pathToUtf8(side.filename()) + " aside: " + ec.message());
         }
     }
     if (!moved.empty() && hasStick()) {

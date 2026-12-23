@@ -42,6 +42,9 @@
 //   is written beside it: no other program is blamed for that.
 // - case 13: the database itself cannot be looked at, its newer log beside
 //   it: it goes back without that log ever lying beside it.
+// - case 14: the database can no longer be looked at once the content to put
+//   back is written beside it, nor replaced: it keeps its own log, byte for
+//   byte, and does not get the older one.
 //
 // Windows runs all but those with another program reading (case 6 and half
 // of case 11), where it refuses to replace the open database at any step, and
@@ -882,6 +885,57 @@ int main(int argc, char **argv)
                 check(stateNow(library) == AsBefore, what + ": ends " + stateNow(library));
             }
             std::cout << what << " (the database cannot be looked at) done\n";
+        }
+        // 14. The database stops answering during the put-back: it is moved
+        //     away and a link loop takes its place. Then nothing can be
+        //     written under its name either, so the save's own rollback,
+        //     which finds it so from the start, does not get further.
+        {
+            const std::string what = "case 14 " + kind(encrypted);
+            const Library library = makeLibrary(scratch / ("fourteen-" + kind(encrypted)), encrypted);
+            Cuts cuts(library);
+            cuts.settling(true);
+            const std::string name = pathToUtf8(library.db.filename());
+            const fs::path log = beside(library.db, "-wal");
+            const fs::path away = scratch / "fourteen-away.db";
+            std::string itsLog;
+            bool reached = false;
+            bool made = false;
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &file) {
+                if (!reached && file == pathToUtf8(log) && fs::exists(beside(library.db, ".seabass-restored"))) {
+                    reached = true;
+                    itsLog = read(log);
+                    fs::copy_file(library.db, away, fs::copy_options::overwrite_existing);
+                    made = testing::makeUnlookable(library.db);
+                }
+                return false;
+            };
+            // Of the database only: its logs can be written.
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                return made && pathToUtf8(pathFromUtf8(path).filename()).starts_with(name + ".") ? EIO : 0;
+            });
+            const Ran ran = save(library, twoChangesLeavingTheLog(library, cuts));
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            check(reached, what + ": its log was about to be set aside");
+            if (made) {
+                std::cout << "  " << what << ": said: " << ran.result.error.toStdString() << "\n";
+                check(!ran.result.rolledBack && !ran.result.backups.empty(), what + ": not back, and the backup stays");
+                check(!ran.result.error.contains(QStringLiteral("another program")), what + ": nobody is blamed");
+                check(!itsLog.empty() && read(log) == itsLog, what + ": its log is as it was, byte for byte");
+                for (const char *other : {"-wal.seabass-stale", "-wal.seabass-aside", ".seabass-restored"}) {
+                    check(!fs::exists(beside(library.db, other)), what + ": no " + name + other);
+                }
+                // It answers again.
+                fs::remove(library.db);
+                fs::rename(away, library.db);
+                check(stateNow(library) == "after change 2", what + ": reads " + stateNow(library));
+                for (const UndoableBackup &backup : ran.result.backups) {
+                    FilesystemBackupStore store(backup.backupDir.toStdString(), pathToUtf8(library.stick));
+                    check(store.restore(backup.id.toStdString()), what + ": the backup restores");
+                }
+                check(stateNow(library) == AsBefore, what + ": undone, " + stateNow(library));
+            }
+            std::cout << what << " (the database stops answering: it keeps its log) done\n";
         }
         // 10. While the guard of a database made on the computer compares
         //     its bytes, a settling would read as another program's work.
