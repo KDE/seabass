@@ -34,6 +34,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "nothing_else_running.hpp"
+#include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
@@ -45,13 +46,22 @@ namespace fs = std::filesystem;
 namespace
 {
 
-int failures = 0;
+// Atomic: a pull is made, and can fail, on a worker thread.
+std::atomic<int> failures = 0;
 
 // Every case runs, so a failure says which ones.
 void expect(bool ok, const std::string &what)
 {
     std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
     failures += ok ? 0 : 1;
+}
+
+// A pull, or a stick put back: said only when it did not happen.
+void mustHappen(const std::string &why)
+{
+    if (!why.empty()) {
+        expect(false, why);
+    }
 }
 
 void writeFile(const fs::path &path, const std::string &content)
@@ -90,7 +100,9 @@ struct Fixture
 
     Fixture()
     {
-        fs::remove_all(root);
+        mustHappen(seabass::testing::removeWithSticks(root));
+        mustHappen(seabass::testing::makePullable(mount));
+        mustHappen(seabass::testing::makePullable(root / "B"));
         writeFile(mount / "Contents" / "a.mp3", std::string(20'000, 'a'));
         writeFile(mount / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
         writeFile(root / "B" / "Contents" / "b.mp3", std::string(30'000, 'b'));
@@ -113,8 +125,7 @@ struct Fixture
         page.reset();
         StickBackupController::setStickReaderForTesting({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
-        std::error_code ec;
-        fs::remove_all(root, ec);
+        seabass::testing::removeWithSticks(root);
     }
     void backUpA(const fs::path &to)
     {
@@ -152,8 +163,10 @@ struct Fixture
         page->backUp();
         settle();
     }
-    void pull() { fs::rename(mount, root / "A"); }
-    void plugInB() { fs::rename(root / "B", mount); }
+    void pull() { mustHappen(seabass::testing::pullStick(mount, root / "A")); }
+    void plugInA() { mustHappen(seabass::testing::putStickBack(root / "A", mount)); }
+    void plugInB() { mustHappen(seabass::testing::putStickBack(root / "B", mount)); }
+    void pullB() { mustHappen(seabass::testing::pullStick(mount, root / "B")); }
     // The archive is of the stick its identifier names.
     bool honest(const fs::path &path) const
     {
@@ -296,7 +309,7 @@ void goneWhileThePageLooksAgain()
     expect(readFile(f.archive) == before, "gone while the page looks again: its backup cannot be replaced");
 
     assert(f.page->errorMessage() == QStringLiteral("The stick could not be read."));
-    fs::rename(f.root / "A", f.mount);
+    f.plugInA();
     seabass::gui::StickEvents::instance().announceStickBack(pathToQString(f.mount), QStringLiteral("filesystem"),
                                                             QStringLiteral("uuid-A"));
     expect(f.page->previewing(), "the stick is back: the page looks at it");
@@ -319,12 +332,12 @@ void replaceAsksWhichStickIsThere()
     f.plugInB();
     f.open();
     assert(f.page->nameCollidedWith() == QStringLiteral("MYSTICK"));
-    fs::rename(f.mount, f.root / "B");
+    f.pullB();
     f.page->replaceCollidingBackup();
     expect(readFile(f.archive) == before
                && f.page->errorMessage() == QStringLiteral("The stick could not be read, so MYSTICK.zip was not replaced."),
            "Replace it, with the stick gone: refused, and said");
-    fs::rename(f.root / "A", f.mount);
+    f.plugInA();
     f.page->replaceCollidingBackup();
     expect(readFile(f.archive) == before
                && f.page->errorMessage() == QStringLiteral("MYSTICK.zip is this stick's own backup, so it was not replaced."),
@@ -336,7 +349,7 @@ void replaceAsksWhichStickIsThere()
     f.pull();
     f.plugInB();
     f.open();
-    fs::rename(f.mount, f.root / "B");
+    f.pullB();
     f.page->replaceCollidingBackup();
     assert(!f.page->errorMessage().isEmpty() && fs::exists(f.archive));
     f.plugInB();
@@ -677,7 +690,7 @@ void pulledBackupRunsAgainWhenTheStickIsBack()
             expect(page.rerunForTesting().waiting(), what + "it waits for the stick that went");
         }
 
-        fs::rename(f.root / "A", f.mount);
+        f.plugInA();
         seabass::gui::StickEvents::instance().announceStickBack(
             mount, QStringLiteral("hardware"), c == Case::OtherStickBack ? QStringLiteral("uuid-B") : QStringLiteral("uuid-A"));
         for (int i = 0; i < 300 && runs < 2; ++i) {
@@ -778,6 +791,7 @@ void pulledBackupComesBackToABusyPage()
         f.certain = true;
         const fs::path arch = f.root / "ARCH";
         if (otherStick) {
+            mustHappen(seabass::testing::makePullable(arch));
             writeFile(arch / "arch-R", "R");
             const QString mountRoot = pathToQString(f.mount);
             const QString archRoot = pathToQString(arch);
@@ -817,7 +831,7 @@ void pulledBackupComesBackToABusyPage()
                 f.pull();
                 QStringList gone{mount};
                 if (c == Case::BothPulled) {
-                    fs::rename(arch, f.root / "ARCH-away");
+                    mustHappen(seabass::testing::pullStick(arch, f.root / "ARCH-away"));
                     gone << pathToQString(arch);
                 }
                 QMetaObject::invokeMethod(
@@ -836,8 +850,8 @@ void pulledBackupComesBackToABusyPage()
         expect(pulled && runs == 1, what + "the first run ran and its stick went");
         if (c == Case::BothPulled) {
             expect(!page.rerunForTesting().waiting() && !page.canCarryOn(), what + "two sticks went: nothing waits");
-            fs::rename(f.root / "ARCH-away", arch);
-            fs::rename(f.root / "A", f.mount);
+            mustHappen(seabass::testing::putStickBack(f.root / "ARCH-away", arch));
+            f.plugInA();
             seabass::gui::StickEvents::instance().announceStickBack(pathToQString(arch), QStringLiteral("hardware"),
                                                                     QStringLiteral("uuid-R"));
             seabass::gui::StickEvents::instance().announceStickBack(mount, QStringLiteral("hardware"),
@@ -884,7 +898,7 @@ void pulledBackupComesBackToABusyPage()
         if (c == Case::CatalogMissing) {
             fs::remove(f.root / "A" / "PIONEER" / "rekordbox" / "export.pdb");
         }
-        fs::rename(f.root / "A", f.mount);
+        f.plugInA();
         seabass::gui::StickEvents::instance().announceStickBack(mount, QStringLiteral("hardware"), QStringLiteral("uuid-A"));
 
         if (c == Case::CatalogMissing) {
@@ -909,7 +923,7 @@ void pulledBackupComesBackToABusyPage()
             StickBackupController::setBackupProgressHookForTesting({});
             expect(runs == 2 && !page.rerunForTesting().waiting() && !page.canCarryOn(),
                    what + "the run again was pulled too: nothing waits any more");
-            fs::rename(f.root / "A", f.mount);
+            f.plugInA();
             seabass::gui::StickEvents::instance().announceStickBack(mount, QStringLiteral("hardware"),
                                                                     QStringLiteral("uuid-A"));
             spinUntil([] { return false; }, 1000);
@@ -982,9 +996,8 @@ void archiveStickPulledDuringTheWrite()
         Fixture f;
         f.certain = true;
         const fs::path arch = f.root / "ARCH";
-        if (c == Case::DriveWithoutId) {
-            fs::create_directories(arch);
-        } else {
+        mustHappen(seabass::testing::makePullable(arch));
+        if (c != Case::DriveWithoutId) {
             writeFile(arch / "arch-R", "R");
         }
         const QString mountRoot = pathToQString(f.mount);
@@ -1045,7 +1058,7 @@ void archiveStickPulledDuringTheWrite()
             expect(failedOnce, what + "the run reached the operation that fails");
         }
         // Only now, with the run over, is the pull heard.
-        fs::rename(arch, f.root / "ARCH-away");
+        mustHappen(seabass::testing::pullStick(arch, f.root / "ARCH-away"));
         seabass::gui::StickEvents::instance().announceStickGone(archRoot);
         spinUntil([] { return false; }, 300);
         if (!waits) {
@@ -1054,7 +1067,7 @@ void archiveStickPulledDuringTheWrite()
             expect(page.rerunForTesting().waiting() && !page.canCarryOn(),
                    what + "it waits for the archive's stick, no Carry On while it is away");
         }
-        fs::rename(f.root / "ARCH-away", arch);
+        mustHappen(seabass::testing::putStickBack(f.root / "ARCH-away", arch));
         seabass::gui::StickEvents::instance().announceStickBack(archRoot, QStringLiteral("hardware"),
                                                                 c == Case::DriveWithoutId ? QString()
                                                                                           : QStringLiteral("uuid-R"));

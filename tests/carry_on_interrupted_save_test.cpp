@@ -102,6 +102,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -1719,20 +1720,26 @@ int main(int argc, char **argv)
             const fs::path backups = backupsOf(stick);
             fs::path away = backups;
             away += ".away";
+            // Only the folder with the records goes; the save holds its
+            // lock there.
+            const std::string pullable = seabass::testing::makePullable(backups);
+            check(pullable.empty(), "case 18j: " + pullable);
+            std::string pull = "the pull did not happen: the records were not looked at";
             RestoreBackupsChange::setBeforeRecordsCheckForTesting([&] {
-                std::error_code ec;
-                fs::rename(backups, away, ec);
+                pull = seabass::testing::pullStick(backups, away);
                 RestoreBackupsChange::setBeforeRecordsCheckForTesting({});
             });
             const QString error = carryOn(session).value("error").toString();
             RestoreBackupsChange::setBeforeRecordsCheckForTesting({});
+            check(pull.empty(), "case 18j: " + pull);
             check(error == QStringLiteral("Seabass could not first put back what the save that did not finish had "
                                           "written, because the stick was not there. Check that the stick is plugged "
                                           "in and press Carry On again, or discard your changes. Your changes were not "
                                           "saved and are still staged."),
                   "case 18j: said as a pull: " + error.toStdString());
             check(session->saveFinishesInterruptedFirst(), "case 18j: Carry On is still offered");
-            fs::rename(away, backups);
+            const std::string back = seabass::testing::putStickBack(away, backups);
+            check(back.empty(), "case 18j: " + back);
             session->setStickPresent(false, QStringLiteral("hardware"));
             session->setStickPresent(true, QStringLiteral("hardware"));
             const QVariantMap summary = carryOn(session);
