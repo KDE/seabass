@@ -36,6 +36,7 @@
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass::infrastructure;
@@ -366,6 +367,24 @@ int main()
         assert(said.find("something kept writing to it. Try again when that is done.") != std::string::npos);
         assert(said.find("full?") == std::string::npos);
         std::cout << "case 6 (a database that keeps changing says so) OK\n";
+    }
+
+    // Case 7: a journal that cannot be looked at: no copy, as for a -wal.
+    {
+        using namespace seabass::infrastructure;
+        const fs::path db = root / "unlooked" / "m.db";
+        fs::create_directories(db.parent_path());
+        std::ofstream(db) << "x";
+        if (seabass::testing::makeUnlookable(root / "unlooked" / "m.db-journal")) {
+            bool threw = false;
+            try {
+                const DatabaseReadCopy copy(db, fs::path("Database2") / "m.db");
+            } catch (const std::exception &) {
+                threw = true;
+            }
+            assert(threw && "a copy without its journal is not made");
+            std::cout << "case 7 (a journal that cannot be looked at) OK\n";
+        }
     }
 
     fs::remove_all(root);

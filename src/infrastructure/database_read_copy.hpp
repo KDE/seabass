@@ -244,10 +244,14 @@ public:
             // again (#217).
             fs::path journal = db;
             journal += "-journal";
-            if (fs::is_regular_file(journal, ec)) {
+            // Any other look that fails leaves no copy, as for the -wal.
+            const fs::file_status journalStatus = fs::status(journal, ec);
+            if (journalStatus.type() == fs::file_type::regular) {
                 fs::path journalCopy = m_path;
                 journalCopy += "-journal";
                 fs::copy_file(journal, journalCopy);
+            } else if (!fs::status_known(journalStatus) && ec != std::errc::permission_denied) {
+                throw std::runtime_error("could not look for " + pathToUtf8(journal) + ": " + ec.message());
             }
             fs::copy_file(db, m_path);
             // copy_file() brings the mode along, and a file that is

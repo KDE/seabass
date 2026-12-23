@@ -21,6 +21,7 @@
 #include <system_error>
 #include <thread>
 
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 
@@ -51,19 +52,27 @@ inline std::atomic<std::uint64_t> &pendingJournalCopiesStarted()
 
 // The first eight bytes of a rollback journal with a live header. A journal
 // SQLite has finished with is deleted, truncated or has this zeroed, and is
-// not hot.
+// not hot. One that cannot be looked at or read counts as there.
 inline bool hasPendingJournal(const std::filesystem::path &database)
 {
     std::filesystem::path journal = database;
     journal += "-journal";
+    const Looked looked = lookAt(journal);
+    if (!looked.isFile()) {
+        return looked.cannotTell();
+    }
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(journal, ec) || std::filesystem::file_size(journal, ec) < 8 || ec) {
+    const std::uintmax_t size = std::filesystem::file_size(journal, ec);
+    if (ec) {
+        return ec != std::errc::no_such_file_or_directory;
+    }
+    if (size < 8) {
         return false;
     }
     std::ifstream in(journal, std::ios::binary);
     std::array<unsigned char, 8> header{};
     if (!in.read(reinterpret_cast<char *>(header.data()), static_cast<std::streamsize>(header.size()))) {
-        return false;
+        return true;
     }
     static constexpr std::array<unsigned char, 8> magic{0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7};
     return header == magic;

@@ -20,6 +20,7 @@
 
 #include <sqlite3.h>
 
+#include "unlookable.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
 
@@ -233,6 +234,16 @@ int main()
         assert(readOnlySum(crashed) == 2000);
     }
     std::cout << "case 6 (two threads, one recovery, no error) OK\n";
+
+    // 7. A journal that cannot be looked at counts as there.
+    {
+        const fs::path database = root / "unlooked.db";
+        std::ofstream(database) << "x";
+        if (seabass::testing::makeUnlookable(root / "unlooked.db-journal")) {
+            assert(hasPendingJournal(database) && "not \"no journal\"");
+            std::cout << "case 7 (a journal that cannot be looked at) OK\n";
+        }
+    }
 
     fs::remove_all(root);
     std::cout << "sqlite_pending_journal_test: all passed\n";

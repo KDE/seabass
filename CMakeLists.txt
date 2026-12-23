@@ -4449,7 +4449,8 @@ seabass_cli_test(cli_copy_analysis_overwrite_alone EXIT 1 ARGS copy-beatgrids --
 
 # A stick pulled mid-save leaves a hot SQLite journal; this makes one and
 # rolls it back (#48).
-add_executable(sqlite_pending_journal_test tests/sqlite_pending_journal_test.cpp)
+add_executable(sqlite_pending_journal_test tests/sqlite_pending_journal_test.cpp
+    src/infrastructure/paths/absence_check.cpp)
 target_include_directories(sqlite_pending_journal_test PRIVATE src)
 target_link_libraries(sqlite_pending_journal_test PRIVATE SQLite::SQLite3)
 add_test(NAME sqlite_pending_journal_test COMMAND sqlite_pending_journal_test)
