@@ -65,6 +65,7 @@
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "engine_change_fixture.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -1290,6 +1291,30 @@ int main(int argc, char **argv)
         const Imported fromItsOwn =
             importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row", stickPath, {}, rowId);
         assert(fromItsOwn.engineAnalysed && "the track's own row gives its analysis");
+
+        // #415: a file that could not be read when the export was prepared
+        // is not one that is unchanged.
+        {
+            const fs::path unread = other / "Contents" / "unread when prepared.mp3";
+            fs::create_directories(unread.parent_path());
+            if (seabass::testing::makeUnlookable(unread)) {
+                const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_unread_source");
+                testing::levelImportCounter(stick);
+                const Counts before = countsOf(stick);
+                auto change = std::make_shared<ImportTrackChange>(pathToUtf8(unread), pathToQString(stick.root),
+                                                                  stick.pioneerPath(), stick.enginePath(),
+                                                                  description(stickPath), AllThree, 1);
+                StickTrackSource from;
+                from.engineLibraryDir = pathToUtf8(otherEngine);
+                from.engineTrackId = rowId;
+                change->setStickSource(from);
+                fs::remove(unread);
+                fs::copy_file(source, unread);
+                const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+                assert(saved.error.contains(QStringLiteral("could not be read when the export was prepared")));
+                assert(countsOf(stick) == before);
+            }
+        }
 
         // Another stick in the other one's place halfway through the save
         // (#371): this track has no analysis files there to tell it by, so

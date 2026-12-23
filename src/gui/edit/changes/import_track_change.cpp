@@ -39,6 +39,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
@@ -871,8 +872,8 @@ struct SourceNow
         }
         const std::string backups = infrastructure::backup::backupDirForStickRoot(root);
         const auto note = infrastructure::backup::readInterruptedSaveNote(backups);
-        std::error_code ec;
-        if (note.readFailed && fs::is_directory(pathFromUtf8(root), ec)) {
+        // A stick that will not say whether it is there is asked no less.
+        if (note.readFailed && !infrastructure::lookAt(pathFromUtf8(root)).notThere()) {
             refusal = QStringLiteral("Seabass could not read whether the last save to the stick these tracks are copied "
                                      "from finished. Nothing was written and the export stays staged: try again, and if "
                                      "it stays like this, check that stick.");
@@ -1127,14 +1128,17 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // go with another one (a restore of that stick since, #342). Its time
     // to within 2 seconds (FAT), or exactly an hour off (a Windows FAT
     // volume across a summer-time switch).
-    if (stickSource && m_stagedSourceSize && m_stagedSourceMtime) {
+    if (stickSource) {
         std::error_code sizeError;
         const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
         const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
-        const std::int64_t apart = !nowMtime ? 0
+        const std::int64_t apart = !nowMtime || !m_stagedSourceMtime ? 0
             : *nowMtime > *m_stagedSourceMtime ? *nowMtime - *m_stagedSourceMtime
                                                : *m_stagedSourceMtime - *nowMtime;
-        if (sizeError || nowSize != *m_stagedSourceSize || !nowMtime || (apart > 2 && apart != 3600)) {
+        // Not read when the export was prepared (#415): nothing to hold the
+        // file against, which is not the same as unchanged.
+        const bool notRead = !m_stagedSourceSize || !m_stagedSourceMtime;
+        if (notRead || sizeError || nowSize != *m_stagedSourceSize || !nowMtime || (apart > 2 && apart != 3600)) {
             // The other stick by its folder's name, as it is mounted; a
             // drive root (Windows) has none.
             const std::string &library =
@@ -1144,6 +1148,13 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 : pathToQString(pathFromUtf8(library).lexically_normal().parent_path().filename());
             if (stick.isEmpty()) {
                 stick = QStringLiteral("the other stick");
+            }
+            if (notRead) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("%1 was not exported: its file on %2 could not be read when the export was "
+                                   "prepared, so the cue points and details read for it cannot be checked. Nothing was "
+                                   "written. Discard these changes and export the playlist again.")
+                        .arg(subject(), stick));
             }
             return ChangeOutcome::failure(
                 QStringLiteral("%1 was not exported: its file on %2 changed after the export was prepared (a restore "
@@ -1214,7 +1225,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     }
     const std::uintmax_t sourceSize =
         waiting ? m_copiedAhead->bytes : fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), ec);
-    if (ec) {
+    // Windows gives a folder a size of 0 without an error.
+    if (ec || (!waiting && !infrastructure::lookAt(pathFromUtf8(source)).isFile())) {
         return ChangeOutcome::failure(QStringLiteral("%1 is not a file that can be read. Nothing was imported.").arg(sourceName()));
     }
     // The analysis is of the file as it was when it was staged. A file
