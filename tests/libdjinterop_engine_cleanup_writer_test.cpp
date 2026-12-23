@@ -15,6 +15,7 @@
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass::infrastructure::engine;
 namespace fs = std::filesystem;
@@ -308,6 +309,47 @@ int main()
         assert(left == std::to_string(survivorId) && "only the survivor's row is left");
         assert(logged.empty() && "nothing to report");
         std::cout << "case 5 (the doomed track's OfflineStreamingMetadata row goes with it) OK\n";
+    }
+
+    // #415: a Database2/m.db that cannot be looked at is not a missing one:
+    // a 1.x database left beside it is not cleaned up in its place.
+    {
+        fs::path sixth = root.parent_path() / "cleanup_writer_unlookable";
+        fs::remove_all(sixth);
+        fs::create_directories(sixth);
+        std::int64_t doomedId = 0;
+        std::int64_t survivorId = 0;
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(sixth),
+                                                         djinterop::engine::engine_schema::schema_1_18_0_os);
+            djinterop::track_snapshot snapshot;
+            snapshot.relative_path = "doomed.mp3";
+            doomedId = db.create_track(snapshot).id();
+            snapshot.relative_path = "survivor.mp3";
+            survivorId = db.create_track(snapshot).id();
+        }
+        fs::create_directories(sixth / "Database2");
+        if (seabass::testing::makeUnlookable(sixth / "Database2" / "m.db")) {
+            bool refused = false;
+            try {
+                LibdjinteropEngineCleanupWriter writer(seabass::pathToUtf8(sixth));
+                writer.removeTrackReplacingWith(std::to_string(doomedId), std::to_string(survivorId));
+            } catch (const std::exception &) {
+                refused = true;
+            }
+            sqlite3 *raw = nullptr;
+            const std::string dbPath = seabass::pathToUtf8(sixth / "m.db");
+            assert(sqlite3_open_v2(dbPath.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(raw, "SELECT count(*) FROM Track;", -1, &stmt, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            const int tracks = sqlite3_column_int(stmt, 0);
+            sqlite3_finalize(stmt);
+            sqlite3_close(raw);
+            assert(tracks == 2 && "the leftover database is as it was");
+            assert(refused && "and the caller is told");
+            std::cout << "case 6 (a database that cannot be looked at is not passed over for a 1.x one) OK\n";
+        }
     }
 
     std::cout << "all cases passed\n";

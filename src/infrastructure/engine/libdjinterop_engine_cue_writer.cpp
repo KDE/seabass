@@ -28,6 +28,7 @@
 #include "domain/engine_overview.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
@@ -140,6 +141,7 @@ djinterop::database &LibdjinteropEngineCueWriter::database()
         // grid written through one is what the other reads. Engine 1.x
         // has no such library and is opened as before.
         namespace dje = djinterop::engine;
+        requireLookableDatabase(m_engineLibraryPath);
         if (dje::v3::engine_library::exists(m_engineLibraryPath)) {
             auto library = dje::v3::engine_library::load(m_engineLibraryPath);
             if (library.schema() >= dje::engine_schema::schema_3_0_0) {

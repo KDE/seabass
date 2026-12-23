@@ -6,6 +6,7 @@
 #include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
+#include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
@@ -213,6 +214,7 @@ SampleRateRepair repairSampleRates(const std::string &engineLibraryPath,
         }
         // Same again: from <root>/Database2/m.db back up to <root>.
         const std::string libraryPath = pathToUtf8(database.parent_path().parent_path());
+        requireLookableDatabase(libraryPath);
         auto db = djinterop::engine::load_database(libraryPath);
         // set_sample_rate() decodes and rewrites every record the rate is
         // in: not on a row where one is damaged (it may never come back),

@@ -5,6 +5,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
+#include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -21,17 +22,19 @@ namespace
 {
 
 // Where the database sits: 1.x keeps m.db at the library root, 2.x and
-// 3.x under Database2. Empty when neither is there.
+// 3.x under Database2. Empty when neither is there, or when Database2 will
+// not say: the 1.x one is only asked for when there is no 2.x one.
 std::string engineDatabaseFile(const std::string &engineLibraryPath)
 {
     namespace fs = std::filesystem;
-    std::error_code ec;
     const fs::path root = pathFromUtf8(engineLibraryPath);
     fs::path candidate = root / "Database2" / "m.db";
-    if (fs::exists(candidate, ec)) {
-        return pathToUtf8(candidate);
+    const Looked looked = lookAt(candidate);
+    if (!looked.notThere()) {
+        return looked.cannotTell() ? std::string{} : pathToUtf8(candidate);
     }
     candidate = root / "m.db";
+    std::error_code ec;
     if (fs::exists(candidate, ec)) {
         return pathToUtf8(candidate);
     }
@@ -103,6 +106,7 @@ LibdjinteropEngineCleanupWriter::LibdjinteropEngineCleanupWriter(std::string eng
 void LibdjinteropEngineCleanupWriter::removeTrackReplacingWith(const std::string &doomedTrackId,
                                                                  const std::string &survivorTrackId)
 {
+    requireLookableDatabase(m_engineLibraryPath);
     auto db = djinterop::engine::load_database(m_engineLibraryPath);
 
     auto doomed = db.track_by_id(std::stoll(doomedTrackId));

@@ -25,6 +25,7 @@
 #include "application/path_key.hpp"
 #include "domain/playlist_tree_order.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -414,6 +415,7 @@ int setEngineTrackPath(const std::string &databaseRoot, const std::string &realL
     const std::string newName = pathToUtf8(newRelative.filename());
     std::vector<std::int64_t> ids;
     {
+        requireLookableDatabase(databaseRoot);
         auto db = djinterop::engine::load_database(databaseRoot);
         for (auto t : tracksForFile(db, filePath, realLibraryPath)) {
             t.set_relative_path(newPath);
@@ -978,6 +980,7 @@ std::set<std::int64_t> tracksInPlaylists(djinterop::database &db)
 
 std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath)
 {
+    requireLookableDatabase(engineLibraryPath);
     auto db = djinterop::engine::load_database(engineLibraryPath);
     const auto ids = tracksInPlaylists(db);
     return {ids.begin(), ids.end()};
@@ -987,6 +990,7 @@ int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<s
 {
     std::vector<std::int64_t> present;
     {
+        requireLookableDatabase(engineLibraryPath);
         auto db = djinterop::engine::load_database(engineLibraryPath);
         const auto listed = tracksInPlaylists(db);
         // Every id checked before anything is written: Delete Tracks
@@ -1471,6 +1475,7 @@ std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const
 
 int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId)
 {
+    requireLookableDatabase(engineLibraryPath);
     auto db = djinterop::engine::load_database(engineLibraryPath);
     // The playlist by its id: its titles from the top, each level found by
     // title among the children of the one above (m.db keeps titles unique

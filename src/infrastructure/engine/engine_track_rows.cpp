@@ -21,6 +21,7 @@
 #include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
+#include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::engine
@@ -642,6 +643,7 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
 
     std::int64_t id = -1;
     try {
+        requireLookableDatabase(writeRoot);
         auto db = djinterop::engine::load_database(writeRoot);
         id = db.create_track(snapshot).id();
         // db closes here, before the plain-SQL connection below writes.
