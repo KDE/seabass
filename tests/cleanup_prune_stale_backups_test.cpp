@@ -84,6 +84,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using seabass::application::BackupOrigin;
@@ -179,11 +180,9 @@ std::vector<std::string> listedIds(const CleanupController &controller)
     return ids;
 }
 
-void waitForListing(CleanupController &controller, QSignalSpy &listed)
+void waitForListing(CleanupController &controller)
 {
-    for (int i = 0; i < 300 && controller.listingStaleBackups(); ++i) {
-        listed.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !controller.listingStaleBackups(); });
     if (controller.listingStaleBackups()) {
         fail("the stale-backup listing never landed");
     }
@@ -191,9 +190,7 @@ void waitForListing(CleanupController &controller, QSignalSpy &listed)
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    for (int i = 0; i < 600 && finished.count() == 0; ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return finished.count() > 0; });
     if (finished.count() != 1) {
         fail("the save never finished");
     }
@@ -297,7 +294,7 @@ int main(int argc, char **argv)
 
     // Act
     controller.loadPendingDeletionsOnly(QStringLiteral("engine"), pathToQString(engine));
-    waitForListing(controller, listed);
+    waitForListing(controller);
 
     // Assert
     expectList(controller, {a1, a2, a3}, "case 1");
@@ -359,7 +356,7 @@ int main(int argc, char **argv)
         fail("case 2: the save made no backup, so Undo Last Save has nothing");
     }
     // The ticks follow the session: nothing is staged any more.
-    waitForListing(controller, listed);
+    waitForListing(controller);
     if (controller.staleBackupsIncludedCount() != 0) {
         fail("case 2: ticks are left after the save");
     }
@@ -375,7 +372,7 @@ int main(int argc, char **argv)
     const std::string c2 = automatic("next-b");
     const std::string c3 = automatic("next-c");
     controller.refreshStaleBackups();
-    waitForListing(controller, listed);
+    waitForListing(controller);
     expectList(controller, {l1, l2, c1, c2, c3}, "case 3, before");
     // The records this save loop makes itself, outside any session: old
     // as soon as it is done.
@@ -424,7 +421,7 @@ int main(int argc, char **argv)
         }
     }
     controller.refreshStaleBackups();
-    waitForListing(controller, listed);
+    waitForListing(controller);
     {
         std::vector<std::string> expected3{l1, l2, c2, c3};
         expected3.insert(expected3.end(), case3Records.begin(), case3Records.end());
@@ -481,7 +478,7 @@ int main(int argc, char **argv)
     }
     session->save();
     const QVariantMap refused = waitForSave(saved);
-    waitForListing(controller, listed);
+    waitForListing(controller);
     releaseHold();
 
     // Assert
@@ -529,7 +526,7 @@ int main(int argc, char **argv)
 
     // Act
     controller.refreshStaleBackups();
-    waitForListing(controller, listed);
+    waitForListing(controller);
     for (const QString &id : case4Save) {
         for (const auto &shown : listedIds(controller)) {
             if (shown == id.toStdString()) {
@@ -603,7 +600,7 @@ int main(int argc, char **argv)
         automatic("after-note-a");
         automatic("after-note-b");
         controller.refreshStaleBackups();
-        waitForListing(controller, listed);
+        waitForListing(controller);
         bool wasListed = false;
         for (const auto &shown : listedIds(controller)) {
             wasListed = wasListed || shown == old;
@@ -616,7 +613,7 @@ int main(int argc, char **argv)
 
         // Act
         controller.refreshStaleBackups();
-        waitForListing(controller, listed);
+        waitForListing(controller);
 
         // Assert
         if (!listedIds(controller).empty()) {

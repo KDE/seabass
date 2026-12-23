@@ -91,6 +91,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -190,9 +191,7 @@ std::string referencedFile(const Stick &stick)
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    for (int i = 0; i < 600 && finished.count() == 0; ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return finished.count() > 0; });
     if (finished.count() != 1) {
         fail("the save never finished");
     }

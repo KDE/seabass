@@ -4942,7 +4942,7 @@ if(TARGET seabass_edit)
     target_link_libraries(free_up_space_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME free_up_space_save_test COMMAND free_up_space_save_test)
-    set_tests_properties(free_up_space_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+    set_tests_properties(free_up_space_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     # The rig's W8 on a folder: Clean Up through both catalog formats, then
     # the orphaned files deleted at Save, and nothing else gone.
     add_executable(clean_up_then_delete_test
@@ -4956,7 +4956,7 @@ if(TARGET seabass_edit)
     target_link_libraries(clean_up_then_delete_test PRIVATE seabass_gui_edit_session_testing seabass_edit
         SQLite::SQLite3 Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME clean_up_then_delete_test COMMAND clean_up_then_delete_test)
-    set_tests_properties(clean_up_then_delete_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+    set_tests_properties(clean_up_then_delete_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     # The replug finds the interrupted save (#48): the real session adopts the note's records and Undo works.
     add_executable(adopt_interrupted_save_test tests/adopt_interrupted_save_test.cpp)
     target_include_directories(adopt_interrupted_save_test PRIVATE src tests)

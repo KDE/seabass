@@ -21,7 +21,6 @@
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
-#include <QThread>
 #include <QVariantMap>
 
 #include <cstdint>
@@ -48,6 +47,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 // Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
@@ -226,9 +226,7 @@ std::vector<Pair> addDuplicates(const fs::path &stick)
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    for (int i = 0; i < 1200 && finished.count() == 0; ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return finished.count() > 0; });
     if (finished.count() != 1) {
         fail("the save never finished");
     }
@@ -237,10 +235,7 @@ QVariantMap waitForSave(QSignalSpy &finished)
 
 void waitIdle(const CleanupController &controller)
 {
-    for (int i = 0; i < 1200 && controller.busy(); ++i) {
-        QCoreApplication::processEvents();
-        QThread::msleep(100);
-    }
+    seabass::tests::waitUntil([&] { return !controller.busy(); });
     if (controller.busy()) {
         fail("the controller never went idle");
     }
