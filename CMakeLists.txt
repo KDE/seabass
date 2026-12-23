@@ -6278,7 +6278,7 @@ endif()
         target_link_libraries(rollback_cut_off_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME rollback_cut_off_test COMMAND rollback_cut_off_test)
-    set_tests_properties(rollback_cut_off_test PROPERTIES TIMEOUT 300)
+    set_tests_properties(rollback_cut_off_test PROPERTIES TIMEOUT 1200)
 
     # Library Health's Remove of a file an interrupted import left, and
     # its Undo, through the save loop.

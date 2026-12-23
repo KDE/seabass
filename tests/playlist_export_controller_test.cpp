@@ -159,9 +159,7 @@ class HeldChange : public NothingChange
 public:
     ChangeOutcome apply(SaveContext &) override
     {
-        for (int i = 0; i < 6000 && !heldGo; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        seabass::tests::holdUntil("the save beside the export", [] { return heldGo.load(); });
         return ChangeOutcome::success();
     }
 };

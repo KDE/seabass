@@ -86,6 +86,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
@@ -243,9 +244,7 @@ int readUntilStopped(const fs::path &db, bool encrypted, const fs::path &stop)
         return 1;
     }
     std::cout << "reading" << std::endl;
-    for (int i = 0; i < 6000 && !fs::exists(stop); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    tests::holdUntil("the program that reads the database", [&] { return fs::exists(stop); });
     return 0;
 }
 #endif

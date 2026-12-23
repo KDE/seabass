@@ -1002,9 +1002,7 @@ int main(int argc, char **argv)
         static std::atomic<bool> answers{false};
         answers = false;
         LibraryEditSession::setCarryOnNoteReadForTesting([] {
-            for (int i = 0; i < 1000 && !answers; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            seabass::tests::holdUntil("the look at the save note, until Carry On gave up on it", [] { return answers.load(); });
         });
         LibraryEditSession::setCarryOnCheckLimitForTesting(500);
         const std::string late = carryOn(session).value("error").toString().toStdString();
