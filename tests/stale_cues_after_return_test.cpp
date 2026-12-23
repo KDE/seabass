@@ -1,0 +1,469 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Bug #424: a change is staged from the stick's rows as read. The stick is
+// pulled, a DJ player sets a hot cue on that track, the stick comes back, and
+// then Save runs. The change must not write its old cue rows over the
+// player's new cue without saying so.
+//
+// Every case does the same four steps: stage the change from the rows read
+// now, let the "player" add a new hot cue on a pad the track does not use,
+// save, read the target back. The right behaviour is that the player's cue is
+// still there, or that the save names the track in a summary note and wrote
+// nothing over it. On code without the check this test fails.
+//
+// Cases (argv[1]):
+//   copies     Duplicate Copies (CopyCuesChange), rekordbox
+//   cleanup    Clean Up duplicates (CleanupGroupChange), rekordbox
+//   metadata   Restore Metadata (RestoreMetadataChange), rekordbox
+//   exportsync Sync after Rekordbox Export, driven through
+//              RekordboxExportSyncController on the anonymized_library stick
+//              (argv[2] is that fixture folder); the player writes Engine.
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QString>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/duplicate_cleanup.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/metadata_restore.hpp"
+#include "domain/track.hpp"
+#include "engine_change_fixture.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/rekordbox_export_sync_controller.hpp"
+#include "gui/rekordbox_export_sync_list_model.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+using domain::CuePoint;
+using domain::Track;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+int failures = 0;
+
+void fail(const std::string &caseName, const std::string &what)
+{
+    std::cerr << "FAIL case " << caseName << ": " << what << "\n";
+    ++failures;
+}
+
+std::string describe(const std::vector<CuePoint> &cues)
+{
+    std::string out = "[";
+    for (const auto &cue : cues) {
+        out += cue.kind == CuePoint::Kind::Hot ? " hot " + std::to_string(cue.hotCueNumber) : " memory";
+        out += "@" + std::to_string(static_cast<long long>(cue.positionMs));
+    }
+    return out + " ]";
+}
+
+CuePoint hot(int pad, double ms)
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Hot;
+    cue.hotCueNumber = pad;
+    cue.positionMs = ms;
+    return cue;
+}
+
+CuePoint memory(double ms)
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Memory;
+    cue.positionMs = ms;
+    return cue;
+}
+
+bool hasPad(const std::vector<CuePoint> &cues, int pad)
+{
+    return std::any_of(cues.begin(), cues.end(), [pad](const CuePoint &c) {
+        return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad;
+    });
+}
+
+// A pad number the track does not use yet.
+int freePad(const std::vector<CuePoint> &cues)
+{
+    for (int pad = 8; pad >= 1; --pad) {
+        if (!hasPad(cues, pad)) {
+            return pad;
+        }
+    }
+    return 0;
+}
+
+// A position well away from every cue the track has.
+double clearPosition(const std::vector<CuePoint> &cues, double durationMs)
+{
+    double best = 0.0;
+    double bestGap = -1.0;
+    for (double fraction : {0.6, 0.45, 0.3, 0.75, 0.15}) {
+        const double ms = std::floor(durationMs * fraction);
+        double gap = 1e12;
+        for (const auto &cue : cues) {
+            gap = std::min(gap, std::abs(cue.positionMs - ms));
+        }
+        if (gap > bestGap) {
+            bestGap = gap;
+            best = ms;
+        }
+    }
+    return best;
+}
+
+bool notesSay(const SaveLoopResult &result, const QString &words)
+{
+    return result.notes.join(QLatin1Char(' ')).contains(words);
+}
+
+struct Stick
+{
+    fs::path root;
+    std::string str() const { return pathToUtf8(root); }
+    std::string pioneer() const { return pathToUtf8(root / "PIONEER"); }
+    QString pioneerQ() const { return pathToQString(root / "PIONEER"); }
+    QString engineQ() const { return pathToQString(root / "Engine Library"); }
+};
+
+Stick freshStick(const std::string &name)
+{
+    Stick stick{testing::scratchRoot() / ("seabass_stale_cues_" + name)};
+    std::error_code ec;
+    fs::remove_all(stick.root, ec);
+    fs::create_directories(stick.root.parent_path());
+    fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "cue-offsets" / "stick", stick.root,
+             fs::copy_options::recursive);
+    return stick;
+}
+
+// The cue-offsets fixture track with a rekordbox hot cue and a memory cue.
+const char *const File = "beats-C-badcrc-44100.mp3";
+
+std::optional<Track> rekordboxRowOf(const Stick &stick, const char *file)
+{
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+    auto rows = reader.readTracks();
+    reader.fillCues(rows);
+    for (auto &row : rows) {
+        if (pathFromUtf8(row.filePath).filename() == pathFromUtf8(file)) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Track> rekordboxRow(const Stick &stick)
+{
+    return rekordboxRowOf(stick, File);
+}
+
+SaveLoopResult save(const Stick &stick, const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    LibraryCatalogCache::instance().invalidate("rekordbox", stick.pioneer());
+    LibraryCatalogCache::instance().invalidate("onelibrary", stick.pioneer());
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerQ(), stick.engineQ());
+    SaveLoopResult result = runSaveLoop(changes, ctx);
+    if (!result.error.isEmpty()) {
+        std::cerr << "save: " << result.error.toStdString() << "\n";
+    }
+    return result;
+}
+
+// The player adds one hot cue on a free pad to the track's rekordbox
+// analysis file, as a CDJ does with the stick in it. Returns the pad.
+int playerAddsRekordboxCue(const Stick &stick, const std::string &caseName)
+{
+    auto now = rekordboxRow(stick);
+    if (!now) {
+        fail(caseName, "the fixture row is gone");
+        return 0;
+    }
+    std::vector<CuePoint> cues = now->cues;
+    const int pad = freePad(cues);
+    if (pad == 0) {
+        fail(caseName, "no free pad on the fixture track");
+        return 0;
+    }
+    cues.push_back(hot(pad, clearPosition(cues, now->durationSeconds * 1000.0)));
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(now->analysisFile, cues);
+    std::cout << "case " << caseName << ": player wrote " << describe(cues) << "\n";
+    return pad;
+}
+
+// One of the three rekordbox cases. makeChange builds the change from the
+// rows read before the player's edit.
+void runRekordboxCase(const std::string &caseName,
+                      const std::function<std::shared_ptr<PendingChange>(const Stick &, const Track &)> &makeChange)
+{
+    const Stick stick = freshStick(caseName);
+    const auto staged = rekordboxRow(stick);
+    if (!staged) {
+        fail(caseName, "the fixture row is missing");
+        return;
+    }
+    std::cout << "case " << caseName << ": staged from " << describe(staged->cues) << "\n";
+    auto change = makeChange(stick, *staged);
+
+    const int pad = playerAddsRekordboxCue(stick, caseName);
+    if (pad == 0) {
+        return;
+    }
+
+    const SaveLoopResult result = save(stick, {change});
+    const auto after = rekordboxRow(stick);
+    if (!after) {
+        fail(caseName, "the row is gone after the save");
+        return;
+    }
+    const bool kept = hasPad(after->cues, pad);
+    const bool said = notesSay(result, QString::fromStdString(staged->title.empty() ? File : staged->title))
+        || notesSay(result, QString::fromLatin1(File));
+    std::cout << "case " << caseName << ": after save " << describe(after->cues) << ", player pad " << pad
+              << (kept ? " kept" : " LOST") << ", notes \"" << result.notes.join(QLatin1Char(' ')).toStdString()
+              << "\"\n";
+    if (!result.error.isEmpty()) {
+        // A save that fails writes nothing, so a kept pad proves nothing.
+        fail(caseName, "the save failed: " + result.error.toStdString());
+        return;
+    }
+    if (!kept) {
+        fail(caseName, "the player's pad " + std::to_string(pad) + " was written over silently"
+                           + (said ? " (a note names the track, but the cue is gone)" : ""));
+    }
+}
+
+std::vector<CuePoint> withExtra(const Track &row)
+{
+    std::vector<CuePoint> cues = row.cues;
+    cues.push_back(hot(freePad(cues) == 0 ? 8 : 7, 9000.0));
+    return cues;
+}
+
+void copiesCase()
+{
+    runRekordboxCase("copies", [](const Stick &stick, const Track &row) {
+        DuplicatesCopyOp op;
+        op.source = row;
+        op.source.sourceId = "999999";
+        op.source.cues = withExtra(row);
+        op.targets = {row};
+        op.targetShiftMs = {0.0};
+        return std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), QStringLiteral("group"),
+                                                op);
+    });
+}
+
+void cleanupCase()
+{
+    runRekordboxCase("cleanup", [](const Stick &stick, const Track &row) {
+        // The survivor is the fixture track; the doomed twin is another
+        // real row of the stick, so the removal can succeed and the save
+        // gets as far as writing the survivor's cues.
+        const auto twin = rekordboxRowOf(stick, "beats-A-notag-44100.mp3");
+        assert(twin && "the fixture has a second track");
+        Track doomed = *twin;
+        domain::DuplicateCleanupPlan plan;
+        plan.survivor = row;
+        plan.toRemove = {doomed};
+        plan.group.tracks = {plan.survivor, doomed};
+        plan.removedShiftMs = {0.0};
+        plan.mergedCuesForSurvivor = withExtra(row);
+        plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+        return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
+    });
+}
+
+void metadataCase()
+{
+    runRekordboxCase("metadata", [](const Stick &stick, const Track &row) {
+        domain::MetadataRestoreProposal proposal;
+        proposal.stickTrack = row;
+        proposal.cues = withExtra(row);
+        proposal.cuesOffered = true;
+        return std::make_shared<RestoreMetadataChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                       QString::fromStdString(row.sourceId), proposal, 1);
+    });
+}
+
+// ---- Sync after Rekordbox Export, through its controller ----
+
+using Section = RekordboxExportSyncListModel::Section;
+
+void waitUntilIdle(RekordboxExportSyncController &controller)
+{
+    QSignalSpy busy(&controller, &RekordboxExportSyncController::busyChanged);
+    for (int i = 0; i < 3000 && controller.busy(); ++i) {
+        busy.wait(100);
+    }
+}
+
+std::optional<Track> engineRowById(const std::string &enginePath, const std::string &id)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(enginePath);
+    reader.setCorrectMp3CueTiming(false);
+    for (auto &row : reader.readAll()) {
+        if (row.sourceId == id) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+void exportSyncCase(const fs::path &fixture)
+{
+    const std::string caseName = "exportsync";
+    const auto stick = testing::makeEngineChangeStick(fixture, "stale_cues_export_sync");
+    RekordboxExportSyncController controller;
+    controller.analyze(QStringLiteral("TEST"), stick.pioneerPath(), stick.enginePath());
+    waitUntilIdle(controller);
+    if (!controller.errorMessage().isEmpty()) {
+        fail(caseName, "analyse: " + controller.errorMessage().toStdString());
+        return;
+    }
+    // Only cues onto Engine; the rest of the proposal stays unticked.
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    int cueRow = -1;
+    std::string engineId;
+    const auto &rows = controller.rows()->rows();
+    for (std::size_t i = 0; i < rows.size() && cueRow < 0; ++i) {
+        if (rows[i].section != Section::CuesToEngine || !rows[i].edit) {
+            continue;
+        }
+        const auto &plan = std::get<domain::CueEdit>(*rows[i].edit).plan;
+        const auto &engine = plan.match.trackA.format == "engine" ? plan.match.trackA : plan.match.trackB;
+        if (engine.format != "engine" || engine.sourceId.empty()
+            || engine.sourceId.find_first_not_of("0123456789") != std::string::npos) {
+            continue;
+        }
+        const auto current = engineRowById(stick.engineUtf8(), engine.sourceId);
+        if (current && freePad(current->cues) != 0 && current->durationSeconds > 10.0) {
+            cueRow = static_cast<int>(i);
+            engineId = engine.sourceId;
+        }
+    }
+    if (cueRow < 0) {
+        fail(caseName, "the fixture proposes no cues onto an Engine row with a free pad");
+        return;
+    }
+    controller.setIncluded(cueRow, true);
+    controller.stageSelected();
+    if (!controller.errorMessage().isEmpty()) {
+        fail(caseName, "stage: " + controller.errorMessage().toStdString());
+        return;
+    }
+    std::cout << "case " << caseName << ": staged cue row " << rows[static_cast<std::size_t>(cueRow)].header.key
+              << " onto Engine id " << engineId << "\n";
+
+    // The player adds a hot cue on a free pad to that Engine track.
+    auto now = engineRowById(stick.engineUtf8(), engineId);
+    if (!now) {
+        fail(caseName, "the Engine row is gone");
+        return;
+    }
+    std::vector<CuePoint> cues = now->cues;
+    const int pad = freePad(cues);
+    cues.push_back(hot(pad, clearPosition(cues, now->durationSeconds * 1000.0)));
+    infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8()).writeEngineStoredCues(engineId, cues);
+    std::cout << "case " << caseName << ": player wrote " << describe(cues) << "\n";
+
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+    if (!session) {
+        fail(caseName, "no edit session for the stick");
+        return;
+    }
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->save();
+    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+        finished.wait(100);
+    }
+    if (finished.isEmpty()) {
+        fail(caseName, "the save did not finish");
+        return;
+    }
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    waitUntilIdle(controller);
+
+    const auto after = engineRowById(stick.engineUtf8(), engineId);
+    if (!after) {
+        fail(caseName, "the Engine row is gone after the save");
+        return;
+    }
+    const bool kept = hasPad(after->cues, pad);
+    const QString notes = summary.value(QStringLiteral("notes")).toString();
+    std::cout << "case " << caseName << ": after save " << describe(after->cues) << ", player pad " << pad
+              << (kept ? " kept" : " LOST") << ", notes \"" << notes.toStdString() << "\"\n";
+    if (!kept) {
+        fail(caseName, "the player's pad " + std::to_string(pad) + " was written over silently");
+    }
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path scratch = testing::scratchRoot() / "stale_cues_after_return_home";
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    QCoreApplication app(argc, argv);
+    if (argc < 2) {
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|exportsync [fixture]\n";
+        return 2;
+    }
+    const std::string which = argv[1];
+    if (which == "copies") {
+        copiesCase();
+    } else if (which == "cleanup") {
+        cleanupCase();
+    } else if (which == "metadata") {
+        metadataCase();
+    } else if (which == "exportsync" && argc >= 3) {
+        exportSyncCase(pathFromUtf8(argv[2]));
+    } else {
+        std::cerr << "unknown case or missing fixture argument\n";
+        return 2;
+    }
+    return failures ? 1 : 0;
+}

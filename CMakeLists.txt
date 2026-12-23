@@ -6613,6 +6613,36 @@ endif()
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 
+    # Bug #424: a change staged before the stick was pulled must not write
+    # old cue rows over a cue the player added meanwhile. The exportsync case
+    # drives RekordboxExportSyncController, so its sources are built in.
+    add_executable(stale_cues_after_return_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        tests/stale_cues_after_return_test.cpp)
+    target_include_directories(stale_cues_after_return_test PRIVATE src tests)
+    target_compile_definitions(stale_cues_after_return_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(stale_cues_after_return_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test ZLIB::ZLIB SQLite::SQLite3)
+    if(TARGET seabass_taglib)
+        target_link_libraries(stale_cues_after_return_test PRIVATE seabass_taglib)
+    endif()
+    if(NOT WIN32)
+        target_link_libraries(stale_cues_after_return_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    foreach(_case copies cleanup metadata exportsync)
+        add_test(NAME stale_cues_after_return_${_case}
+                 COMMAND stale_cues_after_return_test ${_case} ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(stale_cues_after_return_${_case} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
     add_executable(align_playlist_change_test tests/align_playlist_change_test.cpp)
     target_include_directories(align_playlist_change_test PRIVATE src tests)
     target_link_libraries(align_playlist_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
