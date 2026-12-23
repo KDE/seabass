@@ -13,6 +13,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -189,7 +190,15 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
 bool restOfStickReads(const std::string &archive, const std::string &rekordboxPath, const std::string &enginePath,
                       const std::set<std::string> &damaged)
 {
-    if (!infrastructure::undoWholeHashOfFile(pathFromUtf8(archive))) {
+    const auto reads = [](const fs::path &file) {
+        return infrastructure::undoWholeHashOfFile(file).has_value();
+    };
+    // An empty file reads anywhere, and proves nothing.
+    const auto isEmpty = [](const fs::path &file) {
+        std::error_code ec;
+        return fs::file_size(infrastructure::longPathSafe(file), ec) == 0 && !ec;
+    };
+    if (!reads(pathFromUtf8(archive)) || isEmpty(pathFromUtf8(archive))) {
         return false;
     }
     std::vector<fs::path> libraries;
@@ -200,25 +209,34 @@ bool restOfStickReads(const std::string &archive, const std::string &rekordboxPa
     if (!enginePath.empty()) {
         libraries.push_back(pathFromUtf8(enginePath) / "Database2" / "m.db");
     }
-    bool noneLeft = true;
+    int damagedLibraries = 0;
+    bool anotherFails = false;
     for (const fs::path &library : libraries) {
-        // One that cannot be looked at is there, and does not read.
-        if (damaged.contains(application::normalizedPathKey(pathToUtf8(library)))
-            || infrastructure::lookAt(library).presence == infrastructure::Presence::NotThere) {
+        if (damaged.contains(application::normalizedPathKey(pathToUtf8(library)))) {
+            ++damagedLibraries;
+        } else if (infrastructure::lookAt(library).presence == infrastructure::Presence::NotThere || isEmpty(library)) {
             continue;
-        }
-        if (infrastructure::undoWholeHashOfFile(library)) {
+        } else if (reads(library)) {
             return true;
+        } else {
+            anotherFails = true;  // one that cannot be looked at, too
         }
-        noneLeft = false;
     }
-    return noneLeft;
+    // No library reads. With one on the stick, the backup has to do.
+    return !anotherFails && damagedLibraries < 2;
 }
 
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath,
                                             const std::string &archive)
 {
     AfterUnfinishedSave result;
+    struct NotRead
+    {
+        std::string name;
+        std::string library;
+        std::string key;  // of the file that does not read, the database or its log
+    };
+    std::vector<NotRead> notRead;
     // Both are looked at: one that is damaged counts for more than one that
     // could not be checked, since only that one needs the undo.
     const auto look = [&](const std::string &name, const std::string &library, const fs::path &database, const auto &passes) {
@@ -241,13 +259,19 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
             notChecked = name + " could not be checked (" + e.what() + ")";
         }
         const std::string file = pathToUtf8(database);
-        const auto doesNotRead = [&file] {
-            return !infrastructure::damageReading(file).empty() || !infrastructure::damageReading(file + "-wal").empty();
+        const auto doesNotRead = [&file]() -> std::string {
+            for (const char *part : {"", "-wal", "-journal"}) {
+                if (!infrastructure::damageReading(file + part).empty()) {
+                    return file + part;
+                }
+            }
+            return {};
         };
-        if (!notChecked.empty() && !archive.empty() && doesNotRead() && doesNotRead()) {
-            const bool restReads =
-                restOfStickReads(archive, rekordboxPath, enginePath, {application::normalizedPathKey(file)});
-            (restReads ? result.damaged : result.stickFails) = restReads ? name + " is damaged" : library;
+        if (!notChecked.empty() && !archive.empty() && !doesNotRead().empty()) {
+            if (const std::string part = doesNotRead(); !part.empty()) {
+                notRead.push_back({name, library, application::normalizedPathKey(part)});
+                return;
+            }
         }
         if (!result.damaged.empty()) {
             result.library = library;
@@ -274,6 +298,17 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
         const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
         return plainSqliteCheck(read.pathUtf8(), "PRAGMA integrity_check(1)").empty();
     });
+    // Asked once, of all that does not read, as Undo asks it.
+    std::set<std::string> keys;
+    for (const NotRead &part : notRead) {
+        keys.insert(part.key);
+    }
+    if (!notRead.empty() && !restOfStickReads(archive, rekordboxPath, enginePath, keys)) {
+        result.stickFails = notRead.size() == 1 ? notRead.front().library : "the rekordbox and Engine libraries";
+    } else if (!notRead.empty() && result.damaged.empty()) {
+        result.damaged = notRead.front().name + " is damaged";
+        result.library = notRead.front().library;
+    }
     return result;
 }
 

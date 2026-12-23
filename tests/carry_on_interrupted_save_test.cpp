@@ -3631,7 +3631,8 @@ int main(int argc, char **argv)
             fs::remove(source);
             std::cout << "case 35d (damage found while copying: asked too) done\n";
         }
-        // 35f. A song the save only moved does not read: refused as ever,
+        // 35f. A guard, green without #428 too.
+        //      A song the save only moved does not read: refused as ever,
         //      the undo would neither replace nor remove it.
         {
             Stick stick(scratch / "thirty-five-f", Pullable::Yes);
@@ -4086,7 +4087,53 @@ int main(int argc, char **argv)
                 std::cout << what << " (the stick does not read elsewhere: nothing written) done\n";
             }
         }
-        // 35c. Held open by another program is not damaged: refused as ever.
+        // 35g. Two libraries of the save do not read, and none other is there:
+        //      the stick, for Save and for Undo alike.
+        {
+            Stick stick(scratch / "thirty-five-g");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35g"), stick);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            const fs::path one = stick.pioneer / "rekordbox" / "exportLibrary.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  "case 35g: a database made");
+            write(one, std::string(8192, 'o'));
+            std::vector<std::string> texts = stick.files();
+            texts.push_back(pathToUtf8(one));
+            cutOff(session, std::make_unique<HalfChange>(QStringLiteral("test:35g"), false, db, texts, false, false),
+                   "stand-in-onelibrary", "case 35g");
+            const std::string cut = read(db);
+            const std::string cutOne = read(one);
+            const testing::ReadStops stops([db, one](const fs::path &asked) -> std::optional<std::size_t> {
+                std::error_code ec;
+                return fs::equivalent(asked, db, ec) || fs::equivalent(asked, one, ec) ? std::optional<std::size_t>(3)
+                                                                                       : std::nullopt;
+            });
+            const QString both = QStringLiteral("Seabass can't read the rekordbox and Engine libraries on USB Stick S5, so "
+                                                "the stick itself may be failing or not plugged in properly. Nothing was changed.");
+            const QVariantMap refused = undo(session);
+            check(refused.value("undoQuestion").toString().isEmpty() && refused.value("error").toString().contains(both)
+                      && session->canUndo(),
+                  "case 35g: Undo: the stick: " + refused.value("undoQuestion").toString().toStdString() + " / "
+                      + refused.value("error").toString().toStdString());
+            // Folders where their logs would be: Save cannot copy them to check.
+            for (const fs::path &file : {db, one}) {
+                fs::create_directories(pathFromUtf8(pathToUtf8(file) + "-wal"));
+            }
+            session->stage(std::make_unique<LineChange>(stick.files(), false, "the next save\n", QStringLiteral("test:35g-next")));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString error = finishOne(finished).value("error").toString();
+            check(error.startsWith(QStringLiteral("The last save to USB Stick S5 did not finish. Seabass can't read the rekordbox "
+                                                  "and Engine libraries on it, so the stick itself may be failing")),
+                  "case 35g: Save: the stick: " + error.toStdString());
+            check(read(db) == cut && read(one) == cutOne && stick.lines("the next save\n") == std::vector<int>{0, 0, 0},
+                  "case 35g: nothing is written");
+            session->discard();
+            std::cout << "case 35g (two libraries do not read: the stick) done\n";
+        }
+        // 35c. A guard, green without #428 too: Undo refused with the same
+        //      words before.
+        //      Held open by another program is not damaged: refused as ever.
         //      It is held from the failed read on, so that the question of
         //      damage is what is asked.
         {

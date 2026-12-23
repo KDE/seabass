@@ -70,7 +70,7 @@ struct AfterUnfinishedSave
     std::string damaged;     // "m.db is damaged"
     std::string library;     // which one that is: "the Engine library"
     std::string notChecked;  // "m.db could not be checked (database is locked)"
-    std::string stickFails;  // "the Engine library": it does not read, nor does the rest
+    std::string stickFails;  // "the Engine library": does not read, nor does the rest
 };
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath,
                                             const std::string &archive = {});
@@ -79,7 +79,8 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
 // or half pulled out, on which nothing may be replaced (#428)? True, the file,
 // when `archive`, a backup of the save in question, reads whole, and so does
 // one of export.pdb, exportLibrary.db and m.db that is not among `damaged`
-// (path keys), if there is one.
+// (path keys). A stick with only the one library has no other to try: the
+// backup alone decides then. Empty files prove nothing.
 bool restOfStickReads(const std::string &archive, const std::string &rekordboxPath, const std::string &enginePath,
                       const std::set<std::string> &damaged);
 

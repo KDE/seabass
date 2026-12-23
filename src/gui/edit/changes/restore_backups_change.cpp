@@ -524,11 +524,13 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
         ctx.log().record("undo: refused after a cut-off run, a file and the rest of the stick do not read");
         ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        bool several = false;
+        const QString what = named(damaged, &several);
         return ChangeOutcome::failure(
-            QStringLiteral("Seabass can't read %1 on %2, and another file there doesn't read either, so the stick itself "
+            QStringLiteral("Seabass can't read %1 on %2%3, so the stick itself "
                            "may be failing or not plugged in properly. Nothing was changed. Take the stick out and plug "
                            "it in again, then press Undo Last Save again. If this comes back, check the stick for errors.")
-                .arg(named(damaged), on));
+                .arg(what, on, several ? QString() : QStringLiteral(", and another file there doesn't read either")));
     }
     // The yes counts for the content it was given to, and only if nothing
     // else came up since: asked again otherwise.

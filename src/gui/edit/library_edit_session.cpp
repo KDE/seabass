@@ -1520,13 +1520,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 const auto [damaged, library, notChecked, stickFails] = damagedByUnfinishedSave(
                     rekordboxPath.toStdString(), enginePath.toStdString(),
                     infrastructure::backup::FilesystemBackupStore(lockDir).archiveFileOf(unfinished.front()));
-                if (damaged.empty() && !stickFails.empty()) {
-                    result.error = QStringLiteral("The last save to %1 did not finish. Seabass can't read %2 on it, and "
-                                                  "another file there doesn't read either, so the stick itself may be "
+                if (!stickFails.empty()) {
+                    result.error = QStringLiteral("The last save to %1 did not finish. Seabass can't read %2 on it%4, "
+                                                  "so the stick itself may be "
                                                   "failing or not plugged in properly. %3, and your changes are still "
                                                   "staged. Take the stick out and plug it in again, then press Save "
                                                   "again. If this comes back, check the stick for errors.")
-                                       .arg(stickName, QString::fromStdString(stickFails), wroteNothing);
+                                       .arg(stickName, QString::fromStdString(stickFails), wroteNothing,
+                                            stickFails.ends_with("libraries")
+                                                ? QString()
+                                                : QStringLiteral(", and another file there doesn't read either"));
                     return result;
                 }
                 // Not checked is not damaged: no undo is advised for it.

@@ -10,13 +10,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sqlite3.h>
 
+#include "application/path_key.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -119,6 +124,20 @@ void notWhole(const fs::path &relative, const std::string &says)
     check(found.damaged.empty(), seabass::pathToGenericUtf8(relative) + " is not called damaged: " + found.damaged);
 }
 
+// What does not read, for restOfStickReads() and the save's check: the files
+// named so, while it lives.
+seabass::testing::ReadStops stopsAt(std::vector<fs::path> files)
+{
+    return seabass::testing::ReadStops([files = std::move(files)](const fs::path &asked) -> std::optional<std::size_t> {
+        for (const fs::path &file : files) {
+            if (asked == file) {
+                return 0;
+            }
+        }
+        return std::nullopt;
+    });
+}
+
 }  // namespace
 
 int main()
@@ -172,6 +191,69 @@ int main()
             const auto found = afterUnfinished(stick);
             check(found.damaged == "m.db is damaged", "damage is said first: [" + found.damaged + "] [" + found.notChecked + "]");
         }
+    }
+    {
+        // Which files say that the stick reads (#428). 0 bytes come of the
+        // ones that do not.
+        const Stick stick;
+        const fs::path archive = stick.root / "backup.zip";
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        const fs::path oneLibrary = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path engine = stick.engine / "Database2" / "m.db";
+        writeJunk(archive);
+        const auto reads = [&](const std::vector<fs::path> &damaged) {
+            const auto stops = stopsAt(damaged);
+            std::set<std::string> keys;
+            for (const fs::path &file : damaged) {
+                keys.insert(seabass::application::normalizedPathKey(seabass::pathToUtf8(file)));
+            }
+            return seabass::gui::restOfStickReads(seabass::pathToUtf8(archive), seabass::pathToUtf8(stick.pioneer),
+                                                  seabass::pathToUtf8(stick.engine), keys);
+        };
+        writeJunk(engine);
+        check(reads({engine}), "the only library is damaged: the backup decides");
+        writeJunk(oneLibrary);
+        check(reads({engine}), "one of two is damaged, the other reads");
+        check(!reads({engine, oneLibrary}), "both are damaged: the stick");
+        std::ofstream(pdb, std::ios::binary).flush();
+        check(!reads({engine, oneLibrary}), "an empty export.pdb proves nothing");
+        writeJunk(pdb);
+        check(reads({engine, oneLibrary}), "both are damaged, export.pdb reads");
+        std::ofstream(archive, std::ios::binary).flush();
+        check(!reads({engine}), "nor does an empty backup");
+    }
+    {
+        // Databases the check cannot copy, and whose files do not read (#428).
+        const Stick stick;
+        const fs::path archive = stick.root / "backup.zip";
+        const fs::path oneLibrary = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path engine = stick.engine / "Database2" / "m.db";
+        writeJunk(archive);
+        const auto looked = [&](const std::string &what, const std::vector<fs::path> &unreadable,
+                                const std::string &damaged, const std::string &stickFails) {
+            const auto stops = stopsAt(unreadable);
+            const auto found = seabass::gui::damagedByUnfinishedSave(
+                seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine), seabass::pathToUtf8(archive));
+            check(found.damaged == damaged && found.stickFails == stickFails,
+                  what + ": [" + found.damaged + "] [" + found.notChecked + "] [" + found.stickFails + "]");
+        };
+        writeJunk(engine);
+        // A folder where its log would be: no copy of it can be made.
+        fs::create_directories(stick.engine / "Database2" / "m.db-wal");
+        looked("m.db reads", {}, "", "");
+        looked("m.db does not", {engine}, "m.db is damaged", "");
+        // A pull in a write leaves the rollback journal, which may be what
+        // does not read: not "press Save again" for ever.
+        const fs::path journal = stick.engine / "Database2" / "m.db-journal";
+        writeJunk(journal);
+        looked("its journal does not", {journal}, "m.db is damaged", "");
+        // Two that do not read are the stick, as Undo has it, unless
+        // something else reads.
+        writeJunk(oneLibrary);
+        fs::create_directories(stick.pioneer / "rekordbox" / "exportLibrary.db-wal");
+        looked("both do not", {oneLibrary, engine}, "", "the rekordbox and Engine libraries");
+        writeJunk(stick.pioneer / "rekordbox" / "export.pdb");
+        looked("both do not, export.pdb does", {oneLibrary, engine}, "exportLibrary.db is damaged", "");
     }
     // What integrity_check answers for a page it could not read, and for one
     // it could.
