@@ -721,6 +721,11 @@ int main(int argc, char **argv)
 
     // The move left unticked: the grid is a question the next time.
     waitUntilIdle(controller);
+    const std::string pdbAsSaved = [&] {
+        std::ifstream in(pdbFile, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    }();
+    const auto pdbTimeAsSaved = fs::last_write_time(pdbFile);
     for (const std::string name : {"s four.wav", "s one.wav"}) {
         infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
         require(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(pdbRow(name).sourceId)), 3), "another rating");
@@ -731,8 +736,16 @@ int main(int argc, char **argv)
             "s four's grid is a question once its move was left unticked");
     require(!gridQuestionOf("s one.wav") && moveRowOf("s one.wav") == nullptr, "s one is settled");
 
-    // (f) Undo Last Save: m.db and the record as before.
+    // (f) Undo Last Save: m.db and the record as before. It refuses over
+    // the ratings written since the save (#413), so those go first.
+    {
+        std::ofstream out(pdbFile, std::ios::binary | std::ios::trunc);
+        out << pdbAsSaved;
+        require(static_cast<bool>(out.flush()), "export.pdb as the save left it");
+    }
+    fs::last_write_time(pdbFile, pdbTimeAsSaved);
     undoNow();
+    require(finished.first().first().toMap().value("error").toString().isEmpty(), "the undo goes through");
     waitUntilIdle(controller);
     invalidate();
     for (const auto &name : names) {
