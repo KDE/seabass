@@ -288,7 +288,6 @@ int main(int argc, char **argv)
     }
 
     CleanupController controller;
-    QSignalSpy listed(&controller, &CleanupController::staleBackupsChanged);
 
     // Act
     controller.loadPendingDeletionsOnly(QStringLiteral("engine"), pathToQString(engine));

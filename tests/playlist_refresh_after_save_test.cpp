@@ -788,19 +788,20 @@ int main(int argc, char **argv)
         // run always gets there first rather than only when it loses the
         // race to the refresh. A run that reads the catalog whole instead
         // never parks: the hold's limit ends the test then.
-        bool parked = false;
+        // Whether the hook was called at all: the hold in it has its own end.
+        bool hookRan = false;
         LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
             if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
                 return;
             }
             holdUntil("the save's follow-up, until a prefetch run again waits on the claimed catalog",
                       [&] { return counted.waitingCallers() > 0; });
-            parked = true;
+            hookRan = true;
         });
         saveNow(session);
         LibraryEditSession::setFollowUpHookForTesting({});
         assert(askedMidSave);
-        assert(parked && "a prefetch run again during the save's follow-up waits on the claimed catalog");
+        assert(hookRan && "the save's follow-up says when it lets the reads go");
         application::PrefetchRegistry::instance().forgetOwner(&testOwner);
         keptOut.clear();
         for (const auto &format : Formats) {
@@ -886,15 +887,17 @@ int main(int argc, char **argv)
         // released every claim and woken the reader. (Its wake is waited
         // for there; left parked, it stays parked until onSaveFinished()
         // goes on, and the hold's limit ends the test.)
-        bool parked = false;
+        // Whether the hook was called at these points at all: the holds in it
+        // have their own end.
+        bool hookRanAtReads = false;
         std::map<std::string, bool> claimedWhenThrown;
         std::map<std::string, bool> claimedAtFinish;
-        bool wokeBeforeFinish = false;
+        bool hookRanAtFinish = false;
         LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
             if (point == LibraryEditSession::FollowUpPoint::ReadsLeft) {
                 holdUntil("the save's follow-up, until a prefetch run again parks on a claimed catalog",
                           [&] { return counted.waitingCallers() > 0; });
-                parked = true;
+                hookRanAtReads = true;
                 for (const auto &format : Formats) {
                     claimedWhenThrown[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
                 }
@@ -906,15 +909,15 @@ int main(int argc, char **argv)
                 }
                 holdUntil("the end of the save, until the worker has woken the parked reader",
                           [&] { return counted.waitingCallers() == 0; });
-                wokeBeforeFinish = true;
+                hookRanAtFinish = true;
             }
         });
         // Reported done: the changes landed (saveNow() asserts no error).
         saveNow(session);
         LibraryEditSession::setFollowUpHookForTesting({});
         assert(session->pendingCount() == 0 && "every change landed and left the list");
-        assert(parked && "a prefetch run again parked on a claimed catalog before the throw");
-        assert(wokeBeforeFinish && "the worker woke the parked reader, not onSaveFinished()");
+        assert(hookRanAtReads && "the save's follow-up says when it lets the reads go");
+        assert(hookRanAtFinish && "and when the save finishes");
         for (const auto &format : Formats) {
             assert(claimedWhenThrown.at(format) && "the follow-up got as far as its claims");
             assert(claimedAtFinish.count(format) && !claimedAtFinish.at(format)
