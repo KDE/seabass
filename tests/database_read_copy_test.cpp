@@ -342,6 +342,32 @@ int main()
         std::cout << "case 5 (a file that could not be read is compared by size and time only when asked) OK\n";
     }
 
+    // Case 6: a database written to during every try says so, not that the
+    // temporary folder may be full (#371).
+    {
+        const fs::path library = root / "changing";
+        fs::create_directories(library / "Database2");
+        fs::copy_file(db, library / "Database2" / "m.db");
+        const fs::path beside = library / "Database2" / "m.db-wal";
+        int written = 0;
+        StickReadSnapshots::copyHookForTesting() = [&] {
+            std::ofstream(beside, std::ios::binary | std::ios::app) << "more";
+            ++written;
+        };
+        std::string said;
+        try {
+            const StickDatabaseRead read = StickDatabaseRead::engine(pathToUtf8(library));
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        StickReadSnapshots::copyHookForTesting() = nullptr;
+        std::cout << "  case 6 said: " << said << "\n";
+        assert(written == 5);
+        assert(said.find("something kept writing to it. Try again when that is done.") != std::string::npos);
+        assert(said.find("full?") == std::string::npos);
+        std::cout << "case 6 (a database that keeps changing says so) OK\n";
+    }
+
     fs::remove_all(root);
     return 0;
 }

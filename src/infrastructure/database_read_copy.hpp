@@ -413,6 +413,13 @@ struct StickDatabaseStamp
     }
 };
 
+// No copy could be taken: the database was written to during every try.
+class StickDatabaseChanging : public std::runtime_error
+{
+public:
+    StickDatabaseChanging() : std::runtime_error("it kept changing while it was copied") {}
+};
+
 // The read copies of the stick's databases: one per database, shared by
 // the reads that only read, until the database changes (#110). A scan's
 // count, catalog, cue and cover stages, Library Health's checks and a
@@ -499,7 +506,7 @@ public:
                 }
                 before = after;
             }
-            throw std::runtime_error("it kept changing while it was copied");
+            throw StickDatabaseChanging();
         } catch (...) {
             done();
             throw;
@@ -646,6 +653,9 @@ public:
         }
         try {
             m_copy = StickReadSnapshots::instance().snapshotOf(m_file, relative, ifNone == IfNoCopy::Make);
+        } catch (const StickDatabaseChanging &) {
+            throw std::runtime_error(pathToUtf8(m_file)
+                                     + " could not be read: something kept writing to it. Try again when that is done.");
         } catch (const std::exception &e) {
             std::error_code tempEc;
             throw std::runtime_error("could not copy " + pathToUtf8(m_file)
