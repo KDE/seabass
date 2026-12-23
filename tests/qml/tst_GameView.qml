@@ -226,4 +226,37 @@ TestCase {
         keyClick(Qt.Key_P);
         compare(view.mode, "playing");
     }
+
+    // The joystick drives the same menus as the keys (the controller itself
+    // is tested in game_controller_test).
+    function test_padNavigatesAndPlays() {
+        const view = makeView(scratch + "-pad");
+        view.padPressed("down");
+        compare(view.selected, 1);
+        view.padPressed("up");
+        compare(view.selected, 0);
+        view.padPressed("choose");
+        compare(view.mode, "playing");
+        view.padPressed("pause");
+        compare(view.mode, "paused");
+        view.padPressed("help");
+        compare(view.mode, "help");
+        view.padPressed("choose");
+        compare(view.mode, "paused");
+        view.padPressed("back");
+        compare(view.mode, "title");
+    }
+
+    function test_padEntersAName() {
+        const view = makeView(scratch + "-padname");
+        view.finalScore = 500;
+        view.mode = "entry";
+        view.padPressed("up");
+        view.padPressed("up");
+        view.padPressed("right");
+        view.padPressed("down");
+        view.padPressed("choose");
+        compare(view.mode, "scores");
+        compare(view.gameStore.highScores[0].name, "BA");
+    }
 }

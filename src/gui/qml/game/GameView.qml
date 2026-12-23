@@ -1190,6 +1190,8 @@ FocusScope {
                 model: root.mode === "help" ? [
                     { head: qsTr("Swim and shoot"),
                       body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on. F toggles fullscreen.") },
+                    { head: qsTr("Joystick"),
+                      body: qsTr("Stick or D-pad swims. On a gamepad A blows bubbles, B or X throws a harpoon, Start pauses and Back opens this help. On a plain joystick button 1 blows bubbles and button 2 throws a harpoon. With one button, hold it for a moment to throw a harpoon, hold it with the stick down to pause and with the stick up for help. With two buttons, press both together. In menus the stick moves and the fire button chooses. To enter a name, up and down change the letter, left and right move, fire confirms.") },
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
@@ -1289,6 +1291,83 @@ FocusScope {
         onPositionChanged: mouse => { root.pointerX = mouse.x; root.pointerY = mouse.y }
         onReleased: root.pointerDown = false
         onCanceled: root.pointerDown = false
+    }
+
+    // Joystick and gamepad: the same actions as the keys. Without SDL3 the
+    // controller never reports anything and the game is keyboard only.
+    GameController {
+        id: pad
+        active: root.shown
+        menu: root.mode !== "playing"
+        onHeld: (name, down) => {
+            const h = root.held
+            h[name] = down
+        }
+        onPressed: name => root.padPressed(name)
+        onDeviceRemoved: {
+            if (root.mode === "playing") {
+                root.pause()
+            }
+        }
+    }
+
+    readonly property string entryLetters: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+
+    // Arcade name entry: up and down change the letter under the cursor, left
+    // and right move the cursor, fire confirms.
+    function padEntry(name) {
+        const input = nameInput
+        const letters = entryLetters
+        let text = input.text
+        let at = Math.min(input.cursorPosition, text.length)
+        if (name === "choose") {
+            submitName(text.trim())
+        } else if (name === "left") {
+            input.cursorPosition = Math.max(0, at - 1)
+        } else if (name === "right") {
+            input.cursorPosition = Math.min(input.maximumLength - 1, Math.min(at + 1, text.length))
+        } else if (name === "up" || name === "down") {
+            const step = name === "up" ? 1 : letters.length - 1
+            if (at >= text.length) {
+                text += "A"
+                at = text.length - 1
+            } else {
+                const i = letters.indexOf(text.charAt(at).toUpperCase())
+                text = text.slice(0, at) + letters.charAt((Math.max(i, 0) + step) % letters.length) + text.slice(at + 1)
+            }
+            input.text = text
+            input.cursorPosition = at
+        }
+    }
+
+    function padPressed(name) {
+        if (mode === "playing") {
+            if (name === "pause") { pause() }
+            else if (name === "help") { showHelp() }
+        } else if (mode === "paused") {
+            if (name === "pause") { resume() }
+            else if (name === "help") { showHelp() }
+            else if (name === "back") { toTitle() }
+        } else if (mode === "help") {
+            if (name === "choose" || name === "back" || name === "help" || name === "pause") { closeHelp() }
+        } else if (mode === "title") {
+            if (name === "up") { selected = (selected + menuItems.length - 1) % menuItems.length }
+            else if (name === "down") { selected = (selected + 1) % menuItems.length }
+            else if (name === "choose") { chooseMenu(menuItems[selected].id) }
+            else if (name === "help") { showHelp() }
+        } else if (mode === "settings") {
+            const n = difficultyItems.length
+            if (name === "up") { selected = (selected + n - 1) % n }
+            else if (name === "down") { selected = (selected + 1) % n }
+            else if (name === "choose") { chooseDifficulty(difficultyItems[selected].id) }
+            else if (name === "back") { leaveSettings() }
+        } else if (mode === "levelend") {
+            if (name === "choose") { nextLevel() }
+        } else if (mode === "scores" || mode === "over" || mode === "won") {
+            if (name === "choose" || name === "back") { toTitle() }
+        } else if (mode === "entry") {
+            padEntry(name)
+        }
     }
 
     Keys.onPressed: event => {
