@@ -62,6 +62,12 @@ struct PruneResult
     std::uint64_t bytesFreed = 0;
     size_t removed = 0;
     size_t failed = 0;  // selected for removal, still on disk afterwards
+    // Old enough to go, and kept: the backups of a save that did not finish,
+    // which Undo Last Save restores from.
+    size_t keptForUndo = 0;
+    // The note of such a save is there and does not read. It may name any
+    // backup, so none was removed.
+    bool noteUnreadable = false;
 };
 
 // Port for keeping "undo" copies of files before a mutating write touches

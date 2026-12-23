@@ -19,6 +19,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1895,6 +1896,48 @@ int main()
         assert(seabass::testing::wholeStick(stick) == before && "the check writes nothing");
         assert(store.restore(newer) && store.restore(older) && readFile(file) == std::string(3000, '1'));
         std::cout << "case 29 (the room for two restores together) OK\n";
+    }
+
+    // prune() and a save that did not finish (#429): the backups its note
+    // names stay, and are counted. A note that does not read (here a folder
+    // in its place, and a line cut short) may name any: nothing goes, not a
+    // dead record either.
+    {
+        const fs::path file = seabass::testing::scratchRoot() / "seabass_prune_noted.txt";
+        writeFile(file, "prune");
+        fs::remove_all(backupsDir);
+        FilesystemBackupStore store(pathToUtf8(backupsDir));
+        std::vector<std::string> ids;
+        for (int i = 0; i < 4; ++i) {
+            ids.push_back(store.backup({pathToUtf8(file)}, "sync").id);
+        }
+        const fs::path dead = backupsDir / "20200101T000000-sync";
+        writeFile(dead / "backup.zip", "died before its manifest");
+        const fs::path note = interruptedSaveNote(pathToUtf8(backupsDir));
+        for (const bool folder : {true, false}) {
+            if (folder) {
+                fs::create_directories(note);
+            } else {
+                writeFile(note, ids[0]);
+            }
+            const auto nothing = store.prune(0);
+            assert(nothing.noteUnreadable && nothing.removed == 0 && nothing.failed == 0 && nothing.keptForUndo == 0);
+            assert(store.list().size() == 4 && fs::exists(dead));
+            fs::remove_all(note);
+        }
+        assert(noteSaveInProgress(pathToUtf8(backupsDir), {ids[0], ids[2]}));
+        const auto spared = store.prune(1);
+        assert(!spared.noteUnreadable && spared.removed == 1 && spared.keptForUndo == 2 && spared.failed == 0);
+        assert(store.isRestorable(ids[0]) && !store.isRestorable(ids[1]) && store.isRestorable(ids[2])
+               && store.isRestorable(ids[3]));
+        assert(!fs::exists(dead) && "a dead record goes as before");
+        // Undone, its backups are old ones like any other.
+        clearSaveInProgress(pathToUtf8(backupsDir));
+        const auto later = store.prune(1);
+        assert(later.removed == 2 && later.keptForUndo == 0 && store.list().size() == 1);
+        fs::remove_all(backupsDir);
+        fs::remove(file);
+        std::cout << "case 30 (prune keeps the backups of a save that did not finish) OK\n";
     }
 
     std::cout << "all cases passed\n";

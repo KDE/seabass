@@ -5,6 +5,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -1684,10 +1685,21 @@ std::vector<BackupRecord> FilesystemBackupStore::staleAutomaticRecords(const std
 
 application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
 {
+    application::PruneResult result;
+    // As Free Up Space does (undoableBackupIds()): the backups of a save that
+    // did not finish are the only way back (#429).
+    const InterruptedSaveNote unfinished = readInterruptedSaveNote(pathToUtf8(m_baseDirectory));
+    if (unfinished.unreadable) {
+        result.noteUnreadable = true;
+        return result;
+    }
     sweepDeadRecords(m_baseDirectory);
     const std::vector<BackupRecord> automatic = pruneCandidates(keepCount);
-    application::PruneResult result;
     for (const BackupRecord &record : automatic) {
+        if (std::find(unfinished.ids.begin(), unfinished.ids.end(), record.id) != unfinished.ids.end()) {
+            result.keptForUndo++;
+            continue;
+        }
         // removeTree() takes links as names and never follows one out of
         // the record, and it tells what it could not remove. Nothing
         // removed with no error is the directory having gone already,

@@ -197,6 +197,7 @@ void printUsage()
     Console::info("           below). With --clean, deletes the oldest ones so at most --keep");
     Console::info("           N remain (default " + std::to_string(DefaultKeepBackups) +
                    "), freeing space on the stick.");
+    Console::info("           The backups of a save that did not finish are kept as well.");
     Console::info("  analysis-ledger  Prints the record Seabass keeps on a stick of the tracks its own");
     Console::info("           analyser analysed (Seabass/analysis.tsv.gz): for each, the file as it");
     Console::info("           was analysed, the revisions of the analyser, the tempo range, the beat");
@@ -1367,9 +1368,20 @@ int runBackupsCommand(bool wantRekordbox, bool wantEngine, const std::optional<s
             Console::error(e.what());
             return 1;
         }
+        if (pruned.noteUnreadable) {
+            Console::error("no backup was removed: Seabass's note of a save that did not finish cannot be read, so "
+                            "Seabass cannot tell which backups Undo Last Save needs. Take the stick out and plug it in "
+                            "again, then run this again.");
+            return 1;
+        }
         Console::info("freed " + humanSize(pruned.bytesFreed) + " from " + std::to_string(pruned.removed) +
                        " backup(s) (kept up to " + std::to_string(keepCount) +
                        " most recent automatic backup(s), and every backup you made yourself)");
+        if (pruned.keptForUndo > 0) {
+            Console::info("also kept " + std::to_string(pruned.keptForUndo) +
+                           " older backup(s): the last save to this stick did not finish, and Undo Last Save needs "
+                           "them. Press Undo Last Save in Seabass, then run this again.");
+        }
         if (pruned.failed > 0) {
             // Said out loud rather than folded into the byte count: the
             // space the user asked for is still gone, and a backup that
