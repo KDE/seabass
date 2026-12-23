@@ -277,6 +277,10 @@ public:
     // library folder and the record's manifest away there, as a pulled
     // stick would take both. Empty (the default) does nothing.
     static void setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook);
+    // Test seam: called in releaseAutomaticBackups() after each record it
+    // removed. A test takes the stick as it is then, as a pull there would
+    // leave it. Empty (the default) does nothing.
+    static void setAfterReleaseForTesting(std::function<void(const std::string &id)> hook);
     // Test seams around settling a database's sidecars before its restored
     // bytes take its name (#413): `during` runs before SQLite opens it
     // (a pull then); `after`

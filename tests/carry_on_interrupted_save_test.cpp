@@ -67,6 +67,8 @@
 // - case 35: Undo Last Save after a cut-off save, over a file that does not
 //   read: asked about when the rest of the stick reads, refused with nothing
 //   written when it does not (#428).
+// - case 36: an undo on a stick short of room, pulled between the records it
+//   releases: no Undo Last Save is offered that could only refuse (#428).
 
 #include <sqlite3.h>
 
@@ -828,7 +830,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     // One part of the cases, as ctest runs them side by side (1: cases 1 to
-    // 25 and 27, 2: 26 and 28 to 35), or all of them.
+    // 25 and 27, 2: 26 and 28 to 36), or all of them.
     const int part = argc > 1 ? std::atoi(argv[1]) : 0;
     if (part < 0 || part > 2 || (argc > 1 && part == 0)) {
         std::cerr << "carry_on_interrupted_save_test: no part " << argv[1] << "\n";
@@ -4370,6 +4372,92 @@ int main(int argc, char **argv)
                   "case 35e: pressed again, undone (" + rowsOf(db) + "): " + error.toStdString());
             std::cout << "case 35e (stopped after a damaged file was replaced: pressed again, undone) done\n";
         }
+    }
+
+    // ---- 36. A plain undo releases the records it undid, short of room (#428) ----------------------------
+    if (runs(2)) {
+        seabass::infrastructure::backup::StickSpace space;
+        space.capacityBytes = std::uint64_t{64} << 30;
+        space.freeBytes = std::uint64_t{60} << 30;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        Stick stick(scratch / "thirty-six");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-36"), stick);
+        // Two halves, for a save with two records.
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
+        session->stage(std::make_unique<LineChange>(stick.files(), false, "the tree edit\n", QStringLiteral("test:tree"), true));
+        session->save();
+        const QString saved = finishOne(finished).value("error").toString();
+        check(saved.isEmpty() && session->canUndo(), "case 36: saved: " + saved.toStdString());
+        space.freeBytes = 1;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        // The stick as a pull after the first record leaves it.
+        Stick after(scratch / "thirty-six-pulled");
+        std::vector<std::string> released;
+        std::size_t left = 0;
+        infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting([&](const std::string &id) {
+            released.push_back(id);
+            if (released.size() > 1) {
+                return;
+            }
+            const fs::path from = stick.root / "Seabass" / "backups";
+            const fs::path to = after.root / "Seabass" / "backups";
+            fs::create_directories(to);
+            for (const auto &entry : fs::directory_iterator(from)) {
+                if (entry.is_directory()) {
+                    fs::copy(entry.path(), to / entry.path().filename(), fs::copy_options::recursive);
+                    ++left;
+                }
+            }
+            const fs::path note = infrastructure::backup::interruptedSaveNote(pathToUtf8(from));
+            if (fs::exists(note)) {
+                fs::copy_file(note, to / note.filename());
+            }
+        });
+        const QString undone = undo(session).value("error").toString();
+        infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting({});
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        check(undone.isEmpty() && stick.asBefore() && !session->canUndo(), "case 36: undone: " + undone.toStdString());
+        check(released.size() == 1 && left > 0, "case 36: one of the undone records is released, the newest stays ("
+                                                    + std::to_string(released.size()) + ")");
+        LibraryEditSession *later = open(QStringLiteral("lib-s5-36-later"), after);
+        check(!later->canUndo() && !later->interruptedSave(),
+              "case 36: pulled between the two, no Undo Last Save is offered that lacks a record");
+        std::cout << "case 36 (an undo short of room takes the note away before the records) done\n";
+
+        // And when it is not known to be off the stick, no record goes.
+        space.freeBytes = std::uint64_t{60} << 30;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        QSignalSpy again(session, &LibraryEditSession::saveFinished);
+        session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
+        session->stage(std::make_unique<LineChange>(stick.files(), false, "the tree edit\n", QStringLiteral("test:tree"), true));
+        session->save();
+        check(finishOne(again).value("error").toString().isEmpty() && session->canUndo(), "case 36: saved again");
+        space.freeBytes = 1;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        released.clear();
+        infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting(
+            [&](const std::string &id) { released.push_back(id); });
+        const fs::path note = infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.root / "Seabass" / "backups"));
+        bool noted = false;
+        bool failed = false;
+        infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) -> std::error_code {
+            noted = noted || fs::exists(note);
+            if (!noted || fs::exists(note) || pathFromUtf8(folder) != note.parent_path()) {
+                return {};
+            }
+            failed = true;
+            return std::make_error_code(std::errc::io_error);
+        });
+        const QString undoneAgain = undo(session).value("error").toString();
+        infrastructure::setDirectorySyncFailureForTests({});
+        infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting({});
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        check(failed && undoneAgain.isEmpty() && stick.asBefore() && released.empty(),
+              "case 36: the note's removal not flushed: undone, and no record released (" + std::to_string(released.size())
+                  + "): " + undoneAgain.toStdString());
+        std::cout << "case 36b (the note may still be there: no record goes) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

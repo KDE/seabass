@@ -708,6 +708,12 @@ std::function<void(const std::string &, std::size_t)> &beforeRestoreMoveHook()
     return hook;
 }
 
+std::function<void(const std::string &)> &afterReleaseHook()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
+}
+
 std::optional<std::uint64_t> &roomForTesting()
 {
     static std::optional<std::uint64_t> room;
@@ -795,6 +801,11 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
 }
 
 }  // namespace
+
+void FilesystemBackupStore::setAfterReleaseForTesting(std::function<void(const std::string &id)> hook)
+{
+    afterReleaseHook() = std::move(hook);
+}
 
 void FilesystemBackupStore::setRoomForTesting(std::optional<std::uint64_t> available)
 {
@@ -1733,6 +1744,9 @@ std::uint64_t FilesystemBackupStore::releaseAutomaticBackups(std::uint64_t bytes
             freed += automatic[i].sizeBytes;
             if (released) {
                 released->push_back(automatic[i].id);
+            }
+            if (afterReleaseHook()) {
+                afterReleaseHook()(automatic[i].id);
             }
         } else {
             tellRecordStayed(automatic[i].id, removal);

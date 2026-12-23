@@ -632,6 +632,22 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         if (m_noteStands && !m_undoRecords.empty() && !m_spareOfThisClick.empty()) {
             m_undoRecords.clear();
             noteSaveInProgress();
+        } else if (m_noteStands && !m_undoRecords.empty()) {
+            // Any other undo, gone through: nothing is unfinished any more.
+            // On the stick before a record goes; and while it is there, no
+            // record goes.
+            const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+            const fs::path note = infrastructure::backup::interruptedSaveNote(backupDir);
+            infrastructure::backup::clearSaveInProgress(backupDir);
+            if (infrastructure::lookAt(note).presence != infrastructure::Presence::NotThere
+                || !infrastructure::fsyncDirectoryContaining(pathToUtf8(note))) {
+                log().record("save: the stick is short of room, but no automatic backup was deleted: the note of the "
+                             "undone save may still be there");
+                return 0;
+            }
+            m_undoRecords.clear();
+            m_noteStands = false;
+            m_noteBefore.reset();
         }
         std::vector<std::string> released;
         const std::uint64_t freed = archiveStore().releaseAutomaticBackups(headroom - space.freeBytes, thisSave, &released);
