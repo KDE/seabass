@@ -7222,6 +7222,15 @@ target_include_directories(libdjinterop_engine_cleanup_writer_test PRIVATE src)
 target_link_libraries(libdjinterop_engine_cleanup_writer_test PRIVATE DjInterop SQLite::SQLite3)
 add_test(NAME libdjinterop_engine_cleanup_writer_test COMMAND libdjinterop_engine_cleanup_writer_test)
 
+add_executable(engine_unlookable_database_test
+    src/infrastructure/engine/engine_sample_rates.cpp
+    tests/engine_unlookable_database_test.cpp
+)
+target_link_libraries(engine_unlookable_database_test PRIVATE seabass_core_testing)
+target_include_directories(engine_unlookable_database_test PRIVATE src tests)
+target_link_libraries(engine_unlookable_database_test PRIVATE DjInterop SQLite::SQLite3 ZLIB::ZLIB)
+add_test(NAME engine_unlookable_database_test COMMAND engine_unlookable_database_test)
+
 add_executable(duplicate_cleanup_interruption_test tests/duplicate_cleanup_interruption_test.cpp)
 target_link_libraries(duplicate_cleanup_interruption_test PRIVATE seabass_core_testing)
 target_include_directories(duplicate_cleanup_interruption_test PRIVATE src)

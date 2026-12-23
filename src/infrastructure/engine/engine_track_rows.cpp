@@ -506,6 +506,13 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
 
     const domain::Track &source = track.source;
     const std::string databaseFile = databaseUnder(writeRoot);
+    // Before the next line calls one that cannot be looked at missing (#415).
+    try {
+        requireLookableDatabase(writeRoot);
+    } catch (const std::exception &e) {
+        *error = e.what();
+        return -1;
+    }
     std::error_code ec;
     if (!fs::is_regular_file(pathFromUtf8(databaseFile), ec)) {
         *error = "no Engine 2.x or 3.x database at " + databaseFile;
