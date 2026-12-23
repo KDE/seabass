@@ -20,6 +20,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/settle_for_put_back.hpp"
 
 #include "folder_link.hpp"
 #include "scratch_path.hpp"
@@ -905,6 +906,24 @@ int main()
         assert(!fs::exists(root / "wal" / "exportLibrary.db-wal"));
         assert(!fs::exists(root / "wal" / "exportLibrary.db-shm"));
         std::cout << "case: restoring a database removes stale sidecars beside it OK\n";
+
+        // What a put-back a pull stopped left beside the database goes with
+        // the next one, also where no log is there to settle (#418). Never
+        // while the stick is gone.
+        const fs::path leftWhole = root / "wal" / "exportLibrary.db.seabass-restored";
+        const fs::path leftHalf = root / "wal" / "exportLibrary.db.seabass-restored.tmp-seabass-write";
+        writeFile(leftWhole, "generation 1");
+        writeFile(leftHalf, "gener");
+        seabass::infrastructure::DatabasePutBack gone;
+        gone.target = db;
+        gone.stickGone = [] { return true; };
+        std::string failure;
+        seabass::infrastructure::settleForPutBack(gone, failure);
+        assert(fs::exists(leftWhole) && fs::exists(leftHalf) && "a stick that is gone is not touched");
+        writeFile(db, "generation 3");
+        assert(store.restore(record.id) && readFile(db) == "generation 1");
+        assert(!fs::exists(leftWhole) && !fs::exists(leftHalf) && "the leftovers of a cut-off put-back are gone");
+        std::cout << "case: a restore removes what a cut-off one left beside the database OK\n";
     }
 
     // And a sidecar it could NOT remove fails the restore rather than

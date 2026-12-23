@@ -156,14 +156,16 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                                  std::function<MayReplace()> &stillSame)
 {
     const fs::path &target = putBack.target;
-    // What an earlier put-back a pull stopped left set aside goes now.
-    for (const char *sidecar : {"-wal", "-journal"}) {
-        const fs::path aside = beside(beside(target, sidecar), SetAsideSuffix);
-        std::error_code asideEc;
-        if (existsAsWindowsSaysIt(longPathSafe(aside), asideEc)) {
+    const fs::path restored = beside(target, RestoredBesideSuffix);
+    // What an earlier put-back a pull stopped left beside it goes now: a log
+    // set aside, and the content to put back, whole or half written.
+    for (const fs::path &left : {beside(beside(target, "-wal"), SetAsideSuffix), beside(beside(target, "-journal"), SetAsideSuffix),
+                                 restored, beside(restored, ".tmp-seabass-write")}) {
+        std::error_code leftEc;
+        if (existsAsWindowsSaysIt(longPathSafe(left), leftEc) && !putBack.stickGone()) {
             std::string why;
-            if (!removeEntry(aside, why)) {
-                std::cerr << "put back: could not remove " << pathToUtf8(aside) << ", set aside before: " << why << '\n';
+            if (!removeEntry(left, why)) {
+                std::cerr << "put back: could not remove " << pathToUtf8(left) << ", left from before: " << why << '\n';
             }
         }
     }
@@ -255,7 +257,6 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     // at before each step from here on: what that program writes is not put
     // anything over.
     SinceLooked since(target, putBack.stickGone);
-    const fs::path restored = beside(target, RestoredBesideSuffix);
     // The database keeps its own log: what is on the stick stays whole. Not
     // where another program is seen to have written the database without it:
     // the log is of an older one then, and goes at the next put-back.

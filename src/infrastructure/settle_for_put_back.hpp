@@ -59,7 +59,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
 
 // What a pull may leave beside a database halfway through `Written`: its
 // log under this name, and the content to put back under the other. SQLite
-// reads neither, nor does any scan of Seabass.
+// reads neither, nor does any scan of Seabass. The next put-back of that
+// database removes them.
 inline constexpr const char *SetAsideSuffix = ".seabass-aside";
 inline constexpr const char *RestoredBesideSuffix = ".seabass-restored";
 

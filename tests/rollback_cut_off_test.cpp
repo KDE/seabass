@@ -739,15 +739,20 @@ int main(int argc, char **argv)
             check(stateNow(library) == AsBefore, "case 7 " + kind(encrypted) + ": undone, " + stateNow(library));
             std::cout << "case 7 (" << kind(encrypted) << ": SQLite refuses, the stick is full) done\n";
         }
-        // 8. Pulled for real at each step, with and without the newer log.
-        for (const bool leavingTheLog : {false, true}) {
-            const std::string what = "case 8 " + kind(encrypted) + (leavingTheLog ? ", log left" : ", log folded");
+        // 8. Pulled for real at each step, with and without the newer log,
+        //    and with SQLite refusing to settle it: then the content to put
+        //    back may stay beside the database, until the next put-back.
+        for (const auto &[leavingTheLog, refuses] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+            const std::string what = "case 8 " + kind(encrypted)
+                                     + (refuses ? ", log refused" : leavingTheLog ? ", log left" : ", log folded");
+            bool leftBeside = false;
             int pulls = 0;
             for (bool pulled = true; pulled && pulls < 60; ++pulls) {
                 pulled = false;
                 const Library library = makeLibrary(scratch / "eight" / "stick", encrypted, false, "WAL", true);
                 const fs::path away = beside(library.stick, ".away");
                 Cuts cuts(library);
+                cuts.settling(refuses);
                 cuts.onStep = [&](int step) {
                     if (step != pulls) {
                         return false;
@@ -769,14 +774,21 @@ int main(int argc, char **argv)
                 check(state == AsBefore || state.starts_with("after change ") || state.starts_with("halfway "),
                       what + ": pulled at step " + std::to_string(pulls + 1) + " reads " + state);
                 check(!ran.result.backups.empty(), what + ": the backup stays");
+                leftBeside = leftBeside || fs::exists(beside(library.db, ".seabass-restored"));
+                cuts.settling(false);
                 for (const UndoableBackup &backup : ran.result.backups) {
                     FilesystemBackupStore store(backup.backupDir.toStdString(), pathToUtf8(library.stick));
                     check(store.restore(backup.id.toStdString()), what + ": the backup restores");
                 }
                 check(stateNow(library) == AsBefore,
                       what + ": pulled at step " + std::to_string(pulls + 1) + ", undone, reads " + stateNow(library));
+                for (const auto &[name, bytes] : filesOf(library.db)) {
+                    check(name.find(".seabass-") == std::string::npos,
+                          what + ": pulled at step " + std::to_string(pulls + 1) + ", undone, " + name + " stays");
+                }
             }
             check(pulls >= 3, what + ": pulled at several steps (" + std::to_string(pulls) + ")");
+            check(leftBeside == refuses, what + ": a pull left the content to put back beside the database, or none did");
             std::cout << what << ": " << pulls << " pulls done\n";
         }
         // 11. SQLite refused, and another program writes the database before
