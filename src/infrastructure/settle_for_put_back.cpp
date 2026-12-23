@@ -159,7 +159,8 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
     const fs::path &target = putBack.target;
     const fs::path restored = beside(target, RestoredBesideSuffix);
     // What an earlier put-back a pull stopped left beside it goes now: a log
-    // set aside, and the content to put back, whole or half written.
+    // set aside, and the content to put back, whole or half written. Before the
+    // replace, not after: a nearly full stick needs their room for it (#418).
     for (const fs::path &left : {beside(beside(target, "-wal"), SetAsideSuffix), beside(beside(target, "-journal"), SetAsideSuffix),
                                  restored, beside(restored, ".tmp-seabass-write")}) {
         std::error_code leftEc;
