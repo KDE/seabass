@@ -47,6 +47,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using seabass::gui::EditSessionRegistry;
@@ -79,16 +80,11 @@ std::string readFile(const fs::path &path)
 }
 
 template <typename Done>
-bool spinUntil(Done done, int tenMs = 3000)
+bool spinUntil(Done done)
 {
-    for (int i = 0; i < tenMs; ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents);
-        if (done()) {
-            return true;
-        }
-        QThread::msleep(10);
-    }
-    return false;
+    // What is queued already first: it may change what `done` looks at.
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    return seabass::tests::waitUntil(done);
 }
 
 void spinABit()
@@ -332,7 +328,7 @@ void aPulledRestoreOffersCarryOn(Case c)
     }
 
     f.putBack();
-    spinUntil([&] { return page.canCarryOn() || !page.rerunForTesting().waiting(); }, 500);
+    spinUntil([&] { return page.canCarryOn() || !page.rerunForTesting().waiting(); });
     spinABit();
     if (c == Case::BackReadOnly) {
         expect(!page.canCarryOn() && !page.rerunForTesting().waiting() && runs == 1, what + "no Carry On, nothing runs");
@@ -360,7 +356,7 @@ void aPulledRestoreOffersCarryOn(Case c)
 
     if (c == Case::ArchiveChangedWhileAway) {
         page.carryOn();
-        spinUntil([&] { return !page.canCarryOn() && !page.busy(); }, 500);
+        spinUntil([&] { return !page.canCarryOn() && !page.busy(); });
         spinABit();
         expect(runs == 1 && !page.canCarryOn() && page.errorMessage().contains(QStringLiteral("The backup changed")),
                what + "Carry On refuses, nothing runs", page.errorMessage().toStdString());
@@ -370,7 +366,7 @@ void aPulledRestoreOffersCarryOn(Case c)
         // Swapped for another stick at the same place after the offer.
         f.targetId = QStringLiteral("uuid-X");
         page.carryOn();
-        spinUntil([&] { return !page.canCarryOn() && !page.busy(); }, 500);
+        spinUntil([&] { return !page.canCarryOn() && !page.busy(); });
         spinABit();
         expect(runs == 1 && !page.canCarryOn()
                    && page.errorMessage().contains(QStringLiteral("is not the USB Stick the restore stopped on")),
@@ -397,7 +393,7 @@ void aPulledRestoreOffersCarryOn(Case c)
         // the restore's: Overlay leaves it alone.)
         writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
         page.carryOn();
-        spinUntil([&] { return !playerChanged.isEmpty(); }, 500);
+        spinUntil([&] { return !playerChanged.isEmpty(); });
         expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 1 && page.canCarryOn(),
                what + "Carry On names the file and asks before writing", playerChanged.join(QLatin1Char(',')).toStdString());
         page.carryOnAnyway();
@@ -411,7 +407,7 @@ void aPulledRestoreOffersCarryOn(Case c)
                     .has_value(),
                what + "another task holds the stick");
         page.carryOn();
-        spinUntil([&] { return runs > 1 || page.canCarryOn(); }, 500);
+        spinUntil([&] { return runs > 1 || page.canCarryOn(); });
         spinABit();
         expect(runs == 1 && page.canCarryOn(), what + "refused, nothing runs and Carry On is still offered");
         // Saved there meanwhile: Remove Lock looks for changes again
@@ -419,7 +415,7 @@ void aPulledRestoreOffersCarryOn(Case c)
         writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
         other.release();
         page.retryLockedAction();
-        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; }, 1000);
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; });
         expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 1 && page.canCarryOn(),
                what + "after the lock, Carry On looks again, names the file and asks before writing",
                playerChanged.join(QLatin1Char(',')).toStdString());
@@ -453,7 +449,7 @@ void aPulledRestoreOffersCarryOn(Case c)
         // quiet; the late "Carry On Anyway" does nothing.
         writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
         page.carryOn();
-        spinUntil([&] { return !playerChanged.isEmpty(); }, 500);
+        spinUntil([&] { return !playerChanged.isEmpty(); });
         expect(!playerChanged.isEmpty() && page.canCarryOn(), what + "the question is asked");
         fs::rename(target, away);
         seabass::gui::StickEvents::instance().announceStickGone(mount);
@@ -469,13 +465,12 @@ void aPulledRestoreOffersCarryOn(Case c)
         // SHOULD): a stick that does not answer is asked about.
         std::atomic<bool> letGo = false;
         RestoreStickBackupController::setPlayerCheckHookForTesting([&letGo] {
-            for (int i = 0; i < 500 && !letGo; ++i) {
-                QThread::msleep(10);
-            }
+            seabass::tests::holdUntil("the look for a player's changes, on a stick that does not answer",
+                                      [&letGo] { return letGo.load(); });
         });
         page.setPlayerCheckLimitForTesting(200);
         page.carryOn();
-        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; }, 2000);
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 1; });
         const bool asked = playerChanged.contains(QStringLiteral("Not known: the USB Stick did not answer in time"));
         const bool offered = page.canCarryOn();
         letGo = true;
@@ -509,11 +504,11 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(cutAgain && runs == 2 && !outcomes.isEmpty() && outcomes.back() != QStringLiteral("done"),
                what + "the Carry On was cut", outcomes.join(QLatin1Char(',')).toStdString());
         f.putBack();
-        spinUntil([&] { return page.canCarryOn(); }, 500);
+        spinUntil([&] { return page.canCarryOn(); });
         expect(page.canCarryOn() && runs == 2, what + "back again: Carry On is offered again");
         writeFile(f.target / "PIONEER" / "rekordbox" / "export.pdb", std::string(5000, 'z'));
         page.carryOn();
-        spinUntil([&] { return !playerChanged.isEmpty() || runs > 2; }, 500);
+        spinUntil([&] { return !playerChanged.isEmpty() || runs > 2; });
         expect(playerChanged.contains(QStringLiteral("PIONEER/rekordbox/export.pdb")) && runs == 2,
                what + "the next Carry On still names the player's change", playerChanged.join(QLatin1Char(',')).toStdString());
         return;
@@ -552,7 +547,7 @@ void aPulledRestoreOffersCarryOn(Case c)
                what + "a report, if any, is not headed finished");
         if (pull) {
             f.putBack();
-            spinUntil([&] { return page.canCarryOn(); }, 500);
+            spinUntil([&] { return page.canCarryOn(); });
             expect(page.canCarryOn() && runs == 2, what + "back again: Carry On is offered again");
         }
         return;
@@ -689,7 +684,7 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
         fs::remove_all(f.target);
         f.putBack();
     }
-    spinUntil([&] { return page.canCarryOn(); }, 500);
+    spinUntil([&] { return page.canCarryOn(); });
     expect(page.canCarryOn(), what + "back, Carry On is offered");
     if (page.canCarryOn()) {
         page.carryOn();
@@ -814,7 +809,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
            what + "kept after the cut, with when it stopped, the backup and the mode");
 
     f.putBack();
-    spinUntil([&] { return page.canCarryOn(); }, 500);
+    spinUntil([&] { return page.canCarryOn(); });
     const QVariantMap shown = page.unfinishedRestoreFor(mount);
     expect(shown.value(QStringLiteral("found")).toBool()
                && shown.value(QStringLiteral("backupName")).toString() == QStringLiteral("SOURCE")
@@ -856,7 +851,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         const std::string goodBytes = readFile(f.archive);
         const auto goodUnchanged = [&] { return readFile(f.archive) == goodBytes; };
         backup.configure(QStringLiteral("SOURCE"), rekordbox, QString(), backupsQ);
-        spinUntil([&] { return !backup.busy(); }, 500);
+        spinUntil([&] { return !backup.busy(); });
         backup.backUp();
         spinABit();
         expect(askedTimes == 1 && asked.value(QStringLiteral("sameBackup")).toBool()
@@ -865,7 +860,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
                what + "backing up over the backup it came from asks first and writes nothing");
         // New Backup: that new file, never the good one the search finds.
         backup.backUpToNewFile();
-        spinUntil([&] { return !backup.busy(); }, 3000);
+        spinUntil([&] { return !backup.busy(); });
         expect(askedTimes == 1 && fs::exists(backups / "SOURCE (2).zip") && goodUnchanged(),
                what + "New Backup writes a new file and leaves the restored one as it was",
                backup.errorMessage().toStdString());
@@ -875,17 +870,17 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         // The answer is for one backup and one run: a typed name, Back It
         // Up Anyway, then the old name again asks again.
         backup.setBackupName(QStringLiteral("TEST"));
-        spinUntil([&] { return !backup.busy(); }, 500);
+        spinUntil([&] { return !backup.busy(); });
         backup.backUp();
         spinABit();
         expect(askedTimes == 2 && !asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy(),
                what + "a backup into another file asks too");
         backup.backUpAnyway();
-        spinUntil([&] { return !backup.busy(); }, 3000);
+        spinUntil([&] { return !backup.busy(); });
         expect(fs::exists(backups / "TEST.zip") && goodUnchanged(), what + "agreed, the typed name gets the backup",
                backup.errorMessage().toStdString());
         backup.setBackupName(QStringLiteral("SOURCE"));
-        spinUntil([&] { return !backup.busy(); }, 500);
+        spinUntil([&] { return !backup.busy(); });
         backup.backUp();
         spinABit();
         expect(askedTimes == 3 && asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
@@ -898,7 +893,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         expect(askedTimes == 4 && !asked.value(QStringLiteral("sameBackup")).toBool(),
                what + "a backup to a free name asks");
         backup.backUpAnyway();
-        spinUntil([&] { return !backup.busy(); }, 3000);
+        spinUntil([&] { return !backup.busy(); });
         const bool secondUnchanged = !fs::exists(backups / "SOURCE (2).zip")
             || fs::last_write_time(backups / "SOURCE (2).zip") == secondTime;
         expect(goodUnchanged() && secondUnchanged && backup.errorMessage().contains(QStringLiteral("Nothing was written")),
@@ -927,7 +922,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         const auto archiveSize = fs::file_size(f.archive);
         clone.configure(QStringLiteral("SOURCE"), pathToQString(f.target / "PIONEER"), QString(),
                         pathToQString(cloneTarget), QStringLiteral("COPY"), pathToQString(f.archive.parent_path()));
-        spinUntil([&] { return !clone.busy(); }, 3000);
+        spinUntil([&] { return !clone.busy(); });
         clone.start(false);
         spinABit();
         expect(askedTimes == 1 && asked.value(QStringLiteral("sameBackup")).toBool()
