@@ -663,6 +663,8 @@ private:
 // A change staged for Save on quit: "ok" saves, "fail" fails as a write
 // that could not be made, "held" waits for quitChangesGo and then saves.
 std::atomic<bool> quitChangesGo{false};
+// A "held" change is inside apply(): the save has taken it.
+std::atomic<bool> quitChangeHeld{false};
 class QuitChange : public seabass::gui::PendingChange
 {
 public:
@@ -677,9 +679,11 @@ public:
     seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
     {
         if (m_mode.startsWith(QLatin1String("held"))) {
+            quitChangeHeld = true;
             while (!quitChangesGo.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
+            quitChangeHeld = false;
         }
         if (m_mode == QLatin1String("fail")) {
             return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write the test change"));
@@ -896,6 +900,7 @@ public:
         return session && session->stage(std::make_unique<QuitChange>(mode));
     }
     Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
+    Q_INVOKABLE bool quitChangeIsHeld() const { return quitChangeHeld.load(); }
     // As an import that copies its tracks ahead (TrackImportController::
     // holdSaves): a Save of this stick's session is taken and runs later,
     // with runHeldSave(), or not at all, with dropHeldSave(why).

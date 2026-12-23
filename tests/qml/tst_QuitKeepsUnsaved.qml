@@ -352,11 +352,14 @@ TestCase {
         laterSaveStaysOpen(w, b);
     }
 
+    // A cancel is taken between changes: the one being written still lands.
     function test_aCancelledSaveOnQuit() {
         const a = stick("STICKA", "held");
+        verify(stickFixture.stageForQuit(a, "STICKA", "ok"), "one behind the change that waits");
         const w = openWindow();
         findChild(w, "quitDialog").saveRequested();
         verify(sessionOf(a).writing, "A saves");
+        tryVerify(() => stickFixture.quitChangeIsHeld(), 30000, "the first change is being written");
         sessionOf(a).cancelWrite();
         stickFixture.letQuitChangesGo(true);
         tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the save ends");
@@ -434,7 +437,7 @@ TestCase {
         const w = openWindow();
         findChild(w, "quitDialog").saveRequested();
         verify(sessionOf(a).writing, "A saves");
-        wait(200);
+        tryVerify(() => stickFixture.quitChangeIsHeld(), 30000, "the change that waits is being written");
         sessionOf(a).cancelWrite();
         stickFixture.letQuitChangesGo(true);
         tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the save ends");
