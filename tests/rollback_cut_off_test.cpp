@@ -877,11 +877,13 @@ int main(int argc, char **argv)
                 });
             };
             const auto two = [&] {
-                if (withLog) {
-                    leaveAsKilled(library, Two);
-                } else {
+                // The database itself must change, or it is not put back.
+                {
                     Connection connection(library.db, encrypted);
-                    connection.db.exec(Two);
+                    connection.db.exec(withLog ? TwoFirst : Two);
+                }
+                if (withLog) {
+                    leaveAsKilled(library, TwoSecond);
                 }
             };
             std::string said;
