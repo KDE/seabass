@@ -1734,6 +1734,12 @@ if(SEABASS_GUI AND Qt6_FOUND)
         target_link_libraries(undo_copy_bench PRIVATE seabass_edit Qt6::Core SQLite::SQLite3 ZLIB::ZLIB)
     endif()
 
+    # What the look at export.pdb before a Save after a cut-off one costs
+    # (#428). Not built by default and not a test.
+    add_executable(export_pdb_check_timing EXCLUDE_FROM_ALL tools/export_pdb_check_timing.cpp)
+    target_include_directories(export_pdb_check_timing PRIVATE src)
+    target_link_libraries(export_pdb_check_timing PRIVATE seabass_edit)
+
     # Times a catalog read stage by stage (Tracks, Cues, Full) through the
     # GUI's own cache against a real stick, read-only. The evidence for the
     # progressive read: what a page pays before it can show a track.
