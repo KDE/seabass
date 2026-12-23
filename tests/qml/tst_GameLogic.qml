@@ -945,4 +945,131 @@ TestCase {
         compare(s.trawler.phase, "done");
         verify(s.trawler.x > s.trawler.from + 200);
     }
+
+    // ---- the U-boat level
+    function uboatState() {
+        const s = Logic.newState(3, 0, 9, "normal");
+        clearField(s);
+        s.harpoonItems = [];
+        s.mines = [];
+        s.cam = 300;
+        s.fish.x = 410;
+        s.fish.y = 80;
+        return s;
+    }
+
+    function torpedoes(s) {
+        return s.inks.filter(k => k.kind === "torpedo");
+    }
+
+    function test_sonarPingThatTouchesTheFishLaunchesATorpedo() {
+        const s = uboatState();
+        s.t = 149;
+        let seen = false;
+        let launched = false;
+        for (let i = 0; i < 400 && !launched; ++i) {
+            Logic.step(s, idle);
+            seen = seen || s.sonar.ring !== null;
+            launched = torpedoes(s).length > 0;
+        }
+        verify(seen, "a ring went out");
+        verify(launched, "the ring found the fish and a torpedo followed");
+    }
+
+    function test_sonarMissesAFishThatIsFarAway() {
+        const s = uboatState();
+        s.t = 149;
+        s.fish.y = 170;
+        s.sonar.pings = 0;           // the ring starts at y 40, x at the right edge
+        s.fish.x = s.cam + 4;
+        s.fish.vx = 0;
+        for (let i = 0; i < 100; ++i) {
+            s.fish.x = s.cam + 4;
+            s.fish.y = 80;
+            Logic.step(s, idle);
+        }
+        // the fish is 300 px from the origin: the ring has not reached it yet
+        compare(torpedoes(s).length, 0);
+    }
+
+    function test_torpedoHurtsTheFish() {
+        const s = uboatState();
+        s.t = 1;
+        const air = s.air;
+        Logic.shootTorpedo(s, s.fish.x + 40, s.fish.y + 6, s.fish.x, s.fish.y + 6, 2.4);
+        for (let i = 0; i < 40 && s.air === air; ++i) {
+            Logic.step(s, idle);
+        }
+        verify(s.air < air);
+    }
+
+    function test_aMineBlastsNearbyEnemiesAndTheFish() {
+        const s = uboatState();
+        s.t = 1;
+        s.mines = [{ x: s.fish.x + 60, y: s.fish.y + 6, loose: false }];
+        s.enemies = [Logic.makeEnemy({ type: "shark", x: s.fish.x + 70, y: s.fish.y }, 0, "normal")];
+        s.shots = [{ x: s.fish.x + 50, y: s.fish.y + 6, life: 10, harpoon: false }];
+        const air = s.air;
+        for (let i = 0; i < 6; ++i) {
+            Logic.step(s, idle);
+        }
+        compare(s.mines.length, 0);
+        compare(s.enemies.length, 0);
+        compare(s.air, air);          // the fish was out of reach
+    }
+
+    function test_touchingAMineHurts() {
+        const s = uboatState();
+        s.t = 1;
+        s.mines = [{ x: s.fish.x + 6, y: s.fish.y + 6, loose: false }];
+        const air = s.air;
+        Logic.step(s, idle);
+        compare(s.mines.length, 0);
+        verify(s.air < air);
+    }
+
+    function test_depthChargesDropInBursts() {
+        const s = uboatState();
+        s.t = 209;
+        s.fish.y = 160;
+        Logic.step(s, idle);
+        compare(s.charges.length, 3);
+        s.charges.forEach(c => verify(c.y < 10));
+    }
+
+    function test_uboatWeakSpotTakesDouble() {
+        const hit = (y) => {
+            const s = bossState("normal", 3);
+            const b = s.boss;
+            b.intro = 0;
+            b.timer = 9999;
+            const hp = b.hp;
+            const bb = Logic.bossBox(b);
+            s.fish.y = 80;
+            s.shots = [{ x: bb.x - 2, y: y(bb), life: 10, harpoon: false }];
+            Logic.step(s, idle);
+            return hp - b.hp;
+        };
+        const top = hit(bb => bb.y + 3);
+        const bottom = hit(bb => bb.y + bb.h - 3);
+        compare(top, 2 * bottom);
+    }
+
+    function test_uboatFiresATelegraphedTorpedo() {
+        const s = bossState("normal", 3);
+        const b = s.boss;
+        compare(b.type, "uboat");
+        b.intro = 0;
+        b.attacks = 0;
+        b.timer = 1;
+        Logic.step(s, idle);
+        verify(b.warn > 0, "it warns first");
+        let fired = false;
+        for (let i = 0; i < 40 && !fired; ++i) {
+            s.fish.y = 80;
+            Logic.step(s, idle);
+            fired = torpedoes(s).length > 0;
+        }
+        verify(fired);
+    }
 }

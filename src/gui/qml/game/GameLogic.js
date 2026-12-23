@@ -124,6 +124,10 @@ function newState(levelIndex, pearls, air, difficulty) {
         cave: null,           // the treasure cave, once the fish has found it (see enterCave)
         boss: null,           // the end of level boss, once the fish is near the end
         trawler: newTrawler(level),
+        sonar: level.sonar ? { ring: null, warns: [], pings: 0 } : null,   // see stepHazards
+        mines: (level.mines || []).map(m => ({ x: m[0], y: m[1], loose: false })),
+        charges: [],          // depth charges falling: {x, y, fuse}
+        blasts: [],           // explosions for the view: {x, y, r, age}
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
         floating: 0,          // ticks the dead fish has lain at the surface
@@ -687,7 +691,9 @@ function step(state, input) {
             const bb = bossBox(state.boss)
             if (overlaps(s.x - 3, s.y - 2, 6, 4, bb.x, bb.y, bb.w, bb.h)) {
                 s.life = 0
-                hitBoss(state, s.harpoon ? harpoonDamage : 1, events)
+                // The U-boat's weak spot is the conning tower and hatch, the top of it.
+                const weak = state.boss.type === "uboat" && s.y < bb.y + bb.h * 0.4 ? 2 : 1
+                hitBoss(state, (s.harpoon ? harpoonDamage : 1) * weak, events)
             }
         }
         for (const e of state.enemies) {
@@ -730,6 +736,10 @@ function step(state, input) {
     if (state.boss) {
         updateBoss(state, box, events)
     }
+    if (state.status === "over") {
+        return events
+    }
+    stepHazards(state, box, events)
     if (state.status === "over") {
         return events
     }
@@ -857,6 +867,7 @@ function bossBox(b) {
 const bossTypes = {
     orca: { name: "Orca", w: 64, h: 30, hp: 0.85 },
     ship: { name: "Ghost ship", w: 64, h: 44, hp: 1.0 },
+    uboat: { name: "U-boat", w: 72, h: 32, hp: 0.8 },
     kraken: { name: "Kraken", w: bossWidth, h: bossHeight, hp: 1.0 }
 }
 
@@ -902,18 +913,134 @@ function updateInks(state, box, events) {
         k.x += k.vx
         k.y += k.vy
         k.life -= 1
-        if (overlaps(box.x, box.y, box.w, box.h, k.x - 2, k.y - 2, 4, 4)) {
+        const r = k.kind === "torpedo" ? 4 : 2
+        if (overlaps(box.x, box.y, box.w, box.h, k.x - r, k.y - r, 2 * r, 2 * r)) {
             k.life = 0
             hurtFish(state, events)
         }
         for (const s of state.shots) {
-            if (s.life > 0 && !s.harpoon && overlaps(s.x - 2, s.y - 2, 4, 4, k.x - 3, k.y - 3, 6, 6)) {
+            if (s.life > 0 && !s.harpoon && overlaps(s.x - 2, s.y - 2, 4, 4, k.x - r - 1, k.y - r - 1, 2 * r + 2, 2 * r + 2)) {
                 s.life = 0
                 k.life = 0
             }
         }
     }
     state.inks = state.inks.filter(k => k.life > 0 && k.y > -10 && k.y < Levels.height + 10)
+}
+
+// A torpedo is an ink pellet that is bigger and slower to dodge: bubbles still stop it.
+function shootTorpedo(state, x, y, tx, ty, speed) {
+    shootInk(state, x, y, tx, ty, speed)
+    const k = state.inks[state.inks.length - 1]
+    k.kind = "torpedo"
+    k.life = 320
+}
+
+// ---- The U-boat level: sonar, mines on chains and depth charges. Everything is
+// driven by state.t, so it is the same every run.
+const sonarEvery = 150
+const sonarSpeed = 2.4
+const sonarReach = 340
+const sonarWarn = 30
+const chargeEvery = 210
+
+// A blast at (x, y): enemies within r are lost, the fish is hurt within r too.
+function detonate(state, x, y, r, events) {
+    state.blasts.push({ x: x, y: y, r: r, age: 0 })
+    events.push("pop")
+    for (const e of state.enemies) {
+        if (e.dead) {
+            continue
+        }
+        const b = enemyBox(e)
+        if (Math.abs(b.x + b.w / 2 - x) < r && Math.abs(b.y + b.h / 2 - y) < r) {
+            e.dead = true
+            state.score += 50
+        }
+    }
+    const f = fishBox(state.fish)
+    if (Math.abs(f.x + f.w / 2 - x) < r * 0.8 && Math.abs(f.y + f.h / 2 - y) < r * 0.8) {
+        hurtFish(state, events)
+    }
+}
+
+function stepHazards(state, box, events) {
+    const level = state.level
+    const quiet = !!state.boss
+    const cx = box.x + box.w / 2
+    const cy = box.y + box.h / 2
+
+    const sn = state.sonar
+    if (sn && !quiet) {
+        if (state.t >= 90 && state.t % sonarEvery === 0) {
+            sn.ring = { x: state.cam + Levels.width, y: 40 + (sn.pings % 4) * 30, r: 0, hit: false }
+            sn.pings += 1
+        }
+        const ring = sn.ring
+        if (ring) {
+            ring.r += sonarSpeed
+            const d = Math.sqrt((cx - ring.x) * (cx - ring.x) + (cy - ring.y) * (cy - ring.y))
+            if (!ring.hit && Math.abs(d - ring.r) < 5) {
+                ring.hit = true
+                sn.warns.push({ x: cx, y: cy, ox: ring.x, oy: ring.y, age: 0 })
+            }
+            if (ring.r > sonarReach) {
+                sn.ring = null
+            }
+        }
+    }
+    if (sn) {
+        for (const w of sn.warns) {
+            w.age += 1
+            if (w.age === sonarWarn) {
+                shootTorpedo(state, w.ox, w.oy, w.x, w.y, 2.4)
+            }
+        }
+        sn.warns = sn.warns.filter(w => w.age < sonarWarn)
+    }
+
+    for (const m of state.mines) {
+        if (m.loose) {
+            m.x -= 0.3
+            m.y = Math.min(Levels.floorTop - 6, m.y + 0.2)
+        }
+        let boom = overlaps(box.x, box.y, box.w, box.h, m.x - 6, m.y - 6, 12, 12)
+        for (const s of state.shots) {
+            if (!boom && s.life > 0 && overlaps(s.x - 2, s.y - 2, 4, 4, m.x - 6, m.y - 6, 12, 12)) {
+                s.life = 0
+                boom = true
+            }
+        }
+        if (boom) {
+            m.gone = true
+            detonate(state, m.x, m.y, 40, events)
+        }
+    }
+    state.mines = state.mines.filter(m => !m.gone)
+
+    if (level.charges && !quiet && !(state.cave && state.cave.active)
+            && state.t >= 120 && state.t % chargeEvery === 0) {
+        const burst = Math.floor(state.t / chargeEvery)
+        for (let i = 0; i < 3; i++) {
+            state.charges.push({ x: state.cam + 40 + (burst * 97) % 160 + i * 45, y: -8,
+                                 fuse: 60 + (burst * 37 + i * 23) % 80 })
+        }
+    }
+    for (const c of state.charges) {
+        c.y += 1.4
+        const hitFish = overlaps(box.x, box.y, box.w, box.h, c.x - 4, c.y - 4, 8, 8)
+        if (hitFish || c.y >= c.fuse || c.y >= Levels.floorTop) {
+            c.gone = true
+            detonate(state, c.x, c.y, 30, events)
+        }
+    }
+    state.charges = state.charges.filter(c => !c.gone)
+
+    for (const b of state.blasts) {
+        b.age += 1
+    }
+    state.blasts = state.blasts.filter(b => b.age < 10)
+    state.enemies = state.enemies.filter(e => !e.dead)
 }
 
 function updateBoss(state, box, events) {
@@ -938,6 +1065,8 @@ function updateBoss(state, box, events) {
         updateOrca(state, box, events)
     } else if (b.type === "ship") {
         updateShip(state, events)
+    } else if (b.type === "uboat") {
+        updateUboat(state, events)
     } else {
         updateKraken(state, box, events)
     }
@@ -1083,6 +1212,39 @@ function updateShip(state, events) {
             for (const d of [-40, 0, 40]) {
                 const x = Math.max(state.cam + 10, fish.x + 15 + d)
                 shootInk(state, x, 8, x, 200, 1.8)
+            }
+        }
+    }
+}
+
+// The U-boat: glides up and down, telegraphs a torpedo (or two), drops mines.
+function updateUboat(state, events) {
+    const b = state.boss
+    const fish = state.fish
+    b.y = 50 + Math.sin(state.t / 70) * 40
+    b.x = bossHome(state) + 5 + Math.sin(state.t / 90) * 5
+    b.timer -= 1
+    if (b.timer <= 0) {
+        b.timer = b.rate
+        const kind = b.attacks % 3
+        b.attacks += 1
+        if (kind === 1) {
+            const loose = state.mines.filter(m => m.loose).length
+            if (loose < 4) {
+                state.mines.push({ x: b.x + 10, y: b.y + b.h, loose: true })
+            }
+        } else {
+            b.warn = 30
+            b.warnY = fish.y + 8
+            b.volley = kind === 2 ? 2 : 1
+        }
+    }
+    if (b.warn > 0) {
+        b.warn -= 1
+        if (b.warn === 0) {
+            const spread = b.volley === 2 ? [-18, 18] : [0]
+            for (const d of spread) {
+                shootTorpedo(state, b.x, b.y + b.h / 2, b.x - 200, b.warnY + d, 2.4)
             }
         }
     }

@@ -12,7 +12,7 @@ TestCase {
     name: "GameLevels"
 
     function test_atLeastThreeLevelsAllValid() {
-        verify(Levels.levels.length >= 3);
+        verify(Levels.levels.length >= 4);
         compare(Levels.validateAll(), "");
     }
 
@@ -77,7 +77,7 @@ TestCase {
     }
 
     function test_everyLevelHasABoss() {
-        const want = ["orca", "ship", "kraken"];
+        const want = ["orca", "ship", "kraken", "uboat"];
         for (let i = 0; i < Levels.levels.length; ++i) {
             compare(Levels.levels[i].boss, want[i]);
         }

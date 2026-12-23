@@ -17,7 +17,10 @@
 //   powerups  {type: shield | fin | magnet | air | rapid, x, y}
 //   harpoons  {x, y} pickups; at least two, they are what hurts the kraken most
 //   rocks     [x, width, height] on the sea floor (decoration, eel homes)
-//   boss      orca | ship | kraken: the enemy at the end of the level
+//   boss      orca | ship | kraken | uboat: the enemy at the end of the level
+//   sonar     true: a ring sweeps in every few seconds; if it touches the fish a torpedo follows
+//   charges   true: depth charges drop from above in bursts
+//   mines     [x, y] floating mines on chains
 //   cave      {x, style}: a hidden hole in the sea floor, just behind a rock; inside
 //             is a treasure room, left again against a time limit
 //
@@ -124,6 +127,33 @@ const levels = [
         boss: "kraken",
         cave: { x: 1768, style: "rock" },
         rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
+    },
+    {
+        id: "uboat",
+        title: "The U-boat",
+        length: 3800,
+        current: -0.034,
+        pearls: [].concat(row(220, 540, 28, 90, 30), row(760, 1120, 30, 120, 25), row(1300, 1680, 30, 70, 30),
+                          row(1950, 2350, 30, 100, 35), row(2550, 2950, 30, 60, 25), row(3150, 3500, 30, 110, 30)),
+        enemies: [
+            { type: "shark", x: 420, y: 90 }, { type: "angler", x: 620, y: 140 }, { type: "squid", x: 840, y: 60 },
+            { type: "nautilus", x: 980, y: 100 }, { type: "shark", x: 1180, y: 110 }, { type: "angler", x: 1400, y: 140 },
+            { type: "squid", x: 1560, y: 50 }, { type: "nautilus", x: 1700, y: 80 }, { type: "shark", x: 1900, y: 70 },
+            { type: "angler", x: 2080, y: 140 }, { type: "squid", x: 2250, y: 90 }, { type: "nautilus", x: 2400, y: 120 },
+            { type: "shark", x: 2620, y: 100 }, { type: "angler", x: 2800, y: 140 }, { type: "squid", x: 2980, y: 60 },
+            { type: "nautilus", x: 3150, y: 90 }, { type: "shark", x: 3300, y: 80 }, { type: "angler", x: 3450, y: 140 }
+        ],
+        harpoons: [{ x: 700, y: 90 }, { x: 1500, y: 100 }, { x: 2200, y: 70 }, { x: 2900, y: 100 }, { x: 3400, y: 80 }],
+        powerups: [
+            { type: "air", x: 800, y: 100 }, { type: "shield", x: 1450, y: 90 }, { type: "magnet", x: 2100, y: 100 },
+            { type: "air", x: 2700, y: 80 }, { type: "fin", x: 3250, y: 100 }
+        ],
+        boss: "uboat",
+        cave: { x: 1900, style: "rock" },
+        sonar: true,
+        charges: true,
+        mines: [[600, 110], [900, 80], [1250, 120], [1600, 100], [2000, 90], [2350, 115], [2750, 95], [3100, 105], [3350, 85]],
+        rocks: [[450, 60, 20], [1050, 48, 30], [1800, 70, 24], [2500, 54, 28], [3000, 60, 32]]
     }
 ]
 
@@ -183,7 +213,7 @@ function validate(level) {
             return "harpoon out of the water at " + h.x
         }
     }
-    if (["orca", "ship", "kraken"].indexOf(level.boss) < 0) {
+    if (["orca", "ship", "kraken", "uboat"].indexOf(level.boss) < 0) {
         return "unknown boss " + level.boss
     }
     if (!level.cave || (level.cave.style !== "rock" && level.cave.style !== "wreck")) {
