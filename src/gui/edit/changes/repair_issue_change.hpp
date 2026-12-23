@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include "domain/library_consistency.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -31,12 +32,18 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // The survivor's cues as the stick has them now, against the ones the
+    // merge was worked out from (#424). Read before anything of the save
+    // is written, so a write of this save never counts as a change.
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return m_sinceStaged != SinceStaged::Same; }
 
 private:
     QString m_path;
     domain::LibraryConsistencyIssue m_issue;
     int m_itemCountHint;
+    SinceStaged m_sinceStaged = SinceStaged::Same;
 };
 
 }  // namespace seabass::gui

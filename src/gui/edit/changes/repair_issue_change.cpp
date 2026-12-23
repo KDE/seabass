@@ -150,10 +150,32 @@ std::vector<BackupTarget> RepairIssueChange::filesToBackup(SaveContext &ctx) con
     return targets;
 }
 
+void RepairIssueChange::beforeSave(SaveContext &ctx)
+{
+    m_sinceStaged = SinceStaged::Same;
+    // Only a cue write can lose what a player set on the survivor; the
+    // broken rows' files are gone, so no player plays and edits them.
+    if (!m_issue.survivor || m_issue.survivorCues.empty()) {
+        return;
+    }
+    domain::Track row = *m_issue.survivor;
+    row.format = issueFormat(m_issue).toStdString();
+    m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row);
+}
+
 ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
 {
     if (!m_issue.survivor) {
         return ChangeOutcome::failure("This row has no survivor to repair onto.");
+    }
+    // The survivor's cues changed on the stick since the page worked out
+    // the merge (#424): writing it would drop what changed. The whole
+    // repair is left alone, the broken rows with it, and named.
+    if (m_sinceStaged != SinceStaged::Same) {
+        domain::Track row = *m_issue.survivor;
+        row.format = issueFormat(m_issue).toStdString();
+        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), "consistency");
+        return ChangeOutcome::leaveAlone();
     }
     const QString format = issueFormat(m_issue);
     const auto &survivor = *m_issue.survivor;
