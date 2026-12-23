@@ -14,6 +14,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/own_folder.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::gui
@@ -169,10 +170,15 @@ void FormatWriteSession::noteItemApplied()
 std::optional<std::uintmax_t> FormatWriteSession::walBytesOf(const std::string &dbFile)
 {
     const fs::path wal = pathFromUtf8(dbFile + "-wal");
-    std::error_code ec;
-    if (!fs::exists(wal, ec)) {
-        return ec ? std::nullopt : std::optional<std::uintmax_t>(0);
+    const infrastructure::Looked looked = infrastructure::lookAt(wal);
+    if (looked.notThere()) {
+        return std::optional<std::uintmax_t>(0);
     }
+    // A folder in its place is no log, and Windows gives it a size of 0 (#415).
+    if (!looked.isFile()) {
+        return std::nullopt;
+    }
+    std::error_code ec;
     const auto size = fs::file_size(wal, ec);
     return ec ? std::nullopt : std::optional<std::uintmax_t>(size);
 }

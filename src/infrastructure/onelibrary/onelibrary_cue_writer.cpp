@@ -3769,12 +3769,12 @@ std::optional<std::uint64_t> OneLibraryCueWriter::foldLogOf(const std::string &d
         // Cannot even open it: the measurement below still says what is left.
     }
     const fs::path wal = pathFromUtf8(dbPath + "-wal");
-    const bool walThere = fs::exists(wal, ec);
-    if (ec) {
-        return std::nullopt;
-    }
-    if (!walThere) {
+    const Looked log = lookAt(wal);
+    if (log.notThere()) {
         return 0;  // one file again
+    }
+    if (!log.isFile()) {
+        return std::nullopt;  // a folder in its place has a size of 0 on Windows (#415)
     }
     const std::uintmax_t left = fs::file_size(wal, ec);
     return ec ? std::optional<std::uint64_t>{} : std::optional<std::uint64_t>{left};
@@ -3833,15 +3833,19 @@ void OneLibraryCueWriter::finishWriting()
     // on a device that is gone.
     std::error_code dbEc;
     const bool dbThere = fs::is_regular_file(m_dbFile, dbEc) && !dbEc;
-    const bool walThere = fs::exists(wal, ec);
+    // Known only when it is cleanly gone or a file that gives its size:
+    // Windows gives a folder in its place a size of 0 (#415).
+    const Looked log = lookAt(wal);
+    bool known = log.notThere();
     std::uintmax_t remaining = 0;
-    if (!ec && walThere) {
+    if (log.isFile()) {
         remaining = fs::file_size(wal, ec);
+        known = !ec;
         if (ec) {
             remaining = 0;  // file_size's failure value is uintmax_t(-1), not a byte count
         }
     }
-    if (dbThere && !ec && remaining == 0) {
+    if (dbThere && known && remaining == 0) {
         // The library is one file again. A -wal that is simply gone is the
         // ordinary outcome, not a fault: the close folded it.
         fs::remove(wal, ec);
@@ -3856,7 +3860,7 @@ void OneLibraryCueWriter::finishWriting()
     throw OneLibraryLogNotFolded(
         !dbThere ? std::string("exportLibrary.db is no longer where Device Library Plus wrote it, so the save "
                                "cannot say its rows are in the library (did the stick go away?)")
-        : ec     ? std::string("could not tell whether Device Library Plus still has a write-ahead log beside "
+        : !known ? std::string("could not tell whether Device Library Plus still has a write-ahead log beside "
                                "exportLibrary.db, so the save cannot say its rows are in the library")
                  : "Device Library Plus kept " + std::to_string(remaining)
                        + " bytes in its write-ahead log; those rows are not in exportLibrary.db and a player "
