@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "application/ports/library_edit_lock_store.hpp"
@@ -528,12 +529,17 @@ public:
                                            LibraryReader reader = LibraryReader::Save);
     // Why a save of the stick at `ownRoot` whose changes read the
     // libraries at `paths` may not start now: a session saves the stick
-    // one of them is on. Places on the own stick never refuse. What, why
+    // one of them is on, or a direct write has it. Places on the own stick never refuse. What, why
     // and what next; empty when nothing stands in the way.
-    QString librarySourceRefusal(const QStringList &paths, const QString &ownRoot) const;
+    QString librarySourceRefusal(const QStringList &paths, const QString &ownRoot);
     // Why a save of the stick at `root` may not start now: another save
     // reads its library (holdLibraryReads). Empty when none does.
     QString libraryReadRefusal(const QString &root) const;
+    // The same for a direct write to the library (enterDirectWrite()):
+    // only a save that reads it refuses one.
+    QString libraryReadBySaveRefusal(const QString &libraryId, const QString &stickLabel);
+    // The ids of the libraries whose catalog folder is among `paths`.
+    std::set<QString> librariesAt(const QStringList &paths);
     // What is known of the stick at a root: an id, and whether that id
     // tells one stick from every other. Strong: a filesystem UUID, a
     // hardware serial, or an opened folder's own id, as the stick list has

@@ -2589,6 +2589,65 @@ void twoSavesCopyingFromEachOtherDoNotBothRun()
     closeSessions({&f.stickA, &f.stickB});
 }
 
+// A direct write (Check and Repair, for one) and a save that copies from
+// its stick keep off each other (#371), whichever began first: a copy would
+// take a half-written library. One that writes nothing a reader reads
+// (ExclusiveOfWrites) goes beside the save, and so does one of the stick
+// that is written.
+void aDirectWriteAndASaveCopyingFromItsStickKeepOffEachOther()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString idA = libraryIdOf(f.stickA);
+    seabass::gui::LibraryEditSession *b =
+        registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), pathToQString(f.stickB / "PIONEER"));
+    auto gate = std::make_shared<ReadGate>();
+    expect(b->stage(std::make_unique<ReadsLibraryChange>(
+               QStringLiteral("test:b-from-a"), QStringList{pathToQString(f.stickA / "PIONEER")}, gate)),
+           "B's export from A is staged");
+    QSignalSpy finished(b, &seabass::gui::LibraryEditSession::saveFinished);
+    using Hold = seabass::gui::DirectWriteHold;
+
+    Hold repair;
+    expect(!repair.acquire({idA}, QStringLiteral("STICKA"), {}).has_value(), "a task writes to A");
+    b->save();
+    const QString error = lastSaveSummary(finished, 1).value("error").toString();
+    expect(error == QStringLiteral("Not saved: these changes copy tracks with their cue points and analysis from STICKA, "
+                                   "and another Seabass task is writing to it right now. A copy now would take a "
+                                   "half-written library. Nothing was written: save again when that task is done."),
+           "B's save is refused, saying why", error.toStdString());
+    expect(!b->writing() && b->pendingCount() == 1, "nothing of B is written, the export stays staged");
+    repair.release();
+
+    Hold listen;
+    expect(!listen.acquire({idA}, QStringLiteral("STICKA"), {}, {}, {}, Hold::Kind::ExclusiveOfWrites).has_value(),
+           "a task that changes no library has A");
+    b->save();
+    expect(spinUntil([&] { return gate->entered.load(); }), "B's save runs beside it, and reads A");
+    listen.release();
+
+    QSignalSpy said(registry, &EditSessionRegistry::directWriteRefused);
+    const auto refused = repair.acquire({idA}, QStringLiteral("STICKA"), {});
+    const QString why = QStringLiteral("Not started: Seabass is saving changes to STICKB right now that copy tracks from "
+                                       "STICKA, and a write to STICKA now would change what that save copies. Nothing "
+                                       "was written: try again when that save is done.");
+    expect(refused.has_value() && refused->message == why, "a write to A is refused meanwhile, saying why",
+           refused ? refused->message.toStdString() : std::string("not refused"));
+    expect(said.size() == 1 && said.first().value(1).toString() == why, "and the window shows it");
+    expect(!listen.acquire({idA}, QStringLiteral("STICKA"), {}, {}, {}, Hold::Kind::ExclusiveOfWrites).has_value(),
+           "one that changes no library is not");
+    listen.release();
+    repair.release();
+
+    gate->go = true;
+    const QVariantMap saved = lastSaveSummary(finished, 2);
+    expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1, "B's save is whole",
+           saved.value("error").toString().toStdString());
+    expect(!repair.acquire({idA}, QStringLiteral("STICKA"), {}).has_value(), "then A may be written");
+    repair.release();
+    closeSessions({&f.stickA, &f.stickB});
+}
+
 // What does not hold a save back (#371): a change reading its own stick's
 // library (a folder of the same stick imported) never refuses its own
 // save, and a plain import reading only a stick's audio files neither
@@ -3038,6 +3097,7 @@ int main(int argc, char **argv)
     eachBeatGridActionIsSaidAsWhatItDoes();
     aSaveCopyingFromAStickBeingSavedIsRefused();
     twoSavesCopyingFromEachOtherDoNotBothRun();
+    aDirectWriteAndASaveCopyingFromItsStickKeepOffEachOther();
     readsThatDoNotHoldASaveBack();
     saveAllSavesAStickBeforeOneCopyingFromIt();
     saveAllWithTwoCopyingFromEachOther();

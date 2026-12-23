@@ -1955,7 +1955,38 @@ bool onRoot(const QString &path, const QString &root)
 }
 }  // namespace
 
-QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, const QString &ownRoot) const
+std::set<QString> EditSessionRegistry::librariesAt(const QStringList &paths)
+{
+    // Asked of each stick once: a save of many tracks names it many times.
+    std::set<QString> roots;
+    std::set<QString> ids;
+    for (const QString &path : paths) {
+        const QString root = mountPointForPath(path);
+        if (root != path && roots.insert(root).second) {
+            ids.insert(libraryIdForPath(path));
+        }
+    }
+    return ids;
+}
+
+QString EditSessionRegistry::libraryReadBySaveRefusal(const QString &libraryId, const QString &stickLabel)
+{
+    for (const auto &[key, reads] : m_libraryReads) {
+        if (reads.reader != LibraryReader::Save || reads.readerId == libraryId || !librariesAt(reads.paths).contains(libraryId)) {
+            continue;
+        }
+        const QString reader = stickNameFor(reads.readerId, reads.readerLabel);
+        const QString name = stickNameFor(libraryId, stickLabel);
+        return QStringLiteral("Not started: Seabass is saving changes to %1 right now that copy tracks from %2, and a "
+                              "write to %2 now would change what that save copies. Nothing was written: try again when "
+                              "that save is done.")
+            .arg(reader.isEmpty() ? QStringLiteral("another stick") : reader,
+                 name.isEmpty() ? QStringLiteral("this stick") : name);
+    }
+    return {};
+}
+
+QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, const QString &ownRoot)
 {
     for (const QString &path : paths) {
         if (path.isEmpty() || onRoot(path, ownRoot)) {
@@ -1982,6 +2013,28 @@ QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, cons
                                   "half-written library. Nothing was written: save again when that save is done.")
                 .arg(name);
         }
+    }
+    // Nor while a direct write has it (Check and Repair, for one). Not one
+    // that changes nothing a reader reads, or only reads that stick itself.
+    const bool anyWrite = std::any_of(m_directHolds.begin(), m_directHolds.end(),
+                                      [](const auto &one) { return one.second.writes > 0; });
+    const QString own = ownRoot.isEmpty() || !anyWrite ? QString() : libraryIdForPath(ownRoot);
+    for (const QString &id : anyWrite ? librariesAt(paths) : std::set<QString>{}) {
+        const auto it = m_directHolds.find(id);
+        if (id.isEmpty() || id == own || it == m_directHolds.end() || it->second.writes == 0
+            || it->second.writeKind == HoldKind::ExclusiveOfWrites || m_pulledWrites.count(id) == 0) {
+            continue;
+        }
+        QString name = stickNameFor(id, it->second.jobLabel);
+        if (name.isEmpty()) {
+            for (const auto &note : it->second.notes) {
+                name = name.isEmpty() ? note.label : name;
+            }
+        }
+        return QStringLiteral("Not saved: these changes copy tracks with their cue points and analysis from %1, and "
+                              "another Seabass task is writing to it right now. A copy now would take a half-written "
+                              "library. Nothing was written: save again when that task is done.")
+            .arg(name.isEmpty() ? QStringLiteral("the other stick") : name);
     }
     return {};
 }
@@ -2182,6 +2235,13 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
         const QString sentence = heldInProcessSentence(libraryId, stickLabel) + nothingWrittenSentence(libraryId);
         emit directWriteRefused(libraryId, sentence, QStringLiteral("held"));
         return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+    }
+    // Nor while a save of another stick copies from this one (#371).
+    if (writesStick && kind != HoldKind::ExclusiveOfWrites) {
+        if (const QString sentence = libraryReadBySaveRefusal(libraryId, stickLabel); !sentence.isEmpty()) {
+            emit directWriteRefused(libraryId, sentence, QStringLiteral("held"));
+            return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+        }
     }
     const bool ownsAlready = (session && session->lockHeld()) || holds.any();
     if (!ownsAlready) {
