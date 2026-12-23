@@ -44,6 +44,10 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
     if (!existsAsWindowsSaysIt(safe, ec)) {
         return static_cast<bool>(ec);
     }
+    // A folder in its place: Windows gives it a size of 0, without an error.
+    if (std::filesystem::status(safe, ec).type() != std::filesystem::file_type::regular) {
+        return true;
+    }
     const std::uintmax_t size = std::filesystem::file_size(safe, ec);
     if (ec) {
         return true;
