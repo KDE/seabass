@@ -9,7 +9,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
-#include <QThread>
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +33,7 @@
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using seabass::gui::CloneStickController;
@@ -63,14 +63,7 @@ QByteArray sha(const fs::path &path)
 template<typename Done>
 void waitFor(Done done)
 {
-    for (int i = 0; i < 6000; ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents);
-        if (done()) {
-            return;
-        }
-        QThread::msleep(10);
-    }
-    assert(false && "the controller never settled");
+    assert(seabass::tests::waitUntil(done) && "it ends");
 }
 
 // The page, as one visit to it.

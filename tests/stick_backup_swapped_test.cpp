@@ -36,6 +36,7 @@
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using seabass::gui::EditSessionRegistry;
@@ -149,14 +150,8 @@ struct Fixture
     void settle()
     {
         const int before = previews;
-        for (int i = 0; i < 3000; ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
-            if (previews > before && !page->previewing() && !page->busy()) {
-                return;
-            }
-        }
-        assert(false && "the controller never settled");
+        assert(seabass::tests::waitUntil([&] { return previews > before && !page->previewing() && !page->busy(); })
+               && "the controller settles");
     }
     void backUp()
     {
@@ -411,11 +406,7 @@ void pulledDuringAClone()
         fs::create_directories(target);
         seabass::gui::CloneStickController clone;
         const auto wait = [&clone] {
-            for (int i = 0; i < 3000 && clone.busy(); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
-            assert(!clone.busy());
+            assert(seabass::tests::waitUntil([&] { return !clone.busy(); }) && "the page is done");
         };
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
                         QStringLiteral("TARGET"), pathToQString(f.backups));
@@ -519,11 +510,7 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
             wasCloning = clone.cloning();
         });
         const auto wait = [&clone] {
-            for (int i = 0; i < 3000 && clone.busy(); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
-            assert(!clone.busy());
+            assert(seabass::tests::waitUntil([&] { return !clone.busy(); }) && "the page is done");
         };
         const fs::path backups = written ? target / "Backups" : f.backups;
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
@@ -547,9 +534,18 @@ void pulledCloneRunsAgainWhenTheStickIsBack()
         goneAgain = c == Case::GoneAgainWhileChecked;
         seabass::gui::StickEvents::instance().announceStickBack(
             mount, QStringLiteral("hardware"), c == Case::OtherStickBack ? QStringLiteral("uuid-B") : QStringLiteral("uuid-A"));
-        for (int i = 0; i < 300 && runs < 2; ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
+        // Only the same stick, back clean, has it run again; for the others
+        // these three seconds show that nothing does.
+        seabass::tests::waitUntil([&] { return runs >= 2; },
+                                  c == Case::SameStickBack ? seabass::tests::HangLimitMs : 3000);
+        // Then for the answer each of them does get, however slow the check.
+        if (c == Case::ArchiveOnTarget) {
+            seabass::tests::waitUntil([&] { return clone.canCarryOn(); });
+        } else if (problems) {
+            seabass::tests::waitUntil(
+                [&] { return clone.errorMessage().contains(QStringLiteral("Check and Repair")); });
+        } else if (c != Case::OtherStickBack) {
+            seabass::tests::waitUntil([&] { return !clone.rerunForTesting().waiting(); });
         }
         wait();
         if (c == Case::ArchiveOnTarget) {
@@ -693,14 +689,18 @@ void pulledBackupRunsAgainWhenTheStickIsBack()
         f.plugInA();
         seabass::gui::StickEvents::instance().announceStickBack(
             mount, QStringLiteral("hardware"), c == Case::OtherStickBack ? QStringLiteral("uuid-B") : QStringLiteral("uuid-A"));
-        for (int i = 0; i < 300 && runs < 2; ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
+        // Only the same stick, back clean, has it run again; for the others
+        // these three seconds show that nothing does.
+        seabass::tests::waitUntil([&] { return runs >= 2; },
+                                  c == Case::SameStickBack ? seabass::tests::HangLimitMs : 3000);
+        // Then for the answer each of them does get, however slow the check.
+        if (c == Case::ArchiveOnTheStick) {
+            seabass::tests::waitUntil([&] { return page.canCarryOn(); });
+        } else if (c == Case::BackWithProblems) {
+            seabass::tests::waitUntil(
+                [&] { return page.errorMessage().contains(QStringLiteral("Check and Repair")); });
         }
-        for (int i = 0; i < 3000 && (page.busy() || page.previewing()); ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
-        }
+        expect(seabass::tests::waitUntil([&] { return !page.busy() && !page.previewing(); }), what + "the page is done");
         if (c == Case::SameStickBack) {
             expect(runs == 2 && readFile(archive) != before
                        // The fixture's catalogs are not real, so every run in this file
@@ -719,10 +719,7 @@ void pulledBackupRunsAgainWhenTheStickIsBack()
                    what + "back and clean: nothing runs by itself, Carry On is offered");
             const int previews = f.previews;
             page.carryOn();
-            for (int i = 0; i < 3000 && (f.previews == previews || page.previewing()); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
+            seabass::tests::waitUntil([&] { return f.previews > previews && !page.previewing(); });
             expect(f.previews > previews && runs == 1 && !page.canCarryOn(),
                    what + "Carry On reads the stick again and writes nothing until pressed");
         } else if (c == Case::BackWithProblems) {
@@ -740,14 +737,12 @@ void pulledBackupRunsAgainWhenTheStickIsBack()
     }
 }
 
-// Spins the event loop until `done` or about `ms` milliseconds.
+// Spins the event loop until `done`; what the case expects of it is checked
+// after. With a time of its own: a pause, in which nothing should happen.
 template<typename F>
-void spinUntil(F done, int ms = 5000)
+void spinUntil(F done, int ms = seabass::tests::HangLimitMs)
 {
-    for (int i = 0; i < ms / 10 && !done(); ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents);
-        QThread::msleep(10);
-    }
+    seabass::tests::waitUntil(done, ms);
 }
 
 // #232 S6 review: what a pulled backup does when the stick comes back to a

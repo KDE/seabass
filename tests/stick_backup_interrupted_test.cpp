@@ -7,7 +7,6 @@
 // (#255). "Cannot be recovered" is only for one that really is damaged.
 
 #include <QCoreApplication>
-#include <QThread>
 
 #include <cassert>
 #include <filesystem>
@@ -23,6 +22,7 @@
 #include "gui/stick_backup_controller.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using seabass::gui::pathToQString;
@@ -133,14 +133,8 @@ struct Fixture
     void settle()
     {
         const int before = previews;
-        for (int i = 0; i < 6000; ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
-            if (previews > before && !page->previewing() && !page->busy()) {
-                return;
-            }
-        }
-        assert(false && "the controller never settled");
+        assert(seabass::tests::waitUntil([&] { return previews > before && !page->previewing() && !page->busy(); })
+               && "the controller settles");
     }
     void addLongMusic() const
     {

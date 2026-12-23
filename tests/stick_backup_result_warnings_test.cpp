@@ -9,7 +9,6 @@
 // its other warnings not counted on top.
 
 #include <QCoreApplication>
-#include <QThread>
 
 #include <cassert>
 #include <filesystem>
@@ -28,6 +27,7 @@
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using namespace seabass::infrastructure::stick_backup;
@@ -97,14 +97,8 @@ struct Fixture
     void settle()
     {
         const int before = previews;
-        for (int i = 0; i < 6000; ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QThread::msleep(10);
-            if (previews > before && !page->previewing() && !page->busy()) {
-                return;
-            }
-        }
-        assert(false && "the controller never settled");
+        assert(seabass::tests::waitUntil([&] { return previews > before && !page->previewing() && !page->busy(); })
+               && "the controller settles");
     }
     void backUpAndSettle()
     {

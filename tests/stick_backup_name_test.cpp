@@ -12,7 +12,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
-#include <QThread>
 
 #include <cassert>
 #include <filesystem>
@@ -41,6 +40,7 @@
 #include "scratch_path.hpp"
 // Last: on Windows it brings in windows.h's macros.
 #include "folder_link.hpp"
+#include "wait_until.hpp"
 
 using namespace seabass::application;
 using seabass::gui::pathToQString;
@@ -72,14 +72,8 @@ QByteArray sha(const fs::path &path)
 void settle(StickBackupController &controller, int &previews)
 {
     const int before = previews;
-    for (int i = 0; i < 3000; ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents);
-        QThread::msleep(10);
-        if (previews > before && !controller.previewing() && !controller.busy()) {
-            return;
-        }
-    }
-    assert(false && "the controller never settled");
+    assert(seabass::tests::waitUntil([&] { return previews > before && !controller.previewing() && !controller.busy(); })
+           && "the controller settles");
 }
 
 // A scan for DJ software that finds none and cancels the run asking on its
@@ -179,10 +173,7 @@ int main(int argc, char **argv)
     assert(!flac.acquire({libraryId}, QString(), {}, {}, {}, Hold::Kind::Shared).has_value());
     for (const bool keep : {false, true}) {
         const auto ended = [&] {
-            for (int i = 0; i < 3000 && (controller.busy() || controller.previewing()); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
+            seabass::tests::waitUntil([&] { return !(controller.busy() || controller.previewing()); });
             return !controller.busy() && !controller.previewing();
         };
         cancelledByScan = &controller;
@@ -580,10 +571,7 @@ int main(int argc, char **argv)
             settle(controller, previews);
         };
         const auto cloned = [](seabass::gui::CloneStickController &clone) {
-            for (int i = 0; i < 3000 && clone.busy(); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
+            seabass::tests::waitUntil([&] { return !clone.busy(); });
             assert(!clone.busy());
         };
         enum class Usual { WriteProtected, Link, DeadLink };
@@ -787,10 +775,7 @@ int main(int argc, char **argv)
             fs::create_directories(target);
             seabass::gui::CloneStickController controller;
             const auto wait = [&controller] {
-                for (int i = 0; i < 3000 && controller.busy(); ++i) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents);
-                    QThread::msleep(10);
-                }
+                seabass::tests::waitUntil([&] { return !controller.busy(); });
                 assert(!controller.busy());
             };
             controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
