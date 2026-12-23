@@ -21,10 +21,12 @@ struct Virtual
     SDL_JoystickID id = 0;
     SDL_Joystick *joy = nullptr;
 
-    Virtual(bool gamepad, int buttons)
+    Virtual(bool gamepad, int buttons, Uint16 vendor = 0, Uint16 product = 0)
     {
         SDL_VirtualJoystickDesc desc;
         SDL_INIT_INTERFACE(&desc);
+        desc.vendor_id = vendor;
+        desc.product_id = product;
         desc.type = gamepad ? SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JOYSTICK_TYPE_UNKNOWN;
         desc.naxes = gamepad ? SDL_GAMEPAD_AXIS_COUNT : 2;
         desc.nbuttons = gamepad ? SDL_GAMEPAD_BUTTON_COUNT : buttons;
@@ -314,6 +316,30 @@ private Q_SLOTS:
         v.axis(1, 1.0f);
         settle();
         QCOMPARE(log.count("pressed:down"), 1);
+    }
+
+    // SDL maps the Competition Pro as a gamepad with its right button (0) as
+    // SOUTH. It must still be read raw: left (1) bubbles, right (0) harpoon.
+    void competitionProIsReadRaw()
+    {
+        Virtual v(true, 0, 0x0079, 0x181c);
+        QVERIFY(SDL_IsGamepad(v.id));
+        GameController c;
+        connectLog(c);
+        c.setActive(true);
+        v.button(1, true);
+        settle();
+        QVERIFY(log.contains("held:fire:1"));
+        QVERIFY(!log.contains("held:harpoon:1"));
+        v.button(1, false);
+        settle();
+        log.clear();
+        v.button(0, true);
+        settle();
+        QVERIFY(log.contains("held:harpoon:1"));
+        QVERIFY(!log.contains("held:fire:1"));
+        v.button(0, false);
+        settle();
     }
 
     void gamepadMapping()

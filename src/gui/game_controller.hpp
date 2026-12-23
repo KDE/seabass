@@ -23,8 +23,9 @@
 //
 // Two kinds of device are told apart by SDL_IsGamepad(): a known gamepad
 // has a fixed layout, anything else is a raw joystick (an arcade stick, a
-// flight stick) with axis 0/1, the hat and buttons by number. Both kinds
-// are mapped by ONE table at the top of game_controller.cpp.
+// flight stick) with axis 0/1, the hat and buttons by number. A few sticks
+// SDL calls gamepads are opened raw on purpose (kOpenRaw). Both kinds are
+// mapped by ONE table at the top of game_controller.cpp.
 
 #include <QObject>
 #include <QString>

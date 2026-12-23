@@ -53,6 +53,30 @@ struct RawButton
 // The Competition Pro reports its left fire button as 1 and its right one
 // as 0 (tried on the real stick). Left shoots bubbles, right throws the
 // harpoon. A stick with one button uses kRawSingleFire instead.
+// Sticks SDL knows as a gamepad whose layout puts our buttons the wrong way
+// round. The Competition Pro (0079:181c) is mapped as an Android gamepad
+// with its right button as SOUTH, so it would fire bubbles on the right.
+// These are opened as raw joysticks and go through kRawButtons instead.
+#ifdef SEABASS_HAVE_SDL3
+struct UsbId {
+    Uint16 vendor;
+    Uint16 product;
+};
+constexpr UsbId kOpenRaw[] = {
+    {0x0079, 0x181c}, // Speedlink Competition Pro
+};
+
+bool opensRaw(SDL_JoystickID id)
+{
+    const Uint16 vendor = SDL_GetJoystickVendorForID(id);
+    const Uint16 product = SDL_GetJoystickProductForID(id);
+    for (const UsbId &u : kOpenRaw)
+        if (u.vendor == vendor && u.product == product)
+            return true;
+    return false;
+}
+#endif
+
 constexpr RawButton kRawButtons[] = {
     {1, Fire},    // left
     {0, Harpoon}, // right
@@ -154,7 +178,7 @@ struct GameController::Impl
                 return;
         Device d;
         d.id = id;
-        if (SDL_IsGamepad(id)) {
+        if (SDL_IsGamepad(id) && !opensRaw(id)) {
             d.pad = SDL_OpenGamepad(id);
             if (!d.pad)
                 return;
