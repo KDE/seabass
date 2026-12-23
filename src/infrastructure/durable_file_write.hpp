@@ -41,7 +41,20 @@ enum class WhenOpen {
     // Fail at once: a cache, which is not worth holding anything up for.
     Fail,
 };
-bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen = WhenOpen::Wait);
+//
+// `mayReplace` is asked right before every try to replace the target, the
+// first one too, with the new content already written beside it. Given,
+// it alone says whether the target changed during a wait; without it a
+// target whose size or time moved meanwhile is left alone.
+enum class MayReplace {
+    Yes,
+    // Not now: counts as a try that failed.
+    NotNow,
+    // Another program changed the target: stop.
+    Changed,
+};
+bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen = WhenOpen::Wait,
+                            const std::function<MayReplace()> &mayReplace = {});
 
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
@@ -382,17 +395,7 @@ bool appendToFileDurably(const std::string &path, const std::string &data);
 // a concern. Returns false, leaving targetPath untouched, if sourcePath
 // can't be read.
 //
-// `mayReplace` is asked right before every try to replace the target, the
-// first one too, with the new content already written beside it. Given,
-// it alone says whether the target changed during a wait; without it a
-// target whose size or time moved meanwhile is left alone.
-enum class MayReplace {
-    Yes,
-    // Not now: counts as a try that failed.
-    NotNow,
-    // Another program changed the target: stop.
-    Changed,
-};
+// `mayReplace` as for writeFileDurablyAtomic().
 bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath,
                            WhenOpen whenOpen = WhenOpen::Wait, const std::function<MayReplace()> &mayReplace = {});
 

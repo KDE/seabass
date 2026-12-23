@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "application/ports/backup_store.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::backup
@@ -297,9 +298,11 @@ private:
     // nothing SQLite would replay over the restored file. If SQLite
     // refuses, the restored bytes go in beside the sidecars set aside
     // (`written` then true). False and `failure` when neither could be
-    // done.
+    // done. `stillSame` is the guard for the write that follows, and may
+    // use `failure` (settleForPutBack()).
     bool settleBeforePuttingBack(const std::filesystem::path &recordDir, const std::filesystem::path &target,
-                                 const std::string &contents, std::string *failure, bool &written);
+                                 const std::string &contents, std::string &failure, bool &written,
+                                 std::function<MayReplace()> &stillSame);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,
                             std::string *failure, std::size_t *filesWritten);

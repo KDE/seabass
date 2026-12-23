@@ -2839,14 +2839,15 @@ void SaveContext::putCopyBack(const std::string &copy, const std::string &origin
     // Not a scratch copy, which no player opens; and not one whose guard
     // compares its bytes (m_scratchSources): settling would change them, and
     // the guard would take that for another program's work.
+    std::string failure;
+    std::function<infrastructure::MayReplace()> guard = replaceGuard(original);
     if (original.ends_with(".db") && !isScratchCopy(original)
         && !m_scratchSources.contains(application::normalizedPathKey(original))) {
         infrastructure::DatabasePutBack database;
         database.target = pathFromUtf8(original);
         database.stickGone = [this] { return !settled(); };
         database.writeTo = [&](const std::string &path) { return infrastructure::copyFileDurablyAtomic(copy, path); };
-        std::string failure;
-        const auto prepared = infrastructure::settleForPutBack(database, failure);
+        const auto prepared = infrastructure::settleForPutBack(database, failure, guard);
         forgetWrittenFile(original + infrastructure::RestoredBesideSuffix);  // renamed or removed
         switch (prepared) {
         case infrastructure::PutBackPrepared::Written:
@@ -2858,8 +2859,9 @@ void SaveContext::putCopyBack(const std::string &copy, const std::string &origin
             break;
         }
     }
-    if (!infrastructure::copyFileDurablyAtomic(copy, original, infrastructure::WhenOpen::Wait, replaceGuard(original))) {
-        throw std::runtime_error("could not put back " + original + infrastructure::lastReplaceNote() + notLookedAtNote());
+    if (!infrastructure::copyFileDurablyAtomic(copy, original, infrastructure::WhenOpen::Wait, guard)) {
+        throw std::runtime_error("could not put back " + original + infrastructure::lastReplaceNote() + notLookedAtNote()
+                                 + (failure.empty() ? "" : ": " + failure));
     }
 }
 

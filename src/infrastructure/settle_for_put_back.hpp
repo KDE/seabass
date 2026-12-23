@@ -8,6 +8,8 @@
 #include <functional>
 #include <string>
 
+#include "infrastructure/durable_file_write.hpp"
+
 namespace seabass::infrastructure
 {
 
@@ -32,7 +34,8 @@ struct DatabasePutBack
 };
 
 enum class PutBackPrepared {
-    // Nothing SQLite would replay is beside it: replace it now.
+    // Nothing SQLite would replay is beside it: replace it now, with
+    // `stillSame` as the guard of that replace.
     Ready,
     // The log could not be settled either way, so it was set aside and the
     // content has been put in place already.
@@ -44,7 +47,15 @@ enum class PutBackPrepared {
     Failed,
 };
 
-PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &failure);
+// `stillSame`, set with Ready, is for the replace that follows, asked right
+// before it: writing the whole older database beside the one on the stick
+// takes seconds on a slow stick, and what another program writes meanwhile
+// is not put anything over. It then says Changed and has told
+// noteChangedByAnother(), or NotNow with the reason in `failure`, which has
+// to live as long as it does. It goes by size, time and first bytes: another
+// time on the same bytes counts as changed.
+PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &failure,
+                                 std::function<MayReplace()> &stillSame);
 
 // What a pull may leave beside a database halfway through `Written`: its
 // log under this name, and the content to put back under the other. SQLite

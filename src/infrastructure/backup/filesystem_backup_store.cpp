@@ -1372,11 +1372,13 @@ void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const st
 }
 
 bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
-                                                    const std::string &contents, std::string *failure, bool &written)
+                                                    const std::string &contents, std::string &failure, bool &written,
+                                                    std::function<MayReplace()> &stillSame)
 {
     infrastructure::DatabasePutBack putBack;
     putBack.target = target;
-    putBack.stickGone = [&] { return !recordStillThere(recordDir); };
+    // By value: `stillSame` asks it after this returns.
+    putBack.stickGone = [recordDir] { return !recordStillThere(recordDir); };
     putBack.writeTo = [&](const std::string &path) { return writeFileDurablyAtomic(path, contents); };
     putBack.contentHash = [&] {
         infrastructure::hashing::Sha256 sha;
@@ -1385,7 +1387,7 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     };
     // Also where the record holds a sidecar of its own (#418): it comes
     // after the database, and the stick's would lie beside that until then.
-    const auto prepared = infrastructure::settleForPutBack(putBack, *failure);
+    const auto prepared = infrastructure::settleForPutBack(putBack, failure, stillSame);
     written = prepared == infrastructure::PutBackPrepared::Written;
     return prepared != infrastructure::PutBackPrepared::Failed;
 }
@@ -1439,17 +1441,22 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         const fs::path target = resolveRecordedPath(originalPath);
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         bool writtenBeside = false;
+        std::string why;
+        std::function<MayReplace()> stillSame;
         if (target.extension() == ".db"
-            && !settleBeforePuttingBack(recordDir, target, contents, failure, writtenBeside)) {
+            && !settleBeforePuttingBack(recordDir, target, contents, why, writtenBeside, stillSame)) {
+            *failure = why;
             return false;
         }
-        if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents)) {
+        if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents, WhenOpen::Wait, stillSame)) {
             // A write, not a read: the archive was fine, the volume was not.
-            // Nor the volume when another program has the file open: the
-            // room on the stick would point at the wrong cause.
-            const bool open = lastReplaceFoundFileOpen();
+            // Nor the volume when another program has the file open or
+            // changed it, or it cannot be looked at: the room on the stick
+            // would point at the wrong cause.
+            const bool open = lastReplaceFoundFileOpen() || lastReplaceFoundFileChanged() || !why.empty();
             const auto available = open ? std::nullopt : availableBytes(target.parent_path());
             *failure = "could not write " + pathToUtf8(target) + lastReplaceNote()
+                       + (why.empty() ? std::string() : ": " + why)
                        + (available ? " (" + megabytes(*available) + " MB free there)" : std::string());
             return false;
         }

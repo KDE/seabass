@@ -1289,9 +1289,10 @@ bool meansNoRoom(const std::error_code &error) noexcept
     return false;
 }
 
-bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen)
+bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen,
+                            const std::function<MayReplace()> &mayReplace)
 {
-    return writeAtomic(path, data, DirectorySync::Now, whenOpen);
+    return writeAtomic(path, data, DirectorySync::Now, whenOpen, mayReplace);
 }
 
 bool writeFileDurablyAtomicDirectoryLater(const std::string &path, const std::string &data)

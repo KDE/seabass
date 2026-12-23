@@ -36,7 +36,9 @@
 // - case 9: what the rollback puts back is not noted as Seabass's own.
 // - case 11: another program changes the database once the content to put
 //   back is written beside it: what it wrote stays, and is whole. With the
-//   log set aside, and with a reader and the log settled in a copy.
+//   log set aside, and with a reader and the log settled in a copy. And
+//   where the log was settled, or there was none, for the rollback and for
+//   the restore of the save's backup, which Undo Last Save does.
 // - case 10: a database whose guard compares its bytes is not settled.
 // - case 12: the log can no longer be looked at once the content to put back
 //   is written beside it: no other program is blamed for that.
@@ -837,6 +839,73 @@ int main(int argc, char **argv)
                   what + ": what it wrote stays, whole: " + found.rows + found.problem);
             check(ran.result.error.contains(QStringLiteral("another program changed")), what + ": and that is said");
             check(!fs::exists(beside(library.db, ".seabass-restored")), what + ": nothing is left to put back");
+            std::cout << what << " (another program writes meanwhile: left as it is) done\n";
+        }
+        // 11, where nothing was in the way of the settling, or nothing had to
+        // be settled: the whole older database is written beside the one on
+        // the stick, and right then the other program writes.
+        for (const auto &[restoring, withLog] :
+             {std::pair{false, true}, std::pair{false, false}, std::pair{true, true}, std::pair{true, false}}) {
+            const std::string what = "case 11 " + kind(encrypted) + (restoring ? ", undo" : ", rollback")
+                                     + (withLog ? ", log settled" : ", no log");
+            const Library library = makeLibrary(scratch / ("eleven-ready-" + kind(encrypted)), encrypted);
+            Cuts cuts(library);
+            const std::string temp = pathToUtf8(library.db.filename()) + ".tmp-seabass-write";
+            bool wrote = false;
+            const auto theyWrite = [&] {
+                infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep step) {
+                    if (!wrote && step == infrastructure::DurableStep::Flush
+                        && pathToUtf8(pathFromUtf8(path).filename()) == temp) {
+                        wrote = true;
+                        Connection other(library.db, encrypted);
+                        other.db.exec("INSERT INTO t VALUES (9001, 'theirs', 'x');");
+                    }
+                    return 0;
+                });
+            };
+            const auto two = [&] {
+                if (withLog) {
+                    leaveAsKilled(library, Two);
+                } else {
+                    Connection connection(library.db, encrypted);
+                    connection.db.exec(Two);
+                }
+            };
+            std::string said;
+            if (restoring) {
+                const Ran ran = save(library, {change("two", library, [&](SaveContext &) {
+                                         two();
+                                         return ChangeOutcome::success();
+                                     })});
+                check(ran.result.error.isEmpty() && ran.result.backups.size() == 1,
+                      what + ": saved, with one backup: " + ran.result.error.toStdString());
+                theyWrite();
+                for (const UndoableBackup &backup : ran.result.backups) {
+                    FilesystemBackupStore store(backup.backupDir.toStdString(), pathToUtf8(library.stick));
+                    check(!store.restore(backup.id.toStdString()), what + ": the restore stops");
+                    said = store.lastRestoreError();
+                }
+            } else {
+                const Ran ran = save(library, {change("two", library, [&](SaveContext &) {
+                                         two();
+                                         theyWrite();
+                                         return refused();
+                                     })});
+                check(!ran.result.rolledBack && !ran.result.backups.empty(), what + ": not rolled back, the backup stays");
+                said = ran.result.error.toStdString();
+            }
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            const Found found = openedByAPlayer(library.db, encrypted);
+            std::cout << "  " << what << ": " << (found.problem.empty() ? found.rows : "DAMAGED (" + found.problem + ")")
+                      << "; said: " << said << "\n";
+            check(wrote, what + ": the other program wrote in between");
+            check((cuts.settled > 0) == withLog, what + ": the log was settled where there was one");
+            check(found.problem.empty() && found.rows.find("theirs:1:") != std::string::npos,
+                  what + ": what it wrote stays, whole: " + found.rows + found.problem);
+            check(said.find("another program changed") != std::string::npos, what + ": and that is said: " + said);
+            for (const auto &[name, bytes] : filesOf(library.db)) {
+                check(name.find("seabass") == std::string::npos, what + ": " + name + " stays on the stick");
+            }
             std::cout << what << " (another program writes meanwhile: left as it is) done\n";
         }
         // 12. SQLite refused, and the log can no longer be looked at.
