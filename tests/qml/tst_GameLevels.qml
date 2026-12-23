@@ -86,6 +86,33 @@ TestCase {
         verify(Levels.validate(bad) !== "");
     }
 
+    function test_everyLevelHasACompleteTheme() {
+        const colour = /^(#[0-9a-f]{6}|rgba\(\d+,\d+,\d+,[0-9.]+\))$/i
+        const decor = ["sand", "moss", "silt", "steel"]
+        const sets = []
+        const themes = Levels.levels.map(l => l.theme).concat([Levels.defaultTheme])
+        for (const th of themes) {
+            verify(th !== undefined)
+            for (const f of Levels.themeFields) {
+                verify(th[f] !== undefined, "theme field " + f)
+            }
+            compare(th.bands.length, 6)
+            for (const c of th.bands.concat(th.kelp, th.floorSpeckles, [th.ray, th.shimmer, th.farRock, th.plankton, th.floor, th.rock])) {
+                verify(colour.test(c), "colour " + c)
+            }
+            compare(th.kelp.length, 2)
+            compare(th.floorSpeckles.length, 2)
+            verify(th.kelpCount > 0)
+            verify(decor.indexOf(th.floorDecor) >= 0)
+        }
+        compare(Levels.levels[0].theme.floorDecor, "sand")
+        for (const l of Levels.levels) {
+            const key = l.theme.bands.join()
+            verify(sets.indexOf(key) < 0, "two levels share their water")
+            sets.push(key)
+        }
+    }
+
     function test_spritesHaveRects() {
         for (const name of ["jelly", "pearl", "crab", "eel", "pufferSmall", "pufferBig"]) {
             verify(Sprites[name].length > 0, name);

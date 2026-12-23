@@ -23,6 +23,12 @@
 //   mines     [x, y] floating mines on chains
 //   cave      {x, style}: a hidden hole in the sea floor, just behind a rock; inside
 //             is a treasure room, left again against a time limit
+//   theme     the look of the level (see `defaultTheme`, which the title screen and the
+//             menus use): bands (6 water colours, top to bottom), ray (colour of the light
+//             rays, may be transparent), shimmer (the surface), farRock, plankton,
+//             kelp (two colours) and kelpCount, floor, floorSpeckles (two colours),
+//             rock (rocks on the floor, cave walls) and floorDecor
+//             (sand | moss | silt | steel: what lies on the floor)
 //
 // Add a level by adding an entry here: nothing else needs to change. The
 // tune of a level is picked by its number (chiptune.cpp).
@@ -32,6 +38,24 @@ const height = 180
 const floorTop = 164
 const powerupTypes = ["shield", "fin", "magnet", "air", "rapid"]
 const enemyTypes = ["jelly", "crab", "eel", "puffer", "shark", "angler", "squid", "nautilus"]
+
+// The look of the title screen and the menus: the dark sea.
+const defaultTheme = {
+    bands: ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"],
+    ray: "rgba(191,239,255,0.07)",
+    shimmer: "#4fb3cf",
+    farRock: "#0a2233",
+    plankton: "#6fa7bf",
+    kelp: ["#3f9a5c", "#2f7a4a"],
+    kelpCount: 12,
+    floor: "#16303f",
+    floorSpeckles: ["#21485b", "#1a3a4b"],
+    rock: "#0f2531",
+    floorDecor: "silt"
+}
+
+const themeFields = ["bands", "ray", "shimmer", "farRock", "plankton", "kelp", "kelpCount",
+                     "floor", "floorSpeckles", "rock", "floorDecor"]
 
 function row(from, to, step, y, wobble) {
     const out = []
@@ -66,6 +90,19 @@ const levels = [
             { type: "fin", x: 1700, y: 60 }, { type: "rapid", x: 2000, y: 110 }
         ],
         boss: "orca",
+        theme: {
+            bands: ["#8fd6f0", "#7cc7e6", "#6fc2e4", "#61bde0", "#4fb0d8", "#3fa3cf"],
+            ray: "rgba(255,255,230,0.22)",
+            shimmer: "#d8f4ff",
+            farRock: "#6fb0c8",
+            plankton: "#e6f7ff",
+            kelp: ["#4ea66a", "#3b8a52"],
+            kelpCount: 4,
+            floor: "#e8cf8f",
+            floorSpeckles: ["#cdb070", "#f4e2ae"],
+            rock: "#b08a5a",
+            floorDecor: "sand"
+        },
         cave: { x: 1068, style: "rock" },
         rocks: [[120, 30, 14], [380, 44, 20], [700, 36, 16], [1000, 50, 24], [1280, 30, 14], [1650, 46, 20], [2000, 38, 18]]
     },
@@ -93,6 +130,19 @@ const levels = [
             { type: "fin", x: 2100, y: 70 }, { type: "rapid", x: 2500, y: 120 }
         ],
         boss: "ship",
+        theme: {
+            bands: ["#3f8a6e", "#37806a", "#2f7564", "#286a5c", "#22615a", "#1d5a4c"],
+            ray: "rgba(200,255,210,0.10)",
+            shimmer: "#7ccaa0",
+            farRock: "#1f4a3c",
+            plankton: "#a8d8a0",
+            kelp: ["#2f7a3a", "#4fa84a"],
+            kelpCount: 28,
+            floor: "#3c4a2c",
+            floorSpeckles: ["#566640", "#2c3a20"],
+            rock: "#2a3a26",
+            floorDecor: "moss"
+        },
         cave: { x: 1452, style: "wreck" },
         rocks: [[300, 40, 22], [400, 30, 28], [800, 50, 20], [1060, 36, 30], [1400, 44, 18], [1800, 40, 32], [2300, 50, 20], [2630, 40, 34]]
     },
@@ -125,6 +175,19 @@ const levels = [
             { type: "fin", x: 2450, y: 110 }, { type: "air", x: 2950, y: 70 }, { type: "shield", x: 3200, y: 100 }
         ],
         boss: "kraken",
+        theme: {
+            bands: ["#2a2450", "#231e46", "#1c173c", "#161232", "#0e0b22", "#05040f"],
+            ray: "rgba(195,123,224,0.025)",
+            shimmer: "#3a3270",
+            farRock: "#8a3fb0",
+            plankton: "#fff59a",
+            kelp: ["#5a2a80", "#8a3fb0"],
+            kelpCount: 6,
+            floor: "#14102a",
+            floorSpeckles: ["#c37be0", "#241c44"],
+            rock: "#1a1434",
+            floorDecor: "silt"
+        },
         cave: { x: 1768, style: "rock" },
         rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
     },
@@ -149,6 +212,19 @@ const levels = [
             { type: "air", x: 2700, y: 80 }, { type: "fin", x: 3250, y: 100 }
         ],
         boss: "uboat",
+        theme: {
+            bands: ["#3b5a6c", "#365365", "#304b5c", "#2a4454", "#253d4c", "#203645"],
+            ray: "rgba(190,215,230,0.06)",
+            shimmer: "#6c8a9a",
+            farRock: "#2a4150",
+            plankton: "#8aa6b4",
+            kelp: ["#4a5a4a", "#3a4a3a"],
+            kelpCount: 3,
+            floor: "#2b3a40",
+            floorSpeckles: ["#8e989f", "#6c757b"],
+            rock: "#4a5860",
+            floorDecor: "steel"
+        },
         cave: { x: 1900, style: "rock" },
         sonar: true,
         charges: true,
@@ -225,6 +301,9 @@ function validate(level) {
     }
     if (!Array.isArray(level.rocks)) {
         return "no rocks list"
+    }
+    if (!level.theme || level.theme.bands.length !== 6) {
+        return "no theme, or not six water bands"
     }
     return ""
 }

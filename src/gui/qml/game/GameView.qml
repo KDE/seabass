@@ -731,11 +731,84 @@ FocusScope {
             }
         }
 
-        // The room behind a rock: bare dark stone.
-        function paintCaveWalls(ctx, t) {
+        // Small things lying on the floor, placed from the world x so they stand still.
+        function paintFloorDecor(ctx, th, cam) {
+            const top = Levels.floorTop
+            const kind = th.floorDecor
+            if (kind === "sand") {
+                // Ripples in the sand, a few shells and pebbles.
+                ctx.fillStyle = th.floorSpeckles[1]
+                for (let x = -8; x < Levels.width + 8; x += 4) {
+                    const wx = Math.floor((x + cam) / 4)
+                    if (wx % 5 === 0) {
+                        ctx.fillRect(x, top + 5 + (wx * 3) % 4, 9, 1)
+                        ctx.fillRect(x + 3, top + 6 + (wx * 3) % 4, 5, 1)
+                    }
+                }
+                for (let x = -8; x < Levels.width + 8; x += 4) {
+                    const wx = Math.floor((x + cam) / 4)
+                    const y = top + 9 + (wx * 5) % 6
+                    if (wx % 11 === 3) {
+                        // A scallop shell.
+                        ctx.fillStyle = "#f6c9c0"
+                        ctx.fillRect(x, y, 5, 2)
+                        ctx.fillRect(x + 1, y - 1, 3, 1)
+                        ctx.fillStyle = "#d98f86"
+                        ctx.fillRect(x + 2, y - 1, 1, 3)
+                    } else if (wx % 7 === 5) {
+                        ctx.fillStyle = "#a89868"
+                        ctx.fillRect(x, y, 3, 2)
+                        ctx.fillStyle = "#fff3cc"
+                        ctx.fillRect(x, y, 2, 1)
+                    }
+                }
+            } else if (kind === "moss") {
+                ctx.fillStyle = th.floorSpeckles[0]
+                for (let x = -8; x < Levels.width + 8; x += 3) {
+                    const wx = Math.floor((x + cam) / 3)
+                    if (wx % 4 === 1) {
+                        ctx.fillRect(x, top - 1, 1, 2)
+                        ctx.fillRect(x + 2, top - 2, 1, 3)
+                        ctx.fillRect(x + 4, top - 1, 1, 2)
+                    }
+                }
+            } else if (kind === "silt") {
+                // Purple glints in the mud.
+                ctx.fillStyle = th.floorSpeckles[0]
+                for (let x = -8; x < Levels.width + 8; x += 5) {
+                    const wx = Math.floor((x + cam) / 5)
+                    if (wx % 9 === 2) {
+                        ctx.fillRect(x, top + 4 + (wx * 7) % 10, 2, 2)
+                    }
+                }
+            } else if (kind === "steel") {
+                // Wreck debris: plates, a pipe, a bit of rust.
+                for (let x = -16; x < Levels.width + 16; x += 4) {
+                    const wx = Math.floor((x + cam) / 4)
+                    const y = top + 3 + (wx * 5) % 9
+                    if (wx % 13 === 2) {
+                        ctx.fillStyle = "#8e989f"
+                        ctx.fillRect(x, y, 10, 3)
+                        ctx.fillStyle = "#b6c0c6"
+                        ctx.fillRect(x, y, 10, 1)
+                    } else if (wx % 17 === 6) {
+                        ctx.fillStyle = "#6c757b"
+                        ctx.fillRect(x, y, 14, 2)
+                        ctx.fillStyle = "#c9a24a"
+                        ctx.fillRect(x + 3, y, 2, 2)
+                    } else if (wx % 19 === 9) {
+                        ctx.fillStyle = "#c9a24a"
+                        ctx.fillRect(x, y, 3, 2)
+                    }
+                }
+            }
+        }
+
+        // The room behind a rock: bare dark stone, in the colour of the level's rocks.
+        function paintCaveWalls(ctx, t, th) {
             ctx.fillStyle = "#04080c"
             ctx.fillRect(0, 0, Levels.width, Levels.height)
-            ctx.fillStyle = "#0f2531"
+            ctx.fillStyle = th.rock
             ctx.fillRect(0, 0, Levels.width, 8)
             ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
             ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
@@ -788,7 +861,7 @@ FocusScope {
             if (g.level.cave.style === "wreck") {
                 canvas.paintWreckWalls(ctx, t)
             } else {
-                canvas.paintCaveWalls(ctx, t)
+                canvas.paintCaveWalls(ctx, t, g.level.theme)
             }
             // The way out.
             ctx.fillStyle = "rgba(111,211,255," + (0.35 + 0.15 * Math.sin(t / 7)) + ")"
@@ -882,15 +955,14 @@ FocusScope {
             const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won"
                                  || (root.mode === "help" && root.previousMode === "paused"))
             const cam = playing ? g.cam : t * 0.4
-            const steel = playing && g.level && g.level.sonar
-            const bands = steel ? ["#16303f", "#122a38", "#0f2330", "#0c1d29", "#091620", "#060f17"]
-                                : ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"]
+            const th = playing && g.level ? g.level.theme : Levels.defaultTheme
+            const bands = th.bands
             for (let i = 0; i < bands.length; i++) {
                 ctx.fillStyle = bands[i]
                 ctx.fillRect(0, i * 30, Levels.width, 30)
             }
             // Light rays from the surface.
-            ctx.fillStyle = "rgba(191,239,255,0.07)"
+            ctx.fillStyle = th.ray
             for (let i = 0; i < 5; i++) {
                 const rx = ((i * 90 - cam * 0.2) % 450 + 450) % 450 - 60
                 ctx.beginPath()
@@ -902,12 +974,12 @@ FocusScope {
                 ctx.fill()
             }
             // Surface shimmer.
-            ctx.fillStyle = "#4fb3cf"
+            ctx.fillStyle = th.shimmer
             for (let x = 0; x < Levels.width; x += 4) {
                 ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
             }
             // Far rocks.
-            ctx.fillStyle = "#0a2233"
+            ctx.fillStyle = th.farRock
             for (let i = 0; i < 6; i++) {
                 const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
                 const rh = 30 + (i * 37) % 28
@@ -917,32 +989,33 @@ FocusScope {
                 }
             }
             // Plankton.
-            ctx.fillStyle = "#6fa7bf"
+            ctx.fillStyle = th.plankton
             for (const a of root.ambient) {
                 const px = ((a.x - cam * (0.3 + a.r * 0.3)) % 320 + 320) % 320
                 ctx.fillRect(Math.round(px), Math.round((a.y + Math.sin((t + a.x) / 40) * 3 + 180) % 164), 1, 1)
             }
             // Kelp.
-            for (let i = 0; i < 12; i++) {
+            for (let i = 0; i < th.kelpCount; i++) {
                 const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
-                const kh = 5 + (i * 3) % 6
+                const kh = 5 + (i * 3) % (th.kelpCount > 12 ? 9 : 6)
                 for (let s = 0; s < kh; s++) {
                     const sway = Math.sin(t / 40 + i + s / 2) * (s / 2)
-                    ctx.fillStyle = s % 2 ? "#3f9a5c" : "#2f7a4a"
+                    ctx.fillStyle = s % 2 ? th.kelp[0] : th.kelp[1]
                     ctx.fillRect(Math.round(kx + sway), Levels.floorTop - s * 3, 3, 3)
                 }
             }
             // Floor, with speckles.
-            ctx.fillStyle = "#16303f"
+            ctx.fillStyle = th.floor
             ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
             for (let x = 0; x < Levels.width; x += 7) {
-                const wx = Math.floor(x + cam) 
-                ctx.fillStyle = (wx * 7) % 3 ? "#21485b" : "#1a3a4b"
+                const wx = Math.floor(x + cam)
+                ctx.fillStyle = (wx * 7) % 3 ? th.floorSpeckles[0] : th.floorSpeckles[1]
                 ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
             }
+            canvas.paintFloorDecor(ctx, th, cam)
 
             if (!playing) {
-                ctx.fillStyle = "#0f2531"
+                ctx.fillStyle = th.rock
                 canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, 70 + Math.round(Math.sin(t / 15) * 4), 0)
                 return
             }
@@ -953,7 +1026,7 @@ FocusScope {
                 return
             }
             // Rocks of this level, and the gate at the end.
-            ctx.fillStyle = "#0f2531"
+            ctx.fillStyle = th.rock
             for (const r of level.rocks) {
                 const rx = r[0] - cam
                 if (rx > -r[1] && rx < Levels.width) {
