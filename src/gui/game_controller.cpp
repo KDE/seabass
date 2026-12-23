@@ -50,9 +50,11 @@ struct RawButton
     int button;
     Input input;
 };
-// The Competition Pro reports its left fire button as 1 and its right one
-// as 0 (tried on the real stick). Left shoots bubbles, right throws the
-// harpoon. A stick with one button uses kRawSingleFire instead.
+// The Competition Pro's two big fire buttons are 3 (bubbles) and 0
+// (harpoon); its small buttons are 1 on the right and 4 on the left
+// (logged on the real stick). 1 also shoots bubbles, so a plain two-button
+// stick gets bubbles and harpoon; 4 pauses.
+// A stick with one button uses kRawSingleFire instead.
 // Sticks SDL knows as a gamepad whose layout puts our buttons the wrong way
 // round. The Competition Pro (0079:181c) is mapped as an Android gamepad
 // with its right button as SOUTH, so it would fire bubbles on the right.
@@ -78,8 +80,10 @@ bool opensRaw(SDL_JoystickID id)
 #endif
 
 constexpr RawButton kRawButtons[] = {
-    {1, Fire},    // left
-    {0, Harpoon}, // right
+    {3, Fire},    // Competition Pro: big button
+    {1, Fire},    // Competition Pro: small right button
+    {0, Harpoon}, // Competition Pro: other big button
+    {4, Pause},   // Competition Pro: small left button
     {8, Help},    // only on a stick that really has them
     {9, Pause},
 };

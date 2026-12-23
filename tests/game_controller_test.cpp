@@ -319,7 +319,8 @@ private Q_SLOTS:
     }
 
     // SDL maps the Competition Pro as a gamepad with its right button (0) as
-    // SOUTH. It must still be read raw: left (1) bubbles, right (0) harpoon.
+    // SOUTH. It must still be read raw: big button 3 and small button 1
+    // shoot bubbles, big button 0 throws the harpoon.
     void competitionProIsReadRaw()
     {
         Virtual v(true, 0, 0x0079, 0x181c);
@@ -327,18 +328,27 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        v.button(1, true);
-        settle();
-        QVERIFY(log.contains("held:fire:1"));
-        QVERIFY(!log.contains("held:harpoon:1"));
-        v.button(1, false);
-        settle();
+        for (const int fire : {3, 1}) {
+            log.clear();
+            v.button(fire, true);
+            settle();
+            QVERIFY(log.contains("held:fire:1"));
+            QVERIFY(!log.contains("held:harpoon:1"));
+            v.button(fire, false);
+            settle();
+        }
         log.clear();
         v.button(0, true);
         settle();
         QVERIFY(log.contains("held:harpoon:1"));
         QVERIFY(!log.contains("held:fire:1"));
         v.button(0, false);
+        settle();
+        log.clear();
+        v.button(4, true);
+        settle();
+        QVERIFY(log.contains("pressed:pause"));
+        v.button(4, false);
         settle();
     }
 
