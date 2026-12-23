@@ -145,7 +145,12 @@ public:
     // the file's mtime and its StickDatabaseStamp: a commit a player left
     // in the -wal alone (pulled without ejecting, #422) changes neither
     // the database's mtime nor its header, only the -wal beside it, and
-    // every reader reads it. A test's fake stamps carry the mtime alone.
+    // every reader reads it. A -wal restarted from its start and written
+    // again to the same size still differs: its 32-byte header (salts,
+    // checkpoint sequence) is in the stamp. Known gap, left open: on
+    // FAT's 2-second times, pages spilled into the database and rolled
+    // back within those 2 seconds can leave size, time and header as they
+    // were. A test's fake stamps carry the mtime alone.
     struct CatalogStamp
     {
         std::chrono::system_clock::time_point mtime;
