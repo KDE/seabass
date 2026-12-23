@@ -21,11 +21,15 @@ Window {
     color: "#04121e"
 
     property alias dataDirectory: view.dataDirectory
+    // The long operation the player waits for, or null.
+    property var job: null
     readonly property alias view: view
 
     GameView {
         id: view
         anchors.fill: parent
+        job: root.job
+        onExitRequested: root.close()
     }
 
     onClosing: view.saveNow()

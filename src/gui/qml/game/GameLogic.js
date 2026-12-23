@@ -129,6 +129,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         charges: [],          // depth charges falling: {x, y, fuse}
         blasts: [],           // explosions for the view: {x, y, r, age}
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
+        job: null,            // a long operation of the application the player waits for (see setJob)
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
         floating: 0,          // ticks the dead fish has lain at the surface
         shades: null,         // the sunglasses after they come off: {x, y, vx, vy}
@@ -331,6 +332,90 @@ function shootInk(state, x, y, tx, ty, speed) {
 const popupTicks = 24
 const popupRise = 12
 const maxPopups = 4
+
+// A long operation outside the game (a backup, say) that the player waits
+// for. The view hands its progress in through setJob(); the game shows it as
+// a boat crossing the surface and, once the job is done, opens a ring of
+// bubbles near the fish that leaves the game. Without a job none of this
+// exists: state.job stays null.
+const boatWidth = 24
+const ringSize = 22
+const ringDistance = 90
+
+// progress is 0..1, or negative when nobody knows; status is "running",
+// "done" or "failed". Returns the events it caused. announce false is for a
+// new level of a job that was already done: the ring comes back, the popup
+// and the jingle do not.
+function setJob(state, progress, status, message, announce) {
+    const events = []
+    if (!state.job) {
+        state.job = { progress: -1, status: "running", message: "", ring: null, left: false }
+    }
+    const job = state.job
+    job.progress = progress < 0 ? -1 : Math.min(1, progress)
+    job.message = message
+    if (job.status !== "running" || status === "running") {
+        return events
+    }
+    job.status = status
+    if (status === "done" && announce !== false) {
+        addPopup(state, message, state.fish.x + 15, state.fish.y - 6)
+        events.push("jobdone")
+    }
+    return events
+}
+
+// Where the boat is drawn on the screen (not the level): its x follows the
+// progress, and with no progress to show it bobs in the middle.
+function boatPos(state) {
+    const job = state.job
+    if (!job) {
+        return null
+    }
+    const room = Levels.width - boatWidth
+    if (job.progress < 0) {
+        return { x: Math.round(room / 2), y: Math.round(Math.sin(state.t / 12) * 2) }
+    }
+    return { x: Math.round(job.progress * room), y: Math.round(Math.sin(state.t / 25)) }
+}
+
+function ringBox(ring) {
+    return { x: ring.x + 3, y: ring.y + 3, w: ringSize - 6, h: ringSize - 6 }
+}
+
+// Near the fish, on the side it faces, but never on it.
+function placeRing(state) {
+    const fish = state.fish
+    const y = Math.max(24, Math.min(fishLowest - ringSize, fish.y - 6))
+    const sides = fish.face > 0 ? [1, -1] : [-1, 1]
+    let x = fish.x
+    for (const side of sides) {
+        const wanted = fish.x + side * ringDistance
+        x = Math.max(state.cam + 16, Math.min(state.cam + Levels.width - ringSize - 16, wanted))
+        x = Math.max(0, Math.min(state.level.length - ringSize, x))
+        if (Math.abs(x - fish.x) >= ringDistance * 0.6) {
+            break
+        }
+    }
+    return { x: x, y: y }
+}
+
+function stepJob(state, events) {
+    const job = state.job
+    const cave = state.cave && state.cave.active
+    if (!job || job.status !== "done" || cave) {
+        return
+    }
+    if (!job.ring) {
+        job.ring = placeRing(state)
+    }
+    const f = fishBox(state.fish)
+    const r = ringBox(job.ring)
+    if (!job.left && overlaps(f.x, f.y, f.w, f.h, r.x, r.y, r.w, r.h)) {
+        job.left = true
+        events.push("jobexit")
+    }
+}
 
 function addPopup(state, text, x, y) {
     state.popups.push({ text: text, x: x, y: y, age: 0 })
@@ -637,6 +722,8 @@ function step(state, input) {
     if (state.fireCooldown > 0) {
         state.fireCooldown -= 1
     }
+
+    stepJob(state, events)
 
     if (state.cave && state.cave.active) {
         stepCave(state, input, events)

@@ -1072,4 +1072,114 @@ TestCase {
         }
         verify(fired);
     }
+
+    // ---- A long operation the player waits for ----
+
+    function fishBox(s) {
+        return { x: s.fish.x, y: s.fish.y, w: Logic.fishWidth, h: Logic.fishHeight };
+    }
+
+    function test_noJobMeansNoBoatAndNoRing() {
+        const s = fresh();
+        clearField(s);
+        compare(Logic.boatPos(s), null);
+        for (let i = 0; i < 30; ++i) {
+            const events = Logic.step(s, idle);
+            compare(events.indexOf("jobexit"), -1);
+        }
+        compare(s.job, null);
+    }
+
+    function test_boatFollowsProgress() {
+        const s = fresh();
+        Logic.setJob(s, 0, "running", "", true);
+        const start = Logic.boatPos(s).x;
+        Logic.setJob(s, 0.5, "running", "", true);
+        const middle = Logic.boatPos(s).x;
+        Logic.setJob(s, 1, "running", "", true);
+        const end = Logic.boatPos(s).x;
+        compare(start, 0);
+        compare(middle, Math.round(0.5 * (Levels.width - Logic.boatWidth)));
+        compare(end, Levels.width - Logic.boatWidth);
+    }
+
+    function test_boatBobsInPlaceWhenProgressIsUnknown() {
+        const s = fresh();
+        Logic.setJob(s, -1, "running", "", true);
+        const xs = new Set();
+        const ys = new Set();
+        for (let i = 0; i < 120; ++i) {
+            clearField(s);
+            Logic.step(s, idle);
+            const b = Logic.boatPos(s);
+            xs.add(b.x);
+            ys.add(b.y);
+        }
+        compare(xs.size, 1, "an unknown progress must not move the boat sideways");
+        verify(ys.size > 1, "it should bob");
+    }
+
+    function test_ringOpensOnlyWhenDone() {
+        const s = fresh();
+        clearField(s);
+        Logic.setJob(s, 0.7, "running", "", true);
+        for (let i = 0; i < 10; ++i) {
+            Logic.step(s, idle);
+        }
+        compare(s.job.ring, null);
+        const events = Logic.setJob(s, 1, "done", "Backup done", true);
+        verify(events.indexOf("jobdone") >= 0);
+        verify(s.popups.some(p => p.text === "Backup done"));
+        Logic.step(s, idle);
+        verify(s.job.ring !== null);
+        const r = Logic.ringBox(s.job.ring);
+        const f = fishBox(s);
+        const apart = r.x >= f.x + f.w || f.x >= r.x + r.w || r.y >= f.y + f.h || f.y >= r.y + r.h;
+        verify(apart, "the ring must open near the fish, not on it");
+    }
+
+    function test_enteringTheRingAsksToLeaveOnce() {
+        const s = fresh();
+        clearField(s);
+        Logic.setJob(s, 1, "done", "Backup done", true);
+        Logic.step(s, idle);
+        const ring = s.job.ring;
+        s.fish.x = ring.x + 4;
+        s.fish.y = ring.y + 4;
+        let events = Logic.step(s, idle);
+        verify(events.indexOf("jobexit") >= 0);
+        events = Logic.step(s, idle);
+        compare(events.indexOf("jobexit"), -1, "asked twice");
+    }
+
+    function test_theGameIsNotInterruptedWhileTheRingWaits() {
+        const s = fresh();
+        clearField(s);
+        Logic.setJob(s, 1, "done", "Backup done", true);
+        for (let i = 0; i < 200; ++i) {
+            s.fish.x = 20;
+            s.fish.y = 40;
+            const events = Logic.step(s, idle);
+            compare(events.indexOf("jobexit"), -1);
+        }
+        compare(s.status, "playing");
+        verify(s.job.ring !== null, "the ring stays open");
+    }
+
+    function test_aFinishedJobIsSilentWhenAnnouncingIsOff() {
+        const s = fresh();
+        const events = Logic.setJob(s, 1, "done", "Backup done", false);
+        compare(events.indexOf("jobdone"), -1);
+        compare(s.popups.length, 0);
+    }
+
+    function test_aJobEndsOnce() {
+        const s = fresh();
+        Logic.setJob(s, 0.3, "running", "", true);
+        Logic.setJob(s, 1, "failed", "The stick was removed", true);
+        const events = Logic.setJob(s, 1, "done", "Backup done", true);
+        compare(events.length, 0);
+        compare(s.job.status, "failed");
+        compare(s.job.ring, null);
+    }
 }

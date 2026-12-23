@@ -32,6 +32,15 @@ FocusScope {
     // The screen the help came from, and goes back to.
     property string previousMode: "title"
     property var game: null
+    // A long operation of the application that the player waits for, or null
+    // (--justplay). Anything with progress (0..1, or -1 when unknown), state
+    // (0 running, 1 done, 2 failed) and message works: see WaitingJob.
+    property var job: null
+    // The job failed: the pause screen shows why, and leaving returns to the application.
+    property bool jobFailed: false
+    property string jobMessage: ""
+    // The player asked to go back to the application; the window closes.
+    signal exitRequested()
     property var unlocked: []
     property int selected: 0
     property int finalScore: 0
@@ -123,6 +132,7 @@ FocusScope {
     function startLevel(index, pearls, air) {
         game = Logic.newState(index, pearls, air, store.difficulty)
         game.cheat = cheat
+        syncJob(false)
         if (unlocked.indexOf(Levels.levels[index].id) < 0) {
             unlocked = unlocked.concat([Levels.levels[index].id])
         }
@@ -192,6 +202,49 @@ FocusScope {
         }
         audio.playEffect("select")
     }
+
+    // Hands the job's progress and state to the running level. A level that
+    // starts after the job is done gets its ring without the popup or the jingle.
+    function syncJob(announce) {
+        if (!job) {
+            return
+        }
+        const failed = job.state === 2
+        jobMessage = job.message
+        if (game) {
+            const events = Logic.setJob(game, job.progress, failed ? "failed" : (job.state === 1 ? "done" : "running"),
+                                        job.message, announce)
+            for (const e of events) {
+                audio.playEffect(e)
+            }
+        }
+        if (failed && !jobFailed) {
+            jobFailed = true
+            if (mode !== "entry") {
+                audio.suspend()
+                mode = "paused"
+                saveNow()
+            }
+        }
+    }
+
+    readonly property bool jobDone: job !== null && job.state === 1
+
+    // Back to the application, keeping the level checkpoint.
+    function leave() {
+        saveNow()
+        exitRequested()
+    }
+
+    Connections {
+        target: root.job
+        ignoreUnknownSignals: true
+        function onProgressChanged() { root.syncJob(true) }
+        function onStateChanged() { root.syncJob(true) }
+        function onMessageChanged() { root.syncJob(true) }
+    }
+
+    onJobChanged: syncJob(true)
 
     // Writes where the player stands: the start of the level, so a retry
     // can never count pearls twice.
@@ -313,6 +366,10 @@ FocusScope {
             for (const e of events) {
                 if (e === "levelend") {
                     continue
+                }
+                if (e === "jobexit") {
+                    leave()
+                    return
                 }
                 audio.playEffect(e)
             }
@@ -865,6 +922,13 @@ FocusScope {
             if (g.trawler) {
                 canvas.paintTrawler(ctx, g, cam, t)
             }
+            if (g.job) {
+                const boat = Logic.boatPos(g)
+                canvas.rects(ctx, Sprites.boat, boat.x, 1 + boat.y, 0)
+                if (g.job.ring) {
+                    canvas.rects(ctx, Sprites.ring[(t >> 3) & 1], Math.round(g.job.ring.x - cam), g.job.ring.y, 0)
+                }
+            }
             if (!(g.cave && g.cave.done)) {
                 const hx = Math.round(level.cave.x - cam)
                 if (hx > -40 && hx < Levels.width + 40) {
@@ -1093,7 +1157,7 @@ FocusScope {
                     title: qsTr("Pixel Seabass"),
                     scores: qsTr("High scores"),
                     settings: qsTr("Settings"),
-                    paused: qsTr("Paused"),
+                    paused: root.jobFailed ? qsTr("Stopped") : qsTr("Paused"),
                     help: qsTr("How to play"),
                     levelend: qsTr("Level complete"),
                     over: qsTr("Game over"),
@@ -1114,6 +1178,9 @@ FocusScope {
                     }
                     if (root.mode === "over" || root.mode === "entry" || root.mode === "won") {
                         return qsTr("%1. Score %2").arg(root.endReason).arg(root.finalScore)
+                    }
+                    if (root.mode === "paused" && root.jobFailed) {
+                        return qsTr("%1. Escape goes back to Seabass").arg(root.jobMessage)
                     }
                     if (root.mode === "paused") {
                         return qsTr("Press P to go on, Escape for the title, ? for help")
@@ -1342,12 +1409,13 @@ FocusScope {
 
     function padPressed(name) {
         if (mode === "playing") {
-            if (name === "pause") { pause() }
+            if (name === "back" && jobDone) { leave() }
+            else if (name === "pause") { pause() }
             else if (name === "help") { showHelp() }
         } else if (mode === "paused") {
             if (name === "pause") { resume() }
             else if (name === "help") { showHelp() }
-            else if (name === "back") { toTitle() }
+            else if (name === "back") { jobFailed || jobDone ? leave() : toTitle() }
         } else if (mode === "help") {
             if (name === "choose" || name === "back" || name === "help" || name === "pause") { closeHelp() }
         } else if (mode === "title") {
@@ -1417,11 +1485,12 @@ FocusScope {
             else if (k === Qt.Key_Down || k === Qt.Key_S) { h.down = true }
             else if (k === Qt.Key_Space || k === Qt.Key_Z || k === Qt.Key_X) { h.fire = true }
             else if (k === Qt.Key_C || k === Qt.Key_V) { h.harpoon = true }
+            else if (k === Qt.Key_Escape && jobDone) { leave() }
             else if (k === Qt.Key_P || k === Qt.Key_Escape) { pause() }
             else { return }
         } else if (mode === "paused") {
             if (k === Qt.Key_P) { resume() }
-            else if (k === Qt.Key_Escape) { toTitle() }
+            else if (k === Qt.Key_Escape) { jobFailed || jobDone ? leave() : toTitle() }
             else { return }
         } else if (mode === "title") {
             if (k === Qt.Key_Up || k === Qt.Key_W) { selected = (selected + menuItems.length - 1) % menuItems.length }

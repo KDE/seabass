@@ -25,6 +25,50 @@ TestCase {
         }
     }
 
+    // Stands in for WaitingJob: state 0 running, 1 done, 2 failed.
+    Component {
+        id: jobComponent
+        QtObject {
+            property string title: "Backup"
+            property real progress: -1
+            property int state: 0
+            property string message: ""
+        }
+    }
+
+    SignalSpy {
+        id: exitSpy
+        signalName: "exitRequested"
+    }
+
+    function makeJobView(dir, job) {
+        const view = createTemporaryObject(viewComponent, testCase, { dataDirectory: dir, job: job });
+        verify(view !== null);
+        view.forceActiveFocus();
+        exitSpy.target = view;
+        exitSpy.clear();
+        return view;
+    }
+
+    // Counts pixels near the boat's hull colour in the top strip of the frame.
+    function boatPixels(view) {
+        view.tick();
+        wait(50);
+        const img = grabImage(view);
+        verify(img !== null, "could not grab the view");
+        const scale = view.pixelScale;
+        let n = 0;
+        for (let y = 0; y < 14 * scale; ++y) {
+            for (let x = 0; x < img.width; ++x) {
+                if (Math.abs(img.red(x, y) - 0x8a) < 4 && Math.abs(img.green(x, y) - 0x6a) < 4
+                    && Math.abs(img.blue(x, y) - 0x3a) < 4) {
+                    ++n;
+                }
+            }
+        }
+        return n;
+    }
+
     function makeView(dir) {
         const view = createTemporaryObject(viewComponent, testCase, { dataDirectory: dir });
         verify(view !== null);
@@ -258,5 +302,96 @@ TestCase {
         view.padPressed("choose");
         compare(view.mode, "scores");
         compare(view.gameStore.highScores[0].name, "BA");
+    }
+
+    function test_aBoatIsPaintedOnlyWithAJob() {
+        const plain = makeView(scratch + "-noboat");
+        keyClick(Qt.Key_Return);
+        compare(plain.mode, "playing");
+        compare(boatPixels(plain), 0, "a boat without a job");
+        plain.destroy();
+
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 0.5 });
+        const view = makeJobView(scratch + "-boat", job);
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        verify(boatPixels(view) > 20, "no boat on the water");
+    }
+
+    function test_theBoatMovesWithProgress() {
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 0.1 });
+        const view = makeJobView(scratch + "-move", job);
+        keyClick(Qt.Key_Return);
+        const before = Logic.boatPos(view.game).x;
+        job.progress = 0.9;
+        const after = Logic.boatPos(view.game).x;
+        verify(after > before + 100, "the boat did not follow the progress");
+    }
+
+    function test_aFailedJobPausesAtOnceAndEscapeLeaves() {
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 0.4 });
+        const view = makeJobView(scratch + "-fail", job);
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        job.message = "The stick was removed";
+        job.state = 2;
+        compare(view.mode, "paused");
+        compare(view.jobFailed, true);
+        verify(view.gameStore.hasSave, "the failure did not save");
+        compare(exitSpy.count, 0);
+        keyClick(Qt.Key_Escape);
+        compare(exitSpy.count, 1);
+    }
+
+    function test_aDoneJobOpensTheRingAndEscapeLeavesAndSaves() {
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 0.9 });
+        const view = makeJobView(scratch + "-done", job);
+        keyClick(Qt.Key_Return);
+        job.progress = 1;
+        job.state = 1;
+        compare(view.mode, "playing", "done must not interrupt the game");
+        view.tick();
+        verify(view.game.job.ring !== null);
+        compare(exitSpy.count, 0);
+        keyClick(Qt.Key_Escape);
+        compare(exitSpy.count, 1);
+        verify(view.gameStore.hasSave);
+    }
+
+    function test_swimmingIntoTheRingLeaves() {
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 1, state: 1 });
+        const view = makeJobView(scratch + "-ring", job);
+        keyClick(Qt.Key_Return);
+        view.tick();
+        const ring = view.game.job.ring;
+        verify(ring !== null);
+        view.game.fish.x = ring.x + 4;
+        view.game.fish.y = ring.y + 4;
+        view.tick();
+        compare(exitSpy.count, 1);
+        verify(view.gameStore.hasSave);
+    }
+
+    function test_noJobMeansEscapeStillPauses() {
+        const view = makeJobView(scratch + "-plain", null);
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "paused");
+        compare(exitSpy.count, 0);
+    }
+
+    // A hidden game does not run: the tick, the drawing and the controller
+    // polling all hang on `shown`, and hiding pauses the game.
+    function test_aHiddenGameStopsAndPauses() {
+        const job = createTemporaryObject(jobComponent, testCase, { progress: 0.3 });
+        const view = makeJobView(scratch + "-hidden", job);
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        verify(view.shown);
+        view.visible = false;
+        compare(view.shown, false);
+        compare(view.mode, "paused");
+        view.visible = true;
+        verify(view.shown);
     }
 }

@@ -489,6 +489,44 @@ const uboat = toRects(uboatGrid().map(r => r.join("")), uboatColours)
 const uboatFlash = toRects(uboatGrid().map(r => r.join("")), whiteAll)
 const shipFlash = toRects(shipGrid().map(r => r.join("")), whiteAll)
 const harpoonShot = toRects(harpoonShotGrid, harpoonColours)
+
+// The boat of a long operation, crossing the surface: 24 wide, hull below
+// the waterline. And the ring of bubbles that leaves the game, in two frames
+// so the shimmer travels round it.
+const boatGrid = [
+    "..........m.............",
+    "..........mww...........",
+    "..........mwwww.........",
+    "..........mwwwwww.......",
+    "..........mww...........",
+    "..........m.............",
+    "rrrrrrrrrrrrrrrrrrrrrrrr",
+    ".rrrrrrrrrrrrrrrrrrrrrr.",
+    "..dddddddddddddddddddd.."
+]
+const boatColours = { m: "#8a6a3a", w: "#e8f1f6", r: "#a63d3d", d: "#5a2222" }
+const boat = toRects(boatGrid, boatColours)
+
+function ringGrid(size, frame) {
+    const rows = []
+    const c = (size - 1) / 2
+    for (let y = 0; y < size; y++) {
+        let row = ""
+        for (let x = 0; x < size; x++) {
+            const d = Math.hypot(x - c, y - c)
+            if (d > c + 0.5 || d < c - 2) {
+                row += "."
+            } else {
+                const a = Math.atan2(y - c, x - c) + Math.PI
+                row += Math.floor(a / (Math.PI / 4) + frame * 0.5) % 2 === 0 ? "h" : "b"
+            }
+        }
+        rows.push(row)
+    }
+    return rows
+}
+const ringColours = { b: "#6fd3ff", h: "#e8fbff" }
+const ring = [0, 1].map(f => toRects(ringGrid(22, f), ringColours))
 const harpoonItem = harpoonPickup()
 
 const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(fishFrame(p).map(r => r.join("")), fishColours))
