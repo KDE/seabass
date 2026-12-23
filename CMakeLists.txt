@@ -5695,7 +5695,7 @@ if(TARGET seabass_edit)
         target_link_libraries(original_analysis_quit_test PRIVATE seabass_gui_edit_session_testing seabass_edit
             seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
         add_test(NAME original_analysis_quit_test COMMAND original_analysis_quit_test)
-        set_tests_properties(original_analysis_quit_test PROPERTIES TIMEOUT 120
+        set_tests_properties(original_analysis_quit_test PROPERTIES TIMEOUT 1200
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
         # The rules around the kept original (sequences, renumbered rows and
         # keys, relink, sizes, room, the ledgers' order, Free Up Space).

@@ -262,15 +262,8 @@ void writeBeatWav(const fs::path &file, int seconds, double bpm, double firstAt 
 
 using seabass::tests::waitFor;
 
-// For what has no signal (the warm): the event loop turned until `done`.
-bool waitUntil(const std::function<bool()> &done)
-{
-    for (int i = 0; i < 600 && !done(); ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        QThread::msleep(50);
-    }
-    return done();
-}
+// For what has no signal (the warm).
+using seabass::tests::waitUntil;
 
 std::string bytesOf(const fs::path &file)
 {

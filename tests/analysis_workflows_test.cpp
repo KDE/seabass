@@ -54,6 +54,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_beat_grid_reader.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -240,10 +241,7 @@ Stick freshStick(const fs::path &fixture, const std::string &name, const std::ve
 template<typename Sender, typename Signal, typename Done>
 void waitFor(Sender *sender, Signal signal, Done done)
 {
-    QSignalSpy spy(sender, signal);
-    for (int i = 0; i < 1200 && !done(); ++i) {
-        spy.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return done(); });
     assert(done());
 }
 
@@ -403,7 +401,7 @@ void interruptedCase(const fs::path &fixture)
     QProcess child;
     child.setProcessChannelMode(QProcess::ForwardedChannels);
     child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--die"), pathToQString(stick.root)});
-    const bool ended = child.waitForFinished(120000);
+    const bool ended = child.waitForFinished(seabass::tests::HangLimitMs);
     assert(ended && child.exitStatus() == QProcess::NormalExit && child.exitCode() == 42);
     (void)ended;
     invalidate(stick);

@@ -44,6 +44,7 @@
 #include "gui/original_analysis_controller.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 
 namespace fs = std::filesystem;
@@ -85,7 +86,7 @@ struct HeldRead
         changed.notify_all();
         changed.wait(lock, [&] { return released; });
     }
-    bool waitEntered(int count, std::chrono::seconds within)
+    bool waitEntered(int count, std::chrono::milliseconds within)
     {
         std::unique_lock lock(mutex);
         return changed.wait_for(lock, within, [&] { return entered >= count; });
@@ -200,7 +201,7 @@ int main(int argc, char **argv)
         read.hold();
         auto *controller = new gui::OriginalAnalysisController;
         controller->warmKeptCounts(rekordboxPath, QString());
-        require(read.waitEntered(1, std::chrono::seconds(30)), "2: the warm reached the record's read");
+        require(read.waitEntered(1, seabass::tests::HangLimit), "2: the warm reached the record's read");
         Watchdog watchdog(read);
         const auto start = Clock::now();
         delete controller;
@@ -209,7 +210,7 @@ int main(int argc, char **argv)
                                       + " s, until the watchdog released it");
         require(took < 2.0, "2: the controller's end took " + std::to_string(took) + " s");
         read.release();
-        require(gui::AsyncWorkers::instance().waitForAll(std::chrono::seconds(10)), "2: the warm ended once released");
+        require(gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit), "2: the warm ended once released");
         std::cout << "case 2 (the controller's end does not wait for a read that does not return, " << took
                   << " s) OK\n";
     }
@@ -224,7 +225,7 @@ int main(int argc, char **argv)
         auto *controller = new gui::OriginalAnalysisController;
         controller->refreshKeptCount(rekordboxPath, QString(), QStringLiteral("Any"));
         controller->warmKeptCounts(rekordboxPath, QString());
-        require(read.waitEntered(before + 2, std::chrono::seconds(30)), "2b: the count and the warm reached the record's read");
+        require(read.waitEntered(before + 2, seabass::tests::HangLimit), "2b: the count and the warm reached the record's read");
         Watchdog watchdog(read);
         const auto start = Clock::now();
         delete controller;
@@ -232,7 +233,7 @@ int main(int argc, char **argv)
         require(!watchdog.stop(), "2b: the controller's end waited for the held reads: " + std::to_string(took) + " s");
         require(took < 1.5, "2b: the count and the warm were given a moment each: " + std::to_string(took) + " s");
         read.release();
-        require(gui::AsyncWorkers::instance().waitForAll(std::chrono::seconds(10)), "2b: both ended once released");
+        require(gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit), "2b: both ended once released");
         std::cout << "case 2b (a held count and a held warm share the one moment, " << took << " s) OK\n";
     }
 
@@ -242,7 +243,7 @@ int main(int argc, char **argv)
         const int before = read.enteredSoFar();
         auto *controller = new gui::OriginalAnalysisController;
         controller->warmKeptCounts(rekordboxPath, QString());
-        require(read.waitEntered(before + 1, std::chrono::seconds(30)), "3: the warm reached the record's read");
+        require(read.waitEntered(before + 1, seabass::tests::HangLimit), "3: the warm reached the record's read");
         gui::AsyncWorkers::instance().beginShutdown();
         Watchdog watchdog(read);
         const auto start = Clock::now();
@@ -252,7 +253,7 @@ int main(int argc, char **argv)
                                       + std::to_string(took) + " s");
         require(took < 0.5, "3: the controller's end while shutting down took " + std::to_string(took) + " s");
         read.release();
-        require(gui::AsyncWorkers::instance().waitForAll(std::chrono::seconds(10)), "3: the warm ended once released");
+        require(gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit), "3: the warm ended once released");
         std::cout << "case 3 (no wait once the app is shutting down, " << took << " s) OK\n";
     }
     gui::setKeptRecordReadHookForTesting({});

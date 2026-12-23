@@ -194,11 +194,7 @@ void sqlExec(const fs::path &file, const std::string &sql)
 
 void waitUntilIdle(RekordboxExportSyncController &controller)
 {
-    QSignalSpy busy(&controller, &RekordboxExportSyncController::busyChanged);
-    for (int i = 0; i < 3000 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    require(!controller.busy(), "the page is done");
+    require(seabass::tests::waitUntil([&] { return !controller.busy(); }), "the page is done");
 }
 
 }  // namespace

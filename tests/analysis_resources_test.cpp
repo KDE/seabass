@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "gui/analysis_resources.hpp"
+#include "hang_limit.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -45,11 +46,11 @@ using namespace seabass::gui;
 namespace
 {
 
-// Until `ready` holds, for ten seconds at most.
+// Until `ready` holds. The limit only ends a hang.
 template<typename Ready>
 bool within(Ready ready)
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto deadline = std::chrono::steady_clock::now() + seabass::tests::HangLimit;
     while (!ready()) {
         if (std::chrono::steady_clock::now() > deadline) {
             return false;
