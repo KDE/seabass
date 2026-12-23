@@ -424,6 +424,60 @@ const nautilusShell = toRects(nautilusShellGrid, nautilusColours)
 const kraken = toRects(krakenGrid().map(r => r.join("")), krakenColours)
 const krakenFlash = toRects(krakenGrid().map(r => r.join("")), krakenFlashColours)
 
+// The U-boat, 72 x 32, facing left: a long grey hull, a conning tower with a
+// periscope and a hatch on top (the weak spot), a propeller at the back. No
+// marks of any kind.
+function uboatGrid() {
+    const W = 72
+    const H = 32
+    const px = blank(W, H)
+    for (let y = 14; y < 30; y++) {
+        for (let x = 2; x < 70; x++) {
+            const dx = (x - 36) / 34
+            const dy = (y - 22) / 8
+            if (dx * dx + dy * dy <= 1) {
+                px[y][x] = y < 18 ? "l" : (y > 25 ? "d" : "m")
+            }
+        }
+    }
+    for (let y = 6; y < 15; y++) {
+        for (let x = 30; x < 50; x++) {
+            px[y][x] = y < 9 ? "l" : "m"
+        }
+    }
+    for (let y = 1; y < 7; y++) {
+        px[y][34] = "d"
+        if (y < 3) {
+            px[y][33] = "d"
+            px[y][32] = "d"
+        }
+    }
+    for (let x = 40; x < 46; x++) {
+        px[6][x] = "h"
+        px[7][x] = "h"
+    }
+    for (let x = 33; x < 47; x += 4) {
+        px[11][x] = "w"
+        px[11][x + 1] = "w"
+    }
+    for (let x = 8; x < 62; x += 6) {
+        px[24][x] = "d"
+        px[25][x] = "d"
+    }
+    for (let y = 16; y < 29; y++) {
+        px[y][68] = "d"
+        px[y][69] = "d"
+    }
+    for (let y = 12; y < 18; y++) {
+        px[y][70] = "d"
+    }
+    for (let y = 27; y < 31; y++) {
+        px[y][70] = "d"
+    }
+    outline(px, "k")
+    return px
+}
+const uboatColours = { l: "#8d9ba8", m: "#66758a", d: "#445066", h: "#e0b030", w: "#bfe9f7", k: "#10161e" }
 const orcaColours = { d: "#14161c", m: "#262a36", w: "#f4f6f8", k: "#05060a" }
 const shipColours = { d: "#2c3d38", m: "#46605a", l: "#6a8a80", s: "#1e2a27", w: "#b8d0c8", p: "#8fa8a0",
                       g: "#f0e060", k: "#0a1210" }
@@ -431,6 +485,8 @@ const whiteAll = { d: "#ffffff", m: "#ffffff", l: "#ffffff", s: "#e8e8e8", w: "#
 const orca = toRects(orcaGrid().map(r => r.join("")), orcaColours)
 const orcaFlash = toRects(orcaGrid().map(r => r.join("")), whiteAll)
 const ship = toRects(shipGrid().map(r => r.join("")), shipColours)
+const uboat = toRects(uboatGrid().map(r => r.join("")), uboatColours)
+const uboatFlash = toRects(uboatGrid().map(r => r.join("")), whiteAll)
 const shipFlash = toRects(shipGrid().map(r => r.join("")), whiteAll)
 const harpoonShot = toRects(harpoonShotGrid, harpoonColours)
 const harpoonItem = harpoonPickup()

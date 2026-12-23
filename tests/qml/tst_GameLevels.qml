@@ -94,7 +94,7 @@ TestCase {
             verify(Sprites[name].length === 2, name);
             verify(Sprites[name][0].length > 0, name);
         }
-        for (const name of ["kraken", "krakenFlash", "orca", "orcaFlash", "ship", "shipFlash", "harpoonShot", "harpoonItem"]) {
+        for (const name of ["uboat", "uboatFlash", "kraken", "krakenFlash", "orca", "orcaFlash", "ship", "shipFlash", "harpoonShot", "harpoonItem"]) {
             verify(Sprites[name].length > 0, name);
         }
         verify(Sprites.fish.length === 4);

@@ -116,7 +116,7 @@ FocusScope {
     }
 
     function levelTitle(i) {
-        const titles = [qsTr("The Shallows"), qsTr("The Kelp Forest"), qsTr("The Deep")]
+        const titles = [qsTr("The Shallows"), qsTr("The Kelp Forest"), qsTr("The Deep"), qsTr("The U-boat")]
         return i < titles.length ? titles[i] : Levels.levels[i].title
     }
 
@@ -253,7 +253,7 @@ FocusScope {
             mode = "levelend"
         } else {
             finalScore = game.score
-            endReason = qsTr("You made it through the deep")
+            endReason = qsTr("You escaped the U-boat")
             store.newGame()
             mode = store.qualifies(finalScore) ? "entry" : "won"
         }
@@ -484,6 +484,29 @@ FocusScope {
                 canvas.rects(ctx, b.flash > 0 ? Sprites.shipFlash : Sprites.ship, bx, by, 0)
                 return
             }
+            if (b.type === "uboat") {
+                if (b.warn > 0 && b.dying === 0) {
+                    ctx.fillStyle = "rgba(255,80,80," + blink + ")"
+                    ctx.fillRect(0, Math.round(b.warnY), Math.round(bx), 1)
+                }
+                if (b.dying > 0) {
+                    // Cracks and a stream of bubbles while it sinks.
+                    ctx.fillStyle = "#04121e"
+                    for (let i = 0; i < 4; i++) {
+                        ctx.fillRect(Math.round(bx + 12 + i * 15), Math.round(by + 12 + (i % 2) * 8), 1, 9)
+                    }
+                    ctx.fillStyle = "#bfe9f7"
+                    for (let i = 0; i < 6; i++) {
+                        const age = (t * 2 + i * 13) % 40
+                        ctx.fillRect(Math.round(bx + 10 + i * 10 + Math.sin(t / 4 + i) * 2), Math.round(by - age), 2, 2)
+                    }
+                    if ((t >> 1) & 1) {
+                        return
+                    }
+                }
+                canvas.rects(ctx, b.flash > 0 ? Sprites.uboatFlash : Sprites.uboat, bx, by, 0)
+                return
+            }
             if (b.sweep.warn > 0 && b.dying === 0) {
                 ctx.fillStyle = "rgba(255,80,80," + blink + ")"
                 ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y), 200, 1)
@@ -507,6 +530,72 @@ FocusScope {
                 }
             }
             canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
+        }
+
+        // The U-boat level: the sonar ring and its warnings, mines on their
+        // chains, depth charges and the blasts.
+        function paintHazards(ctx, g, cam, t) {
+            const sn = g.sonar
+            if (sn) {
+                if (sn.ring) {
+                    ctx.strokeStyle = "rgba(140,230,200," + Math.max(0.15, 0.7 - sn.ring.r / 500) + ")"
+                    ctx.beginPath()
+                    ctx.arc(Math.round(sn.ring.x - cam), Math.round(sn.ring.y), sn.ring.r, 0, Math.PI * 2)
+                    ctx.stroke()
+                }
+                for (const w of sn.warns) {
+                    // A blip on the fish, and a line back to where the torpedo comes from.
+                    if ((t >> 1) & 1) {
+                        ctx.strokeStyle = "rgba(255,80,80,0.9)"
+                        ctx.strokeRect(Math.round(w.x - cam) - 6.5, Math.round(w.y) - 6.5, 13, 13)
+                    }
+                    ctx.fillStyle = "rgba(255,80,80,0.5)"
+                    ctx.fillRect(Math.round(w.ox - cam) - 2, Math.round(w.oy) - 2, 4, 4)
+                }
+            }
+            for (const m of g.mines) {
+                const mx = Math.round(m.x - cam)
+                const my = Math.round(m.y)
+                if (mx < -20 || mx > Levels.width + 20) {
+                    continue
+                }
+                if (!m.loose) {
+                    ctx.fillStyle = "#2a3036"
+                    for (let y = my + 6; y < Levels.floorTop; y += 4) {
+                        ctx.fillRect(mx, y, 1, 2)
+                    }
+                }
+                ctx.fillStyle = "#1c2230"
+                ctx.fillRect(mx - 4, my - 6, 8, 12)
+                ctx.fillRect(mx - 6, my - 4, 12, 8)
+                ctx.fillStyle = "#4a566a"
+                ctx.fillRect(mx - 3, my - 5, 3, 3)
+                ctx.fillStyle = "#262e3e"
+                for (const d of [[-1, -8], [-1, 6], [-8, -1], [6, -1]]) {
+                    ctx.fillRect(mx + d[0], my + d[1], 2, 2)
+                }
+                if (((t >> 3) & 1) && m.loose) {
+                    ctx.fillStyle = "#d04050"
+                    ctx.fillRect(mx - 1, my - 1, 2, 2)
+                }
+            }
+            for (const c of g.charges) {
+                const cx = Math.round(c.x - cam)
+                const cy = Math.round(c.y)
+                ctx.fillStyle = "#3a4458"
+                ctx.fillRect(cx - 3, cy - 4, 6, 8)
+                ctx.fillStyle = "#e0b030"
+                ctx.fillRect(cx - 3, cy - 1, 6, 1)
+                ctx.fillStyle = "#6a7488"
+                ctx.fillRect(cx - 1, cy - 6, 2, 2)
+            }
+            for (const b of g.blasts) {
+                const rr = Math.round(b.r * (b.age + 1) / 10)
+                ctx.fillStyle = b.age < 5 ? "rgba(255,230,160,0.8)" : "rgba(255,150,60,0.5)"
+                ctx.beginPath()
+                ctx.arc(Math.round(b.x - cam), Math.round(b.y), rr, 0, Math.PI * 2)
+                ctx.fill()
+            }
         }
 
         // The treasure room: one dark screen, the way out is the light on the left.
@@ -692,7 +781,9 @@ FocusScope {
             const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won"
                                  || (root.mode === "help" && root.previousMode === "paused"))
             const cam = playing ? g.cam : t * 0.4
-            const bands = ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"]
+            const steel = playing && g.level && g.level.sonar
+            const bands = steel ? ["#16303f", "#122a38", "#0f2330", "#0c1d29", "#091620", "#060f17"]
+                                : ["#0e3a52", "#0b3047", "#09273c", "#071f31", "#051827", "#04121e"]
             for (let i = 0; i < bands.length; i++) {
                 ctx.fillStyle = bands[i]
                 ctx.fillRect(0, i * 30, Levels.width, 30)
@@ -853,9 +944,22 @@ FocusScope {
                     }
                 }
             }
+            canvas.paintHazards(ctx, g, cam, t)
             canvas.paintBoss(ctx, g, cam, t)
             ctx.fillStyle = "#2a1a3a"
             for (const k of g.inks) {
+                if (k.kind === "torpedo") {
+                    const tx = Math.round(k.x - cam)
+                    const ty = Math.round(k.y)
+                    ctx.fillStyle = "#66758a"
+                    ctx.fillRect(tx - 5, ty - 2, 10, 4)
+                    ctx.fillStyle = "#e0b030"
+                    ctx.fillRect(tx - 6, ty - 1, 2, 2)
+                    ctx.fillStyle = "#bfe9f7"
+                    ctx.fillRect(tx + (k.vx > 0 ? -8 : 6), ty, 2, 1)
+                    ctx.fillStyle = "#2a1a3a"
+                    continue
+                }
                 ctx.fillRect(Math.round(k.x - cam) - 2, Math.round(k.y) - 2, 5, 5)
                 ctx.fillStyle = "#8e45b0"
                 ctx.fillRect(Math.round(k.x - cam) - 1, Math.round(k.y) - 1, 2, 2)
@@ -1089,9 +1193,9 @@ FocusScope {
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
-                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Nautilus: shoot it when it peeks out of its shell. Now and then a trawler crosses the level and drags its net along the sea floor: stay above the net, or the sea floor is swept clean of pearls and fish, and you with them.") },
+                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Sonar pings in the U-boat level: when the ring touches you, a torpedo follows. Mines hang on chains: a bubble sets one off, and the blast hurts enemies nearby, so lure them close. Depth charges sink in bursts. Nautilus: shoot it when it peeks out of its shell. Now and then a trawler crosses the level and drags its net along the sea floor: stay above the net, or the sea floor is swept clean of pearls and fish, and you with them.") },
                     { head: qsTr("Bosses"),
-                      body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest and the kraken in the Deep. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
+                      body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest, the kraken in the Deep and the U-boat at the end. Hit the U-boat on top, where its hatch is. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
                     { head: qsTr("Treasure cave or wreck"),
                       body: qsTr("Every level hides a cave or a sunken wreck in the sea floor, just behind a rock. Dive into it for a room full of pearls and a chest, but the air in there runs out: swim back out through the light on the left before the bar on top is empty.") }
                 ] : []
