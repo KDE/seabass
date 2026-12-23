@@ -30,7 +30,12 @@
 #include "application/use_cases/open_stick_backup.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include <sqlite3.h>
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_writer.hpp"
@@ -38,6 +43,7 @@
 #include "empty_library_fixture.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
+#include "wal_left_behind.hpp"
 
 using namespace seabass::gui;
 using namespace std::chrono_literals;
@@ -946,6 +952,183 @@ void rememberedCountCases()
     std::cout << "stage 16 (a count is made once per catalog state, after a look at the token) OK\n";
 }
 
+// A commit another program leaves in a database's -wal, the file itself as
+// it was: the next read has it (#422). First with the writer still open,
+// so the commit is never checkpointed into the file while the cache looks;
+// then as a player pulled without ejecting leaves the stick, the commit in
+// the -wal it left and nobody holding the database. Seabass's own read of
+// that stick leaves the database and its -wal and -journal as they were
+// (each format reads a copy when a -wal is there), so a second look is
+// served from the cache.
+void commitInTheLogCases(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_wal";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    fs::copy(fixture / "rekordbox", root / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", root / "Engine Library", fs::copy_options::recursive);
+    const std::string pioneer = seabass::pathToUtf8(root / "PIONEER");
+    const std::string engine = seabass::pathToUtf8(root / "Engine Library");
+
+    std::map<std::string, int> catalogReads;
+    std::mutex readsMutex;
+    const auto realStage = LibraryCatalogCache::realStageForTesting();
+    LibraryCatalogCache cache(
+        [&](Detail stage, const std::string &format, const std::string &path, std::vector<seabass::domain::Track> &tracks,
+            LibraryCatalogCache::StageNotes &notes, seabass::application::ProgressReporter &progress,
+            CancellationToken cancel) {
+            if (stage == Detail::Tracks) {
+                std::lock_guard<std::mutex> lock(readsMutex);
+                ++catalogReads[format];
+            }
+            realStage(stage, format, path, tracks, notes, progress, std::move(cancel));
+        },
+        LibraryCatalogCache::realMtimeForTesting());
+    const auto commented = [](const std::vector<seabass::domain::Track> &tracks, const std::string &comment) {
+        return std::count_if(tracks.begin(), tracks.end(),
+                             [&](const seabass::domain::Track &t) { return t.comment == comment; });
+    };
+    const auto sameFile = [](const fs::path &file, const std::string &bytes, fs::file_time_type time) {
+        std::ifstream in(file, std::ios::binary);
+        const std::string now((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return now == bytes && fs::last_write_time(file) == time;
+    };
+    const auto bytesOf = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    bool stale = false;
+
+    // OneLibrary's exportLibrary.db.
+    {
+        const std::string db = seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer);
+        const seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+        seabass::infrastructure::onelibrary::SqlCipherDb log(lib, db, /*readOnly=*/false);
+        log.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(db));
+        log.exec("PRAGMA journal_mode=WAL;");
+        log.exec("PRAGMA wal_autocheckpoint=0;");
+        const auto before = cache.tracksFor("onelibrary", pioneer, Detail::Tracks);
+        assert(!before.empty() && catalogReads["onelibrary"] == 1);
+        const std::string bytes = bytesOf(seabass::pathFromUtf8(db));
+        const auto time = fs::last_write_time(seabass::pathFromUtf8(db));
+        log.exec("UPDATE content SET djComment = 'in the log alone 422' WHERE content_id = (SELECT min(content_id) FROM content);");
+        assert(sameFile(seabass::pathFromUtf8(db), bytes, time) && "only the -wal of exportLibrary.db changed");
+        const auto after = cache.tracksFor("onelibrary", pioneer, Detail::Tracks);
+        std::cout << "case 422a: OneLibrary reads " << catalogReads["onelibrary"] << ", rows with the new comment "
+                  << commented(after, "in the log alone 422") << "\n";
+        if (commented(after, "in the log alone 422") != 1 || catalogReads["onelibrary"] != 2) {
+            std::cerr << "FAIL case 422: a commit in exportLibrary.db's -wal is not read\n";
+            stale = true;
+        }
+        log.exec("PRAGMA journal_mode=DELETE;");
+    }
+    // Engine's m.db, in WAL mode as a newer Engine DJ leaves it.
+    {
+        const std::string db = seabass::pathToUtf8(root / "Engine Library" / "Database2" / "m.db");
+        sqlite3 *log = nullptr;
+        assert(sqlite3_open(db.c_str(), &log) == SQLITE_OK);
+        assert(sqlite3_exec(log, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;", nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        const auto before = cache.tracksFor("engine", engine, Detail::Tracks);
+        assert(!before.empty() && catalogReads["engine"] == 1);
+        const std::string bytes = bytesOf(seabass::pathFromUtf8(db));
+        const auto time = fs::last_write_time(seabass::pathFromUtf8(db));
+        assert(sqlite3_exec(log, "UPDATE Track SET comment = 'in the log alone 422' WHERE id = (SELECT min(id) FROM Track);",
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        assert(sameFile(seabass::pathFromUtf8(db), bytes, time) && "only the -wal of m.db changed");
+        const auto after = cache.tracksFor("engine", engine, Detail::Tracks);
+        std::cout << "case 422b: Engine reads " << catalogReads["engine"] << ", rows with the new comment "
+                  << commented(after, "in the log alone 422") << "\n";
+        if (commented(after, "in the log alone 422") != 1 || catalogReads["engine"] != 2) {
+            std::cerr << "FAIL case 422: a commit in m.db's -wal is not read\n";
+            stale = true;
+        }
+        sqlite3_close(log);
+    }
+
+    // Pulled without ejecting: the cache read the stick before, the
+    // database file is unchanged, the commit is in the -wal alone.
+    {
+        const fs::path pulledRoot = seabass::testing::scratchRoot() / "library_catalog_cache_test_pulled";
+        fs::remove_all(pulledRoot);
+        fs::create_directories(pulledRoot);
+        fs::copy(fixture / "rekordbox", pulledRoot / "PIONEER", fs::copy_options::recursive);
+        fs::copy(fixture / "engine", pulledRoot / "Engine Library", fs::copy_options::recursive);
+        const std::string pulledPioneer = seabass::pathToUtf8(pulledRoot / "PIONEER");
+        const std::string pulledEngine = seabass::pathToUtf8(pulledRoot / "Engine Library");
+        const std::string libraryDb =
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pulledPioneer);
+        const std::string engineDb = seabass::pathToUtf8(pulledRoot / "Engine Library" / "Database2" / "m.db");
+        namespace onelibrary = seabass::infrastructure::onelibrary;
+        const onelibrary::SqlCipherLibrary lib;
+        // Both in WAL mode, as the player left them before.
+        {
+            onelibrary::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(onelibrary::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA journal_mode=WAL;");
+        }
+        {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(engineDb.c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(db);
+        }
+        catalogReads.clear();
+        assert(!cache.tracksFor("onelibrary", pulledPioneer, Detail::Tracks).empty());
+        assert(!cache.tracksFor("engine", pulledEngine, Detail::Tracks).empty());
+        assert(catalogReads["onelibrary"] == 1 && catalogReads["engine"] == 1);
+
+        seabass::testing::WalLeftBehind libraryLeft(seabass::pathFromUtf8(libraryDb));
+        {
+            onelibrary::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(onelibrary::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA wal_autocheckpoint=0;");
+            db.exec("UPDATE content SET djComment = 'left by a player 422' WHERE content_id = (SELECT min(content_id) FROM content);");
+            libraryLeft.takeLog();
+        }
+        libraryLeft.leaveAsPulled();
+        seabass::testing::WalLeftBehind engineLeft(seabass::pathFromUtf8(engineDb));
+        {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(engineDb.c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db,
+                                "PRAGMA wal_autocheckpoint=0; UPDATE Track SET comment = 'left by a player 422' "
+                                "WHERE id = (SELECT min(id) FROM Track);",
+                                nullptr, nullptr, nullptr)
+                   == SQLITE_OK);
+            engineLeft.takeLog();
+            sqlite3_close(db);
+        }
+        engineLeft.leaveAsPulled();
+
+        const auto pulledCase = [&](const char *name, const std::string &format, const std::string &path,
+                                    const std::string &db, const seabass::testing::WalLeftBehind &left) {
+            const auto stampBefore = seabass::infrastructure::StickDatabaseStamp::of(seabass::pathFromUtf8(db));
+            const auto after = cache.tracksFor(format, path, Detail::Tracks);
+            const auto stampAfter = seabass::infrastructure::StickDatabaseStamp::of(seabass::pathFromUtf8(db));
+            const auto again = cache.tracksFor(format, path, Detail::Tracks);
+            const bool untouched = stampAfter == stampBefore && left.databaseUnchanged()
+                && !fs::exists(left.sidecar("-shm"));
+            std::cout << "case 422 " << name << " pulled: reads " << catalogReads[format] << ", rows with the commit "
+                      << commented(after, "left by a player 422") << ", stick untouched " << untouched
+                      << ", second look a hit " << (commented(again, "left by a player 422") == 1) << "\n";
+            if (commented(after, "left by a player 422") != 1 || catalogReads[format] != 2) {
+                std::cerr << "FAIL case 422: a commit a player left in " << name << "'s -wal is not read\n";
+                stale = true;
+            }
+            assert(untouched && "Seabass's read leaves the database, its -wal and -journal as they were");
+            assert(catalogReads[format] == 2 && commented(again, "left by a player 422") == 1
+                   && "a second look is served from the cache");
+        };
+        pulledCase("exportLibrary.db", "onelibrary", pulledPioneer, libraryDb, libraryLeft);
+        pulledCase("m.db", "engine", pulledEngine, engineDb, engineLeft);
+    }
+    assert(!stale && "a commit in a database's -wal alone is read");
+    std::cout << "case 422 (a commit in a database's -wal alone is read) OK\n";
+}
+
 // A player that stores a pad writes the track's analysis file and
 // neither catalog file (XDJ-RX2, OMNIS-DUO, CDJ-3000X; see
 // docs/onelibrary-format.md). An entry holding cues read from those
@@ -1770,6 +1953,7 @@ int main(int argc, char **argv)
     rememberedCountCases();
     browsedBackupSampleRateCase();
     if (argc > 1) {
+        commitInTheLogCases(seabass::pathFromUtf8(argv[1]));
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
         plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));
 #ifdef SEABASS_TEST_HAVE_PROBE

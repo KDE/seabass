@@ -6266,6 +6266,17 @@ if(TARGET seabass_edit)
     add_test(NAME engine_save_lead_in_test COMMAND engine_save_lead_in_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-lead-in)
 
+    # #422: Add Cue starts from a pad a pulled player left in m.db's -wal
+    # alone, not from the rows the catalog cache held. See the test's header.
+    add_executable(catalog_cache_wal_save_test tests/catalog_cache_wal_save_test.cpp)
+    target_include_directories(catalog_cache_wal_save_test PRIVATE src tests)
+    target_link_libraries(catalog_cache_wal_save_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(catalog_cache_wal_save_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME catalog_cache_wal_save_test COMMAND catalog_cache_wal_save_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-lead-in)
+
     # #107: one Engine row with a damaged blob is skipped, with a note,
     # and the rest of the save lands. See the test's own header.
     add_executable(engine_damaged_blob_save_test tests/engine_damaged_blob_save_test.cpp)
