@@ -52,15 +52,15 @@ void scanMountedRoot(const std::string &mountPoint, DetectedStick &stick)
     // exists (a raw disk index/size alone isn't something a person can
     // reliably recognize across reboots and replugs).
     constexpr size_t MaxRootEntries = 8;
-    for (const auto &entry : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
-        if (stick.rootEntries.size() >= MaxRootEntries) {
-            break;
-        }
+    // No skip_permission_denied: with it a refused root lists as empty.
+    fs::directory_iterator it(root, ec);
+    for (; !ec && it != fs::directory_iterator() && stick.rootEntries.size() < MaxRootEntries; it.increment(ec)) {
         std::error_code entryEc;
-        bool isDir = entry.is_directory(entryEc);
-        std::string name = pathToUtf8(entry.path().filename());
+        bool isDir = it->is_directory(entryEc);
+        std::string name = pathToUtf8(it->path().filename());
         stick.rootEntries.push_back(isDir ? name + "/" : name);
     }
+    stick.rootUnlisted = static_cast<bool>(ec);
 }
 
 }  // namespace seabass::infrastructure::media

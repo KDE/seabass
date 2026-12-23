@@ -70,6 +70,7 @@ TestCase {
             hasNoFilesystem: true,
             hasDjLibrary: false,
             rootEntries: [],
+            rootUnlisted: false,
         };
         for (var key in overrides) {
             disk[key] = overrides[key];
@@ -661,6 +662,15 @@ TestCase {
     // the warning on precisely the drives Seabass knows least about.
     function test_unmountedDriveKeepsTheFullWarningDespiteEmptyRootEntries() {
         var page = openConfirmFor(makeDisk({hasNoFilesystem: false, mounted: false, rootEntries: []}));
+        compare(page.nothingToLose, false);
+        compare(findChild(page, "confirmDialogDataLossLabel").visible, true);
+        verify(findChild(page, "confirmDialogHeadlineLabel").text.indexOf("permanently erases") >= 0);
+    }
+
+    // A mounted drive whose root could not be listed is not an empty one.
+    function test_unlistedDriveKeepsTheFullWarningDespiteEmptyRootEntries() {
+        var page = openConfirmFor(makeDisk({hasNoFilesystem: false, mounted: true, rootUnlisted: true,
+                                            rootEntries: []}));
         compare(page.nothingToLose, false);
         compare(findChild(page, "confirmDialogDataLossLabel").visible, true);
         verify(findChild(page, "confirmDialogHeadlineLabel").text.indexOf("permanently erases") >= 0);

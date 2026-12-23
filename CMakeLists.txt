@@ -3519,6 +3519,13 @@ target_link_libraries(format_usb_stick_test PRIVATE seabass_core_testing)
 target_include_directories(format_usb_stick_test PRIVATE src)
 add_test(NAME format_usb_stick_test COMMAND format_usb_stick_test)
 
+add_executable(stick_root_scan_test
+    tests/stick_root_scan_test.cpp
+)
+target_link_libraries(stick_root_scan_test PRIVATE seabass_core)
+target_include_directories(stick_root_scan_test PRIVATE src)
+add_test(NAME stick_root_scan_test COMMAND stick_root_scan_test)
+
 add_executable(cross_source_sync_conflict_test
     src/domain/cross_source_sync_conflict.cpp
     tests/cross_source_sync_conflict_test.cpp

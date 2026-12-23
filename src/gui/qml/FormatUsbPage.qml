@@ -62,7 +62,7 @@ Page {
 
     // Whether formatting this drive would actually destroy anything.
     // Two ways to be empty: no filesystem at all (blank/unpartitioned),
-    // or mounted with nothing in its root.
+    // or mounted, listed, and nothing in its root.
     //
     // The `mounted` check on the second is load-bearing, not defensive.
     // rootEntries is only ever populated for a mounted drive (see
@@ -73,7 +73,8 @@ Page {
     // distinction and says "(not mounted, contents unknown)".
     readonly property bool nothingToLose: root.selectedDisk
         ? (root.selectedDisk.hasNoFilesystem
-           || (root.selectedDisk.mounted && root.selectedDisk.rootEntries.length === 0))
+           || (root.selectedDisk.mounted && !root.selectedDisk.rootUnlisted
+               && root.selectedDisk.rootEntries.length === 0))
         : false
 
     function applySelection(index) {
@@ -316,6 +317,9 @@ Page {
                         if (root.selectedDisk.hasNoFilesystem) return "Empty, no files";
                         if (!root.selectedDisk.mounted) return "(not mounted, contents unknown)";
                         var entries = root.selectedDisk.rootEntries;
+                        if (root.selectedDisk.rootUnlisted)
+                            return entries && entries.length > 0 ? entries.join(", ") + ", and more that could not be listed"
+                                                                 : "(could not be listed, contents unknown)";
                         return entries && entries.length > 0 ? entries.join(", ") : "empty";
                     }
                 }
@@ -480,7 +484,8 @@ Page {
                                             : (driveRadio.modelData.wholeDiskPath + " · "
                                                 + (!driveRadio.modelData.mounted ? "not mounted"
                                                     : (driveRadio.modelData.rootEntries.length > 0
-                                                        ? driveRadio.modelData.rootEntries.join(", ") : "empty")))
+                                                        ? driveRadio.modelData.rootEntries.join(", ")
+                                                        : (driveRadio.modelData.rootUnlisted ? "contents unknown" : "empty"))))
                                     }
                                 }
                                 StatusBadge {

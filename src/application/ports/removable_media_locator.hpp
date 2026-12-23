@@ -86,6 +86,9 @@ struct DetectedStick
     // disk index/size alone isn't something a person can reliably
     // recognize across reboots and replugs.
     std::vector<std::string> rootEntries;
+    // Mounted, but its top level could not be listed: rootEntries says
+    // nothing about it, and the drive is never called empty.
+    bool rootUnlisted = false;
 
     // Who this stick is, independent of devicePath/mountPoint -- see
     // StickIdentity. Populated by every locator as far as the platform
