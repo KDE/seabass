@@ -471,6 +471,78 @@ int main()
         std::cout << "case 16 (a page is told of a write) OK\n";
     }
 
+    // Case 17: a read beside a save pauses and tries again only while a
+    // task of another thread really writes that stick (#371): not for one
+    // that still waits for the reads, not on the task's own thread, not on
+    // another stick, and not for a read no page can cancel.
+    {
+        PrefetchRegistry registry;
+        const seabass::application::ReadingFor page(CancellationToken(), "Browse");
+        const auto asked = [&registry](const std::string &path) {
+            return std::async(std::launch::async, [&registry, path] {
+                       const seabass::application::ReadingFor page(CancellationToken(), "Browse");
+                       return registry.pauseWhileWritten(path, 0ms);
+                   }).get();
+        };
+        assert(!asked("/media/a/m.db") && "nobody writes");
+        int owner = 0;
+        auto ticket = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
+        auto writer = writeAsync(registry, "/media/a");
+        assert(stillWaiting(writer));
+        assert(!asked("/media/a/m.db") && "it waits, and has written nothing");
+        ticket.release();
+        auto scope = writer.get();
+        assert(scope.clear() && asked("/media/a/m.db") && !asked("/media/b/m.db"));
+        const bool noPage = std::async(std::launch::async, [&] { return registry.pauseWhileWritten("/media/a/m.db", 0ms); }).get();
+        assert(!noPage);
+        {
+            const auto mine = registry.beginWrite("/media/c");
+            assert(!registry.pauseWhileWritten("/media/c/m.db", 0ms) && "its own task's read");
+        }
+        assert(registry.pauseWhileWritten("/media/a/m.db", 0ms));
+        // The pause ends with it, or with the task.
+        const auto began = std::chrono::steady_clock::now();
+        assert(registry.pauseWhileWritten("/media/a/m.db", 150ms));
+        assert(std::chrono::steady_clock::now() - began >= 150ms);
+        auto long_ = std::async(std::launch::async, [&] {
+            const seabass::application::ReadingFor page(CancellationToken(), "Browse");
+            return registry.pauseWhileWritten("/media/a/m.db", 60s);
+        });
+        assert(long_.wait_for(200ms) == std::future_status::timeout);
+        scope.leave();
+        assert(long_.wait_for(5s) == std::future_status::ready && long_.get());
+        assert(!asked("/media/a/m.db"));
+        std::cout << "case 17 (a read pauses while a save writes its stick) OK\n";
+    }
+
+    // Case 18: what else ends that pause: the page's token, the end of the
+    // process, and the stick going.
+    for (const std::string how : {"page", "quit", "stick"}) {
+        PrefetchRegistry registry;
+        auto scope = registry.beginWrite("/media/a");
+        CancellationToken pageToken;
+        auto read = std::async(std::launch::async, [&] {
+            const seabass::application::ReadingFor page(pageToken, "Browse");
+            try {
+                registry.pauseWhileWritten("/media/a/m.db", 60s);
+                return "went on";
+            } catch (const seabass::application::OperationCancelled &) {
+                return "cancelled";
+            }
+        });
+        assert(read.wait_for(200ms) == std::future_status::timeout);
+        if (how == "page") {
+            pageToken.cancel();
+        } else if (how == "quit") {
+            registry.beginShutdown();
+        } else {
+            registry.stickGone("/media/a");
+        }
+        assert(read.wait_for(5s) == std::future_status::ready);
+        assert(read.get() == std::string("cancelled"));
+        std::cout << "case 18 (a pausing read ends: " << how << ") OK\n";
+    }
+
     std::cout << "prefetch_registry_test OK\n";
     return 0;
 }

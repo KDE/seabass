@@ -224,6 +224,41 @@ PrefetchRegistry::Ticket PrefetchRegistry::beginRead(const std::string &path, Ca
     return Ticket(this, id);
 }
 
+bool PrefetchRegistry::pauseWhileWritten(const std::string &path, std::chrono::milliseconds pause)
+{
+    const ReadingFor *page = ReadingFor::current();
+    if (page == nullptr) {
+        return false;
+    }
+    const std::uint64_t me = thisThread();
+    const CancellationToken cancel = page->cancel();
+    bool lost = false;
+    const auto written = [&] {
+        bool any = false;
+        for (const auto &[id, writer] : m_writers) {
+            if (writer.thread == me) {
+                return false;  // what its own task reads
+            }
+            if (writer.writes && sameStick(path, writer.root)) {
+                any = true;
+                lost = lost || writer.lost;
+            }
+        }
+        return any;
+    };
+    // Its hook takes m_mutex.
+    const CancellationToken::Subscription woken = cancel.onCancel([this] { wakeWriters(); });
+    std::unique_lock<std::mutex> lock(m_mutex);
+    if (!written()) {
+        return false;
+    }
+    m_released.wait_for(lock, pause, [&] { return !written() || lost || m_quitting || cancel.cancelled(); });
+    if (lost || m_quitting || cancel.cancelled()) {
+        throw OperationCancelled();
+    }
+    return true;
+}
+
 void PrefetchRegistry::releaseTicket(std::uint64_t id)
 {
     {
@@ -373,6 +408,7 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
             // Under the lock, before the task goes on: anyone asking the
             // task whether it still waits sees the answer flip with it.
             m_writers.at(id).lost = false;
+            m_writers.at(id).writes = true;
             if (options.onClear) {
                 options.onClear();
             }

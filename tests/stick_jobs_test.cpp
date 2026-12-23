@@ -42,6 +42,8 @@
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_jobs.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -2445,6 +2447,41 @@ private:
     fs::path m_db;
 };
 
+// A save that commits a little to m.db again and again, as a direct save
+// of many tracks does, until quietened, and then stays running.
+std::atomic<int> trickled{0};
+std::atomic<bool> trickling{false};
+std::atomic<bool> letTrickleGo{false};
+class TricklingChange : public seabass::gui::PendingChange
+{
+public:
+    explicit TricklingChange(fs::path db) : m_db(std::move(db)) {}
+    QString id() const override { return QStringLiteral("test:trickling-save"); }
+    QString description() const override { return QStringLiteral("trickling save"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        sqlite3 *handle = nullptr;
+        bool ok = sqlite3_open(seabass::pathToUtf8(m_db).c_str(), &handle) == SQLITE_OK;
+        const auto run = [handle](const char *sql) { return sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+        ok = ok && sqlite3_busy_timeout(handle, 10000) == SQLITE_OK && run("PRAGMA journal_mode=WAL");
+        while (!letTrickleGo) {
+            if (trickling) {
+                ok = ok && run("UPDATE Track SET title = 'TRICKLED ' || hex(randomblob(4))");
+                ++trickled;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        sqlite3_close(handle);
+        return ok ? seabass::gui::ChangeOutcome::success()
+                  : seabass::gui::ChangeOutcome::failure(QStringLiteral("the trickling save failed"));
+    }
+
+private:
+    fs::path m_db;
+};
+
 std::string bytesOf(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
@@ -2981,6 +3018,97 @@ void aReaderDuringABackgroundSaveLeavesItsJournalAlone()
     closeSessions({&f.stickA});
 }
 
+// Copies the Engine library of the fixtures onto stick A.
+fs::path engineLibraryOnA(const Fixture &f)
+{
+    const fs::path library = f.stickA / "Engine Library";
+    std::error_code ec;
+    fs::create_directories(library, ec);
+    fs::copy(fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2",
+             library / "Database2", fs::copy_options::recursive, ec);
+    expect(!ec && fs::exists(library / "Database2" / "m.db"), "stick A has an Engine library", ec.message());
+    return library;
+}
+
+// A page reading a stick while a save in the background keeps changing its
+// database (#371) tries again until it gets a whole copy, during the save,
+// where it gave up after five tries; closed, it ends at once.
+void aReadBesideASaveThatKeepsWritingGetsACopy()
+{
+    using seabass::infrastructure::StickDatabaseRead;
+    using seabass::infrastructure::StickReadSnapshots;
+    Fixture f;
+    const std::string library = seabass::pathToUtf8(engineLibraryOnA(f));
+    // As main() sets it.
+    seabass::infrastructure::pauseForOwnWrite() = [](const std::string &database, std::chrono::milliseconds pause) {
+        return PrefetchRegistry::instance().pauseWhileWritten(database, pause);
+    };
+    // No copy is taken within one commit while the save trickles.
+    std::atomic<int> tries{0};
+    StickReadSnapshots::copyHookForTesting() = [&tries] {
+        ++tries;
+        const int seen = trickled;
+        while (trickling && trickled == seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    seabass::gui::LibraryEditSession *session = EditSessionRegistry::instance()->openSession(
+        libraryIdOf(f.stickA), QStringLiteral("STICKA"), f.pioneer(f.stickA), pathToQString(f.stickA / "Engine Library"));
+    trickled = 0;
+    trickling = true;
+    letTrickleGo = false;
+    expect(session->stage(std::make_unique<TricklingChange>(f.stickA / "Engine Library" / "Database2" / "m.db")),
+           "a change writing m.db is staged");
+    session->setBackgroundTag(QStringLiteral("sync"));
+    QSignalSpy finished(session, &seabass::gui::LibraryEditSession::saveFinished);
+    session->saveInBackground();
+    expect(spinUntil([] { return trickled.load() > 2; }), "the save writes m.db in the background");
+
+    std::atomic<bool> over{false};
+    std::string said;
+    const auto read = [&](const CancellationToken &cancel) {
+        over = false;
+        tries = 0;
+        said.clear();
+        return std::thread([&, cancel] {
+            const ReadingFor page(cancel, "Browse");
+            try {
+                const StickDatabaseRead copy = StickDatabaseRead::engine(library);
+                said = seabass::infrastructure::engine::openEngineForReading(copy).tracks().empty() ? "no tracks" : "read";
+            } catch (const OperationCancelled &) {
+                said = "cancelled";
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            over = true;
+        });
+    };
+    CancellationToken closed;
+    std::thread closing = read(closed);
+    spinUntil([&] { return over.load() || tries > 6; });
+    expect(!over, "a page's read goes on trying", said);
+    closed.cancel();
+    expect(spinUntil([&] { return over.load(); }) && said == "cancelled", "and ends when its page closes", said);
+    closing.join();
+
+    std::thread reading = read(CancellationToken());
+    spinUntil([&] { return over.load() || tries > 6; });
+    expect(!over, "another goes on trying", said);
+    trickling = false;
+    expect(spinUntil([&] { return over.load(); }) && said == "read", "until the database keeps still for one copy", said);
+    expect(session->writing(), "without waiting for the save to end");
+    reading.join();
+
+    letTrickleGo = true;
+    spinUntil([&] { return finished.count() > 0; });
+    const QVariantMap summary = finished.isEmpty() ? QVariantMap() : finished.takeFirst().at(0).toMap();
+    expect(summary.value("written").toInt() == 1 && summary.value("error").toString().isEmpty(), "the save ends whole",
+           summary.value("error").toString().toStdString());
+    StickReadSnapshots::copyHookForTesting() = nullptr;
+    seabass::infrastructure::pauseForOwnWrite() = nullptr;
+    closeSessions({&f.stickA});
+}
+
 // A catalog prefetch gives way to a long save in the background (#229,
 // #371) as to any other: told to stop, waited for before the first write,
 // and run again, once, when the save is over.
@@ -3149,6 +3277,7 @@ int main(int argc, char **argv)
     aLongSaveLeavesItsResultOnTheBar();
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aPrefetchStopsForATaggedSaveAndRunsAfter();
+    aReadBesideASaveThatKeepsWritingGetsACopy();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();

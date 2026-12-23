@@ -170,6 +170,11 @@ int main(int argc, char **argv)
         return std::make_shared<PrefetchRegistry::Ticket>(PrefetchRegistry::instance().beginRead(
             database, CancellationToken(), CancellationToken(), seabass::infrastructure::mayWaitOnThisThread()));
     };
+    // And one that finds its database changing beside a save tries again.
+    seabass::infrastructure::pauseForOwnWrite() = [](const std::string &database, std::chrono::milliseconds pause) {
+        return seabass::infrastructure::mayWaitOnThisThread()
+            && seabass::application::PrefetchRegistry::instance().pauseWhileWritten(database, pause);
+    };
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SeabassGui/qml/icons/seabass_icon.png")));
     // The installed org.kde.seabass.desktop, by name: on Wayland this is the
     // app id a compositor matches the window's icon and taskbar entry by.

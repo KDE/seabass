@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -22,6 +23,7 @@
 #include <system_error>
 #include <thread>
 
+#include "application/ports/cancellation_token.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -420,6 +422,16 @@ public:
     StickDatabaseChanging() : std::runtime_error("it kept changing while it was copied") {}
 };
 
+// Asked by a read that needs a copy of a database, with its path: whether
+// Seabass itself writes that stick now, after waiting up to `pause` while it
+// does (PrefetchRegistry::pauseWhileWritten(), #371). Throws
+// OperationCancelled when the read is over. Set before any thread reads.
+inline std::function<bool(const std::string &database, std::chrono::milliseconds pause)> &pauseForOwnWrite()
+{
+    static std::function<bool(const std::string &, std::chrono::milliseconds)> pause;
+    return pause;
+}
+
 // The read copies of the stick's databases: one per database, shared by
 // the reads that only read, until the database changes (#110). A scan's
 // count, catalog, cue and cover stages, Library Health's checks and a
@@ -440,6 +452,11 @@ public:
 // lock: a read that only asks whether one is ready (mayCopy false, a row
 // on the GUI thread), forget() and setWriting() never wait for a copy.
 // Two reads that need the same copy share the one being made.
+//
+// Beside one of Seabass's own saves a copy is tried for as long as the save
+// writes, with a pause between two tries as long as the last one took
+// (pauseForOwnWrite()): a save in the background changes the database for
+// minutes, and is no reason for a page to fail (#371).
 class StickReadSnapshots
 {
 public:
@@ -454,6 +471,32 @@ public:
     // false: then nullptr, at once. Throws when it cannot be made.
     std::shared_ptr<const DatabaseReadCopy> snapshotOf(const std::filesystem::path &db,
                                                        const std::filesystem::path &relative, bool mayCopy = true)
+    {
+        using std::chrono::milliseconds;
+        const auto written = [&](milliseconds pause) {
+            return mayCopy && pauseForOwnWrite() && pauseForOwnWrite()(pathToUtf8(db), pause);
+        };
+        for (;;) {
+            const bool before = written(milliseconds(0));
+            const auto began = std::chrono::steady_clock::now();
+            try {
+                return trySnapshotOf(db, relative, mayCopy, before ? 1 : 5);
+            } catch (const StickDatabaseChanging &) {
+                // Between two tries nothing is claimed: another read may
+                // take the copy, and the save may have the disk.
+                const auto took =
+                    std::chrono::duration_cast<milliseconds>(std::chrono::steady_clock::now() - began);
+                if (!written(std::max(took, milliseconds(100))) && !before) {
+                    throw;
+                }
+            }
+        }
+    }
+
+private:
+    std::shared_ptr<const DatabaseReadCopy> trySnapshotOf(const std::filesystem::path &db,
+                                                          const std::filesystem::path &relative, bool mayCopy,
+                                                          int attempts)
     {
         const std::string key = pathToUtf8(db.lexically_normal()) + '\x1f' + pathToUtf8(relative);
         StickDatabaseStamp before = StickDatabaseStamp::of(db);
@@ -485,14 +528,22 @@ public:
             m_copied.notify_all();
         };
         try {
-            constexpr int Attempts = 5;
-            for (int attempt = 0; attempt < Attempts; ++attempt) {
-                auto copy = std::make_shared<const DatabaseReadCopy>(db, relative);
+            for (int attempt = 0; attempt < attempts; ++attempt) {
+                std::shared_ptr<const DatabaseReadCopy> copy;
+                try {
+                    copy = std::make_shared<const DatabaseReadCopy>(db, relative);
+                } catch (const std::filesystem::filesystem_error &e) {
+                    // A journal removed, or the database replaced, between
+                    // looking and copying is a change like any other.
+                    if (e.code() != std::errc::no_such_file_or_directory || StickDatabaseStamp::of(db) == before) {
+                        throw;
+                    }
+                }
                 if (copyHookForTesting()) {
                     copyHookForTesting()();
                 }
                 const StickDatabaseStamp after = StickDatabaseStamp::of(db);
-                if (after == before) {
+                if (copy && after == before) {
                     settleReadCopy(copy->path());
                     {
                         const std::lock_guard<std::mutex> lock(m_mutex);
@@ -513,6 +564,7 @@ public:
         }
     }
 
+public:
     // Every copy dropped (a read still holding one keeps it until done).
     void forget()
     {
@@ -653,6 +705,8 @@ public:
         }
         try {
             m_copy = StickReadSnapshots::instance().snapshotOf(m_file, relative, ifNone == IfNoCopy::Make);
+        } catch (const application::OperationCancelled &) {
+            throw;
         } catch (const StickDatabaseChanging &) {
             throw std::runtime_error(pathToUtf8(m_file)
                                      + " could not be read: something kept writing to it. Try again when that is done.");

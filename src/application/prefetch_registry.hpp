@@ -130,6 +130,16 @@ public:
     // `mayWait` false, for the GUI thread: not counted, never held up.
     Ticket beginRead(const std::string &path, CancellationToken stop, const CancellationToken &cancel, bool mayWait);
 
+    // For a page's read (ReadingFor) that found its database changing: true
+    // when a task of another thread is past its wait and writes that stick,
+    // so that trying again helps, after up to `pause` or until that task is
+    // over. False at once otherwise, and for a read no page can cancel.
+    // Throws OperationCancelled when the page's token is set, the stick
+    // goes, or the process ends. It only ever waits out `pause`, never for
+    // the task to end: a task that waits for this read finds its database
+    // still, and the read's next try succeeds.
+    bool pauseWhileWritten(const std::string &path, std::chrono::milliseconds pause);
+
     // An owner that goes away: none of its reruns is called after this
     // returns (it waits for one being called right now).
     void forgetOwner(const void *owner);
@@ -304,6 +314,7 @@ private:
         bool elsewhere = false;  // went and came back at another place
         bool closed = false;     // the folder library was closed
         bool lost = false;       // went or was closed since the wait ended Clear
+        bool writes = false;     // the wait ended Clear
     };
 
     void releaseTicket(std::uint64_t id);
