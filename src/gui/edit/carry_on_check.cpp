@@ -7,6 +7,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <system_error>
 
 #include "infrastructure/database_read_copy.hpp"
@@ -105,7 +106,7 @@ void leftovers(const fs::path &dir, std::vector<std::string> &found)
     }
 }
 
-// Read from a copy. Throws when it cannot be read.
+// Read from a copy. Throws when it cannot be read or checked.
 bool oneLibraryPasses(const std::string &rekordboxPath, const char *pragma)
 {
     const infrastructure::StickDatabaseRead read = infrastructure::onelibrary::oneLibraryDatabaseRead(rekordboxPath);
@@ -113,7 +114,11 @@ bool oneLibraryPasses(const std::string &rekordboxPath, const char *pragma)
     infrastructure::onelibrary::SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
     db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(read.pathUtf8()));
     infrastructure::onelibrary::SqlCipherStatement check(db, pragma);
-    return check.step() && check.columnText(0) == "ok";
+    const std::string answer = check.step() ? check.columnText(0) : std::string();
+    if (stoppedByAReadError(answer)) {
+        throw std::runtime_error("a part of it could not be read");
+    }
+    return answer == "ok";
 }
 
 }  // namespace
@@ -178,28 +183,51 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
     return found;
 }
 
-std::string damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath)
+AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath)
 {
-    std::string name = "exportLibrary.db";
-    try {
-        if (!rekordboxPath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)
-            && !oneLibraryPasses(rekordboxPath, "PRAGMA integrity_check(1)")) {
-            return name + " is damaged";
+    AfterUnfinishedSave result;
+    // Both are looked at: one that is damaged counts for more than one that
+    // could not be checked, since only that one needs the undo.
+    const auto look = [&result](const std::string &name, const auto &passes) {
+        if (!result.damaged.empty()) {
+            return;
         }
-        name = "m.db";
+        std::string notChecked;
+        try {
+            if (!passes(notChecked)) {
+                result.damaged = name + " is damaged";
+            }
+        } catch (const infrastructure::onelibrary::SqlCipherError &e) {
+            const int code = e.code() & 0xff;
+            if (code == infrastructure::onelibrary::SQLITE_CORRUPT || code == infrastructure::onelibrary::SQLITE_NOTADB) {
+                result.damaged = name + " is damaged";
+            } else {
+                notChecked = name + " could not be checked (" + e.what() + ")";
+            }
+        } catch (const std::exception &e) {
+            notChecked = name + " could not be checked (" + e.what() + ")";
+        }
+        if (result.notChecked.empty()) {
+            result.notChecked = notChecked;
+        }
+    };
+    look("exportLibrary.db", [&](std::string &) {
+        return rekordboxPath.empty() || !infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)
+               || oneLibraryPasses(rekordboxPath, "PRAGMA integrity_check(1)");
+    });
+    look("m.db", [&](std::string &notChecked) {
         std::vector<std::string> found;
-        if (!enginePath.empty() && thereToCheck(pathFromUtf8(enginePath) / "Database2" / name, found)
-            && !plainSqliteCheck(infrastructure::StickDatabaseRead::engine(enginePath).pathUtf8(),
-                                 "PRAGMA integrity_check(1)").empty()) {
-            return name + " is damaged";
-        }
+        const bool toCheck = !enginePath.empty() && thereToCheck(pathFromUtf8(enginePath) / "Database2" / "m.db", found);
         if (!found.empty()) {
-            return found.front();
+            notChecked = found.front();
         }
-    } catch (const std::exception &e) {
-        return name + " could not be checked (" + e.what() + ")";
-    }
-    return {};
+        if (!toCheck) {
+            return true;
+        }
+        const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
+        return plainSqliteCheck(read.pathUtf8(), "PRAGMA integrity_check(1)").empty();
+    });
+    return result;
 }
 
 }  // namespace seabass::gui

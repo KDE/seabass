@@ -1517,8 +1517,17 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             };
             if (mayFollowUnfinished && !unfinished.empty()
                 && std::all_of(unfinished.begin(), unfinished.end(), thereToUndo)) {
-                const std::string damaged =
+                const auto [damaged, notChecked] =
                     damagedByUnfinishedSave(rekordboxPath.toStdString(), enginePath.toStdString());
+                // Not checked is not damaged: no undo is advised for it.
+                if (damaged.empty() && !notChecked.empty()) {
+                    result.error = QStringLiteral("The last save to %1 did not finish, and %2, so Seabass cannot tell "
+                                                  "whether it is whole. %3, and your changes are still staged. Close any "
+                                                  "other program that uses the stick, and make sure that this computer "
+                                                  "has free room, then press Save again.")
+                                       .arg(stickName, QString::fromStdString(notChecked), wroteNothing);
+                    return result;
+                }
                 if (!damaged.empty()) {
                     result.error = QStringLiteral("The last save to %1 did not finish, and %2. %3. Discard your changes, "
                                                   "then press Undo Last Save: it puts the library back as it was before "

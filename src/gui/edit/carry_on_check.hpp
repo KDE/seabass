@@ -52,14 +52,27 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
                                                        const std::string &enginePath);
 
 // A save about to write a stick whose last save did not finish (#418): what
-// is wrong with exportLibrary.db or m.db, empty when both are whole. Written
-// on, a damaged one stays so, and the offer to undo goes. The full
+// is wrong with exportLibrary.db or m.db, both empty when they are whole.
+// Written on, a damaged one stays so, and the offer to undo goes. The full
 // integrity_check: the quick one misses rows an index does not name. Copies
-// are read, as above.
-std::string damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath);
+// are read, as above. Damaged is only what SQLite says is damaged: a database
+// that is locked, or that cannot be read, may be whole, and an undo would be
+// the wrong advice.
+struct AfterUnfinishedSave
+{
+    std::string damaged;     // "m.db is damaged"
+    std::string notChecked;  // "m.db could not be checked (database is locked)"
+};
+AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath);
 
 // SQLite's quick_check, or another check, of a plain (not encrypted) database
 // file, opened read-only: its first complaint, or empty when it says "ok".
+// Throws, with the reason, when SQLite could not check it: locked for longer
+// than five seconds, not to be opened or read, no room for its own files.
 std::string plainSqliteCheck(const std::string &path, const char *pragma = "PRAGMA quick_check(1)");
+
+// Whether the check's answer is about a page it could not read (SQLite gives
+// the error's code in it), which says nothing about what the page holds.
+bool stoppedByAReadError(const std::string &answer);
 
 }  // namespace seabass::gui

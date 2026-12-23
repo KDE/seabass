@@ -107,6 +107,7 @@
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -3658,6 +3659,53 @@ int main(int argc, char **argv)
             check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
                   "case 32f: saved: " + saved.toStdString());
             std::cout << "case 32f (nothing left to undo from: saved) done\n";
+        }
+        // 32g. m.db is whole, but another program holds it, or it cannot be
+        //      looked at: that is said, not damage, and no undo is advised.
+        //      The save goes through once it can be checked.
+        for (const bool locked : {true, false}) {
+            const std::string name = locked ? "case 32g, locked" : "case 32g, cannot be looked at";
+            Stick stick(scratch / (locked ? "thirty-two-g" : "thirty-two-g-link"));
+            LibraryEditSession *session = open(locked ? QStringLiteral("lib-s5-32g") : QStringLiteral("lib-s5-32g-link"), stick);
+            cutOffLeaving(name, stick, Left::Whole, session);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            const std::string whole = read(db);
+            stageNext(session, stick);
+            sqlite3 *other = nullptr;
+            if (locked) {
+                check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
+                          && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+                      name + ": another program holds it");
+            } else if (!testing::makeUnlookable(db)) {
+                write(db, whole);
+                session->discard();
+                continue;
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const std::string error = finishOne(finished).value("error").toString().toStdString();
+            sqlite3_close(other);
+            check(error.find(locked ? "did not finish, and m.db could not be checked ("
+                                    : "did not finish, and m.db could not be looked at (") != std::string::npos
+                      && error.find("then press Save again") != std::string::npos
+                      && error.find("your changes are still staged") != std::string::npos,
+                  name + ": said, with what to do: " + error);
+            check(error.find("damaged") == std::string::npos && error.find("Undo") == std::string::npos,
+                  name + ": not called damaged, and no undo advised: " + error);
+            check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0} && session->pendingCount() == 1,
+                  name + ": nothing is written, the change stays staged");
+            if (locked) {
+                check(read(db) == whole, name + ": the database is not touched");
+            } else {
+                fs::remove(db);
+                write(db, whole);
+            }
+            QSignalSpy after(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(after).value("error").toString();
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  name + ": pressed again, saved: " + saved.toStdString());
+            std::cout << name << " (said as not checked, then saved) done\n";
         }
         // 32d. The other database.
         {

@@ -8,9 +8,12 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
+
+#include <sqlite3.h>
 
 #include "gui/edit/carry_on_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -71,16 +74,49 @@ void cannotLookAt(const fs::path &relative, const std::string &says)
     check(said, seabass::pathToGenericUtf8(relative) + " is said as \"" + says + "\": " + all);
 }
 
-// Nor does a save go on past a database that cannot be looked at.
+// An m.db made here, held by another program until `release()`.
+struct LockedDb
+{
+    sqlite3 *db = nullptr;
+
+    explicit LockedDb(const fs::path &path)
+    {
+        check(sqlite3_open(seabass::pathToUtf8(path).c_str(), &db) == SQLITE_OK
+                  && sqlite3_exec(db, "CREATE TABLE t (x TEXT); BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+              "m.db made and locked");
+    }
+    LockedDb(const LockedDb &) = delete;
+    LockedDb &operator=(const LockedDb &) = delete;
+    ~LockedDb() { release(); }
+    void release()
+    {
+        sqlite3_close(db);
+        db = nullptr;
+    }
+};
+
+seabass::gui::AfterUnfinishedSave afterUnfinished(const Stick &stick)
+{
+    return seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine));
+}
+
+void writeJunk(const fs::path &path)
+{
+    std::ofstream(path, std::ios::binary) << std::string(8192, 'x');
+}
+
+// Nor does a save go on past a database that cannot be looked at, which is
+// not called damaged.
 void notWhole(const fs::path &relative, const std::string &says)
 {
     const Stick stick;
     if (!seabass::testing::makeUnlookable(stick.root / relative)) {
         return;
     }
-    const std::string found =
-        seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine));
-    check(found.rfind(says, 0) == 0, seabass::pathToGenericUtf8(relative) + " is said as \"" + says + "\": " + found);
+    const auto found = afterUnfinished(stick);
+    check(found.notChecked.rfind(says, 0) == 0,
+          seabass::pathToGenericUtf8(relative) + " is said as \"" + says + "\": " + found.notChecked);
+    check(found.damaged.empty(), seabass::pathToGenericUtf8(relative) + " is not called damaged: " + found.damaged);
 }
 
 }  // namespace
@@ -97,12 +133,51 @@ int main()
 
     {
         const Stick stick;
-        check(seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine))
-                  .empty(),
-              "a stick with no database has none that is damaged");
+        const auto found = afterUnfinished(stick);
+        check(found.damaged.empty() && found.notChecked.empty(), "a stick with no database has none that is damaged");
     }
     notWhole("Engine Library/Database2/m.db", "m.db could not be looked at (");
     notWhole("PIONEER/rekordbox/exportLibrary.db", "exportLibrary.db could not be checked (");
+    {
+        // Locked: neither the save's check nor Carry On's calls it damaged.
+        const Stick stick;
+        LockedDb held(stick.engine / "Database2" / "m.db");
+        const auto found = afterUnfinished(stick);
+        check(found.damaged.empty() && found.notChecked.rfind("m.db could not be checked (", 0) == 0
+                  && found.notChecked.find("locked") != std::string::npos,
+              "a locked m.db could not be checked: [" + found.damaged + "] [" + found.notChecked + "]");
+        std::string all;
+        for (const std::string &problem : stick.problems()) {
+            all += "[" + problem + "]";
+        }
+        check(all.find("[m.db could not be checked (") != std::string::npos && all.find("failed") == std::string::npos,
+              "nor does Carry On's check call it damaged: " + all);
+        held.release();
+        const auto free = afterUnfinished(stick);
+        check(free.damaged.empty() && free.notChecked.empty(),
+              "and whole once it is free: [" + free.damaged + "] [" + free.notChecked + "]");
+    }
+    {
+        const Stick stick;
+        writeJunk(stick.engine / "Database2" / "m.db");
+        const auto found = afterUnfinished(stick);
+        check(found.damaged == "m.db is damaged" && found.notChecked.empty(),
+              "junk is damage: [" + found.damaged + "] [" + found.notChecked + "]");
+    }
+    {
+        // Damage counts for more than what could not be checked.
+        const Stick stick;
+        writeJunk(stick.engine / "Database2" / "m.db");
+        if (seabass::testing::makeUnlookable(stick.pioneer / "rekordbox" / "exportLibrary.db")) {
+            const auto found = afterUnfinished(stick);
+            check(found.damaged == "m.db is damaged", "damage is said first: [" + found.damaged + "] [" + found.notChecked + "]");
+        }
+    }
+    // What integrity_check answers for a page it could not read, and for one
+    // it could.
+    check(seabass::gui::stoppedByAReadError("Tree 5 page 6: unable to get the page. error code=522"), "522 is a read error");
+    check(!seabass::gui::stoppedByAReadError("Tree 2 page 2: btreeInitPage() returns error code 11"), "11 is damage");
+    check(!seabass::gui::stoppedByAReadError("Tree 2 page 39 cell 82: Rowid 90 out of order"), "and so is this");
 
     if (failures != 0) {
         return EXIT_FAILURE;
