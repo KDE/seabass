@@ -3291,12 +3291,14 @@ void aReadBesideASaveThatKeepsWritingGetsACopy()
     seabass::infrastructure::pauseForOwnWrite() = [](const std::string &database, std::chrono::milliseconds pause) {
         return PrefetchRegistry::instance().pauseWhileWritten(database, pause);
     };
-    // No copy is taken within one commit while the save trickles.
+    // No copy is taken within one commit while the save trickles. Two
+    // counts, not one: a commit is on the file, and may be copied, a moment
+    // before it is counted.
     std::atomic<int> tries{0};
     StickReadSnapshots::copyHookForTesting() = [&tries] {
         ++tries;
         const int seen = trickled;
-        while (trickling && trickled == seen) {
+        while (trickling && trickled < seen + 2) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     };
