@@ -3660,7 +3660,8 @@ int main(int argc, char **argv)
     // writes that fail: the stick's folder stays where it is.
     if (runs(2)) {
         enum class Left { Whole, DamagedBefore, MDbDamaged, OneLibraryDamaged };
-        const auto cutOffLeaving = [&](const std::string &name, Stick &stick, Left left, LibraryEditSession *session) {
+        const auto cutOffLeaving = [&](const std::string &name, Stick &stick, Left left, LibraryEditSession *session,
+                                       bool backsUpMDb = true) {
             const fs::path db = stick.engine / "Database2" / "m.db";
             check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); CREATE INDEX t_x ON t(x); "
                              "INSERT INTO t VALUES ('before')"),
@@ -3670,7 +3671,11 @@ int main(int argc, char **argv)
             }
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             pulled = false;
-            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:32"), false, db, stick.files(), true, false));
+            if (backsUpMDb) {
+                session->stage(std::make_unique<HalfChange>(QStringLiteral("test:32"), false, db, stick.files(), true, false));
+            } else {
+                session->stage(std::make_unique<LineChange>(stick.files(), true));
+            }
             session->save();
             const QString cut = finishOne(finished).value("error").toString();
             session->setStickPresent(false, QStringLiteral("hardware"));
@@ -3696,6 +3701,25 @@ int main(int argc, char **argv)
                   name + ": refused, and says what to do: " + error);
             check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0}, name + ": nothing is written");
             check(session->pendingCount() == 1, name + ": the change stays staged");
+        };
+        // Damaged, and not in the backup of the cut-off save: Undo would take
+        // that save back and mend nothing.
+        const auto notInBackup = [&](const std::string &name, const QVariantMap &summary, const QString &damaged,
+                                     const QString &cannot, const Stick &stick, LibraryEditSession *session) {
+            const QString error = summary.value("error").toString();
+            check(error
+                      == QStringLiteral("The last save to USB Stick S5 did not finish, and ") + damaged
+                          + QStringLiteral(" damaged, so Seabass wrote nothing. Your changes are still staged. Undo Last Save ")
+                          + cannot
+                          + QStringLiteral(": what is damaged there is not in the backup of that save. If you have a full "
+                                           "backup of the stick, put it back: press Restore\u2026 in Manage Backups. If you "
+                                           "have none, press Discard and Undo Last Save (if it is not offered, close Seabass "
+                                           "and start it again). It discards your changes and takes the last save back. What "
+                                           "it can't repair stays damaged, but Seabass can then save changes to the rest of "
+                                           "the stick again."),
+                  name + ": told what Undo can't repair: " + error.toStdString());
+            check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0} && session->pendingCount() == 1,
+                  name + ": nothing is written, the change stays staged");
         };
         // 32. The same session, the cut-off save's changes discarded: Save,
         //     a background save and Save All. Then Undo puts it right.
@@ -3897,7 +3921,59 @@ int main(int argc, char **argv)
             session->discard();
             std::cout << name << " (does not read) done\n";
         }
-        // 32d. The other database.
+        // 32j. m.db is damaged and the cut-off save never touched it: found
+        //      by SQLite, and as a file that does not read (kept from SQLite
+        //      by a lock, as in 32h). Undo and the save after it do go
+        //      through, as the text says.
+        for (const bool unreadable : {false, true}) {
+            const std::string name = unreadable ? "case 32j, does not read" : "case 32j, damaged";
+            Stick stick(scratch / (unreadable ? "thirty-two-j-read" : "thirty-two-j"));
+            LibraryEditSession *session = open(unreadable ? QStringLiteral("lib-s5-32j-read") : QStringLiteral("lib-s5-32j"), stick);
+            cutOffLeaving(name, stick, unreadable ? Left::Whole : Left::MDbDamaged, session, false);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            stageNext(session, stick);
+            sqlite3 *other = nullptr;
+            std::optional<testing::ReadStops> stops;
+            if (unreadable) {
+                check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
+                          && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+                      name + ": SQLite cannot check it");
+                stops.emplace(db, 3);
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QVariantMap summary = finishOne(finished);
+            sqlite3_close(other);
+            notInBackup(name, summary, QStringLiteral("the Engine library is"), QStringLiteral("can't repair it"), stick, session);
+            const std::string before = read(db);
+            session->discard();
+            const QString undone = undoAnsweringYes(session).value("error").toString();
+            check(undone.isEmpty() && stick.asBefore() && read(db) == before,
+                  name + ": the save is taken back, m.db is left alone: " + undone.toStdString());
+            stops.reset();
+            stageNext(session, stick);
+            QSignalSpy after(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(after).value("error").toString();
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  name + ": and the next save goes through: " + saved.toStdString());
+            std::cout << name << " (not in the backup: no promise that Undo mends it) done\n";
+        }
+        // 32k. Both are damaged, and the save backed up only one of them.
+        {
+            Stick stick(scratch / "thirty-two-k");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32k"), stick);
+            cutOffLeaving("case 32k", stick, Left::MDbDamaged, session);
+            write(stick.pioneer / "rekordbox" / "exportLibrary.db", std::string(8192, 'x'));
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            notInBackup("case 32k", finishOne(finished), QStringLiteral("the rekordbox and Engine libraries are"),
+                        QStringLiteral("can put the Engine library back, but can't repair the rekordbox library"), stick, session);
+            session->discard();
+            std::cout << "case 32k (one in the backup, one not) done\n";
+        }
+        // 32d. The other database, not in the backup of that save.
         {
             Stick stick(scratch / "thirty-two-d");
             LibraryEditSession *session = open(QStringLiteral("lib-s5-32d"), stick);
@@ -3905,7 +3981,8 @@ int main(int argc, char **argv)
             stageNext(session, stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            refusedFor("case 32d", finishOne(finished), "the rekordbox library is damaged", stick, session);
+            notInBackup("case 32d", finishOne(finished), QStringLiteral("the rekordbox library is"),
+                        QStringLiteral("can't repair it"), stick, session);
             session->discard();
             std::cout << "case 32d (exportLibrary.db damaged: refused) done\n";
         }

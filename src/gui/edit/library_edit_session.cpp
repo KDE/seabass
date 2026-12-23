@@ -1517,9 +1517,17 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             };
             if (mayFollowUnfinished && !unfinished.empty()
                 && std::all_of(unfinished.begin(), unfinished.end(), thereToUndo)) {
-                const auto [damaged, library, notChecked, stickFails] = damagedByUnfinishedSave(
+                std::vector<UndoableBackup> records;
+                for (const std::string &id : unfinished) {
+                    records.push_back({QString::fromStdString(lockDir), QString::fromStdString(id), {}, {}});
+                }
+                std::set<std::string> backedUp;
+                for (const std::string &file : recordFilesOf(records)) {
+                    backedUp.insert(application::normalizedPathKey(file));
+                }
+                const auto [damaged, mended, staysSo, notChecked, stickFails] = damagedByUnfinishedSave(
                     rekordboxPath.toStdString(), enginePath.toStdString(),
-                    infrastructure::backup::FilesystemBackupStore(lockDir).archiveFileOf(unfinished.front()));
+                    infrastructure::backup::FilesystemBackupStore(lockDir).archiveFileOf(unfinished.front()), backedUp);
                 if (!stickFails.empty()) {
                     result.error = QStringLiteral("The last save to %1 did not finish. Seabass can't read %2 on it%4, "
                                                   "so the stick itself may be "
@@ -1542,12 +1550,37 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     return result;
                 }
                 if (!damaged.empty()) {
-                    result.error = QStringLiteral("The last save to %1 did not finish, and %2 is damaged, so %3. Discard your "
-                                                  "changes, then press Undo Last Save: it puts the library back as it was before "
-                                                  "that save (if it is not offered, close Seabass and start it "
-                                                  "again). If that does not work, put a full backup of the stick back: "
-                                                  "press Restore\u2026 in Manage Backups.")
-                                       .arg(stickName, QString::fromStdString(library), wroteNothing);
+                    const auto name = [](const std::set<std::string> &libraries) {
+                        return libraries.size() > 1 ? QStringLiteral("the rekordbox and Engine libraries")
+                                                    : QString::fromStdString(*libraries.begin());
+                    };
+                    std::set<std::string> all = mended;
+                    all.insert(staysSo.begin(), staysSo.end());
+                    const QString are = name(all) + (all.size() > 1 ? QStringLiteral(" are") : QStringLiteral(" is"));
+                    if (staysSo.empty()) {
+                        result.error = QStringLiteral("The last save to %1 did not finish, and %2 damaged, so %3. Discard your "
+                                                      "changes, then press Undo Last Save: it puts %4 back as it was before "
+                                                      "that save (if it is not offered, close Seabass and start it "
+                                                      "again). If that does not work, put a full backup of the stick back: "
+                                                      "press Restore\u2026 in Manage Backups.")
+                                           .arg(stickName, are, wroteNothing,
+                                                all.size() > 1 ? QStringLiteral("each") : QStringLiteral("the library"));
+                        return result;
+                    }
+                    // Only an undo or a full backup ends this refusal, so both
+                    // are said, the undo with what it costs.
+                    result.error =
+                        QStringLiteral("The last save to %1 did not finish, and %2 damaged, so %3. Your changes are still "
+                                       "staged. Undo Last Save %4can't repair %5: what is damaged there is not in the backup "
+                                       "of that save. If you have a full backup of the stick, put it back: press Restore\u2026 "
+                                       "in Manage Backups. If you have none, press Discard and Undo Last Save (if it is not "
+                                       "offered, close Seabass and start it again). It discards your changes and takes the "
+                                       "last save back. What it can't repair stays damaged, but Seabass can then save "
+                                       "changes to the rest of the stick again.")
+                            .arg(stickName, are, wroteNothing,
+                                 mended.empty() ? QString() : QStringLiteral("can put %1 back, but ").arg(name(mended)),
+                                 mended.empty() ? (all.size() > 1 ? QStringLiteral("them") : QStringLiteral("it"))
+                                                : name(staysSo));
                     return result;
                 }
             }

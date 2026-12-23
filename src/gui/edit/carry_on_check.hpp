@@ -65,15 +65,20 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
 // reads (restOfStickReads(), #428): "press Save again" would be said for ever,
 // and Undo Last Save can replace it. `archive` is a backup of that save;
 // without one it is never called so.
+//
+// An undo mends only what that save backed up: `backedUp`, the path keys of
+// every file its records name (all of them, not one record's). A library
+// damaged for another reason stays so, and the save is taken back for nothing.
 struct AfterUnfinishedSave
 {
-    std::string damaged;     // "m.db is damaged"
-    std::string library;     // which one that is: "the Engine library"
+    std::string damaged;            // "m.db is damaged", the first of them
+    std::set<std::string> mended;   // by the undo: "the Engine library"
+    std::set<std::string> staysSo;  // damaged, and not or not all in the backups
     std::string notChecked;  // "m.db could not be checked (database is locked)"
     std::string stickFails;  // "the Engine library": does not read, nor does the rest
 };
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath,
-                                            const std::string &archive = {});
+                                            const std::string &archive = {}, const std::set<std::string> &backedUp = {});
 
 // One file of a stick does not read: is it the file, or a stick that is failing
 // or half pulled out, on which nothing may be replaced (#428)? True, the file,

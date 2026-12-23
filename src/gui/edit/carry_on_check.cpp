@@ -227,31 +227,34 @@ bool restOfStickReads(const std::string &archive, const std::string &rekordboxPa
 }
 
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath,
-                                            const std::string &archive)
+                                            const std::string &archive, const std::set<std::string> &backedUp)
 {
     AfterUnfinishedSave result;
+    const auto isDamaged = [&](const std::string &name, const std::string &library, bool inBackup) {
+        if (result.damaged.empty()) {
+            result.damaged = name + " is damaged";
+        }
+        (inBackup ? result.mended : result.staysSo).insert(library);
+    };
     struct NotRead
     {
         std::string name;
         std::string library;
         std::string key;  // of the file that does not read, the database or its log
+        bool inBackup = false;
     };
     std::vector<NotRead> notRead;
     // Both are looked at: one that is damaged counts for more than one that
     // could not be checked, since only that one needs the undo.
     const auto look = [&](const std::string &name, const std::string &library, const fs::path &database, const auto &passes) {
-        if (!result.damaged.empty()) {
-            return;
-        }
+        bool damaged = false;
         std::string notChecked;
         try {
-            if (!passes(notChecked)) {
-                result.damaged = name + " is damaged";
-            }
+            damaged = !passes(notChecked);
         } catch (const infrastructure::onelibrary::SqlCipherError &e) {
             const int code = e.code() & 0xff;
             if (code == infrastructure::onelibrary::SQLITE_CORRUPT || code == infrastructure::onelibrary::SQLITE_NOTADB) {
-                result.damaged = name + " is damaged";
+                damaged = true;
             } else {
                 notChecked = name + " could not be checked (" + e.what() + ")";
             }
@@ -259,6 +262,11 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
             notChecked = name + " could not be checked (" + e.what() + ")";
         }
         const std::string file = pathToUtf8(database);
+        const bool inBackup = backedUp.contains(application::normalizedPathKey(file));
+        if (damaged) {
+            isDamaged(name, library, inBackup);
+            return;
+        }
         const auto doesNotRead = [&file]() -> std::string {
             for (const char *part : {"", "-wal", "-journal"}) {
                 if (!infrastructure::damageReading(file + part).empty()) {
@@ -269,13 +277,10 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
         };
         if (!notChecked.empty() && !archive.empty() && !doesNotRead().empty()) {
             if (const std::string part = doesNotRead(); !part.empty()) {
-                notRead.push_back({name, library, application::normalizedPathKey(part)});
+                const std::string key = application::normalizedPathKey(part);
+                notRead.push_back({name, library, key, inBackup || backedUp.contains(key)});
                 return;
             }
-        }
-        if (!result.damaged.empty()) {
-            result.library = library;
-            return;
         }
         if (result.notChecked.empty()) {
             result.notChecked = notChecked;
@@ -305,9 +310,14 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
     }
     if (!notRead.empty() && !restOfStickReads(archive, rekordboxPath, enginePath, keys)) {
         result.stickFails = notRead.size() == 1 ? notRead.front().library : "the rekordbox and Engine libraries";
-    } else if (!notRead.empty() && result.damaged.empty()) {
-        result.damaged = notRead.front().name + " is damaged";
-        result.library = notRead.front().library;
+    } else {
+        for (const NotRead &part : notRead) {
+            isDamaged(part.name, part.library, part.inBackup);
+        }
+    }
+    // One library in two databases: one of them stays damaged.
+    for (const std::string &library : result.staysSo) {
+        result.mended.erase(library);
     }
     return result;
 }

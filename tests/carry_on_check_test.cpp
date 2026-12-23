@@ -254,6 +254,25 @@ int main()
         looked("both do not", {oneLibrary, engine}, "", "the rekordbox and Engine libraries");
         writeJunk(stick.pioneer / "rekordbox" / "export.pdb");
         looked("both do not, export.pdb does", {oneLibrary, engine}, "exportLibrary.db is damaged", "");
+        // Both are looked at, and only what that save backed up is mended.
+        const auto keyOf = [](const fs::path &file) {
+            return seabass::application::normalizedPathKey(seabass::pathToUtf8(file));
+        };
+        const auto stops = stopsAt({oneLibrary, journal});
+        const auto mendedWith = [&](const std::set<std::string> &backedUp) {
+            return seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine),
+                                                         seabass::pathToUtf8(archive), backedUp);
+        };
+        const std::set<std::string> rekordbox{"the rekordbox library"};
+        const std::set<std::string> engineOnly{"the Engine library"};
+        const auto both = mendedWith({keyOf(oneLibrary), keyOf(engine)});
+        check(both.mended.size() == 2 && both.staysSo.empty(), "both are in the backup");
+        const auto one = mendedWith({keyOf(engine)});
+        check(one.mended == engineOnly && one.staysSo == rekordbox, "m.db is, its journal does not read: mended");
+        const auto log = mendedWith({keyOf(journal)});
+        check(log.mended == engineOnly && log.staysSo == rekordbox, "the journal itself is: mended");
+        const auto none = mendedWith({});
+        check(none.mended.empty() && none.staysSo.size() == 2, "neither is");
     }
     // What integrity_check answers for a page it could not read, and for one
     // it could.
