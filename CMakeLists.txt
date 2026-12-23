@@ -2101,9 +2101,15 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # (123 s and 157 s there); both keep the bound. Windows sets its
         # own below, and the last entry for a file wins.
         # tst_PlaylistFolderEditing: 350 and 557 s in the Breeze lane under
-        # ctest -j6 on miro with its disk busy (2026-12-19).
+        # ctest -j6 on miro with its disk busy (2026-12-19). 855 s alone on
+        # the Windows laptop (RelWithDebInfo, 2026-12-23, its processor held
+        # back by a weak charger), nearly all of it in the cases that copy a
+        # stick. Those are in tst_PlaylistFolderMoves, tst_PlaylistFolderMaking
+        # and tst_PlaylistFolderNames since: 191, 148 and 165 s alone there at
+        # full speed. They keep the bound.
         set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200
-            tst_OwnRecordingsPlaylist=1200 tst_OwnRecordingsSaves=1200 tst_PlaylistFolderEditing=1200)
+            tst_OwnRecordingsPlaylist=1200 tst_OwnRecordingsSaves=1200 tst_PlaylistFolderMaking=1200
+            tst_PlaylistFolderMoves=1200 tst_PlaylistFolderNames=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
