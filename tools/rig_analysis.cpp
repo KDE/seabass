@@ -589,10 +589,13 @@ struct App
     }
 
     // Save, or Undo Last Save; what it said that was not all well.
-    std::string write(bool undo)
+    // `overAsked`: the yes to the question that undo ended on.
+    std::string write(bool undo, bool overAsked = false)
     {
         const int before = finished;
-        if (undo) {
+        if (overAsked) {
+            session->undoLastSaveOverAsked();
+        } else if (undo) {
             session->undoLastSave();
         } else {
             session->save();
@@ -748,8 +751,9 @@ int saveToBeKilled(const VirtualStick &stick)
     return 0;
 }
 
-// The session a person opens next.
-int recover(const VirtualStick &stick)
+// The session a person opens next. `mustAsk`: the save had written before
+// it was cut off, so the undo has to ask.
+int recover(const VirtualStick &stick, bool mustAsk)
 {
     App app(stick);
     SyncController sync;
@@ -760,7 +764,24 @@ int recover(const VirtualStick &stick)
          "all 11 tracks of every library are read");
     need(waitUntil([&] { return app.session->interruptedSave(); }, 10), "the session knows the last save did not finish");
     need(app.session->canUndo(), "Undo Last Save is offered");
-    const std::string said = app.write(true);
+    // Nothing proves in a new process that the files are as the cut-off save
+    // left them: the undo asks once, with nothing put back yet (#413).
+    const StickState cutOff = stateOf(stick);
+    std::string said = app.write(true);
+    const bool asked = !app.session->lastSummary().value("undoQuestion").toString().isEmpty();
+    need(asked || !mustAsk, "the undo asks before it puts files back");
+    if (asked) {
+        const StickState now = stateOf(stick);
+        Problems touched = sameAnalysisFiles(cutOff, now);
+        if (now.pdb != cutOff.pdb) {
+            touched.push_back("export.pdb differs");
+        }
+        add(touched, sameRows(cutOff.oneLibrary, now.oneLibrary));
+        add(touched, sameRows(cutOff.engine, now.engine));
+        need(touched.empty(), "the question comes with nothing changed" + (touched.empty() ? "" : ": " + touched.front()));
+        std::cout << "  answered: Put back" << std::endl;
+        said = app.write(true, true);
+    }
     need(said.empty(), "the undo: " + said);
     need(!app.session->interruptedSave(), "the last save no longer counts as unfinished");
     return 0;
@@ -912,7 +933,9 @@ void killedMidSave(Check &check, const fs::path &fixture, const std::vector<std:
 
         QProcess fresh;
         fresh.setProcessChannelMode(QProcess::ForwardedChannels);
-        fresh.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--recover"), pathToQString(stick.root)});
+        fresh.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--recover"), pathToQString(stick.root),
+                                                             name == "record" ? QStringLiteral("may-ask")
+                                                                              : QStringLiteral("must-ask")});
         fresh.waitForFinished(300000);
         if (!check.is(name + ":fresh-process-reads-and-undoes",
                       fresh.exitStatus() == QProcess::NormalExit && fresh.exitCode() == 0 && !fs::exists(note))) {
@@ -2794,7 +2817,7 @@ int run(const std::string &id, const fs::path &fixture)
 int main(int argc, char **argv)
 {
     tests::assumeNothingElseRunning();
-    if (argc != 3) {
+    if (argc != 3 && !(argc == 4 && std::string(argv[1]) == "--recover")) {
         std::cerr << "usage: rig_analysis <tests/fixtures/testshark_t73> A1|A2|A3|A4|A5|A6|A7|A8|A9|A10\n";
         return 2;
     }
@@ -2815,7 +2838,7 @@ int main(int argc, char **argv)
     if (child) {
         try {
             const VirtualStick stick{pathFromUtf8(argv[2])};
-            result = first == "--save" ? saveToBeKilled(stick) : recover(stick);
+            result = first == "--save" ? saveToBeKilled(stick) : recover(stick, argc > 3 && std::string(argv[3]) == "must-ask");
         } catch (const std::exception &e) {
             std::cout << "  stopped: " << e.what() << std::endl;
         }
