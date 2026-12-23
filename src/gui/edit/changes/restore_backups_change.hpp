@@ -28,11 +28,13 @@ namespace seabass::gui
 // a restore fails part-way, what was already restored is put back by the
 // save's rollback, since every file about to be overwritten is protected
 // first.
-// Every file the records of `backups` name (backed up, created by the
-// save, moved by it), fingerprinted as it is now (#413). Called at the
-// end of a finished save, under its lock.
-UndoFingerprints afterFingerprintsOf(const std::vector<UndoableBackup> &backups);
-// The files themselves, without looking at them.
+// Every file this save's records name (SaveContext::recordFiles()),
+// fingerprinted as it is now (#413), by application::normalizedPathKey:
+// from what the save wrote where it can, read back where it must. Called
+// at the end of a finished save, under its lock. A file that cannot be
+// fingerprinted gets undoFingerprintUnknown().
+UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, const SaveContext &ctx);
+// Every file the records of `backups` name, read from the records.
 std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
 
 class RestoreBackupsChange : public PendingChange
@@ -40,11 +42,13 @@ class RestoreBackupsChange : public PendingChange
 public:
     // `after`: what the files looked like when the save ended
     // (afterFingerprintsOf()). Before writing anything, under the undo's
-    // lock, each is compared with what is on the stick now: one that
-    // differs refuses the undo, as a player or another program wrote it
-    // since (#413). Files without one are not checked. `stickName`, for
-    // the refusal: "USB Stick X", or empty.
-    explicit RestoreBackupsChange(std::vector<UndoableBackup> backups, UndoFingerprints after = {},
+    // lock, every file the records would restore, remove or move back is
+    // compared with what is on the stick now: one that differs refuses the
+    // undo, as a player or another program wrote it since (#413); one
+    // without a fingerprint refuses as "cannot tell". Nothing is compared
+    // without `after` (the undo of a save that did not finish).
+    // `stickName`, for the refusal: "USB Stick X", or empty.
+    explicit RestoreBackupsChange(std::vector<UndoableBackup> backups, std::optional<UndoFingerprints> after = std::nullopt,
                                   QString stickName = {});
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
@@ -87,7 +91,7 @@ private:
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
 
     std::vector<UndoableBackup> m_backups;
-    UndoFingerprints m_after;
+    std::optional<UndoFingerprints> m_after;
     QString m_stickName;
 };
 

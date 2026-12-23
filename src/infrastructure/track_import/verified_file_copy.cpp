@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/track_import/verified_file_copy.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -224,6 +225,12 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             return result;
         }
         const hashing::Sha256Digest read = hasher.finish();
+        // Before the source is looked at again below, which then vouches
+        // for these two MB too.
+        std::string ends;
+        if (undoComparesByEnds(destination, size)) {
+            ends = undoEndsHashOfFile(longPathSafe(source), size, false).value_or(std::string());
+        }
 
         // The source as it is now: one that grew, shrank or was written
         // to while it was read (a tagger rewrites a tag in place, at the
@@ -272,6 +279,7 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         result.copied = true;
         result.bytes = size;
         result.sha256 = read;
+        result.endsSha256 = ends;
         result.sourceModified = modified;
         try {
             fsyncDirectoryContaining(pathToUtf8(destination));
@@ -544,6 +552,10 @@ FileCopyResult takeWaitingFile(const fs::path &source, const fs::path &waiting, 
         if (!read) {
             result.cancelled = true;
             return result;
+        }
+        // Before the source is looked at again below (see copy()).
+        if (undoComparesByEnds(waiting, size)) {
+            result.endsSha256 = undoEndsHashOfFile(longPathSafe(source), size, false).value_or(std::string());
         }
         const std::uintmax_t sizeNow = fs::file_size(longPathSafe(source), ec);
         if (ec || sizeNow != size) {

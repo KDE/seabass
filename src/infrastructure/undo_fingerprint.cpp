@@ -6,15 +6,38 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
 #include <fstream>
 #include <string_view>
+#include <vector>
 
-namespace seabass::infrastructure::undo_fingerprint_detail
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
+
+namespace seabass::infrastructure
 {
 
-// A plain SQLite database's journal mode and page size, as SQLite says
-// them, opened immutable: nothing is written beside it, no -shm made.
-// Empty mode when it is not a plain SQLite database or cannot be asked.
+namespace
+{
+
+namespace fs = std::filesystem;
+
+std::atomic<std::uint64_t> bytesRead{0};
+
+// A database's journal mode and page size, as SQLite says them, asked
+// without writing anything beside it. The mode is empty when it is not a
+// plain SQLite database (an encrypted one), a WAL one, or SQLite would
+// not answer.
+struct DatabaseMode
+{
+    std::string journalMode;
+    std::uintmax_t pageSize = 0;
+};
 
 DatabaseMode askDatabaseMode(const std::filesystem::path &file)
 {
@@ -73,4 +96,272 @@ DatabaseMode askDatabaseMode(const std::filesystem::path &file)
     return mode;
 }
 
-}  // namespace seabass::infrastructure::undo_fingerprint_detail
+// Hashes [from, from + count) of `in` into `sha`; false if it cannot be
+// read so far.
+bool hashRange(std::ifstream &in, std::uintmax_t from, std::uintmax_t count, hashing::Sha256 &sha, bool stickRead)
+{
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(from));
+    if (!in) {
+        return false;
+    }
+    std::vector<char> buffer(1 << 16);
+    std::uintmax_t read = 0;
+    while (read < count) {
+        const auto chunk = static_cast<std::streamsize>(std::min<std::uintmax_t>(buffer.size(), count - read));
+        in.read(buffer.data(), chunk);
+        const auto got = static_cast<std::uintmax_t>(in.gcount());
+        if (got == 0) {
+            break;
+        }
+        sha.update(std::string_view(buffer.data(), static_cast<std::size_t>(got)));
+        read += got;
+        if (stickRead) {
+            bytesRead += got;
+        }
+    }
+    return read == count;
+}
+
+// SHA-256 of the first `limit` bytes (all with limit 0) of `file`.
+std::optional<std::string> hashOf(const fs::path &file, std::uintmax_t limit, std::uintmax_t size)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    hashing::Sha256 sha;
+    if (!hashRange(in, 0, limit == 0 ? size : std::min(limit, size), sha, true)) {
+        return std::nullopt;
+    }
+    return hashing::toHex(sha.finish());
+}
+
+std::string companionHash(const fs::path &file, bool &readable)
+{
+    std::error_code ec;
+    const auto status = fs::status(file, ec);
+    if (status.type() == fs::file_type::not_found) {
+        return {};
+    }
+    const std::uintmax_t size = !ec && status.type() == fs::file_type::regular ? fs::file_size(file, ec) : 0;
+    if (ec) {
+        readable = false;
+        return {};
+    }
+    if (size == 0) {
+        return {};
+    }
+    const auto hash = hashOf(file, 0, size);
+    readable = readable && hash.has_value();
+    return hash.value_or(std::string());
+}
+
+void companions(const fs::path &file, UndoFingerprint &print)
+{
+    print.wal = companionHash(fs::path(file).concat("-wal"), print.readable);
+    print.journal = companionHash(fs::path(file).concat("-journal"), print.readable);
+}
+
+std::string lower(std::string text)
+{
+    for (char &c : text) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return text;
+}
+
+bool isLog(const std::string &name)
+{
+    return name.ends_with("-wal") || name.ends_with("-journal");
+}
+
+}  // namespace
+
+bool undoComparesByEnds(const fs::path &file, std::uintmax_t size)
+{
+    static constexpr std::array<std::string_view, 12> Audio = {".mp3", ".m4a", ".mp4", ".aac",  ".wav", ".wave",
+                                                               ".aif", ".aiff", ".aifc", ".flac", ".ogg", ".alac"};
+    if (size < 2 * UndoEndsBytes) {
+        return false;
+    }
+    const std::string ext = lower(pathToUtf8(file.extension()));
+    return std::find(Audio.begin(), Audio.end(), ext) != Audio.end();
+}
+
+bool undoReadsBack(const fs::path &file)
+{
+    const std::string name = lower(pathToUtf8(file.filename()));
+    if (name.ends_with(".db") || isLog(name)) {
+        return true;
+    }
+    std::ifstream in(file, std::ios::binary);
+    char magic[16] = {};
+    return in.read(magic, sizeof magic) && std::string_view(magic, 16) == std::string_view("SQLite format 3\0", 16);
+}
+
+std::string undoEndsHashOf(std::string_view data)
+{
+    hashing::Sha256 sha;
+    if (data.size() < 2 * UndoEndsBytes) {
+        sha.update(data);
+    } else {
+        sha.update(data.substr(0, UndoEndsBytes));
+        sha.update(data.substr(data.size() - UndoEndsBytes));
+    }
+    return hashing::toHex(sha.finish());
+}
+
+std::optional<std::string> undoEndsHashOfFile(const fs::path &file, std::uintmax_t size, bool stickRead)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    hashing::Sha256 sha;
+    const bool ok = size < 2 * UndoEndsBytes
+        ? hashRange(in, 0, size, sha, stickRead)
+        : hashRange(in, 0, UndoEndsBytes, sha, stickRead) && hashRange(in, size - UndoEndsBytes, UndoEndsBytes, sha, stickRead);
+    if (!ok) {
+        return std::nullopt;
+    }
+    return hashing::toHex(sha.finish());
+}
+
+UndoFingerprint undoFingerprintOf(const fs::path &file)
+{
+    UndoFingerprint print;
+    std::error_code ec;
+    const fs::file_status status = fs::status(file, ec);
+    if (ec && status.type() != fs::file_type::not_found) {
+        print.readable = false;
+        return print;
+    }
+    print.present = status.type() == fs::file_type::regular;
+    if (print.present) {
+        print.size = fs::file_size(file, ec);
+        print.modified = fs::last_write_time(file, ec);
+        if (ec) {
+            print.readable = false;
+            return print;
+        }
+        // An empty log is none: a program that only reads a WAL database
+        // may leave an empty -wal (Seabass's own reading does), and the
+        // companion hashes below read it so too.
+        if (print.size == 0 && isLog(pathToUtf8(file.filename()))) {
+            print.present = false;
+            print.size = 0;
+            print.modified = {};
+            companions(file, print);
+            return print;
+        }
+        std::optional<std::string> hash;
+        if (undoComparesByEnds(file, print.size)) {
+            print.kind = UndoFingerprintKind::Ends;
+            hash = undoEndsHashOfFile(file, print.size, true);
+        } else {
+            const DatabaseMode mode = askDatabaseMode(file);
+            const std::string journalMode = lower(mode.journalMode);
+            const bool firstPage = !journalMode.empty() && journalMode != "wal" && mode.pageSize > 0;
+            print.kind = firstPage ? UndoFingerprintKind::FirstPage : UndoFingerprintKind::Whole;
+            hash = hashOf(file, firstPage ? mode.pageSize : 0, print.size);
+        }
+        print.readable = hash.has_value() && !unreadableForTesting(pathToUtf8(file));
+        print.content = hash.value_or(std::string());
+    }
+    // An -wal or -journal beside it, a database's or one that appeared.
+    companions(file, print);
+    return print;
+}
+
+UndoFingerprint undoFingerprintOfWritten(const fs::path &file, std::uintmax_t size, fs::file_time_type modified,
+                                         const std::string &whole, const std::string &ends)
+{
+    UndoFingerprint print;
+    print.present = true;
+    print.size = size;
+    print.modified = modified;
+    if (undoComparesByEnds(file, size)) {
+        print.kind = UndoFingerprintKind::Ends;
+        print.whole = whole;
+        if (!ends.empty()) {
+            print.content = ends;
+        } else {
+            // Written without its ends noted: those two MB read back.
+            const auto read = undoEndsHashOfFile(file, size, true);
+            print.readable = read.has_value();
+            print.content = read.value_or(std::string());
+        }
+    } else {
+        print.content = whole;
+        print.readable = !whole.empty();
+    }
+    companions(file, print);
+    return print;
+}
+
+UndoFingerprint undoFingerprintUnknown()
+{
+    UndoFingerprint print;
+    print.readable = false;
+    return print;
+}
+
+bool onlyAZoneShift(fs::file_time_type a, fs::file_time_type b)
+{
+    using namespace std::chrono;
+    const auto apart = duration_cast<milliseconds>(a > b ? a - b : b - a).count();
+    const long long quarter = 15LL * 60 * 1000;
+    const long long off = apart % quarter;
+    return std::min(off, quarter - off) <= 2000;
+}
+
+UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const fs::path &file)
+{
+    using V = UndoFingerprintVerdict;
+    const UndoFingerprint now = undoFingerprintOf(file);
+    if (!now.readable) {
+        return now.present || !now.wal.empty() || !now.journal.empty() ? V::Unreadable : V::Changed;
+    }
+    if (!after.readable) {
+        return V::CannotTell;
+    }
+    if (after.present != now.present || after.wal != now.wal || after.journal != now.journal) {
+        return V::Changed;
+    }
+    if (!now.present) {
+        return V::Same;
+    }
+    if (after.size != now.size || after.kind != now.kind || after.content != now.content) {
+        return V::Changed;
+    }
+    const bool sameTime = after.modified == now.modified;
+    switch (now.kind) {
+    case UndoFingerprintKind::Whole:
+        return V::Same;
+    case UndoFingerprintKind::FirstPage:
+        return sameTime || onlyAZoneShift(after.modified, now.modified) ? V::Same : V::CannotTell;
+    case UndoFingerprintKind::Ends: {
+        if (sameTime) {
+            return V::Same;
+        }
+        // The time moved: only the whole file tells, if its hash was kept.
+        if (after.whole.empty()) {
+            return V::CannotTell;
+        }
+        const auto whole = hashOf(file, 0, now.size);
+        if (!whole) {
+            return V::Unreadable;
+        }
+        return *whole == after.whole ? V::Same : V::Changed;
+    }
+    }
+    return V::CannotTell;
+}
+
+std::uint64_t undoFingerprintBytesRead()
+{
+    return bytesRead.load();
+}
+
+}  // namespace seabass::infrastructure

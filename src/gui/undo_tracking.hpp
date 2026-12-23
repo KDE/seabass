@@ -16,7 +16,8 @@ namespace seabass::gui
 {
 
 // What each file the last save wrote looked like at its end (#413), by
-// path: Undo Last Save restores nothing while one of them differs.
+// application::normalizedPathKey: Undo Last Save restores nothing while
+// one of them differs, nor over one it has none for.
 using UndoFingerprints = std::map<std::string, infrastructure::UndoFingerprint>;
 
 // One backup made as part of a just-completed write operation, kept just

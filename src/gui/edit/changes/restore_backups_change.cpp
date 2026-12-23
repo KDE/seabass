@@ -19,6 +19,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
+#include <QElapsedTimer>
 #include <QStringList>
 
 #include <string>
@@ -32,8 +33,8 @@
 namespace seabass::gui
 {
 
-RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups, UndoFingerprints after,
-                                           QString stickName)
+RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups,
+                                           std::optional<UndoFingerprints> after, QString stickName)
     : m_backups(std::move(backups)), m_after(std::move(after)), m_stickName(std::move(stickName))
 {
 }
@@ -68,15 +69,35 @@ std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backup
     return files;
 }
 
-UndoFingerprints afterFingerprintsOf(const std::vector<UndoableBackup> &backups)
+UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, const SaveContext &ctx)
 {
+    namespace fs = std::filesystem;
     UndoFingerprints prints;
-    for (const std::string &file : recordFilesOf(backups)) {
+    for (const std::string &file : files) {
         // A WAL database's -shm is no data: any reader writes to it.
         if (file.ends_with("-shm")) {
             continue;
         }
-        prints.emplace(file, infrastructure::undoFingerprintOf(pathFromUtf8(file)));
+        infrastructure::UndoFingerprint print = infrastructure::undoFingerprintUnknown();
+        try {
+            const fs::path path = infrastructure::longPathSafe(pathFromUtf8(file));
+            // Taken from what Seabass wrote, as long as the file is still
+            // as it was once written: same size and time. A database is
+            // written in place by SQLite, so it is read back.
+            const auto written = infrastructure::undoReadsBack(path) ? std::nullopt : ctx.writtenFile(file);
+            std::error_code ec;
+            const std::uintmax_t size = written ? fs::file_size(path, ec) : 0;
+            const fs::file_time_type modified = written && !ec ? fs::last_write_time(path, ec) : fs::file_time_type{};
+            if (written && !ec && size == written->size && modified == written->modified) {
+                print = infrastructure::undoFingerprintOfWritten(path, size, modified, written->whole, written->ends);
+            } else {
+                print = infrastructure::undoFingerprintOf(path);
+            }
+        } catch (...) {
+            // A pull just now: nothing vouches for it, so the undo refuses
+            // as "cannot tell" rather than go on unchecked.
+        }
+        prints.insert_or_assign(application::normalizedPathKey(file), std::move(print));
     }
     return prints;
 }
@@ -141,7 +162,7 @@ QString named(const QStringList &things)
 
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const
 {
-    if (m_after.empty()) {
+    if (!m_after) {
         return std::nullopt;
     }
     std::string stickRoot;
@@ -157,8 +178,33 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     QStringList cannotTell;
     QStringList unreadable;
     std::vector<std::string> log;
-    for (const auto &[file, after] : m_after) {
-        const auto verdict = infrastructure::compareUndoFingerprints(after, infrastructure::undoFingerprintOf(pathFromUtf8(file)));
+    // Every file the undo would restore, remove or move back, as the
+    // records name it. One the save left no fingerprint for refuses as
+    // "cannot tell". Analysis files are read whole: cues live in them.
+    const std::vector<std::string> files = recordFilesOf(m_backups);
+    QElapsedTimer sinceSaid;
+    sinceSaid.start();
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const std::string &file = files[i];
+        if (file.ends_with("-shm")) {
+            continue;
+        }
+        if (ctx.cancel().cancelled()) {
+            ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+            return ChangeOutcome::failure(QStringLiteral(
+                "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
+                "Last Save again to undo that save."));
+        }
+        if (i == 0 || sinceSaid.elapsed() >= 1000) {
+            ctx.status(QStringLiteral("Checking that nothing changed on the stick since that save (%1 of %2 files)")
+                           .arg(i + 1)
+                           .arg(files.size()));
+            sinceSaid.restart();
+        }
+        const auto known = m_after->find(application::normalizedPathKey(file));
+        const auto verdict = infrastructure::compareUndoFingerprintWithFile(
+            known == m_after->end() ? infrastructure::undoFingerprintUnknown() : known->second, pathFromUtf8(file));
         switch (verdict) {
         case infrastructure::UndoFingerprintVerdict::Same:
             continue;
@@ -215,8 +261,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     }
     return ChangeOutcome::failure(
         QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether %1 on %2 changed since "
-                       "that save. It reads the same, but its time moved by more than a time zone or summer time "
-                       "change explains. %3")
+                       "that save, so it puts nothing back over it. %3")
             .arg(named(cannotTell), on, backupHelp));
 }
 

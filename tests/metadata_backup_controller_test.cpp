@@ -392,7 +392,7 @@ int main(int argc, char **argv)
           "2: read again, nothing is left to keep (" + std::to_string(controller.analysesToKeep()) + ")");
     // Three reads and two Saves later: Undo Last Save would see nothing.
     for (const auto &[file, before] : undoPrints) {
-        const auto verdict = infrastructure::compareUndoFingerprints(before, infrastructure::undoFingerprintOf(file));
+        const auto verdict = infrastructure::compareUndoFingerprintWithFile(before, file);
         check(verdict == infrastructure::UndoFingerprintVerdict::Same && fs::last_write_time(file) == undoTimes[file],
               "2: the metadata backup left " + pathToUtf8(file.filename()) + " as it was, time and all");
         fs::path shm = file;

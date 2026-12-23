@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/import_track_change.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 
 #include <QDir>
 #include <QTemporaryFile>
@@ -1369,6 +1370,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             copied.copied = true;
             copied.bytes = m_copiedAhead->bytes;
             copied.sha256 = m_copiedAhead->sha256;
+            copied.endsSha256 = m_copiedAhead->endsSha256;
         } else {
             infrastructure::track_import::FileCopyOptions copying;
             const QString megabytes = QString::number((sourceSize + (1u << 20) - 1) >> 20);
@@ -1394,6 +1396,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             return ChangeOutcome::failure(
                 QStringLiteral("%1 changed while it was imported.").arg(sourceName()));
         }
+        // What Undo Last Save compares the copy with, from the copy's own
+        // hashes: nothing of it is read back at the end of the save (#413).
+        ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
 
         if (!analysisFile.empty()) {
             // The three analysis files, before a row that names them is

@@ -195,6 +195,7 @@ struct CopyAhead::State {
                             done.waiting = waiting;
                             done.bytes = kept.bytes;
                             done.sha256 = kept.sha256;
+                            done.endsSha256 = kept.endsSha256;
                             done.sourceModified = kept.sourceModified;
                             copied[index] = done;
                         }
@@ -265,6 +266,7 @@ struct CopyAhead::State {
                 done.waiting = waiting;
                 done.bytes = result.bytes;
                 done.sha256 = result.sha256;
+                done.endsSha256 = result.endsSha256;
                 done.sourceModified = result.sourceModified;
                 copied[index] = done;
             }

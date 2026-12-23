@@ -70,6 +70,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
@@ -90,6 +91,9 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/track_import/verified_file_copy.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -224,6 +228,68 @@ public:
 
 private:
     QString m_library;
+};
+
+// A save as an import of many tracks with their analysis makes it (case
+// 21): each audio file copied as the import copies it (copyFileVerified,
+// and its hashes told to the save), each analysis file written durably,
+// all of them new, and a line added to each stand-in.
+class BulkChange : public PendingChange
+{
+public:
+    BulkChange(std::vector<std::pair<fs::path, fs::path>> audio, std::vector<fs::path> analysis, std::string analysisBytes,
+               std::vector<std::string> standIns)
+        : m_audio(std::move(audio)), m_analysis(std::move(analysis)), m_analysisBytes(std::move(analysisBytes)),
+          m_standIns(std::move(standIns))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:bulk"); }
+    QString description() const override { return QStringLiteral("import many tracks"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        std::vector<BackupTarget> targets;
+        for (const auto &[source, destination] : m_audio) {
+            targets.push_back({pathToUtf8(destination), "carry-on-test", true});
+        }
+        for (const auto &file : m_analysis) {
+            targets.push_back({pathToUtf8(file), "carry-on-test", true});
+        }
+        for (const auto &file : m_standIns) {
+            targets.push_back({file, "carry-on-test"});
+        }
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        for (const auto &[source, destination] : m_audio) {
+            fs::create_directories(destination.parent_path());
+            const auto copied = infrastructure::track_import::copyFileVerified(source, destination, {});
+            if (!copied.copied) {
+                return ChangeOutcome::failure(QString::fromStdString(copied.error));
+            }
+            ctx.noteWrittenFile(pathToUtf8(destination), infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
+        }
+        for (const auto &file : m_analysis) {
+            fs::create_directories(file.parent_path());
+            if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(file), m_analysisBytes + pathToUtf8(file))) {
+                return ChangeOutcome::failure(QStringLiteral("could not write an analysis file"));
+            }
+        }
+        for (const auto &file : m_standIns) {
+            if (!infrastructure::writeFileDurablyAtomic(file, read(pathFromUtf8(file)) + Line)) {
+                return ChangeOutcome::failure(QStringLiteral("could not write a stand-in"));
+            }
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::vector<std::pair<fs::path, fs::path>> m_audio;
+    std::vector<fs::path> m_analysis;
+    std::string m_analysisBytes;
+    std::vector<std::string> m_standIns;
 };
 
 struct Stick
@@ -1607,6 +1673,155 @@ int main(int argc, char **argv)
             check(again.isEmpty() && stick->asBefore(), "case 19f: readable again, undone " + again.toStdString());
             std::cout << "case 19f (a file that cannot be read: refused, offer kept) done\n";
         }
+        // 19g. A finished save's file with no fingerprint (one that could
+        //      not be taken): refused as "cannot tell", nothing restored.
+        {
+            auto [stick, session] = savedOn("nineteen-g");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->stage(std::make_unique<RestoreBackupsChange>(session->lastSaveBackups(), UndoFingerprints{},
+                                                                  QStringLiteral("USB Stick S5")));
+            session->save();
+            const QString error = finishOne(finished).value("error").toString();
+            check(error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether "))
+                      && error.contains(QStringLiteral("so it puts nothing back over it")),
+                  "case 19g: no fingerprint: cannot tell: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 1, 1}, "case 19g: nothing restored");
+            std::cout << "case 19g (no fingerprint on a finished save: refused) done\n";
+        }
+        // 19h. Cancel while the press compares the stick: nothing restored,
+        //      the offer stays, and the next press undoes.
+        {
+            auto [stick, session] = savedOn("nineteen-h");
+            std::atomic<bool> entered{false};
+            std::atomic<bool> go{false};
+            RestoreBackupsChange::setBeforeRecordsCheckForTesting([&] {
+                entered = true;
+                while (!go) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+            });
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSave();
+            QElapsedTimer waited;
+            waited.start();
+            while (!entered && waited.elapsed() < 30000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            }
+            session->cancelWrite();
+            go = true;
+            const QVariantMap result = finishOne(finished);
+            RestoreBackupsChange::setBeforeRecordsCheckForTesting({});
+            const QString error = result.value("error").toString();
+            check(entered && error.startsWith(QStringLiteral("Undo Last Save was cancelled while it checked the stick")),
+                  "case 19h: cancelled while it compared: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
+                  "case 19h: nothing restored, the offer stays");
+            const QString again = undo(session).value("error").toString();
+            check(again.isEmpty() && stick->asBefore(), "case 19h: pressed again, undone " + again.toStdString());
+            std::cout << "case 19h (cancel while the press compares: offer kept) done\n";
+        }
+    }
+
+    // 21. What the end of a save reads back for Undo Last Save, counted:
+    //     100 imported songs and 3000 analysis files, none of them a
+    //     database, are fingerprinted from what was written, so nothing.
+    //     The press reads each analysis file whole and the first and last
+    //     MB of each song. Sizes from SEABASS_UNDO_COST_SONG_KB and
+    //     SEABASS_UNDO_COST_ANALYSIS_KB, for a measurement.
+    {
+        const auto sizeFrom = [](const char *name, std::size_t fallback) {
+            const char *value = std::getenv(name);
+            return value ? static_cast<std::size_t>(std::stoul(value)) * 1024 : fallback;
+        };
+        const std::size_t songBytes = sizeFrom("SEABASS_UNDO_COST_SONG_KB", 2560 * 1024);
+        const std::size_t analysisBytes = sizeFrom("SEABASS_UNDO_COST_ANALYSIS_KB", 8 * 1024);
+        const int songs = 100;
+        const int analyses = 3000;
+        auto stick = std::make_unique<Stick>(scratch / "twenty-one");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one"), *stick);
+        const fs::path sources = scratch / "twenty-one-sources";
+        fs::remove_all(sources);
+        fs::create_directories(sources);
+        std::vector<std::pair<fs::path, fs::path>> audio;
+        std::string bytes(songBytes, '\0');
+        std::uint32_t seed = 413;
+        for (int i = 0; i < songs; ++i) {
+            for (char &c : bytes) {
+                seed = seed * 1664525u + 1013904223u;
+                c = static_cast<char>(seed >> 24);
+            }
+            const fs::path source = sources / ("song " + std::to_string(i) + ".mp3");
+            write(source, bytes);
+            audio.emplace_back(source, stick->root / "Contents" / "Bulk" / ("song " + std::to_string(i) + ".mp3"));
+        }
+        std::vector<fs::path> analysis;
+        for (int i = 0; i < analyses; ++i) {
+            const std::string folder = std::to_string(10000000 + i);
+            analysis.push_back(stick->pioneer / "USBANLZ" / "P001" / folder
+                               / (i % 3 == 0 ? "ANLZ0000.DAT" : i % 3 == 1 ? "ANLZ0000.EXT" : "ANLZ0000.2EX"));
+        }
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<BulkChange>(audio, analysis, std::string(analysisBytes, 'a'), stick->files()));
+        const std::uint64_t beforeSave = infrastructure::undoFingerprintBytesRead();
+        QElapsedTimer saving;
+        saving.start();
+        session->save();
+        const QVariantMap saved = finishOne(finished);
+        const qint64 saveMs = saving.elapsed();
+        const std::uint64_t readAtSave = infrastructure::undoFingerprintBytesRead() - beforeSave;
+        check(saved.value("error").toString().isEmpty(), "case 21: saved: " + saved.value("error").toString().toStdString());
+        check(readAtSave == 0, "case 21: nothing read back at the end of the save (" + std::to_string(readAtSave) + " bytes)");
+        const std::uint64_t beforeUndo = infrastructure::undoFingerprintBytesRead();
+        QElapsedTimer undoing;
+        undoing.start();
+        const QString error = undo(session).value("error").toString();
+        const qint64 undoMs = undoing.elapsed();
+        const std::uint64_t readAtPress = infrastructure::undoFingerprintBytesRead() - beforeUndo;
+        std::uint64_t analysisRead = 0;
+        for (const auto &file : analysis) {
+            analysisRead += analysisBytes + pathToUtf8(file).size();
+        }
+        const std::uint64_t standInsRead = 3 * (Before.size() + Line.size());
+        const std::uint64_t expected = songs * 2 * infrastructure::UndoEndsBytes + analysisRead + standInsRead;
+        check(error.isEmpty() && stick->asBefore(), "case 21: undone " + error.toStdString());
+        check(readAtPress == expected, "case 21: the press reads the songs' ends and the analysis whole ("
+                                           + std::to_string(readAtPress) + " of " + std::to_string(expected) + ")");
+        check(!fs::exists(audio.front().second) && !fs::exists(analysis.front()), "case 21: the new files are gone");
+        std::cout << "  " << songs << " songs of " << songBytes << " bytes, " << analyses << " analysis files of "
+                  << analysisBytes << ": save " << saveMs << " ms, read back at its end " << readAtSave
+                  << " bytes; undo " << undoMs << " ms, read at the press " << readAtPress << " bytes\n";
+        fs::remove_all(sources);
+        fs::remove_all(stick->root);
+        std::cout << "case 21 (nothing read back at the end of a large save) done\n";
+    }
+    // 21b. A song's tag rewritten since, its time put back as it was:
+    //      its last MB tells, refused.
+    {
+        auto stick = std::make_unique<Stick>(scratch / "twenty-one-b");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one-b"), *stick);
+        const fs::path source = scratch / "twenty-one-b-song.mp3";
+        write(source, std::string(3u << 20, 's'));
+        const fs::path song = stick->root / "Contents" / "song.mp3";
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
+                                                    std::vector<fs::path>{}, std::string(), stick->files()));
+        session->save();
+        check(finishOne(finished).value("error").toString().isEmpty(), "case 21b: saved");
+        const auto at = fs::last_write_time(song);
+        {
+            std::fstream tag(song, std::ios::in | std::ios::out | std::ios::binary);
+            tag.seekp(-10, std::ios::end);
+            tag.write("TAGGED....", 10);
+        }
+        fs::last_write_time(song, at);
+        const QString error = undo(session).value("error").toString();
+        check(error.contains(QStringLiteral("the file Contents/song.mp3 on USB Stick S5 has changed since that save")),
+              "case 21b: a rewritten tag refuses: " + error.toStdString());
+        check(fs::exists(song) && stick->lines() == std::vector<int>{1, 1, 1}, "case 21b: nothing restored");
+        fs::remove(source);
+        std::cout << "case 21b (a song's tag rewritten: refused) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

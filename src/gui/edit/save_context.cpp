@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include <QStandardPaths>
 #include "infrastructure/backup/interrupted_save.hpp"
 
@@ -86,6 +88,88 @@ SaveContext::EngineDbNotes::~EngineDbNotes()
             infrastructure::noteAnalysisFileWritten(path);
         }
     } catch (...) {
+    }
+}
+
+namespace
+{
+
+// What a save keeps of each durable write on its thread (#413): the hash
+// of every byte, and of the first and last MB of a large audio file.
+class SaveWriteObserver : public infrastructure::DurableWriteObserver
+{
+public:
+    explicit SaveWriteObserver(SaveContext &ctx) : m_ctx(ctx) {}
+    std::string digest(const std::string &path, std::string_view data) override
+    {
+        infrastructure::hashing::Sha256 sha;
+        sha.update(data);
+        std::string kept = infrastructure::hashing::toHex(sha.finish());
+        kept += '|';
+        if (infrastructure::undoComparesByEnds(pathFromUtf8(path), data.size())) {
+            kept += infrastructure::undoEndsHashOf(data);
+        }
+        return kept;
+    }
+    void landed(const std::string &path, const std::string &digest) override
+    {
+        const std::size_t bar = digest.find('|');
+        if (bar != std::string::npos) {
+            m_ctx.noteWrittenFile(path, digest.substr(0, bar), digest.substr(bar + 1));
+        }
+    }
+
+private:
+    SaveContext &m_ctx;
+};
+
+}  // namespace
+
+void SaveContext::noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends)
+{
+    // Its size and time as it is in place now: a write that does not go
+    // through Seabass's writers afterwards moves them, and the undo then
+    // reads the file back rather than trust these bytes.
+    WrittenFile written{whole, ends, 0, {}};
+    std::error_code ec;
+    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+    written.size = fs::file_size(file, ec);
+    if (!ec) {
+        written.modified = fs::last_write_time(file, ec);
+    }
+    const std::string key = application::normalizedPathKey(path);
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    if (ec) {
+        m_written.erase(key);
+        return;
+    }
+    m_written.insert_or_assign(key, std::move(written));
+}
+
+std::optional<SaveContext::WrittenFile> SaveContext::writtenFile(const std::string &path) const
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    const auto it = m_written.find(application::normalizedPathKey(path));
+    if (it == m_written.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+infrastructure::DurableWriteObserver *SaveContext::writeObserver()
+{
+    if (!m_writeObserver) {
+        m_writeObserver = std::make_unique<SaveWriteObserver>(*this);
+    }
+    return m_writeObserver.get();
+}
+
+void SaveContext::noteRecordFiles(const std::vector<std::string> &files)
+{
+    for (const std::string &file : files) {
+        if (!file.empty() && m_recordFileKeys.insert(application::normalizedPathKey(file)).second) {
+            m_recordFiles.push_back(file);
+        }
     }
 }
 
@@ -752,6 +836,8 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 // durable rewrite of it is a writable close the kernel
                 // waits a tenth of a second at.
                 record = archiveStore().backup(files, label, absent);
+                noteRecordFiles(files);
+                noteRecordFiles(absent);
                 noteChangeTimeNotEdit(secondsSince(started));
                 madeHere.push_back(record.id);
                 m_recordByLabel[label] = record.id;
@@ -760,6 +846,8 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 noteSaveInProgress();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files, absent);
+                noteRecordFiles(files);
+                noteRecordFiles(absent);
                 noteChangeTimeNotEdit(secondsSince(started));
             } else {
                 // Nothing to copy into the record this save already has;
@@ -767,6 +855,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 record.id = existing->second;
                 record.path = record.id;
                 archiveStore().recordAbsent(record.id, absent);
+                noteRecordFiles(absent);
             }
             log().record(label + ": backed up " + std::to_string(files.size()) + " file(s) -> " + record.path);
             for (const std::string &file : absent) {
@@ -1171,6 +1260,8 @@ void SaveContext::collectUndoCopy()
     }
     for (const UndoCopyDone &made : done) {
         m_recordByLabel[made.label] = made.record.id;
+        noteRecordFiles(made.files);
+        noteRecordFiles(made.absent);
         m_backups.push_back({pathToQString(pathFromUtf8(made.record.path).parent_path()),
                              QString::fromStdString(made.record.id), QString::fromStdString(stickRoot()), QString::fromStdString(made.record.identity)});
         log().record(made.label + ": backed up " + std::to_string(made.files.size()) + " file(s) -> "
@@ -1318,6 +1409,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     const auto started = std::chrono::steady_clock::now();
     if (existing == m_recordByLabel.end()) {
         record = archiveStore().backup({file}, label);
+        noteRecordFiles({file});
         noteChangeTimeNotEdit(secondsSince(started));
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
@@ -1325,6 +1417,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         noteSaveInProgress();
     } else {
         record = archiveStore().addToArchive(existing->second, {file});
+        noteRecordFiles({file});
         noteChangeTimeNotEdit(secondsSince(started));
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
@@ -1371,6 +1464,7 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
             id = existing->second;
         }
         archiveStore().recordAbsent(id, {file});
+        noteRecordFiles({file});
         log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
                      + " is not there yet; undoing this save removes it");
         m_backedUp[application::normalizedPathKey(file)] = id;
@@ -1403,6 +1497,7 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
         id = existing->second;
     }
     archiveStore().recordMoved(id, from, to, size);
+    noteRecordFiles({from, to});
     if (m_inChange) {
         m_movesThisChange.push_back(moveOf(from, to, size));
     }
@@ -1458,6 +1553,7 @@ std::string SaveContext::setAside(const std::string &file, const std::string &la
     // as by a rollback.
     const std::string id = m_recordByLabel.at(label);
     archiveStore().recordAbsent(id, {file});
+    noteRecordFiles({file});
     m_backedUp[key] = id;
     protectForThisChange(file);
     return aside;

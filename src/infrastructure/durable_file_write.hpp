@@ -264,6 +264,33 @@ private:
 //
 // A batch that is not committed takes its temps away (discard(), and the
 // destructor), so a save that fails leaves nothing of it behind.
+// Told the bytes each durable write on this thread puts in place
+// (writeFileDurablyAtomic(), copyFileDurablyAtomic(), DeferredDurableWrites):
+// a save keeps a digest of them, so Undo Last Save can compare the files
+// later without reading them back at the end of the save (#413).
+class DurableWriteObserver
+{
+public:
+    virtual ~DurableWriteObserver() = default;
+    // Before the write: what the observer keeps of `data`.
+    virtual std::string digest(const std::string &path, std::string_view data) = 0;
+    // Once `path` holds those bytes at its name.
+    virtual void landed(const std::string &path, const std::string &digest) = 0;
+};
+
+// While it lives, `observer` is told this thread's durable writes.
+class ObservedDurableWrites
+{
+public:
+    explicit ObservedDurableWrites(DurableWriteObserver *observer);
+    ~ObservedDurableWrites();
+    ObservedDurableWrites(const ObservedDurableWrites &) = delete;
+    ObservedDurableWrites &operator=(const ObservedDurableWrites &) = delete;
+
+private:
+    DurableWriteObserver *m_outer;
+};
+
 class DeferredDurableWrites
 {
 public:
@@ -297,6 +324,9 @@ private:
     {
         std::string path;
         std::string temp;
+        // Who is told once it is in place, and what of its bytes.
+        DurableWriteObserver *observer = nullptr;
+        std::string digest;
     };
     std::vector<Entry> m_entries;
     std::uint64_t m_failedClosesBefore = 0;

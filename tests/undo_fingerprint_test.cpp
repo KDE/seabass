@@ -21,6 +21,7 @@
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/file_clock.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
@@ -113,7 +114,7 @@ fs::path engineCopy(const fs::path &fixture, const fs::path &scratch, const std:
 
 Verdict verdictOf(const UndoFingerprint &after, const fs::path &file)
 {
-    return compareUndoFingerprints(after, undoFingerprintOf(file));
+    return compareUndoFingerprintWithFile(after, file);
 }
 
 }  // namespace
@@ -134,7 +135,7 @@ int main(int argc, char **argv)
         const fs::path db = engineCopy(fixture, scratch, "one");
         check(queryOne(db, "PRAGMA journal_mode;") == "delete", "1: SQLite says m.db is in rollback (delete) mode");
         const UndoFingerprint print = undoFingerprintOf(db);
-        check(print.present && print.readable && print.firstPageOnly, "1: m.db is compared by its first page");
+        check(print.present && print.readable && print.kind == UndoFingerprintKind::FirstPage, "1: m.db is compared by its first page");
         check(!besideAny(db), "1: fingerprinting left no -wal, -shm or -journal");
         check(verdictOf(print, db) == Verdict::Same, "1: nothing changed: the same");
         std::cout << "case 1 (m.db: rollback mode, first page, nothing written beside it) OK\n";
@@ -211,8 +212,8 @@ int main(int argc, char **argv)
         const UndoFingerprint now = undoFingerprintOf(db);
         check(now.size == after.size && now.content == after.content,
               "5: counter, size and first page match what the save left (the gap is real)");
-        check(compareUndoFingerprints(after, now) != Verdict::Same,
-              std::string("5: refused all the same: ") + said(compareUndoFingerprints(after, now)));
+        check(compareUndoFingerprintWithFile(after, db) != Verdict::Same,
+              std::string("5: refused all the same: ") + said(compareUndoFingerprintWithFile(after, db)));
         std::cout << "case 5 (older copy put back and one commit: refused) OK\n";
     }
 
@@ -252,7 +253,7 @@ int main(int argc, char **argv)
             fs::remove(p);
         }
         const UndoFingerprint print = undoFingerprintOf(db);
-        check(print.readable && !print.firstPageOnly, "7: read whole");
+        check(print.readable && print.kind == UndoFingerprintKind::Whole, "7: read whole");
         check(!besideAny(db), "7: asking left no -wal or -shm");
         std::cout << "case 7 (a WAL database is read whole) OK\n";
     }
@@ -266,7 +267,7 @@ int main(int argc, char **argv)
         const fs::path db = dir / "exportLibrary.db";
         fs::copy_file(fixture / "rekordbox" / "rekordbox" / "exportLibrary.db", db);
         const UndoFingerprint print = undoFingerprintOf(db);
-        check(print.readable && !print.firstPageOnly, "8: exportLibrary.db is read whole");
+        check(print.readable && print.kind == UndoFingerprintKind::Whole, "8: exportLibrary.db is read whole");
         check(!besideAny(db), "8: nothing left beside it");
         std::cout << "case 8 (exportLibrary.db read whole) OK\n";
     }
@@ -291,6 +292,63 @@ int main(int argc, char **argv)
         std::cout << "case 9 (unreadable, absent, appeared) OK\n";
     }
 
+    // 11. A song from what the save wrote: nothing read then; at the press
+    //     its first and last MB, and the whole file only when its time
+    //     moved. One the save only moved has no whole hash: a moved time
+    //     cannot be told then.
+    {
+        const fs::path dir = scratch / "eleven";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const fs::path song = dir / "song.mp3";
+        std::string bytes(3u << 20, 'm');
+        bytes[0] = 'I';
+        write(song, bytes);
+        hashing::Sha256 sha;
+        sha.update(bytes);
+        const std::string whole = hashing::toHex(sha.finish());
+        const auto at = fs::last_write_time(song);
+        const std::uint64_t before = undoFingerprintBytesRead();
+        const UndoFingerprint after = undoFingerprintOfWritten(song, bytes.size(), at, whole, undoEndsHashOf(bytes));
+        check(after.kind == UndoFingerprintKind::Ends && undoFingerprintBytesRead() == before,
+              "11: by its ends, nothing read at the end of the save");
+        check(verdictOf(after, song) == Verdict::Same, "11: untouched: the same");
+        check(undoFingerprintBytesRead() - before == 2 * UndoEndsBytes, "11: the press read its two ends only");
+        // Only the time moved: read whole, the same.
+        fs::last_write_time(song, at + std::chrono::hours(1));
+        check(verdictOf(after, song) == Verdict::Same, "11: only the time moved: read whole, the same");
+        // The middle rewritten, the time moved: read whole, changed.
+        bytes[bytes.size() / 2] = 'X';
+        write(song, bytes);
+        check(verdictOf(after, song) == Verdict::Changed, "11: the middle rewritten, the time moved: changed");
+        // Moved by the save, no whole hash: a moved time cannot be told.
+        UndoFingerprint moved = undoFingerprintOf(song);
+        moved.modified -= std::chrono::minutes(7);
+        check(moved.whole.empty() && verdictOf(moved, song) == Verdict::CannotTell,
+              "11: a moved song with another time: cannot tell");
+        std::cout << "case 11 (a song by its ends) OK\n";
+    }
+
+    // 12. Written, not read back: what Seabass wrote is what is compared;
+    //     a file nothing vouches for cannot be told.
+    {
+        const fs::path dir = scratch / "twelve";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const fs::path dat = dir / "ANLZ0000.DAT";
+        write(dat, "PMAI grid");
+        hashing::Sha256 sha;
+        sha.update(std::string_view("PMAI grid"));
+        const UndoFingerprint after = undoFingerprintOfWritten(dat, 9, fs::last_write_time(dat), hashing::toHex(sha.finish()), {});
+        check(verdictOf(after, dat) == Verdict::Same, "12: as written: the same");
+        write(dat, "PMAI cues");
+        check(verdictOf(after, dat) == Verdict::Changed, "12: rewritten at the same size: changed");
+        check(verdictOf(undoFingerprintUnknown(), dat) == Verdict::CannotTell, "12: nothing vouches for it: cannot tell");
+        check(undoReadsBack(dir / "m.db") && undoReadsBack(dir / "exportLibrary.db") && !undoReadsBack(dat),
+              "12: databases are read back, analysis files are not");
+        std::cout << "case 12 (written, not read back) OK\n";
+    }
+
     // 10. What it costs at the end of a save, on this computer's disk
     //     (a USB stick is slower; the save writes to its log what it took
     //     there): printed, not checked.
@@ -307,7 +365,7 @@ int main(int argc, char **argv)
             const UndoFingerprint print = undoFingerprintOf(file);
             const auto took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
             std::cout << "  " << pathToUtf8(from.filename()) << ": " << fs::file_size(file) << " bytes, "
-                      << (print.firstPageOnly ? "first page" : "whole") << ", " << took.count() << " us\n";
+                      << (print.kind == UndoFingerprintKind::FirstPage ? "first page" : "whole") << ", " << took.count() << " us\n";
         }
         std::cout << "case 10 (cost printed) OK\n";
     }

@@ -12,6 +12,7 @@
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
@@ -194,6 +195,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     qCInfo(lcSave) << "loop: awake held";
     save_activity::stage(QStringLiteral("loop: awake held"));
     SaveContext::WaitWatch watch(ctx);
+    // What this thread writes durably, kept for Undo Last Save (#413).
+    const infrastructure::ObservedDurableWrites observed(ctx.writeObserver());
 
     // Everything that can say what it will overwrite is backed up before
     // anything is applied, in one pass. Two reasons, and the ordering one
@@ -804,15 +807,22 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // (#413). Only for a save that went through, or was cancelled between
     // whole changes: one that failed leaves its files as nobody can vouch
     // for.
-    result.recordFiles = recordFilesOf(result.backups);
+    // The files from memory, never from the records on the stick.
+    result.recordFiles = ctx.recordFiles();
     if (result.error.isEmpty()) {
         QElapsedTimer fingerprinting;
         fingerprinting.start();
-        result.afterFingerprints = afterFingerprintsOf(result.backups);
-        // What it cost, in the stick's log: read whole, a WAL database
-        // or a large file can be seconds on a slow stick.
+        const std::uint64_t readBefore = infrastructure::undoFingerprintBytesRead();
+        if (!result.recordFiles.empty()) {
+            ctx.status(QStringLiteral("Noting what the save wrote, for Undo Last Save"));
+        }
+        result.afterFingerprints = afterFingerprintsOf(result.recordFiles, ctx);
+        // What it cost, in the stick's log: a database written in place
+        // is read back, whole in WAL mode.
         ctx.log().record("undo: " + std::to_string(result.afterFingerprints.size()) + " file(s) fingerprinted in "
-                         + std::to_string(fingerprinting.elapsed()) + " ms");
+                         + std::to_string(fingerprinting.elapsed()) + " ms, "
+                         + std::to_string(infrastructure::undoFingerprintBytesRead() - readBefore)
+                         + " bytes read back");
     }
     return result;
 }

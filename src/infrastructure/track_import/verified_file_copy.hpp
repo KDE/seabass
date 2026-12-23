@@ -43,6 +43,11 @@ struct FileCopyResult
     // what the destination was read back and found to hold.
     std::uint64_t bytes = 0;
     hashing::Sha256Digest sha256{};
+    // When copied, for an audio file of 2 MB or more: the hash of its
+    // first and last MB (undoEndsHashOf()), read from the source while it
+    // was proven unchanged, so Undo Last Save can compare the copy without
+    // reading it back (#413). Empty otherwise.
+    std::string endsSha256;
     // When copied: the source's modification time, as it was read. The
     // copy is given it too, but a filesystem that refuses the time leaves
     // the copy at the time it was made.

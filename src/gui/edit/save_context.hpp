@@ -152,6 +152,26 @@ public:
     // replaced it: what it named is not known.
     bool replacedUnreadableNote() const { return m_replacedUnreadableNote; }
 
+    // What Undo Last Save compares at its press (#413). A file this save
+    // put in place with these bytes, as Seabass's writers told it (see
+    // writeObserver()) or a change that copied it says: the hash of every
+    // byte, that of its first and last MB (an audio file of 2 MB or
+    // more), and its size and time once in place. The last write wins.
+    struct WrittenFile
+    {
+        std::string whole;
+        std::string ends;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type modified{};
+    };
+    void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
+    std::optional<WrittenFile> writtenFile(const std::string &path) const;
+    // Told every durable write of the thread the save runs on.
+    infrastructure::DurableWriteObserver *writeObserver();
+    // Every file this save's records name (copied, noted absent, moved
+    // from or to), in the order first named, from memory.
+    const std::vector<std::string> &recordFiles() const { return m_recordFiles; }
+
     application::OperationLog &log();
     application::BackupStore &backupStore();
     // The same store, as itself: the archive-backed record is a
@@ -882,6 +902,12 @@ private:
     std::unique_ptr<infrastructure::backup::FilesystemBackupStore> m_backupStore;
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
+    void noteRecordFiles(const std::vector<std::string> &files);
+    std::vector<std::string> m_recordFiles;
+    std::set<std::string> m_recordFileKeys;
+    mutable std::mutex m_writtenLock;
+    std::map<std::string, WrittenFile> m_written;  // by normalizedPathKey
+    std::unique_ptr<infrastructure::DurableWriteObserver> m_writeObserver;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;

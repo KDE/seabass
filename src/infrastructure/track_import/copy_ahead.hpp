@@ -64,6 +64,8 @@ struct CopiedAhead {
     std::filesystem::path waiting;
     std::uint64_t bytes = 0;
     hashing::Sha256Digest sha256{};
+    // FileCopyResult::endsSha256.
+    std::string endsSha256;
     // The source's modification time when it was copied: what its
     // analysis is compared with, whatever time the stick gave the copy.
     std::filesystem::file_time_type sourceModified{};

@@ -582,6 +582,7 @@ enum class Refused { No, FileOpen, FileChanged };
 
 thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
+thread_local DurableWriteObserver *writeObserver = nullptr;
 thread_local Refused refused = Refused::No;
 thread_local std::uint64_t waits = 0;
 
@@ -999,6 +1000,16 @@ std::uint64_t openFileWaits()
 
 PuttingBack::PuttingBack() : m_outer(std::exchange(puttingBack, true)) {}
 
+ObservedDurableWrites::ObservedDurableWrites(DurableWriteObserver *observer)
+    : m_outer(std::exchange(writeObserver, observer))
+{
+}
+
+ObservedDurableWrites::~ObservedDurableWrites()
+{
+    writeObserver = m_outer;
+}
+
 PuttingBack::~PuttingBack()
 {
     puttingBack = m_outer;
@@ -1132,6 +1143,8 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
 {
     WorkCounters::instance().noteDurableFileWrite();
     refused = Refused::No;
+    DurableWriteObserver *const observer = writeObserver;
+    const std::string digest = observer ? observer->digest(path, data) : std::string();
     const fs::path target = pathFromUtf8(path);
     fs::path tempPath = target;
     tempPath += ".tmp-seabass-write";
@@ -1158,6 +1171,9 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
         noteAnalysisFileWritten(path);
     }
     noteDurableWriteLanded(path);
+    if (observer) {
+        observer->landed(path, digest);
+    }
     return true;
 }
 
@@ -1198,7 +1214,8 @@ bool DeferredDurableWrites::write(const std::string &path, const std::string &da
     const bool closeLaterAllowed = mayCloseLater(path, data);
 #endif
     // Noted before the write: a temp that fails halfway is still taken away.
-    m_entries.push_back({path, pathToUtf8(tempPath)});
+    m_entries.push_back({path, pathToUtf8(tempPath), writeObserver,
+                         writeObserver ? writeObserver->digest(path, data) : std::string()});
     if (!writeFileDurably(tempPath, data, closeLaterAllowed, /*flush=*/false)) {
         keepFirst(m_entries.size() - 1);
         return false;
@@ -1373,6 +1390,9 @@ bool DeferredDurableWrites::commit(std::string &error)
         noteDurableWriteLanded(e.path);
         if (isAnalysisFilePath(e.path) || isExportPdbPath(e.path) || isEngineDbPath(e.path)) {
             noteAnalysisFileWritten(e.path);
+        }
+        if (e.observer) {
+            e.observer->landed(e.path, e.digest);
         }
     }
     m_entries.clear();

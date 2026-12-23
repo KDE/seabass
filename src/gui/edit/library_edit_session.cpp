@@ -1713,11 +1713,13 @@ void LibraryEditSession::onSaveFinished()
     // touch keep theirs.
     const auto takeFingerprints = [&] {
         for (const std::string &file : result.recordFiles) {
-            const auto it = result.afterFingerprints.find(file);
+            const std::string key = application::normalizedPathKey(file);
+            const auto it = result.afterFingerprints.find(key);
             if (finished && it != result.afterFingerprints.end()) {
-                m_undoFingerprints.insert_or_assign(file, it->second);
+                m_undoFingerprints.insert_or_assign(key, it->second);
             } else {
-                m_undoFingerprints.erase(file);
+                // Nothing vouches for it: the undo refuses as "cannot tell".
+                m_undoFingerprints.erase(key);
             }
         }
     };
@@ -2582,7 +2584,7 @@ void LibraryEditSession::undoLastSave()
     // The undo of a save that did not finish is not compared: nothing
     // vouches for how it left the stick.
     if (stage(std::make_unique<RestoreBackupsChange>(
-            m_lastBackups, m_interruptedSave ? UndoFingerprints{} : m_undoFingerprints,
+            m_lastBackups, m_interruptedSave ? std::nullopt : std::optional<UndoFingerprints>(m_undoFingerprints),
             m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel))) {
         save();
     }
