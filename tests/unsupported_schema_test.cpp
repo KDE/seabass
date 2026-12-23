@@ -11,7 +11,9 @@
 
 #include <djinterop/engine/engine_schema.hpp>
 
+#include "gui/qt_path.hpp"
 #include "gui/unsupported_schema.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass::gui;
 
@@ -214,6 +216,14 @@ private slots:
         QVERIFY(stickPulledMessage().contains(QStringLiteral("pulled out")));
         QVERIFY(!stickPulledMessage().contains(QStringLiteral("--")));
         QVERIFY(!stickPulledMessage().contains(QChar(0x2014)));
+        // A path that cannot be looked at is not a pulled stick: its error
+        // keeps its own words, or says the drive is failing.
+        const QString unlookable = dir.path() + QStringLiteral("/loop");
+        if (seabass::testing::makeUnlookable(seabass::gui::pathFromQString(unlookable))) {
+            QVERIFY(!stickPathGone(unlookable));
+            QCOMPARE(stickReadError(malformed, unlookable), malformed);
+            QCOMPARE(stickReadError(device, unlookable), failingDriveMessage());
+        }
     }
 
     // Each site says what it can honestly claim: a read leaves things as

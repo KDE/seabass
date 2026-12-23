@@ -8,8 +8,9 @@
 
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/download_page.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/paths/presence.hpp"
 
-#include <QFileInfo>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -298,11 +299,12 @@ inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite
 // path still there it is a drive that stopped answering, or the error
 // keeps its own words; a schema refusal is always said as one.
 // Whether a path on the stick is gone: the one place the read-only pages
-// and Compact ask it (#232 S7c), so the shared check that tells a missing
-// path from one that cannot be checked replaces only this.
+// and Compact ask it (#232 S7c). Only a clean "not found" is gone; a path
+// that cannot be looked at keeps its read error, which may say the drive
+// is failing.
 inline bool stickPathGone(const QString &path)
 {
-    return !QFileInfo::exists(path);
+    return infrastructure::lookAt(pathFromQString(path)).notThere();
 }
 
 inline QString stickPulledMessage()
