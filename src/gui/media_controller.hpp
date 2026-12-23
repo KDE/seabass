@@ -663,6 +663,8 @@ public:
     QVector<PendingTask> m_taskQueue;
     QSet<QString> m_mountedByUs;      // devicePaths Seabass mounted, to unmount on quit
     QString labelOf(const QString &devicePath) const;
+    // Where that drive is mounted, or empty.
+    QString mountPointOf(const QString &devicePath) const;
     EjectGuard m_ejectGuard;
 
     QSet<QString> m_userUnmounted;    // ejected from the list: leave alone until re-inserted

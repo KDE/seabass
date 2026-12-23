@@ -110,6 +110,31 @@ MediaTaskResult runMediaTask(bool mount, QString devicePath)
     return result;
 }
 
+// How long an eject waits for the prefetches it stopped.
+constexpr std::chrono::milliseconds EjectWaitsForReads{3000};
+
+// An eject stops what Seabass reads there on its own (#371): the catalog
+// and count prefetches end and let go of their files, as for a save, and
+// none starts meanwhile. One that hangs is waited for only so long; the
+// unmount then says who holds the stick. An eject that fails has them run
+// again; after one that worked they wait for the stick to come back.
+MediaTaskResult runEject(const std::string &mountPoint, const QString &devicePath)
+{
+    if (mountPoint.empty()) {
+        return runMediaTask(false, devicePath);
+    }
+    auto &prefetches = application::PrefetchRegistry::instance();
+    application::PrefetchRegistry::WaitOptions options;
+    options.waitingShownAfter = EjectWaitsForReads;
+    options.onWaiting = [enough = options.cancel](const std::string &) mutable { enough.cancel(); };
+    const auto scope = prefetches.beginWrite(mountPoint, options);
+    MediaTaskResult result = runMediaTask(false, devicePath);
+    if (result.success) {
+        prefetches.stickGone(mountPoint);
+    }
+    return result;
+}
+
 }  // namespace
 
 DetectedStickListModel::DetectedStickListModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -1729,18 +1754,21 @@ void MediaController::mountStick(const QString &devicePath)
     enqueue(devicePath, true, false, true);
 }
 
-QString MediaController::ejectRefusalFor(const QString &devicePath) const
+QString MediaController::mountPointOf(const QString &devicePath) const
 {
-    if (!m_ejectGuard) {
-        return {};
-    }
     const std::string device = devicePath.toStdString();
     for (const application::DetectedStick &stick : m_model.sticks()) {
-        if (stick.devicePath == device && !stick.mountPoint.empty()) {
-            return m_ejectGuard(QString::fromStdString(stick.mountPoint));
+        if (stick.devicePath == device) {
+            return QString::fromStdString(stick.mountPoint);
         }
     }
     return {};
+}
+
+QString MediaController::ejectRefusalFor(const QString &devicePath) const
+{
+    const QString mountPoint = m_ejectGuard ? mountPointOf(devicePath) : QString();
+    return mountPoint.isEmpty() ? QString() : m_ejectGuard(mountPoint);
 }
 
 void MediaController::unmountStick(const QString &devicePath)
@@ -1799,7 +1827,11 @@ void MediaController::startTask(const PendingTask &task)
     m_busy = true;
     m_busyTask = task;
     emit busyChanged();
-    m_watcher.setFuture(QtConcurrent::run(runMediaTask, task.mount, task.devicePath));
+    if (task.mount) {
+        m_watcher.setFuture(QtConcurrent::run(runMediaTask, true, task.devicePath));
+    } else {
+        m_watcher.setFuture(QtConcurrent::run(runEject, mountPointOf(task.devicePath).toStdString(), task.devicePath));
+    }
 }
 
 void MediaController::onTaskFinished()

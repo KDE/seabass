@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/prefetch_registry.hpp"
 #include "application/path_key.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -2063,6 +2064,69 @@ int main(int argc, char **argv)
         seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
         std::cout << "case 26 (an eject queued behind another stick's mount is asked again when its turn comes: "
                      "refused while a background save writes) OK\n";
+    }
+
+    // Case 26b: an eject stops the prefetches on its stick itself (#371)
+    // and unmounts once they let go; none starts meanwhile. A failed
+    // eject has them run again; after one that worked they wait for the
+    // stick. One that hangs does not keep the eject from being tried.
+    for (const std::string how : {"works", "fails", "hangs"}) {
+        const fs::path stick = scratch / "stick-eject-prefetch";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        seabass::application::DetectedStick fake;
+        fake.devicePath = "/dev/seabass-test-prefetched";
+        fake.mountPoint = seabass::pathToUtf8(stick);
+        fake.label = "PREFETCHED";
+        fake.mounted = true;
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            [fake] { return std::vector<seabass::application::DetectedStick>{fake}; });
+        auto &prefetches = seabass::application::PrefetchRegistry::instance();
+        const std::string catalog = seabass::pathToUtf8(stick / "PIONEER");
+        auto unmountsRun = std::make_shared<std::atomic<int>>(0);
+        auto startedMeanwhile = std::make_shared<std::atomic<bool>>(false);
+        seabass::gui::MediaController::setMediaTaskForTesting([=, &prefetches](bool, const QString &) {
+            ++*unmountsRun;
+            int other = 0;
+            *startedMeanwhile =
+                prefetches.begin(catalog, seabass::application::CancellationToken(), &other, "other", [] {}).admitted();
+            prefetches.forgetOwner(&other);
+            seabass::gui::MediaTaskResult result;
+            result.success = how != "fails";
+            return result;
+        });
+        {
+            seabass::gui::MediaController media;
+            media.detectNow();
+            const auto turn = [&](int rounds, const std::function<bool()> &done) {
+                for (int i = 0; i < rounds && !done(); ++i) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return done();
+            };
+            int owner = 0;
+            std::atomic<int> reruns{0};
+            seabass::application::CancellationToken stop;
+            auto ticket = prefetches.begin(catalog, stop, &owner, "catalog", [&reruns] { ++reruns; });
+            assert(ticket.admitted());
+            media.unmountStick(QStringLiteral("/dev/seabass-test-prefetched"));
+            assert(media.errorMessage().isEmpty() && "a prefetch is no reason to refuse");
+            assert(turn(500, [&] { return stop.cancelled(); }) && "it is told to stop");
+            if (how != "hangs") {
+                turn(20, [] { return false; });
+                assert(unmountsRun->load() == 0 && "and waited for");
+                ticket.release();
+            }
+            assert(turn(1000, [&] { return unmountsRun->load() == 1 && !media.busy(); }) && "then the eject runs");
+            assert(!startedMeanwhile->load() && "no other starts meanwhile");
+            assert(reruns.load() == (how == "fails" ? 1 : 0));
+            ticket.release();
+            prefetches.forgetOwner(&owner);
+        }
+        seabass::gui::MediaController::setMediaTaskForTesting(nullptr);
+        seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
+        std::cout << "case 26b (an eject stops the prefetches on its stick: " << how << ") OK\n";
     }
 
     // Case 27: the imports waiting in the import queues of every page are
