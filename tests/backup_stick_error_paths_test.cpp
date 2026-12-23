@@ -356,6 +356,8 @@ int main()
         std::cout << "  " << outcome.message << '\n';
         assert(outcome.status == BackupOutcomeStatus::Failed);
         assert(contains(outcome.message, "Could not read the list of damaged files"));
+        assert(contains(outcome.message, seabass::pathToUtf8(list)) && "which file");
+        assert(contains(outcome.message, "another name") && "and a way on");
         assert(fs::is_symlink(list) && "the list is still there");
         std::cout << "case 14 (a damaged list that cannot be read is not an empty one) OK\n";
     }

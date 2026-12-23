@@ -306,8 +306,10 @@ struct OpenedArchive
                 const auto listed = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
                 if (!listed) {
                     // Taken as empty, the backup ended Complete and removed the list.
-                    error = "Could not read the list of damaged files beside this backup, so the backup was not started. "
-                            "Check the drive the backup is on, then start the backup again.";
+                    error = "Could not read the list of damaged files beside this backup ("
+                            + pathToUtf8(infrastructure::stick_backup::journal::damagedListPathFor(options.archivePath))
+                            + "), so the backup was not started. Check the drive the backup is on, then start the backup "
+                              "again. If the drive is fine, give the backup another name to start a new one. This one stays.";
                     return false;
                 }
                 const RecoveryOutcome recovered = recoverOnOpen(*archive, *journal, false);
