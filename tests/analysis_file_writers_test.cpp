@@ -96,6 +96,8 @@ const std::map<std::string, Entry> &knownWriters()
          {Kind::NeverAnalysis, "moves audio files back, copies a database's members, sets a database's side files "
                                "aside"}},
         {"gui/edit/staged_edits_store.cpp", {Kind::NeverAnalysis, "the staged edits on the computer"}},
+        {"gui/edit/unfinished_restores.cpp",
+         {Kind::NeverAnalysis, "the list of unfinished restores on the computer, set aside when it does not read"}},
         {"gui/stick_backup_controller.cpp", {Kind::NeverAnalysis, "the stick backup's archive and its journal"}},
         {"gui/track_analysis_cache.cpp", {Kind::NeverAnalysis, "the analysis cache's own database on the computer"}},
         {"gui/track_import_controller.cpp", {Kind::NeverAnalysis, "a staged track's cover in a cache folder on the computer"}},

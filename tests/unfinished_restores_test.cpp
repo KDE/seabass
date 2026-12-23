@@ -22,6 +22,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::UnfinishedRestore;
@@ -58,6 +59,7 @@ UnfinishedRestore record(const QString &id, const QString &archive)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     QCoreApplication app(argc, argv);
     const fs::path scratch = seabass::testing::scratchRoot() / "unfinished-restores";
     fs::remove_all(scratch);
