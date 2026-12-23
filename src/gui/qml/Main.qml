@@ -109,7 +109,15 @@ ApplicationWindow {
 
     // An eject a program refused: which one to close (MediaController).
     EjectHeldDialog {
+        objectName: "ejectHeldDialog"
         mediaController: mediaCtrl
+        openPagePaths: () => {
+            const paths = [];
+            for (let i = 0; i < stackView.depth; ++i) {
+                paths.push(...window.pageStickPaths(stackView.get(i, StackView.DontLoad)));
+            }
+            return paths;
+        }
     }
 
     // ---- Edit mode, window-level pieces (see docs/edit-mode-and-cancel.md) ----

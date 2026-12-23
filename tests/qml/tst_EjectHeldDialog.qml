@@ -63,4 +63,37 @@ TestCase {
         tryCompare(dialog, "opened", false);
         compare(media.ejectHeldBy, "", "asked again, the held state starts over");
     }
+
+    // A page of that stick opened while the eject was tried may be scanning
+    // it (#371): Try Again is off, and the dialog says what to do instead.
+    Component {
+        id: fakeMedia
+        QtObject {
+            property string ejectHeldBy: ""
+            property string ejectHeldLabel: "WHALESHARK"
+            property bool ejectHeldByDjSoftware: false
+            signal ejectHeldChanged()
+            function ejectHeldStickHas(path) { return path.startsWith("/media/whaleshark/"); }
+            function dismissHeldEject() { ejectHeldBy = ""; }
+            function retryHeldEject() {}
+        }
+    }
+    function test_tryAgainWaitsForAnOpenPage_data() {
+        return [{tag: "of this stick", paths: ["/home/x", "/media/whaleshark/PIONEER"], off: true},
+                {tag: "of another stick", paths: ["/media/other/PIONEER"], off: false}];
+    }
+    function test_tryAgainWaitsForAnOpenPage(data) {
+        const media = createTemporaryObject(fakeMedia, testCase);
+        const dialog = createTemporaryObject(dialogComponent, testCase, {mediaController: media});
+        dialog.openPagePaths = () => data.paths;
+        media.ejectHeldBy = "Preview";
+        media.ejectHeldChanged();
+        tryCompare(dialog, "opened", true);
+        compare(footerButton(dialog, "ejectRetryButton").enabled, !data.off);
+        compare(dialog.detailText, data.off
+            ? "Seabass has a page of WHALESHARK open, which may be reading it right now. Press Cancel, go back to the "
+              + "stick list, and eject it there." : "");
+        footerButton(dialog, "ejectCancelButton").clicked();
+        tryCompare(dialog, "visible", false);
+    }
 }

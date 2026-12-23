@@ -327,6 +327,8 @@ public:
     QString ejectHeldBy() const { return m_ejectHeldBy; }
     bool ejectHeldByDjSoftware() const { return m_ejectHeldByDjSoftware; }
     QString ejectHeldLabel() const { return m_ejectHeldLabel; }
+    // Whether `path` is on the stick whose eject was held.
+    Q_INVOKABLE bool ejectHeldStickHas(const QString &path) const;
     // The held eject's dialog: ask again, or let it be.
     Q_INVOKABLE void retryHeldEject();
     Q_INVOKABLE void dismissHeldEject();

@@ -17,6 +17,11 @@ SeabassDialog {
     readonly property string holder: dialog.mediaController.ejectHeldBy
     readonly property string stick: dialog.mediaController.ejectHeldLabel.length > 0
         ? dialog.mediaController.ejectHeldLabel : "the USB stick"
+    // The stick paths the window's open pages read. The eject takes a few
+    // seconds, and a page opened meanwhile may be scanning the stick: Try
+    // Again then waits until it is closed (#371).
+    property var openPagePaths: () => []
+    property bool pageOpen: false
 
     severity: SeabassDialog.Warning
     title: dialog.holder + " is using " + dialog.stick
@@ -24,11 +29,16 @@ SeabassDialog {
         ? "Quit " + dialog.holder + ", or eject " + dialog.stick + " from within " + dialog.holder
           + ", then try again."
         : "Close " + dialog.holder + ", then try again."
+    detailText: dialog.pageOpen
+        ? "Seabass has a page of " + dialog.stick + " open, which may be reading it right now. Press Cancel, go back to "
+          + "the stick list, and eject it there."
+        : ""
 
     footer: DialogButtonBox {
         Button {
             objectName: "ejectRetryButton"
             text: "Try Again"
+            enabled: !dialog.pageOpen
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             onClicked: {
                 dialog.close();
@@ -52,6 +62,8 @@ SeabassDialog {
     Connections {
         target: dialog.mediaController
         function onEjectHeldChanged() {
+            dialog.pageOpen = dialog.holder.length > 0
+                && dialog.openPagePaths().some(path => dialog.mediaController.ejectHeldStickHas(path));
             if (dialog.holder.length > 0 && !dialog.opened) {
                 dialog.open();
             }

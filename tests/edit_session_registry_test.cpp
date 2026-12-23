@@ -2113,6 +2113,10 @@ int main(int argc, char **argv)
             media.unmountStick(QStringLiteral("/dev/seabass-test-prefetched"));
             assert(media.errorMessage().isEmpty() && "a prefetch is no reason to refuse");
             assert(turn(500, [&] { return stop.cancelled(); }) && "it is told to stop");
+            media.noteEjectHeldForTesting(QStringLiteral("/dev/seabass-test-prefetched"), QStringLiteral("PREFETCHED"),
+                                          QStringLiteral("Preview"), false);
+            assert(media.ejectHeldStickHas(QString::fromStdString(catalog)) && !media.ejectHeldStickHas(QStringLiteral("/elsewhere")));
+            media.dismissHeldEject();
             if (how != "hangs") {
                 turn(20, [] { return false; });
                 assert(unmountsRun->load() == 0 && "and waited for");

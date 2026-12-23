@@ -1883,6 +1883,12 @@ void MediaController::setEjectHeld(const QString &devicePath, const QString &lab
     emit ejectHeldChanged();
 }
 
+bool MediaController::ejectHeldStickHas(const QString &path) const
+{
+    const QString mountPoint = mountPointOf(m_ejectHeldDevicePath);
+    return !mountPoint.isEmpty() && application::pathIsAtOrUnder(path.toStdString(), mountPoint.toStdString());
+}
+
 void MediaController::retryHeldEject()
 {
     const QString devicePath = m_ejectHeldDevicePath;
