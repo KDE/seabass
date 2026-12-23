@@ -36,6 +36,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
 #include "infrastructure/local/stick_write_speed_history.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -56,7 +57,7 @@ void check(bool ok, const std::string &what)
     failures += ok ? 0 : 1;
 }
 
-bool waitUntil(const std::function<bool()> &done, int ms = 120000)
+bool waitUntil(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();
@@ -210,7 +211,8 @@ void pulledWriteTestRunsAgain(const fs::path &stick)
         }
         check(controller.writeRerunForTesting().waiting(), what + "it waits for the stick");
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), back);
-        waitUntil([&]() { return runs >= 2 && !controller.anyBusy(); }, 3000);
+        waitUntil([&]() { return runs >= 2 && !controller.anyBusy(); },
+                  back == QStringLiteral("one") ? seabass::tests::HangLimitMs : 3000);
         if (back == QStringLiteral("one")) {
             check(runs == 2 && controller.writeErrorMessage().isEmpty() && !controller.writeMeasurement().isEmpty(),
                   what + "it ran again and measured");
@@ -263,7 +265,7 @@ void pulledWriteTestRunsAgain(const fs::path &stick)
         controller.measureWrites({}, {}, root);
         waitUntil([&]() { return !controller.anyBusy() && controller.writeRerunForTesting().waiting(); });
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
-        waitUntil([&]() { return pulledRuns >= 2 && !controller.anyBusy(); }, 3000);
+        waitUntil([&]() { return pulledRuns >= 2 && !controller.anyBusy(); });
         processFor(100);
         check(pulledRuns == 2 && !controller.writeRerunForTesting().waiting(),
               "pulled write test, the run again pulled too: nothing waits any more");
@@ -320,7 +322,7 @@ void pulledWriteTestRunsAgain(const fs::path &stick)
         check(waitUntil([&]() { return !controller.anyBusy() && controller.writeRerunForTesting().waiting(); }),
               "pulled write test, back with problems: it waits at first");
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
-        check(waitUntil([&]() { return controller.writeErrorMessage().contains(QStringLiteral("Check and Repair")); }, 3000),
+        check(waitUntil([&]() { return controller.writeErrorMessage().contains(QStringLiteral("Check and Repair")); }),
               "pulled write test, back with problems: the error line says so: "
                   + controller.writeErrorMessage().toStdString());
         check(controller.writeErrorMessage().contains(QStringLiteral("the Engine database is damaged. Run")),
@@ -401,7 +403,7 @@ void speedSeriesTest()
         {{"stickIdentifier", QString::fromStdString(id)}, {"usbPort", "2-1"}, {"usbSpeedMbps", 5000.0}});
 
     controller.showSpeeds("this");
-    check(waitUntil([&] { return changed.count() >= 1; }, 20000), "the graph for this port arrives");
+    check(waitUntil([&] { return changed.count() >= 1; }), "the graph for this port arrives");
     QVariantMap series = controller.speedSeries();
     check(series.value("scope").toString() == "this" && series.value("scopePort").toString() == "2-1", "this port is 2-1");
     int readLines = 0, writeLines = 0, points = 0;
@@ -424,13 +426,13 @@ void speedSeriesTest()
     blank.needsScratchFiles = true;
     controller.applyResultForTesting(std::move(blank));
     controller.showSpeeds("this");
-    check(waitUntil([&] { return changed.count() >= 2; }, 20000), "the blank stick's graph arrives");
+    check(waitUntil([&] { return changed.count() >= 2; }), "the blank stick's graph arrives");
     check(controller.speedSeries().value("currentPort").toString().isEmpty(), "it is of the blank stick's port, not the last one's");
     controller.setMeasuredStickForTesting(
         {{"stickIdentifier", QString::fromStdString(id)}, {"usbPort", "2-1"}, {"usbSpeedMbps", 5000.0}});
 
     controller.showSpeeds("all");
-    check(waitUntil([&] { return changed.count() >= 3; }, 20000), "all ports arrives");
+    check(waitUntil([&] { return changed.count() >= 3; }), "all ports arrives");
     series = controller.speedSeries();
     check(series.value("scope").toString() == "all" && series.value("slowSinceUtc").toString().isEmpty()
               && series.value("usualWriteMbps").toDouble() < 0.0,

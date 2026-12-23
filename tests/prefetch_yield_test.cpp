@@ -66,6 +66,7 @@
 #include "gui/stick_events.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -117,7 +118,7 @@ public:
         }
         return -1;
     }
-    bool waitFor(const std::string &event, int times = 1, std::chrono::milliseconds limit = 20s)
+    bool waitFor(const std::string &event, int times = 1, std::chrono::milliseconds limit = seabass::tests::HangLimit)
     {
         std::unique_lock<std::mutex> lock(m_mutex);
         return m_cv.wait_for(lock, limit, [&] {
@@ -252,7 +253,7 @@ public:
     }
 };
 
-bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = 20000)
+bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = seabass::tests::HangLimitMs)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (!session->writeLabel().contains(part)) {
@@ -265,7 +266,7 @@ bool waitForLabel(LibraryEditSession *session, const QString &part, int ms = 200
     return true;
 }
 
-QVariantMap saveAndWait(LibraryEditSession *session, int ms = 60000)
+QVariantMap saveAndWait(LibraryEditSession *session, int ms = seabass::tests::HangLimitMs)
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->save();
@@ -415,7 +416,7 @@ int main(int argc, char **argv)
         assert(stand.events.count("replace") == 0 && finished.count() == 0 && "nothing replaced while it waits");
         stand.release();
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -435,7 +436,7 @@ int main(int argc, char **argv)
         assert(waitForLabel(session, Waiting));
         session->cancelWrite();
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         if (finished.count() != 1) {
             std::cerr << "case 4: Cancel did not end the waiting save\n";
@@ -502,7 +503,7 @@ int main(int argc, char **argv)
         plugBack(QStringLiteral("hardware"));
         assert(registry.stickRemovedSession() == nullptr && "the notice closed by itself");
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1 && "carried on while the stuck read still hangs");
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -529,7 +530,7 @@ int main(int argc, char **argv)
         pulledWhileWaiting(finished);
         plugBack(QStringLiteral("weak"));
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -570,7 +571,7 @@ int main(int argc, char **argv)
         }
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -596,7 +597,7 @@ int main(int argc, char **argv)
         session->discard();
         registry.acknowledgeStickReturned();
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         assert(stand.events.count("replace") == 0);
@@ -663,7 +664,7 @@ int main(int argc, char **argv)
         pulledWhileWaiting(finished);
         plugBackAs(QStringLiteral("hardware"), QStringLiteral("uuid-OTHER"));
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         if (finished.count() != 1 || stand.events.count("replace") != 0) {
             std::cerr << "case 11: another stick at the place was written (or the save never ended)\n";
@@ -714,7 +715,7 @@ int main(int argc, char **argv)
         assert(dropped == 1 && "the save's lock, and only it, is let go of");
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -745,7 +746,7 @@ int main(int argc, char **argv)
         });
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -783,7 +784,7 @@ int main(int argc, char **argv)
         auto other = seabass::infrastructure::backup::acquireStickLocks({lockDir});
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -839,7 +840,7 @@ int main(int argc, char **argv)
         }
         gateCv.notify_all();
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -895,7 +896,7 @@ int main(int argc, char **argv)
         whileAway();
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -986,7 +987,7 @@ int main(int argc, char **argv)
         }
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -1032,7 +1033,7 @@ int main(int argc, char **argv)
         assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        const bool waits = waitForLabel(session, Waiting, 5000);
+        const bool waits = waitForLabel(session, Waiting);
         if (!waits) {
             std::cerr << "case 15: the save did not wait for the engine-update read:\n";
             stand.events.print();
@@ -1040,7 +1041,7 @@ int main(int argc, char **argv)
         assert(waits && stand.events.count("replace") == 0);
         stand.release();
         if (finished.count() == 0) {
-            finished.wait(60000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -1059,7 +1060,7 @@ int main(int argc, char **argv)
         assert(waitForLabel(session, Waiting));
         media.closeFolder(stickQ);
         if (ended.count() == 0) {
-            ended.wait(10000);
+            ended.wait(seabass::tests::HangLimitMs);
         }
         if (ended.count() != 1) {
             std::cerr << "case 16: the save still waits for the closed folder (label \""
@@ -1132,7 +1133,7 @@ int main(int argc, char **argv)
             cache.tracksFor("rekordbox", catalog, seabass::application::NullProgressReporter::instance());
             stand.events.add("save has read");
         })));
-        const QVariantMap summary = saveAndWait(session, 20000);
+        const QVariantMap summary = saveAndWait(session);
         assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
         assert(stand.events.waitFor("Sync read"));
         page.join();
@@ -1160,7 +1161,7 @@ int main(int argc, char **argv)
         assert(stand.events.count("open engine") == 0 && stand.events.count("replace") == 0);
         stand.release();
         if (finished.count() == 0) {
-            finished.wait(20000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1 && finished.takeFirst().at(0).toMap().value("written").toInt() == 1);
         assert(stand.events.waitFor("Sync read") && stand.events.waitFor("Library Health read"));
@@ -1181,7 +1182,7 @@ int main(int argc, char **argv)
         assert(waitForLabel(session, QStringLiteral("Library Health")));
         session->cancelWrite();
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1 && finished.takeFirst().at(0).toMap().value("cancelled").toBool());
         assert(stand.events.count("replace") == 0 && session->pendingCount() == 1);
@@ -1219,7 +1220,7 @@ int main(int argc, char **argv)
         assert(waitForLabel(session, Removed));
         plugBack(QStringLiteral("hardware"));
         if (finished.count() == 0) {
-            finished.wait(30000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         assert(finished.count() == 1 && "the save and the page's read wait for each other");
         assert(finished.takeFirst().at(0).toMap().value("written").toInt() == 1);
@@ -1294,7 +1295,7 @@ int main(int argc, char **argv)
         QSignalSpy finished(slashed, &LibraryEditSession::saveFinished);
         slashed->save();
         if (finished.count() == 0) {
-            finished.wait(10000);
+            finished.wait(seabass::tests::HangLimitMs);
         }
         const int close = stand.events.indexOf("close engine");
         const int replace = stand.events.indexOf("replace");

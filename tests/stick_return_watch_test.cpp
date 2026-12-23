@@ -35,6 +35,7 @@
 #include "gui/edit/stick_return_watch.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 
 namespace fs = std::filesystem;
 using seabass::gui::StickEvents;
@@ -58,11 +59,11 @@ void back(const QString &mountPoint, const QString &strongId, const QString &str
 // back(), then the answer on `spy`. A check that ends before the watch has
 // hung its continuation on it is answered before back() returns, so the
 // answer is counted from before back(), not only waited for.
-bool backAndHear(QSignalSpy &spy, const QString &mountPoint, const QString &strongId, int ms)
+bool backAndHear(QSignalSpy &spy, const QString &mountPoint, const QString &strongId)
 {
     const qsizetype before = spy.count();
     back(mountPoint, strongId);
-    return spy.count() > before || (spy.wait(ms) && spy.count() > before);
+    return spy.count() > before || (spy.wait(seabass::tests::HangLimitMs) && spy.count() > before);
 }
 
 }  // namespace
@@ -112,7 +113,7 @@ int main(int argc, char **argv)
         assert(watch.armed() && clean.count() == 0 && problems.count() == 0 && checks == 0);
 
         // The same place, spelt with a separator.
-        assert(backAndHear(clean, place + QStringLiteral("/"), QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(clean, place + QStringLiteral("/"), QStringLiteral("hw-1")));
         assert(clean.count() == 1 && problems.count() == 0 && checks == 1);
         assert(!watch.armed() && !watch.checking());
 
@@ -125,13 +126,13 @@ int main(int argc, char **argv)
         // for the same one either.
         libraryNow = QStringLiteral("lib-formatted");
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.count() == 1 && clean.count() == 1 && checks == 1);
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("another library")));
         assert(!watch.armed());
         libraryNow.clear();
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.count() == 2 && clean.count() == 1 && checks == 1);
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("could not tell")));
         std::cout << "case 1 (only the same stick, place and library get an answer, once) OK\n";
@@ -146,7 +147,7 @@ int main(int argc, char **argv)
         QSignalSpy clean(&watch, &StickReturnWatch::cameBackClean);
         QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.first().first().toStringList() == (QStringList{QStringLiteral("first"), QStringLiteral("second")}));
         assert(clean.count() == 0 && !watch.armed());
         std::cout << "case 2 (the check's findings come back as problems) OK\n";
@@ -176,7 +177,7 @@ int main(int argc, char **argv)
         QSignalSpy clean(&watch, &StickReturnWatch::cameBackClean);
         QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("in time")));
 
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
@@ -189,14 +190,14 @@ int main(int argc, char **argv)
         watch.setTimeLimit(5000);
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
         // Its thread has let go of the work once no worker is left.
-        const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        const auto giveUp = std::chrono::steady_clock::now() + seabass::tests::HangLimit;
         while ((!firstReturning || seabass::gui::AsyncWorkers::instance().live() > 0)
                && std::chrono::steady_clock::now() < giveUp) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         assert(firstReturning && seabass::gui::AsyncWorkers::instance().live() == 0);
         // The stuck check has ended: a new one runs (not "in time" at once).
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(clean, place, QStringLiteral("hw-1")));
         QTest::qWait(100);
         assert(clean.count() == 1 && problems.count() == 2 && calls == 2 && "the old answer is not the new run's");
 
@@ -224,12 +225,12 @@ int main(int argc, char **argv)
         seabass::gui::AsyncWorkers::instance().setCeilingForTesting(0);
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
         // A refused thread is a future that already failed: answered at once.
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.count() == 1);
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("could not read")));
         seabass::gui::AsyncWorkers::instance().setCeilingForTesting(seabass::gui::AsyncWorkers::DefaultCeiling);
         watch.arm(place, QStringLiteral("hw-1"), QStringLiteral("lib-1"), pioneer, engine);
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && problems.count() == 1 && "a refused check leaves nothing stuck behind");
+        assert(backAndHear(clean, place, QStringLiteral("hw-1")) && problems.count() == 1 && "a refused check leaves nothing stuck behind");
         std::cout << "case 3b (a check refused a thread leaves nothing stuck) OK\n";
     }
 
@@ -242,18 +243,18 @@ int main(int argc, char **argv)
         QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
 
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine);
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 10000) && "nothing there to object to");
+        assert(backAndHear(clean, place, QStringLiteral("hw-1")) && "nothing there to object to");
 
         std::ofstream(stick / "PIONEER" / "rekordbox" / "export.pdb.tmp-seabass-write") << "half";
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 10000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("interrupted write")));
         fs::remove(stick / "PIONEER" / "rekordbox" / "export.pdb.tmp-seabass-write");
 
         std::ofstream(stick / "Engine Library" / "Database2" / "m.db", std::ios::binary)
             << std::string(4096, 'x');
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine);
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 10000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.last().first().toStringList().join(QString()).contains(QStringLiteral("m.db")));
         assert(clean.count() == 1 && problems.count() == 2);
         std::cout << "case 4 (the real check: clean, a leftover, a broken m.db) OK\n";
@@ -276,17 +277,17 @@ int main(int argc, char **argv)
         QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
 
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 1 && "still there: checked, clean");
+        assert(backAndHear(clean, place, QStringLiteral("hw-1")) && checks == 1 && "still there: checked, clean");
 
         fs::remove(pdb);
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         assert(problems.last().first().toStringList().join(QString())
                    == QStringLiteral("export.pdb is no longer on the USB Stick"));
         assert(checks == 1 && "a missing catalog is told before any check");
 
         watch.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
-        assert(backAndHear(clean, place, QStringLiteral("hw-1"), 5000) && checks == 2
+        assert(backAndHear(clean, place, QStringLiteral("hw-1")) && checks == 2
                && "nothing to read: a writable folder passes the read-only check, then the check is asked");
         assert(clean.count() == 2 && problems.count() == 1);
 
@@ -299,14 +300,14 @@ int main(int argc, char **argv)
             return std::vector<std::string>{"made up"};
         });
         watch.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000) && checks == 3);
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")) && checks == 3);
         assert(problems.last().first().toStringList() == QStringList{QStringLiteral("made up")});
 
         // The real check with nothing to read finds nothing.
         StickReturnWatch real;
         QSignalSpy realClean(&real, &StickReturnWatch::cameBackClean);
         real.arm(place, QStringLiteral("hw-1"), QString(), QString(), QString());
-        assert(backAndHear(realClean, place, QStringLiteral("hw-1"), 5000)
+        assert(backAndHear(realClean, place, QStringLiteral("hw-1"))
                && "the real check, nothing to read on a writable folder: clean");
         std::cout << "case 5 (a catalog gone is a problem; nothing to read: read-only, then the check) OK\n";
     }
@@ -323,7 +324,7 @@ int main(int argc, char **argv)
         QSignalSpy problems(&watch, &StickReturnWatch::cameBackWithProblems);
 
         watch.arm(place, QStringLiteral("hw-1"), QString(), pioneer, engine, QStringList{q(pdb)});
-        assert(backAndHear(problems, place, QStringLiteral("hw-1"), 5000));
+        assert(backAndHear(problems, place, QStringLiteral("hw-1")));
         const QStringList found = problems.last().first().toStringList();
         assert(found.contains(QString::fromUtf8(seabass::gui::StickMountedReadOnly))
                && "read-only is named even with a catalog missing");

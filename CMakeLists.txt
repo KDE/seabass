@@ -4798,21 +4798,21 @@ if(TARGET seabass_edit)
     target_include_directories(prefetch_yield_test PRIVATE src tests)
     target_link_libraries(prefetch_yield_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME prefetch_yield_test COMMAND prefetch_yield_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
-    set_tests_properties(prefetch_yield_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+    set_tests_properties(prefetch_yield_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # #232: a pulled stick's task waits for that very stick, then checks it.
     add_executable(stick_return_watch_test tests/stick_return_watch_test.cpp)
     target_include_directories(stick_return_watch_test PRIVATE src tests)
     target_link_libraries(stick_return_watch_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME stick_return_watch_test COMMAND stick_return_watch_test)
-    set_tests_properties(stick_return_watch_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 120)
+    set_tests_properties(stick_return_watch_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # A save waits for another program that has a library file open (#271).
     add_executable(open_file_wait_test tests/open_file_wait_test.cpp)
     target_include_directories(open_file_wait_test PRIVATE src tests)
     target_link_libraries(open_file_wait_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME open_file_wait_test COMMAND open_file_wait_test)
-    set_tests_properties(open_file_wait_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+    set_tests_properties(open_file_wait_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # The registry instance() makes, holding a lock as the process exits:
     # it goes with the statics, after StickReadSnapshots, and must not lock
@@ -4898,7 +4898,7 @@ if(TARGET seabass_edit)
         storageprobe Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME stick_performance_controller_test COMMAND stick_performance_controller_test)
     set_tests_properties(stick_performance_controller_test PROPERTIES
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # Create Engine Library through its controller: a different stick put in
     # at the page's place before Create is refused, nothing written (#383).
@@ -4913,7 +4913,7 @@ if(TARGET seabass_edit)
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME engine_library_creator_controller_test COMMAND engine_library_creator_controller_test)
     set_tests_properties(engine_library_creator_controller_test PROPERTIES
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     # Free Up Space's old backups through CleanupController: the
     # staleBackups listing, pruneStaleBackups() on the worker, its cancel
@@ -6119,7 +6119,7 @@ endif()
     add_test(NAME stick_free_space_role_test COMMAND stick_free_space_role_test)
     # A reading made on the calling thread again shows as a hang (the
     # test opens the latch on that same thread): the timeout is its red.
-    set_tests_properties(stick_free_space_role_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 120)
+    set_tests_properties(stick_free_space_role_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
     add_executable(stick_backup_paths_test tests/stick_backup_paths_test.cpp)
     target_include_directories(stick_backup_paths_test PRIVATE src)

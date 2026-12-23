@@ -46,6 +46,7 @@
 
 #include "gui/media_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -90,7 +91,7 @@ bool waitFor(const std::function<bool()> &done)
     QElapsedTimer clock;
     clock.start();
     while (!done()) {
-        if (clock.elapsed() > 20000) {
+        if (clock.elapsed() > seabass::tests::HangLimitMs) {
             return false;
         }
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);

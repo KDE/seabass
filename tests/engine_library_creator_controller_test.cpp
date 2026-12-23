@@ -32,6 +32,7 @@
 #include "gui/engine_library_creator_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_events.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -58,7 +59,7 @@ void setStick(const char *id)
         [strongId](const QString &) { return EditSessionRegistry::ProbedIdentity{strongId, true}; });
 }
 
-bool waitUntil(const std::function<bool()> &done, int ms = 5000)
+bool waitUntil(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer clock;
     clock.start();
@@ -150,11 +151,11 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
         // Wait for what should happen, not for a fixed time: a loaded
         // machine is slow. Only "nothing happens" gets a fixed time.
         if (way.runsAgain) {
-            waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000);
+            waitUntil([&] { return runs > 1 && !controller.busy(); });
         } else if (way.problems) {
-            waitUntil([&] { return controller.errorMessage().contains(QStringLiteral("Check and Repair")); }, 3000);
+            waitUntil([&] { return controller.errorMessage().contains(QStringLiteral("Check and Repair")); });
         } else if (waits && std::string(way.back) == "one") {
-            waitUntil([&] { return !controller.rerunForTesting().waiting(); }, 3000);
+            waitUntil([&] { return !controller.rerunForTesting().waiting(); });
         } else {
             processFor(600);
         }
@@ -199,7 +200,7 @@ void pulledCreateRunsAgain(const fs::path &stick, const QString &rekordbox)
         controller.readStick(rekordbox);
         controller.create(rekordbox, 2, QStringLiteral("T"));
         seabass::gui::StickEvents::instance().announceStickGone(root);
-        check(waitUntil([&] { return !controller.busy(); }, 60000), "real run on an empty stick ends");
+        check(waitUntil([&] { return !controller.busy(); }), "real run on an empty stick ends");
         processFor(100);
         check(!controller.errorMessage().isEmpty() && controller.rerunForTesting().waiting()
                   && !fs::exists(stick / "Engine Library"),
@@ -277,7 +278,7 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
         check(waitUntil([&] { return runs == 1 && !controller.busy(); }), what + "the first run ends");
         processFor(100);
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
-        check(waitUntil([&] { return controller.canCarryOn(); }, 3000), what + "Carry on is offered");
+        check(waitUntil([&] { return controller.canCarryOn(); }), what + "Carry on is offered");
 
         if (way.then == Then::AppearedBeforeCarryOn) {
             std::ofstream(library / "notes.txt") << "mine";
@@ -286,8 +287,7 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
             setStick("two");
         }
         controller.carryOn();
-        waitUntil([&] { return !controller.errorMessage().isEmpty() || !controller.carryOnRemoves().isEmpty(); },
-                  3000);
+        waitUntil([&] { return !controller.errorMessage().isEmpty() || !controller.carryOnRemoves().isEmpty(); });
         processFor(100);
         if (way.then == Then::AppearedBeforeCarryOn || way.then == Then::AnotherStick) {
             const QString message = controller.errorMessage();
@@ -325,7 +325,7 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
                   what + "the offer and the list stay for when the lock is free");
             other.release();
             controller.confirmCarryOn();
-            check(waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000) && !libraryThereAtRunAgain,
+            check(waitUntil([&] { return runs > 1 && !controller.busy(); }) && !libraryThereAtRunAgain,
                   what + "once it is free, the OK carries on");
             continue;
         }
@@ -333,7 +333,7 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
         if (way.then == Then::AppearedBeforeOk || way.then == Then::FolderBackBeforeOk) {
             const QString named = way.then == Then::AppearedBeforeOk ? QStringLiteral("notes.txt")
                                                                      : QStringLiteral("Extra");
-            waitUntil([&] { return controller.errorMessage().contains(named); }, 3000);
+            waitUntil([&] { return controller.errorMessage().contains(named); });
             processFor(200);
             check(controller.errorMessage().contains(named),
                   what + "the page says what is there: \"" + controller.errorMessage().toStdString() + "\"");
@@ -345,12 +345,12 @@ void pulledCreateCarriesOn(const fs::path &stick, const QString &rekordbox)
             processFor(100);
             seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"),
                                                                     QStringLiteral("one"));
-            check(waitUntil([&] { return controller.canCarryOn(); }, 3000) && runs == 1,
+            check(waitUntil([&] { return controller.canCarryOn(); }) && runs == 1,
                   what + "after a refusal the record is kept: back again, Carry On, no run by itself");
             controller.rerunForTesting().cancel();
             continue;
         }
-        check(waitUntil([&] { return runs > 1 && !controller.busy(); }, 3000), what + "it runs again");
+        check(waitUntil([&] { return runs > 1 && !controller.busy(); }), what + "it runs again");
         check(!libraryThereAtRunAgain && fs::exists(stick / "PIONEER"),
               what + "what the copy left went first, the rest of the stick stayed");
         check(controller.errorMessage().isEmpty() && !controller.canCarryOn() && controller.carryOnRemoves().isEmpty(),

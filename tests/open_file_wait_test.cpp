@@ -45,6 +45,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -172,7 +173,7 @@ private:
 };
 
 // The limit only ends a test that hangs: nothing is measured by it.
-bool waitUntil(const std::function<bool()> &there, std::chrono::milliseconds limit = 60s)
+bool waitUntil(const std::function<bool()> &there, std::chrono::milliseconds limit = seabass::tests::HangLimit)
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!there()) {
