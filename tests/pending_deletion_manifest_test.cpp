@@ -20,6 +20,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::cleanup;
@@ -53,6 +54,33 @@ private:
 int main()
 {
     fs::path root = seabass::testing::scratchRoot() / "seabass_pending_deletion_manifest_test";
+    // #415: a read that stops early is a prefix, not the list: nothing is
+    // rewritten from it.
+    {
+        const fs::path shortManifest = root / "short.jsonl";
+        const std::string path = seabass::pathToUtf8(shortManifest);
+        PendingDeletionManifest manifest(path);
+        PendingDeletion a;
+        a.filePath = "/Volumes/STICK/Contents/gone.mp3";
+        manifest.append(a);
+        a.filePath = "/Volumes/STICK/Contents/kept.mp3";
+        manifest.append(a);
+        const std::size_t firstLine = [&] {
+            std::ifstream ifs(shortManifest);
+            std::string line;
+            std::getline(ifs, line);
+            return line.size() + 1;
+        }();
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &) {
+            return std::optional<std::size_t>(firstLine);
+        };
+        const bool claimed = manifest.removeProcessed({"/Volumes/STICK/Contents/gone.mp3"});
+        seabass::infrastructure::readStopsAtForTesting() = {};
+        assert(!claimed);
+        assert(manifest.list().size() == 2 && "both entries are still on the stick");
+        std::cout << "case 8 (a short read is not written back) OK\n";
+    }
+
     fs::remove_all(root);
     fs::create_directories(root);
     fs::path manifestPath = root / ".seabass-pending-deletions.jsonl";

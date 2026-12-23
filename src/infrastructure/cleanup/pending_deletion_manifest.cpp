@@ -6,6 +6,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include "infrastructure/durable_file_write.hpp"
 
@@ -270,11 +271,14 @@ bool PendingDeletionManifest::readAll(std::vector<PendingDeletion> &result) cons
     if (ec || status.type() != std::filesystem::file_type::regular) {
         return false;
     }
-    std::ifstream ifs(manifest);
-    if (!ifs.is_open()) {
+    // Counted against the file's size: a read that stops early is a prefix,
+    // and a rewrite would keep only that.
+    const std::optional<std::string> bytes = readWholeFile(manifest);
+    if (!bytes) {
         return false;
     }
-    return readFrom(ifs, result);
+    std::istringstream in(*bytes);
+    return readFrom(in, result);
 }
 
 bool PendingDeletionManifest::readFrom(std::istream &in, std::vector<PendingDeletion> &result)
