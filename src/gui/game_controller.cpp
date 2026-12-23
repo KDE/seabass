@@ -50,9 +50,12 @@ struct RawButton
     int button;
     Input input;
 };
+// The Competition Pro reports its left fire button as 1 and its right one
+// as 0 (tried on the real stick). Left shoots bubbles, right throws the
+// harpoon. A stick with one button uses kRawSingleFire instead.
 constexpr RawButton kRawButtons[] = {
-    {0, Fire},    // fire 1
-    {1, Harpoon}, // fire 2
+    {1, Fire},    // left
+    {0, Harpoon}, // right
     {8, Help},    // only on a stick that really has them
     {9, Pause},
 };
@@ -62,6 +65,7 @@ constexpr int kRawAxisY = 1;
 // A stick with fewer buttons than this has one fire button and uses the
 // hold-for-harpoon trick; it also has no room for dedicated pause / help.
 constexpr int kRawMinButtonsForTwoFire = 2;
+constexpr int kRawSingleFire = 0; // the only button of a one-button stick
 
 constexpr float kAxisOn = 0.5f;  // beyond this a direction starts
 constexpr float kAxisOff = 0.35f; // and it ends only below this
@@ -219,13 +223,18 @@ struct GameController::Impl
             in[Down] = in[Down] || (hat & SDL_HAT_DOWN);
         }
         const int buttons = SDL_GetNumJoystickButtons(j);
-        for (const RawButton &b : kRawButtons)
-            if (b.button < buttons && SDL_GetJoystickButton(j, b.button))
-                in[b.input] = true;
+        const bool oneButton = buttons < kRawMinButtonsForTwoFire;
+        if (oneButton) {
+            if (buttons > kRawSingleFire && SDL_GetJoystickButton(j, kRawSingleFire))
+                in[Fire] = true;
+        } else {
+            for (const RawButton &b : kRawButtons)
+                if (b.button < buttons && SDL_GetJoystickButton(j, b.button))
+                    in[b.input] = true;
+        }
 
         // Few buttons: pause and help are chords, and one button also
         // throws harpoons by being held.
-        const bool oneButton = buttons < kRawMinButtonsForTwoFire;
         const bool fire = in[Fire];
         const bool harp = in[Harpoon];
         const bool up = in[Up];

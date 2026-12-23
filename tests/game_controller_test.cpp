@@ -136,22 +136,7 @@ private Q_SLOTS:
         QVERIFY(log.contains("held:right:0"));
     }
 
-    void rawFireOneIsBubbles()
-    {
-        Virtual v(false, 2);
-        GameController c;
-        connectLog(c);
-        c.setActive(true);
-        v.button(0, true);
-        settle();
-        QVERIFY(log.contains("held:fire:1"));
-        v.button(0, false);
-        settle();
-        QVERIFY(log.contains("held:fire:0"));
-        QVERIFY(!log.contains("held:harpoon:1"));
-    }
-
-    void rawFireTwoIsHarpoon()
+    void rawLeftButtonIsBubbles()
     {
         Virtual v(false, 2);
         GameController c;
@@ -159,9 +144,24 @@ private Q_SLOTS:
         c.setActive(true);
         v.button(1, true);
         settle();
+        QVERIFY(log.contains("held:fire:1"));
+        v.button(1, false);
+        settle();
+        QVERIFY(log.contains("held:fire:0"));
+        QVERIFY(!log.contains("held:harpoon:1"));
+    }
+
+    void rawRightButtonIsHarpoon()
+    {
+        Virtual v(false, 2);
+        GameController c;
+        connectLog(c);
+        c.setActive(true);
+        v.button(0, true);
+        settle();
         QVERIFY(log.contains("held:harpoon:1"));
         QVERIFY(!log.contains("held:fire:1"));
-        v.button(1, false);
+        v.button(0, false);
         settle();
         QVERIFY(log.contains("held:harpoon:0"));
     }
@@ -276,12 +276,12 @@ private Q_SLOTS:
         v.hat(SDL_HAT_CENTERED);
         settle();
         log.clear();
-        v.button(0, true);
+        v.button(1, true);
         settle();
         QVERIFY(log.contains("pressed:choose"));
         QVERIFY(!log.contains("held:fire:1")); // menus do not fire bubbles
-        v.button(0, false);
-        v.button(1, true);
+        v.button(1, false);
+        v.button(0, true);
         settle();
         QVERIFY(log.contains("pressed:back"));
     }
@@ -385,7 +385,7 @@ private Q_SLOTS:
         connectLog(c);
         c.setActive(true);
         QCOMPARE(c.deviceCount(), 1);
-        v->button(0, true); // fire held when it is pulled out
+        v->button(1, true); // fire (left) held when it is pulled out
         settle();
         log.clear();
         v->detach();
@@ -417,7 +417,7 @@ private Q_SLOTS:
         connectLog(c);
         c.setActive(true);
         v.axis(0, 1.0f);
-        v.button(0, true);
+        v.button(1, true); // fire (left)
         settle();
         log.clear();
         c.setActive(false);

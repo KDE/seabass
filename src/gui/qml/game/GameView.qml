@@ -1302,7 +1302,7 @@ FocusScope {
                     { head: qsTr("Swim and shoot"),
                       body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on. F toggles fullscreen.") },
                     { head: qsTr("Joystick"),
-                      body: qsTr("Stick or D-pad swims. On a gamepad A blows bubbles, B or X throws a harpoon, Start pauses and Back opens this help. On a plain joystick button 1 blows bubbles and button 2 throws a harpoon. With one button, hold it for a moment to throw a harpoon, hold it with the stick down to pause and with the stick up for help. With two buttons, press both together. In menus the stick moves and the fire button chooses. To enter a name, up and down change the letter, left and right move, fire confirms.") },
+                      body: qsTr("Stick or D-pad swims. On a gamepad A blows bubbles, B or X throws a harpoon, Start pauses and Back opens this help. On a plain joystick the left fire button blows bubbles and the right one throws a harpoon. With one button, hold it for a moment to throw a harpoon, hold it with the stick down to pause and with the stick up for help. With two buttons, press both together. In menus the stick moves and the fire button chooses. To enter a name, up and down change the letter, left and right move, fire confirms.") },
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
