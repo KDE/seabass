@@ -14,7 +14,9 @@
 // lasts its whole time, so it has to be short.
 //
 // A test with a TIMEOUT of its own in CMakeLists.txt needs more than these
-// ten minutes there, or ctest ends the hang without a word.
+// ten minutes there, or ctest ends the hang without a word. One without goes
+// in the list with TIMEOUT 1200 near that file's end: CI's ctest gives it
+// five minutes otherwise.
 
 #include <chrono>
 #include <cstdlib>

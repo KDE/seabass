@@ -9165,6 +9165,41 @@ if(GIT_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     set_tests_properties(fixtures_left_clean PROPERTIES FIXTURES_CLEANUP seabass_fixture_tree)
 endif()
 
+# The waits and holds of tests/hang_limit.hpp end a hang after ten and eleven
+# minutes, and say what did not come. CI runs ctest with --timeout 300, which
+# counts for every test without a TIMEOUT of its own and would end such a hang
+# first, without a word. So the tests that use them get twenty minutes, unless
+# they have a TIMEOUT where they are registered. Only that property is set
+# here; what they have in ENVIRONMENT and LABELS stays. Many of them need the
+# GUI or TagLib, hence the if(TEST).
+foreach(_seabass_test IN ITEMS
+        adopt_interrupted_save_test analysis_files_controller_test analysis_resources_test
+        async_request_exit_test backup_advisor_controller_test backup_restore_test
+        cleanup_prune_stale_backups_test cover_cache_test cue_alignment_locked_test
+        damaged_analysis_view_test damaged_audio_view_test drive_refresh_hung_test
+        edit_session_registry_test engine_update_role_test export_sync_seabass_analysis_again_test
+        export_sync_seabass_analysis_test health_unchecked_file_test health_unreadable_entry_test
+        latest_answer_test library_catalog_cache_test library_edit_lock_store_test
+        main_thread_shared_test media_controller_hung_stick_test metadata_backup_controller_test
+        metadata_restore_controller_test metadata_restore_lost_files_test mix_fit_controller_test
+        mix_fit_real_sources_test open_folder_test playlist_diff_controller_test
+        playlist_export_controller_test playlist_scope_twins_test prefetch_at_exit_test
+        prefetch_registry_test recordings_controller_test rekordbox_process_detector_test
+        restore_carry_on_test save_activity_test stick_backup_interrupted_test
+        stick_backup_name_test stick_backup_result_warnings_test stick_backup_same_library_test
+        stick_backup_swapped_test stick_jobs_test stick_write_errors_test
+        sync_unsupported_schema_test track_edit_controller_test)
+    if(TEST ${_seabass_test})
+        set_tests_properties(${_seabass_test} PROPERTIES TIMEOUT 1200)
+    endif()
+endforeach()
+# The same for the programs that run one ctest per case.
+foreach(_seabass_test IN LISTS _seabass_all_tests)
+    if(_seabass_test MATCHES "^(analysis_workflows_|cue_alignment_placement_|cue_offset_repair_|cue_origins_|onelibrary_row_writes_|session_reattach_|sync_scan_progress_|testshark_t73_)")
+        set_tests_properties(${_seabass_test} PROPERTIES TIMEOUT 1200)
+    endif()
+endforeach()
+
 # The tests that read the source tree at run time (SEABASS_SOURCE_DIR) to
 # check it: a change to any file they scan can fail them, which no build
 # dependency shows. Label lint; tools/affected-tests.sh always runs them.
