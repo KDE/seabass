@@ -379,6 +379,33 @@ int main(int argc, char **argv)
     }
     std::cout << "Clean Up's save: two groups' rows gone from all three catalogs, their files listed OK\n";
 
+    // A library the page saw, gone by the time of Save: nothing is deleted.
+    {
+        const fs::path mdb = engineDir / "Database2" / "m.db";
+        const fs::path aside = engineDir / "Database2" / "m.db.aside";
+        if (!controller.setAllPendingDeletionIncluded(true)) {
+            fail("the listed files could not be ticked: " + controller.errorMessage().toStdString());
+        }
+        fs::rename(mdb, aside);
+        session->save();
+        const QVariantMap refused = waitForSave(saved);
+        waitIdle(controller);
+        fs::rename(aside, mdb);
+        const std::string said = refused.value("error").toString().toStdString()
+            + refused.value("notes").toString().toStdString();
+        for (const auto &relative : doomed) {
+            if (!fs::is_regular_file(stick / pathFromUtf8(relative))) {
+                fail("deleted with the Engine library gone: " + relative + " " + said);
+            }
+        }
+        if (said.find("Engine DJ") == std::string::npos) {
+            fail("the gone library is not named: " + said);
+        }
+        std::cout << "Delete's save with a library gone since the page loaded: nothing deleted OK\n";
+        controller.loadPendingDeletionsOnly(QStringLiteral("rekordbox"), pathToQString(pioneer));
+        waitIdle(controller);
+    }
+
     // Act: Delete's Save.
     if (!controller.setAllPendingDeletionIncluded(true)) {
         fail("the listed files could not be ticked: " + controller.errorMessage().toStdString());

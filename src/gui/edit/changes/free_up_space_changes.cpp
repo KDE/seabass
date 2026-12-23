@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "gui/product_names.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 
 #include <cstdio>
@@ -59,6 +60,15 @@ QString pulledNote(const QString &left, const QString &rest)
     return QStringLiteral("The stick could not be reached during the save: %1 not %2. Once the stick is back, "
                           "open Free Up Space again.")
         .arg(left, rest);
+}
+
+// A library's name as the app says it.
+QString libraryName(const std::string &format)
+{
+    if (format == "onelibrary") {
+        return QStringLiteral("OneLibrary");
+    }
+    return productName(format == "engine" ? domain::product_names::kEngineDj : domain::product_names::kRekordbox);
 }
 
 }  // namespace
@@ -155,8 +165,9 @@ QStringList freeUpSpaceCannotBeUndone(const DeletePendingFilesChange *files, con
 // --- The orphaned audio files ---------------------------------------------
 
 DeletePendingFilesChange::DeletePendingFilesChange(QString libraryPath,
-                                                   std::vector<infrastructure::cleanup::PendingDeletion> files)
-    : m_libraryPath(std::move(libraryPath)), m_files(std::move(files))
+                                                   std::vector<infrastructure::cleanup::PendingDeletion> files,
+                                                   std::vector<std::string> librariesSeen)
+    : m_libraryPath(std::move(libraryPath)), m_files(std::move(files)), m_librariesSeen(std::move(librariesSeen))
 {
 }
 
@@ -240,7 +251,23 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         return leaveAll(QStringLiteral("No file was deleted: the %1 library on this stick could not be read%2, so "
                                        "there is no way to tell whether it still needs the files. Check the stick in "
                                        "Library Health, then save again.")
-                            .arg(QString::fromStdString(catalogs.failed.front()), why));
+                            .arg(libraryName(catalogs.failed.front()), why));
+    }
+    const std::vector<std::string> partly = catalogs.catalogs.withUnreadPaths();
+    if (!partly.empty()) {
+        return leaveAll(QStringLiteral("No file was deleted: not every file path in the %1 library on this stick could "
+                                       "be read, so there is no way to tell whether it still needs the files. Check "
+                                       "the stick in Library Health, then save again.")
+                            .arg(libraryName(partly.front())));
+    }
+    const std::vector<std::string> present = catalogs.catalogs.present();
+    for (const std::string &seen : m_librariesSeen) {
+        if (std::find(present.begin(), present.end(), seen) == present.end()) {
+            return leaveAll(QStringLiteral("No file was deleted: the %1 library was on this stick when this page was "
+                                           "opened and is not there now, so there is no way to tell whether it still "
+                                           "needs the files. Check the stick, then open Free Up Space again.")
+                                .arg(libraryName(seen)));
+        }
     }
 
     // Only what the stick's own list still names goes: the list is read

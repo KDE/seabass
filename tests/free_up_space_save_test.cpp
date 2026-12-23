@@ -68,9 +68,12 @@
 #include <string>
 #include <vector>
 
+#include <sqlite3.h>
+
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
+#include "infrastructure/paths/track_path_hook.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -808,7 +811,94 @@ int main(int argc, char **argv)
             check(listed(stick) == std::set<std::string>{a}, what + "the list keeps it");
             check(said.contains(QStringLiteral("No file was deleted")) && said.contains(QString::fromLatin1(name)),
                   what + "the summary names what could not be read: " + said.toStdString());
+            const char *library = std::string(name) == "m.db" ? "Engine DJ"
+                : std::string(name) == "exportLibrary.db"     ? "OneLibrary"
+                                                              : "rekordbox";
+            check(said.contains(QStringLiteral("the %1 library").arg(QString::fromLatin1(library))),
+                  what + "by the name people know: " + said.toStdString());
         }
+        registry->closeSession(libraryId);
+    }
+
+    // Case 14: a library read only in part may name the file in the part not
+    // read. A path that is merely empty is not that.
+    struct Partly
+    {
+        const char *format;
+        const char *named;
+        bool unread;
+    };
+    for (const Partly &partly : {Partly{"engine", "Engine DJ", true}, Partly{"onelibrary", "OneLibrary", true},
+                                 Partly{"engine", "Engine DJ", false}}) {
+        const std::string what = std::string("14 ") + partly.format + (partly.unread ? " unread" : " empty") + ": ";
+        const Stick stick = freshStick(scratch, std::string("STICK14-") + partly.format + (partly.unread ? "u" : "e"));
+        fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs" / "engine",
+                 stick.root / "Engine Library", fs::copy_options::recursive);
+        setStick((std::string("fourteen-") + partly.format + (partly.unread ? "u" : "e")).c_str());
+        const std::string a = plantFile(stick.root / "Contents" / "orphan a.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(a));
+        if (!partly.unread) {
+            sqlite3 *db = nullptr;
+            const fs::path mdb = stick.root / "Engine Library" / "Database2" / "m.db";
+            check(sqlite3_open(seabass::pathToUtf8(mdb).c_str(), &db) == SQLITE_OK
+                      && sqlite3_exec(db, "UPDATE Track SET path = '' WHERE id = (SELECT min(id) FROM Track)", nullptr,
+                                      nullptr, nullptr)
+                          == SQLITE_OK
+                      && sqlite3_changes(db) == 1,
+                  what + "one row's path emptied");
+            sqlite3_close(db);
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK14"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(a)})),
+              what + "staged");
+        int asked = 0;
+        if (partly.unread) {
+            seabass::infrastructure::pathUnreadableForTesting = [&asked, &partly](std::string_view format,
+                                                                                  std::string_view) {
+                return format == partly.format && asked++ == 0;
+            };
+        }
+        session->save();
+        const QVariantMap summary = waitForSave(finished);
+        seabass::infrastructure::pathUnreadableForTesting = nullptr;
+        const QString said = summary.value("error").toString() + summary.value("notes").toString();
+        if (partly.unread) {
+            check(asked > 0, what + "the reader was asked");
+            check(fs::exists(seabass::pathFromUtf8(a)), what + "no file is deleted");
+            check(listed(stick) == std::set<std::string>{a}, what + "the list keeps it");
+            check(said.contains(QStringLiteral("No file was deleted"))
+                      && said.contains(QString::fromLatin1(partly.named)),
+                  what + "the summary names the library: " + said.toStdString());
+        } else {
+            check(!fs::exists(seabass::pathFromUtf8(a)), what + "the file is deleted: " + said.toStdString());
+        }
+        registry->closeSession(libraryId);
+    }
+
+    // Case 15: a library that was there when the page loaded and is gone at
+    // Save.
+    {
+        const Stick stick = freshStick(scratch, "STICK15");
+        setStick("fifteen");
+        const std::string a = plantFile(stick.root / "Contents" / "orphan a.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(a));
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry->openSession(libraryId, QStringLiteral("STICK15"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(
+                  pioneer, std::vector<PendingDeletion>{entryFor(a)},
+                  std::vector<std::string>{"rekordbox", "engine", "onelibrary"})),
+              "15: staged");
+        session->save();
+        const QVariantMap summary = waitForSave(finished);
+        const QString said = summary.value("error").toString() + summary.value("notes").toString();
+        check(fs::exists(seabass::pathFromUtf8(a)), "15: no file is deleted");
+        check(said.contains(QStringLiteral("No file was deleted")) && said.contains(QStringLiteral("Engine DJ")),
+              "15: the summary names the library that went: " + said.toStdString());
         registry->closeSession(libraryId);
     }
 

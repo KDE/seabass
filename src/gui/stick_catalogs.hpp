@@ -32,6 +32,10 @@ struct StickCatalogRead
     std::vector<std::string> unlookable;
 };
 
+// The formats whose database is on the stick, or may be: rekordbox, engine,
+// onelibrary. Looks only, reads nothing.
+std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath);
+
 // Reads every catalog present on the stick that `libraryPath` belongs
 // to -- rekordbox, Engine and OneLibrary alike -- regardless of which
 // one the caller happens to be working in.

@@ -47,6 +47,20 @@ std::vector<std::string> CatalogTracks::present() const
     return names;
 }
 
+std::vector<std::string> CatalogTracks::withUnreadPaths() const
+{
+    std::vector<std::string> names;
+    for (const auto &[name, catalog] : {std::pair{"rekordbox", &rekordbox}, std::pair{"engine", &engine},
+                                        std::pair{"onelibrary", &oneLibrary}}) {
+        if (*catalog && std::any_of((*catalog)->begin(), (*catalog)->end(), [](const domain::Track &track) {
+                return track.pathUnread && track.streamingSource.empty();
+            })) {
+            names.emplace_back(name);
+        }
+    }
+    return names;
+}
+
 UnreferencedFileScan findUnreferencedFiles(const std::vector<AudioFileOnDisk> &filesOnDisk,
                                              const CatalogTracks &catalogs)
 {

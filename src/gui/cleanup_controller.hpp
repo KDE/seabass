@@ -658,6 +658,7 @@ private:
     QString m_searchQuery;
     QString m_path;
     QString m_pathStrongId;  // strongStickIdentityAt(m_path's stick) when it was read
+    std::vector<std::string> m_librariesAtLoad;  // stickLibrariesPresent(m_path) then
     int m_scanCurrent = 0;
     int m_scanTotal = 0;
     QString m_errorMessage;

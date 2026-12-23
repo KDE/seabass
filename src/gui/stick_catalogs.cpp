@@ -76,7 +76,7 @@ StickCatalogRead readAllStickCatalogsAt(const std::string &libraryPath, LibraryC
         const infrastructure::Looked looked = infrastructure::lookAt(database);
         if (looked.cannotTell()) {
             result.failed.emplace_back(format);
-            result.unlookable.push_back(pathToUtf8(database) + " (" + looked.error.message() + ")");
+            result.unlookable.push_back(pathToUtf8(database) + ": " + looked.error.message());
         }
         return looked;
     };
@@ -97,6 +97,30 @@ StickCatalogRead readAllStickCatalogsAt(const std::string &libraryPath, LibraryC
 }
 
 }  // namespace
+
+std::vector<std::string> stickLibrariesPresent(const std::string &libraryPath)
+{
+    std::vector<std::string> present;
+    if (libraryPath.empty()) {
+        return present;
+    }
+    const fs::path root = pathFromUtf8(libraryPath).parent_path();
+    const fs::path rekordbox = root / "PIONEER" / "rekordbox";
+    for (const auto &[format, database] :
+         {std::pair<const char *, fs::path>{"rekordbox", rekordbox / "export.pdb"},
+          {"engine", infrastructure::engine::engineMainDatabasePath(root)},
+          {"onelibrary", pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(
+                             pathToUtf8(root / "PIONEER")))}}) {
+        const infrastructure::Looked looked = infrastructure::lookAt(database);
+        // As readAllStickCatalogsAt reads it: only a file is a OneLibrary.
+        const bool there = std::string_view(format) == "onelibrary" ? looked.isFile() || looked.cannotTell()
+                                                                    : !looked.notThere();
+        if (there) {
+            present.emplace_back(format);
+        }
+    }
+    return present;
+}
 
 std::optional<size_t> plannedUnitsForAllStickCatalogs(const std::string &libraryPath,
                                                       const application::CancellationToken &cancel)

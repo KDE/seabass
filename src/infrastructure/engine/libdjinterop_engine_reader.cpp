@@ -13,6 +13,7 @@
 #include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/hashing/sha1.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/track_path_hook.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -1427,12 +1428,14 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         // the row once and hands every field back.
         djinterop::track_snapshot snap;
         bool cuesUnread = false;
+        bool byGetters = false;
         const auto damaged = damagedRows.find(id);
         if (damaged != damagedRows.end()) {
             // snapshot() decodes every blob, and on some damaged ones never
             // returns. The row is read field by field without them: what is
             // not in a damaged blob (title, path, key, ...) reads as ever.
             snap = snapshotFromGetters(*m_progress, tr, cuesUnread, damaged->second);
+            byGetters = true;
             m_progress->warn(damagedBlobWarning(id, snap.title, damaged->second));
         } else {
             try {
@@ -1447,7 +1450,12 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
                 // so one bad field costs only itself.
                 m_progress->warn("track id=" + std::to_string(id) + ": read field by field (" + e.what() + ")");
                 snap = snapshotFromGetters(*m_progress, tr, cuesUnread);
+                byGetters = true;
             }
+        }
+        if (pathUnreadableForTesting && pathUnreadableForTesting("engine", std::to_string(id))) {
+            snap.relative_path.reset();
+            byGetters = true;
         }
         domain::Track track;
         track.sourceId = std::to_string(id);
@@ -1474,6 +1482,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
             auto resolved = pathFromUtf8(m_engineLibraryPath) / pathFromUtf8(relative);
             return pathToUtf8(resolved.lexically_normal());
         });
+        track.pathUnread = track.filePath.empty()
+            && (!snap.relative_path.value_or("").empty() || (byGetters && !snap.relative_path));
         // No size: Engine does not record one, and a stat per audio file
         // is a stage of its own (application::fillFileSizes).
         track.bpm = snap.bpm.value_or(0.0);

@@ -1152,6 +1152,7 @@ void CleanupController::scan(const QString &format, const QString &path, const Q
     m_format = format;
     m_path = path;
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     m_playlistName = playlistName;
     m_searchQuery = searchQuery;
     m_pendingOnly = false;
@@ -1169,6 +1170,7 @@ void CleanupController::loadPendingDeletionsOnly(const QString &format, const QS
     m_format = format;
     m_path = path;
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     m_pendingOnly = true;
     attachSession();
     refreshPendingDeletions();  // which lists the stale backups too
@@ -1188,6 +1190,7 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
     m_format = format;
     m_path = path;
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
+    m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     m_pendingOnly = false;
     attachSession();
     setErrorMessage({});
@@ -2008,7 +2011,8 @@ bool CleanupController::restagePendingFiles()
     if (files.empty()) {
         session->unstage(DeletePendingFilesChange::changeId());
     } else {
-        ok = session->stage(std::make_unique<DeletePendingFilesChange>(m_path, std::move(files)));
+        ok = session->stage(
+            std::make_unique<DeletePendingFilesChange>(m_path, std::move(files), m_librariesAtLoad));
     }
     syncTicksFromSession();
     return ok;

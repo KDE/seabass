@@ -231,6 +231,9 @@ struct Track
     // not because the track has none. Nothing may be written over them, or
     // the row removed, on the strength of `cues` (#263).
     bool cuesDamaged = false;
+    // The row names a file but its path could not be read, so filePath is
+    // empty. No file may be deleted as unneeded while such a row exists.
+    bool pathUnread = false;
     // The analysis file the row names for its cues (.EXT) is not there: no
     // cues to read, and none can be written.
     bool cueFileMissing = false;

@@ -79,7 +79,10 @@ class DeletePendingFilesChange : public PendingChange
 public:
     // libraryPath: a catalog folder of the stick (the page's), which the
     // stick's catalogs are found by.
-    DeletePendingFilesChange(QString libraryPath, std::vector<infrastructure::cleanup::PendingDeletion> files);
+    // librariesSeen: the formats that were on the stick when the page loaded
+    // the list; one of them gone at Save stops the deletion.
+    DeletePendingFilesChange(QString libraryPath, std::vector<infrastructure::cleanup::PendingDeletion> files,
+                             std::vector<std::string> librariesSeen = {});
 
     static QString changeId() { return FreeUpSpaceOwner + QStringLiteral(":files"); }
     QString id() const override { return changeId(); }
@@ -100,6 +103,7 @@ public:
 private:
     QString m_libraryPath;
     std::vector<infrastructure::cleanup::PendingDeletion> m_files;
+    std::vector<std::string> m_librariesSeen;
     int m_skipped = 0;
 };
 
