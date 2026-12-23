@@ -2022,6 +2022,39 @@ QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, cons
                 .arg(name);
         }
     }
+    // Nor after a save of it that did not finish and could not be put back:
+    // part of that save is on the stick, until Undo Last Save, Carry On or
+    // a later save there. By the library there now, not by the place:
+    // another stick may be mounted there since. A session closed meanwhile
+    // left its unfinished save behind (m_keptSaves).
+    std::set<QString> unfinished;
+    for (const auto &[id, session] : m_sessions) {
+        if (session->interruptedSave()) {
+            unfinished.insert(id);
+        }
+    }
+    for (const auto &[id, kept] : m_keptSaves) {
+        if (kept.interrupted && !findSession(id)) {
+            unfinished.insert(id);
+        }
+    }
+    const QString ownId = ownRoot.isEmpty() || unfinished.empty() ? QString() : libraryIdForPath(ownRoot);
+    for (const QString &id : unfinished.empty() ? std::set<QString>{} : librariesAt(paths)) {
+        if (id.isEmpty() || id == ownId || !unfinished.contains(id)) {
+            continue;
+        }
+        const LibraryEditSession *session = findSession(id);
+        QString name = stickNameFor(id, QString());
+        if (name.isEmpty()) {
+            name = QStringLiteral("the other stick");
+        }
+        return QStringLiteral("Not saved: these changes copy tracks with their cue points and analysis from %1, and the "
+                              "last save to %1 did not finish, so its library may be half written. Nothing was written: "
+                              "%2 %1, press %3 there, then save again.")
+            .arg(name, libraryPresent(id) ? QStringLiteral("open") : QStringLiteral("plug in and open"),
+                 session && session->saveFinishesInterruptedFirst() ? QStringLiteral("Carry On or Undo Last Save")
+                                                                    : QStringLiteral("Undo Last Save"));
+    }
     // Nor while a direct write has it (Check and Repair, for one). Not one
     // that changes nothing a reader reads, or only reads that stick itself.
     const bool anyWrite = std::any_of(m_directHolds.begin(), m_directHolds.end(),

@@ -53,6 +53,8 @@ inline bool noteSaveInProgress(const std::string &backupDir, const std::vector<s
 struct InterruptedSaveNote
 {
     bool unreadable = false;
+    // Then also: an I/O error, rather than something else in its place.
+    bool readFailed = false;
     std::vector<std::string> ids;
 };
 
@@ -64,19 +66,20 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
     if (type == std::filesystem::file_type::not_found) {
         return {};
     }
-    const InterruptedSaveNote unreadable{true, {}};
+    const InterruptedSaveNote unreadable{true, false, {}};
+    const InterruptedSaveNote readFailed{true, true, {}};
     if (type != std::filesystem::file_type::regular) {
-        return unreadable;
+        return type == std::filesystem::file_type::none ? readFailed : unreadable;
     }
     const auto size = std::filesystem::file_size(path, ec);
     std::ifstream in(path, std::ios::binary);
     if (ec || !in) {
-        return unreadable;
+        return readFailed;
     }
     std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     // libc++ ends a failed read like the end of the file: the size tells.
     if (text.size() != size || text.empty() || text.back() != '\n') {
-        return unreadable;
+        return text.size() < size ? readFailed : unreadable;
     }
     InterruptedSaveNote note;
     std::istringstream lines(text);

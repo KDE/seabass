@@ -50,6 +50,8 @@
 #include "gui/media_controller.hpp"
 #include "gui/playlist_export_controller.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "analysis_place_fixture.hpp"
@@ -701,6 +703,8 @@ int main(int argc, char **argv)
                                                    rekordboxOnes)},
             a.pioneerPath(), a.enginePath());
         require(grown.error.isEmpty() && grown.skippedIds.isEmpty(), "A's playlist holds two tracks");
+        // As a session does once a save has finished.
+        infrastructure::backup::clearSaveInProgress(infrastructure::backup::backupDirForStickRoot(pathToUtf8(a.root)));
 
         QString atA = QStringLiteral("STICK-A");
         const QString rootA = QString::fromStdString(pathToUtf8(a.root));
@@ -853,7 +857,47 @@ int main(int argc, char **argv)
         }
         require(onlyHere, "the stick list is asked on its own thread");
         whileWriting = {QStringLiteral("STICK-A")};
+        // A save to A that an earlier run of Seabass did not finish: only
+        // its note on the stick tells.
+        const std::string backupsOfA = infrastructure::backup::backupDirForStickRoot(pathToUtf8(a.root));
+        const infrastructure::backup::FilesystemBackupStore recordsOfA(backupsOfA);
+        std::string record;
+        for (const auto &entry : fs::directory_iterator(pathFromUtf8(backupsOfA))) {
+            const std::string id = pathToUtf8(entry.path().filename());
+            record = recordsOfA.isRestorable(id) ? id : record;
+        }
+        require(!record.empty() && infrastructure::backup::noteSaveInProgress(backupsOfA, {record}), "A has the note");
+        require(!onA->interruptedSave(), "no session knows of it");
+        refusedWith(saved(),
+                    QStringLiteral("The last save to the stick these tracks are copied from did not finish, so its library "
+                                   "may be half written. Nothing was written and the export stays staged: open that stick, "
+                                   "press Undo Last Save there, then press Save again."),
+                    "12f, a save to A never finished");
+#ifndef _WIN32
+        // The note cannot be read: a link that leads to itself where A's
+        // backups are, so that looking for the note is an error.
+        const fs::path backupsAway = a.root / "backups away";
+        fs::rename(pathFromUtf8(backupsOfA), backupsAway);
+        fs::create_symlink(pathFromUtf8(backupsOfA).filename(), pathFromUtf8(backupsOfA));
+        refusedWith(saved(),
+                    QStringLiteral("Seabass could not read whether the last save to the stick these tracks are copied from "
+                                   "finished. Nothing was written and the export stays staged: try again, and if it stays "
+                                   "like this, check that stick."),
+                    "12g, the note cannot be read");
+        fs::remove(pathFromUtf8(backupsOfA));
+        fs::rename(backupsAway, pathFromUtf8(backupsOfA));
+#endif
+        // Something else in the note's place is a damaged note.
+        const fs::path noteOfA = infrastructure::backup::interruptedSaveNote(backupsOfA);
+        fs::remove(noteOfA);
+        fs::create_directory(noteOfA);
+        const auto damaged = infrastructure::backup::readInterruptedSaveNote(backupsOfA);
+        require(damaged.unreadable && !damaged.readFailed, "a folder there is damage, not a failed read");
+        fs::remove(noteOfA);
+        // Its record gone, no session offers Undo Last Save: not refused.
+        require(infrastructure::backup::noteSaveInProgress(backupsOfA, {"gone"}), "the note names a record that is gone");
         require(saved().isEmpty() && rowOn(b, onB) && rowOn(b, otherOnB), "12: the same stick, it saves");
+        infrastructure::backup::clearSaveInProgress(backupsOfA);
         loseOnB(otherOnB);
         whileWriting.clear();
         atStart.clear();

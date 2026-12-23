@@ -2910,6 +2910,114 @@ void saveAllStopsAfterASaveThatDoesNotFinish()
     }
 }
 
+// Writes the stick's export.pdb, waits as HeldSaveChange does, and fails
+// with a folder in the file's place, so that the save cannot be put back.
+class HalfWrittenChange : public seabass::gui::PendingChange
+{
+public:
+    explicit HalfWrittenChange(fs::path file) : m_file(std::move(file)) {}
+    QString id() const override { return QStringLiteral("test:half-written"); }
+    QString description() const override { return QStringLiteral("half written"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        return {{seabass::pathToUtf8(m_file), "Test edit"}};
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        heldSaveEntered = true;
+        while (!letHeldSaveGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::error_code ec;
+        fs::remove(m_file, ec);
+        fs::create_directories(m_file / "in the way", ec);
+        return seabass::gui::ChangeOutcome::failure(QStringLiteral("the stick stopped answering"));
+    }
+
+private:
+    fs::path m_file;
+};
+
+// A save of A that fails and cannot be put back leaves A half written
+// (#371 review): a save of B that copies from A is refused then, by itself
+// from Save All or by hand, and says what to do on A. It is saved once A is
+// put back, and A's page closed meanwhile changes nothing.
+void aSaveCopyingFromAHalfWrittenStickIsRefused()
+{
+    for (const bool pageClosed : {false, true}) {
+        Fixture f;
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const std::string say = pageClosed ? " (A's page closed)" : "";
+        const QString idA = libraryIdOf(f.stickA);
+        const fs::path pdb = f.stickA / "PIONEER" / "rekordbox" / "export.pdb";
+        const std::string before = bytesOf(pdb);
+        seabass::gui::LibraryEditSession *a =
+            registry->openSession(idA, QStringLiteral("STICKA"), f.pioneer(f.stickA));
+        heldSaveEntered = false;
+        letHeldSaveGo = false;
+        expect(a->stage(std::make_unique<HalfWrittenChange>(pdb)), "A's change is staged" + say);
+        a->setBackgroundTag(QStringLiteral("sync"));
+        a->saveInBackground();
+        expect(spinUntil([] { return heldSaveEntered.load(); }), "A saves in the background" + say);
+        seabass::gui::LibraryEditSession *b =
+            registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                             QStringList{f.pioneer(f.stickA)})),
+               "B copies from A" + say);
+        QSignalSpy finished(b, &seabass::gui::LibraryEditSession::saveFinished);
+        registry->saveAll();
+        spinABit();
+        expect(registry->savingAll() && !b->writing(), "Save All waits for A" + say);
+        letHeldSaveGo = true;
+        const auto error = [&](int count) { return lastSaveSummary(finished, count).value("error").toString(); };
+        const QString refusal = QStringLiteral(
+            "Not saved: these changes copy tracks with their cue points and analysis from STICKA, and the last save to "
+            "STICKA did not finish, so its library may be half written. Nothing was written: open STICKA, press Undo "
+            "Last Save there, then save again.");
+        expect(error(1) == refusal, "B is not saved from it" + say, error(1).toStdString());
+        expect(a->interruptedSave(), "A is half written" + say);
+        expect(!registry->savingAll() && b->dirty(), "B stays staged, Save All is over" + say);
+        b->save();
+        expect(error(2) == refusal, "nor when pressed by hand" + say, error(2).toStdString());
+        // Dropping A's changes alone puts nothing back.
+        a->discard();
+        if (pageClosed) {
+            registry->closeSession(idA);
+            expect(!registry->hasSession(idA), "A's page is closed" + say);
+        }
+        b->save();
+        // Its name is the stick list's then, which this test has none of.
+        const QString unnamed = QString(refusal).replace(QStringLiteral("STICKA"), QStringLiteral("the other stick"));
+        expect(error(3) == (pageClosed ? unnamed : refusal), "nor with A's changes discarded" + say, error(3).toStdString());
+
+        // What is in the way goes, as it would with the fault itself.
+        std::error_code ec;
+        fs::remove_all(pdb, ec);
+        if (pageClosed) {
+            a = registry->openSession(idA, QStringLiteral("STICKA"), f.pioneer(f.stickA));
+        }
+        QSignalSpy undone(a, &seabass::gui::LibraryEditSession::saveFinished);
+        a->undoLastSave();
+        if (!lastSaveSummary(undone, 1).value("undoQuestion").toString().isEmpty()) {
+            a->undoLastSaveOverAsked();
+            spinUntil([&] { return undone.count() > 1; });
+        }
+        spinUntil([&] { return !a->writing(); });
+        expect(!a->interruptedSave() && bytesOf(pdb) == before, "Undo Last Save puts A back" + say,
+               undone.isEmpty() ? std::string() : undone.last().at(0).toMap().value("error").toString().toStdString());
+        b->save();
+        const QVariantMap saved = lastSaveSummary(finished, 4);
+        expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1, "then B is saved" + say,
+               saved.value("error").toString().toStdString());
+        for (const QVariant &l : registry->backgroundResults()) {
+            registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+        }
+        closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
 // Save All with a stick whose changes copy from one a background save is
 // writing (#371): that one waits, then every question is asked again. Also
 // when the background save fails or is cancelled, and when it copies from
@@ -3412,6 +3520,7 @@ int main(int argc, char **argv)
     saveAllWithTwoCopyingFromEachOther();
     saveAllStopsAfterASaveThatDoesNotFinish();
     saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom();
+    aSaveCopyingFromAHalfWrittenStickIsRefused();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

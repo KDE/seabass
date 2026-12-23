@@ -227,4 +227,31 @@ QuitTestCase {
         tryVerify(() => dialog.opened, 5000, "STICKB's failure is said");
         staysOpen(w, ["STICKB"], ["STICKA"]);
     }
+
+    // STICKA's save was cut off by a pull and its changes are still staged
+    // (#371 review): STICKB's, which copy from it, are refused until Carry
+    // On has put STICKA back and saved them.
+    function test_aCopyFromAStickWithACutOffSave() {
+        const a = stickFixture.stickCopy(testCase.fixtureRoot);
+        const b = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.sticks.push(a, b);
+        controllerFixture.setStickStrongIdAt(a, "uuid-cut");
+        verify(stickFixture.cutOffSave(a), "a save of stick A is cut off");
+        verify(stickFixture.stageForQuitReading(b, "STICKB", "ok", a), "STICKB copies from it");
+        const ends = createTemporaryObject(signalSpyComponent, testCase, {target: sessionOf(b), signalName: "saveFinished"});
+        sessionOf(b).save();
+        tryCompare(ends, "count", 1, 30000);
+        compare(ends.signalArguments[0][0].error,
+                "Not saved: these changes copy tracks with their cue points and analysis from TESTSTICK, and the last save "
+                + "to TESTSTICK did not finish, so its library may be half written. Nothing was written: open TESTSTICK, "
+                + "press Carry On or Undo Last Save there, then save again.");
+        verify(sessionOf(b).dirty, "still staged");
+        sessionOf(a).confirmCarryOn();
+        sessionOf(a).save();
+        tryVerify(() => !sessionOf(a).writing && !sessionOf(a).dirty, 30000, "Carry On saves STICKA");
+        sessionOf(b).save();
+        tryCompare(ends, "count", 2, 30000);
+        verify(!sessionOf(b).dirty, "then STICKB is saved: " + ends.signalArguments[1][0].error);
+        controllerFixture.restoreStickIdentityProbe();
+    }
 }

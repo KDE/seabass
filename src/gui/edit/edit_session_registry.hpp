@@ -529,7 +529,8 @@ public:
                                            LibraryReader reader = LibraryReader::Save);
     // Why a save of the stick at `ownRoot` whose changes read the
     // libraries at `paths` may not start now: a session saves the stick
-    // one of them is on, or a direct write has it. Places on the own stick never refuse. What, why
+    // one of them is on, its last save did not finish, or a direct write
+    // has it. Places on the own stick never refuse. What, why
     // and what next; empty when nothing stands in the way.
     QString librarySourceRefusal(const QStringList &paths, const QString &ownRoot);
     // Why a save of the stick at `root` may not start now: another save

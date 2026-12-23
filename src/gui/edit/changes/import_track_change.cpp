@@ -32,6 +32,9 @@
 #include "gui/qt_path.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -855,6 +858,33 @@ struct SourceNow
             refusal = stickSourceReplaced(moment.stick.strongId, *now);
         }
     }
+    // Whether the last save to that stick never finished, by its note there:
+    // of a save by an earlier run of Seabass no session may know. As a
+    // session takes the note up (LibraryEditSession::adoptInterruptedSave()):
+    // with no record left Undo Last Save is not offered, so nothing is
+    // refused for good.
+    void askWhetherWhole(const StickSourceMoment &moment, const SaveContext &ctx)
+    {
+        const std::string root = moment.stick.root.toStdString();
+        if (root.empty() || root == ctx.stickRoot()) {
+            return;
+        }
+        const std::string backups = infrastructure::backup::backupDirForStickRoot(root);
+        const auto note = infrastructure::backup::readInterruptedSaveNote(backups);
+        std::error_code ec;
+        if (note.readFailed && fs::is_directory(pathFromUtf8(root), ec)) {
+            refusal = QStringLiteral("Seabass could not read whether the last save to the stick these tracks are copied "
+                                     "from finished. Nothing was written and the export stays staged: try again, and if "
+                                     "it stays like this, check that stick.");
+            return;
+        }
+        const infrastructure::backup::FilesystemBackupStore store(backups);
+        if (std::any_of(note.ids.begin(), note.ids.end(), [&](const auto &id) { return store.isRestorable(id); })) {
+            refusal = QStringLiteral("The last save to the stick these tracks are copied from did not finish, so its "
+                                     "library may be half written. Nothing was written and the export stays staged: "
+                                     "open that stick, press Undo Last Save there, then press Save again.");
+        }
+    }
     void readAgain(const StickSourceMoment &moment, SaveContext &ctx, const application::CancellationToken &cancel)
     {
         ctx.log().record(std::string(Label) + ": the stick the tracks are copied from changed since the export was "
@@ -877,6 +907,9 @@ SourceNow &sourceNow(SaveContext &ctx, const StickSourceMoment &moment)
         // asked for here and not only as Save is pressed: the save may
         // have waited for its own stick since.
         now->askWhichStick(moment, ctx);
+        if (now->refusal.isEmpty()) {
+            now->askWhetherWhole(moment, ctx);
+        }
         if (now->refusal.isEmpty() && moment.changed()) {
             now->readAgain(moment, ctx, ctx.cancel());
         }
