@@ -1290,6 +1290,47 @@ int main(int argc, char **argv)
         const Imported fromItsOwn =
             importFrom(otherEngine / "Contents" / "10d74b.mp3", "import_track_own_row", stickPath, {}, rowId);
         assert(fromItsOwn.engineAnalysed && "the track's own row gives its analysis");
+
+        // Another stick in the other one's place halfway through the save
+        // (#371): this track has no analysis files there to tell it by, so
+        // the save asks which stick it is before it reads the row, and
+        // goes back whole. The same stick goes on, asked twice.
+        {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_swapped_row");
+            testing::levelImportCounter(stick);
+            const Counts before = countsOf(stick);
+            const fs::path destination =
+                stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+            auto moment = std::make_shared<StickSourceMoment>();
+            moment->stick = {pathToQString(other), QStringLiteral("STICK-A")};
+            StickTrackSource from;
+            from.engineLibraryDir = pathToUtf8(otherEngine);
+            from.engineTrackId = rowId;
+            from.moment = moment;
+            for (const bool swapped : {true, false}) {
+                auto change = std::make_shared<ImportTrackChange>(pathToUtf8(otherEngine / "Contents" / "10d74b.mp3"),
+                                                                  pathToQString(stick.root), stick.pioneerPath(),
+                                                                  stick.enginePath(), description(stickPath), AllThree, 1);
+                change->setStickSource(from);
+                int asked = 0;
+                SaveContext ctx(application::CancellationToken::none(), application::NullProgressReporter::instance(),
+                                nullptr, stick.pioneerPath(), stick.enginePath());
+                ctx.setStickIdentityLookup([&](const QString &) -> std::optional<QString> {
+                    return ++asked > 1 && swapped ? QStringLiteral("STICK-C") : QStringLiteral("STICK-A");
+                });
+                const SaveLoopResult saved = runSaveLoop({change}, ctx);
+                if (swapped) {
+                    if (!saved.error.contains(QStringLiteral("another stick is in its place")) || countsOf(stick) != before) {
+                        std::cerr << "another stick before the row was read; the save said: \"" << saved.error.toStdString()
+                                  << "\", asked " << asked << " time(s)\n";
+                    }
+                    assert(saved.error.contains(QStringLiteral("another stick is in its place")));
+                    assert(!fs::exists(destination) && countsOf(stick) == before && "the save goes back whole");
+                } else {
+                    assert(saved.error.isEmpty() && change->engineAnalysed() && asked == 2 && "the same stick goes on");
+                }
+            }
+        }
 #ifndef _WIN32
         // The same file by another spelling: a folder linked to the one the
         // row names (a symlink or a bind mount on one side) is still its own.

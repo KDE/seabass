@@ -1789,6 +1789,15 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
                     return ChangeOutcome::failure(restoring);
                 }
+                // And from the same stick still: a track only Engine has
+                // there has no analysis files to tell another one by.
+                if (moment) {
+                    SourceNow &now = sourceNow(ctx, *moment);
+                    now.askWhichStick(*moment, ctx);
+                    if (!now.refusal.isEmpty()) {
+                        return ChangeOutcome::failure(now.refusal);
+                    }
+                }
                 const fs::path otherLibrary = pathFromUtf8(stickSource->engineLibraryDir);
                 const std::string otherDatabase = pathToUtf8(
                     otherLibrary / std::string(infrastructure::engine::Database2Dir)

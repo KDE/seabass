@@ -374,8 +374,9 @@ struct StickTrackSource
 // read, each still whole in itself.
 //
 // Between that comparison and the save's last read Seabass writes nothing
-// there: a save is refused by EditSessionRegistry::holdLibraryReads(), held
-// by LibraryEditSession::save() for the whole of this one, and a restore by
+// there: a save and a direct write (Check and Repair, a copy of a library)
+// are refused by EditSessionRegistry::holdLibraryReads(), held by
+// LibraryEditSession::save() for the whole of this one, and a restore by
 // holdSaveReadingFrom().
 struct StickSourceMoment
 {
@@ -397,7 +398,8 @@ struct StickSourceMoment
     std::function<Tracks(const application::CancellationToken &)> readAgain;
     // Which stick it was: another one in its place is not read
     // (stickSourceReplaced(); LibraryEditSession::saveRefusal() asks as Save
-    // is pressed, the save itself before each read of the libraries there).
+    // is pressed, the save itself before each read of the libraries there,
+    // a track's Engine row included).
     PendingChange::SourceStick stick;
     // The playlist gets tracks the target has already too: it is not left
     // empty when every import is left out.
