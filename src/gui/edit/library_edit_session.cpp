@@ -1540,12 +1540,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                                 : QStringLiteral(", and another file there doesn't read either"));
                     return result;
                 }
-                // Not checked is not damaged: no undo is advised for it.
+                // Not checked is not damaged: the undo is only the way out
+                // when checking never works (#418).
                 if (damaged.empty() && !notChecked.empty()) {
                     result.error = QStringLiteral("The last save to %1 did not finish, and %2, so Seabass cannot tell "
                                                   "whether it is whole. %3, and your changes are still staged. Close any "
                                                   "other program that uses the stick, and make sure that this computer "
-                                                  "has free room, then press Save again.")
+                                                  "has free room, then press Save again. If it keeps saying this, "
+                                                  "press Discard and Undo Last Save (if it is not offered, close "
+                                                  "Seabass and start it again): it discards your changes and puts the "
+                                                  "library back as it was before that save.")
                                        .arg(stickName, QString::fromStdString(notChecked), wroteNothing);
                     return result;
                 }

@@ -3831,8 +3831,9 @@ int main(int argc, char **argv)
             std::cout << "case 32f (nothing left to undo from: saved) done\n";
         }
         // 32g. m.db is whole, but another program holds it, or it cannot be
-        //      looked at: that is said, not damage, and no undo is advised.
-        //      The save goes through once it can be checked.
+        //      looked at: that is said, not damage, and the undo comes last,
+        //      for when it never can be (#418). The save goes through once it
+        //      can be checked.
         for (const bool locked : {true, false}) {
             const std::string name = locked ? "case 32g, locked" : "case 32g, cannot be looked at";
             Stick stick(scratch / (locked ? "thirty-two-g" : "thirty-two-g-link"));
@@ -3860,8 +3861,11 @@ int main(int argc, char **argv)
                       && error.find("then press Save again") != std::string::npos
                       && error.find("your changes are still staged") != std::string::npos,
                   name + ": said, with what to do: " + error);
-            check(error.find("damaged") == std::string::npos && error.find("Undo") == std::string::npos,
-                  name + ": not called damaged, and no undo advised: " + error);
+            const std::size_t undoAdvised = error.find("If it keeps saying this, press Discard and Undo Last Save");
+            check(error.find("damaged") == std::string::npos && undoAdvised != std::string::npos
+                      && undoAdvised > error.find("then press Save again"),
+                  name + ": not called damaged, and the undo comes last: " + error);
+            check(session->interruptedSave() && session->canUndo(), name + ": the button it names is there");
             check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0} && session->pendingCount() == 1,
                   name + ": nothing is written, the change stays staged");
             if (locked) {
@@ -3877,6 +3881,40 @@ int main(int argc, char **argv)
                   name + ": pressed again, saved: " + saved.toStdString());
             std::cout << name << " (said as not checked, then saved) done\n";
         }
+        // 32g2. It keeps saying so: the button that text names, which discards
+        //       and undoes, ends it, with m.db still locked. The next save is
+        //       not asked to check it (#418). Windows does not replace a file
+        //       that is open.
+#if !defined(_WIN32)
+        {
+            Stick stick(scratch / "thirty-two-g2");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32g2"), stick);
+            cutOffLeaving("case 32g2", stick, Left::Whole, session);
+            stageNext(session, stick);
+            sqlite3 *other = nullptr;
+            check(sqlite3_open(pathToUtf8(stick.engine / "Database2" / "m.db").c_str(), &other) == SQLITE_OK
+                      && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+                  "case 32g2: another program holds it");
+            for (int i = 0; i < 2; ++i) {
+                QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                session->save();
+                const std::string error = finishOne(finished).value("error").toString().toStdString();
+                check(error.find("m.db could not be checked (") != std::string::npos, "case 32g2: said again: " + error);
+            }
+            session->discard();
+            const QString undone = undoAnsweringYes(session).value("error").toString();
+            check(undone.isEmpty() && stick.asBefore() && !session->interruptedSave(),
+                  "case 32g2: undone: " + undone.toStdString());
+            stageNext(session, stick);
+            QSignalSpy after(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(after).value("error").toString();
+            sqlite3_close(other);
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  "case 32g2: saved after it: " + saved.toStdString());
+            std::cout << "case 32g2 (never checked: Discard and Undo Last Save is the way out) done\n";
+        }
+#endif
         // 32h. m.db cannot be checked because it does not read, the rest of
         //      the stick does: damaged, and Undo is advised, not "press Save
         //      again" for ever (#428). When the backup does not read either,
