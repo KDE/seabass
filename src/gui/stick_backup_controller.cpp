@@ -42,6 +42,7 @@
 #include "infrastructure/entry_holds_bytes.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
@@ -1726,12 +1727,20 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     const fs::path from = pathFromQString(m_archivePath);
     const fs::path to = pathFromQString(target);
     std::error_code ec;
-    if (!fs::exists(from, ec)) {
+    const infrastructure::Looked there = infrastructure::lookAt(from);
+    if (there.notThere()) {
         // Nothing written yet: the next backup simply creates it under
         // the new name.
         m_archivePath = target;
         emit configuredChanged();
         return true;
+    }
+    // Not the same as nothing written: the file may well be there (#415).
+    if (there.cannotTell()) {
+        setErrorMessage(QStringLiteral("Could not look at the backup file, so it keeps its old name. Check the drive "
+                                       "it is on, then try again."));
+        emit actionFeedback(m_errorMessage, true);
+        return false;
     }
     // Not fs::exists(): that follows a link, so a dead one looked free and
     // the rename replaced it. And not onto another archive's unfinished
