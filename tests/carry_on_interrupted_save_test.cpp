@@ -64,6 +64,9 @@
 // - case 32: a plain save after a cut-off one nothing was put back for (its
 //   changes discarded, or found after a restart): refused over a damaged
 //   database, saved as before over a whole one (#418).
+// - case 35: Undo Last Save after a cut-off save, over a file that does not
+//   read: asked about when the rest of the stick reads, refused with nothing
+//   written when it does not (#428).
 
 #include <sqlite3.h>
 
@@ -83,6 +86,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -107,6 +111,7 @@
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "pulled_stick.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -801,6 +806,8 @@ QVariantMap undoAnsweringYes(LibraryEditSession *session, QString *asked = nullp
 // Seabass's own is asked about (#413).
 const QString CannotTell = QStringLiteral("Seabass can't tell whether ");
 const QString PutBack = QStringLiteral("\n\nPut back: everything goes back to how it was before that save, and such changes are lost.");
+const QString LosesSince = QStringLiteral(
+    "\n\nPut back: everything goes back to how it was before that save, and changes made since are lost.");
 
 // A check of the stick that waits until the test lets it go.
 std::atomic<bool> checkEntered{false};
@@ -821,7 +828,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     // One part of the cases, as ctest runs them side by side (1: cases 1 to
-    // 25 and 27, 2: 26 and 28 to 33), or all of them.
+    // 25 and 27, 2: 26 and 28 to 35), or all of them.
     const int part = argc > 1 ? std::atoi(argv[1]) : 0;
     if (part < 0 || part > 2 || (argc > 1 && part == 0)) {
         std::cerr << "carry_on_interrupted_save_test: no part " << argv[1] << "\n";
@@ -3560,6 +3567,59 @@ int main(int argc, char **argv)
             fs::remove_all(journal);
             std::cout << "case 31i (a -journal that cannot be read is not empty) done\n";
         }
+        // 35d. A song the save copied, proven by its first and last MB, is
+        //      damaged between them: found while it is copied aside, and
+        //      asked about before anything is written.
+        {
+            Stick stick(scratch / "thirty-five-d", Pullable::Yes);
+            const fs::path source = scratch / "thirty-five-d-source.mp3";
+            const fs::path song = stick.root / "Contents" / "House" / "new.mp3";
+            write(source, std::string(3 * infrastructure::UndoEndsBytes, 's'));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35d"), stick);
+            cutOffAt(session, stick,
+                     std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
+                                                  std::vector<fs::path>{}, std::string(), stick.files()),
+                     "stand-in-onelibrary", "case 35d");
+            check(fs::exists(song), "case 35d: the song copied");
+            const testing::ReadStops stops(song, 3);
+            const QVariantMap first = undo(session);
+            check(first.value("undoQuestion").toString()
+                      == QStringLiteral("Seabass can't read the file Contents/House/new.mp3 any more. The interrupted "
+                                        "save may have damaged it. Seabass can replace it from the backup, or remove it "
+                                        "if that save added it, but can't keep a copy of what is there now.")
+                             + LosesSince,
+                  "case 35d: asked about: " + first.value("undoQuestion").toString().toStdString() + " / "
+                      + first.value("error").toString().toStdString());
+            check(fs::exists(song) && stick.lines() == std::vector<int>{1, 0, 0}, "case 35d: nothing is written before the yes");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QVariantMap undone = finishOne(finished);
+            check(undone.value("error").toString().isEmpty() && !fs::exists(song) && stick.asBefore(),
+                  "case 35d: yes: removed, undone: " + undone.value("undoQuestion").toString().toStdString() + " / "
+                      + undone.value("error").toString().toStdString());
+            fs::remove(source);
+            std::cout << "case 35d (damage found while copying: asked too) done\n";
+        }
+        // 35f. A song the save only moved does not read: refused as ever,
+        //      the undo would neither replace nor remove it.
+        {
+            Stick stick(scratch / "thirty-five-f", Pullable::Yes);
+            const fs::path from = stick.root / "Contents" / "old-name.mp3";
+            const fs::path to = stick.root / "Contents" / "new-name.mp3";
+            write(from, std::string(4096, 'm'));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35f"), stick);
+            cutOffAt(session, stick, std::make_unique<MoveChange>(from, to, stick.files()), "stand-in-onelibrary",
+                     "case 35f");
+            const testing::ReadStops stops(to, 3);
+            const QVariantMap refused = undo(session);
+            check(refused.value("undoQuestion").toString().isEmpty()
+                      && refused.value("error").toString().contains(
+                          QStringLiteral("could not read the file Contents/new-name.mp3"))
+                      && fs::exists(to) && session->canUndo(),
+                  "case 35f: refused, not asked: " + refused.value("undoQuestion").toString().toStdString() + " / "
+                      + refused.value("error").toString().toStdString());
+            std::cout << "case 35f (a damaged song that was only moved: refused) done\n";
+        }
     }
 
     // ---- 32. A plain save after a cut-off one, nothing put back (#418) ---------------------------------
@@ -3826,6 +3886,194 @@ int main(int argc, char **argv)
         putBack(stick.root);
         check(stick.asBefore() && session->pendingCount() == 1, "case 34: nothing is written, the change stays staged");
         std::cout << "case 34 (the stick is gone at the lock) done\n";
+    }
+
+    // ---- 35. Undo after a cut-off save, over a file that does not read (#428) --------------------------
+    // Cut off by writes that fail: the stick's folder stays where it is.
+    if (runs(2)) {
+        // The save staged, its writes failing from the first to a file named
+        // like `at` on (not a record's own), the stick back, the rest
+        // discarded: the undo on offer.
+        const auto cutOff = [&](LibraryEditSession *session, std::unique_ptr<PendingChange> change, const std::string &at,
+                                const std::string &what) {
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::move(change));
+            infrastructure::setDurableStepFailureForTests([at](const std::string &path, infrastructure::DurableStep) {
+                if (path.find(at) != std::string::npos && path.find("/Seabass/") == std::string::npos) {
+                    pulled = true;
+                }
+                return pulled ? EIO : 0;
+            });
+            session->save();
+            const QString cut = finishOne(finished).value("error").toString();
+            infrastructure::setDurableStepFailureForTests(
+                [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            session->discard();
+            check(!cut.isEmpty() && session->interruptedSave() && session->canUndo(),
+                  what + ": the save was cut off: " + cut.toStdString());
+        };
+        const auto withDatabase = [&](LibraryEditSession *session, const Stick &stick, const std::string &what) {
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  what + ": a database made");
+            write(stick.pioneer / "rekordbox" / "export.pdb", std::string(8192, 'p'));
+            cutOff(session, std::make_unique<HalfChange>(QStringLiteral("test:35"), false, db, stick.files(), false, false),
+                   "stand-in-onelibrary", what);
+            return db;
+        };
+        // `file` reads as on a bad sector while it holds what it holds now;
+        // `also`, if given, does not read at all.
+        const auto damage = [](const fs::path &file, const fs::path &also = {}) {
+            return [file, also, damaged = read(file)](const fs::path &asked) -> std::optional<std::size_t> {
+                std::error_code ec;
+                const bool bad = fs::equivalent(asked, file, ec) && read(file) == damaged;
+                return bad || (!also.empty() && fs::equivalent(asked, also, ec)) ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+        };
+        const auto notedRecords = [](const Stick &stick) {
+            return infrastructure::backup::interruptedSaveRecords(pathToUtf8(stick.root / "Seabass" / "backups"));
+        };
+        const QString EngineDamaged = QStringLiteral(
+            "Seabass can't read the Engine library any more. The interrupted save may have damaged it. Seabass can "
+            "replace it from the backup, but can't keep a copy of what is there now.");
+        const QString StickFails = QStringLiteral(
+            "Seabass can't read the Engine library on USB Stick S5, and another file there doesn't read either, so the "
+            "stick itself may be failing or not plugged in properly. Nothing was changed. Take the stick out and plug "
+            "it in again, then press Undo Last Save again. If this comes back, check the stick for errors.");
+
+        // 35a. m.db does not read, the rest of the stick does: asked about,
+        //      and nothing is written before the yes.
+        {
+            Stick stick(scratch / "thirty-five-a");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35a"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35a");
+            const std::string cut = read(db);
+            const testing::ReadStops stops(damage(db));
+            const QVariantMap first = undo(session);
+            check(first.value("undoQuestion").toString() == EngineDamaged + LosesSince,
+                  "case 35a: the damaged database asked about: " + first.value("undoQuestion").toString().toStdString()
+                      + " / " + first.value("error").toString().toStdString());
+            check(read(db) == cut && stick.lines() == std::vector<int>{1, 0, 0} && session->canUndo(),
+                  "case 35a: nothing is written before the yes");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QVariantMap undone = finishOne(finished);
+            check(undone.value("error").toString().isEmpty() && rowsOf(db) == "before " && stick.asBefore(),
+                  "case 35a: yes: undone (" + rowsOf(db) + "): " + undone.value("error").toString().toStdString());
+            check(undone.value("notes").toString().contains(QStringLiteral("One file was damaged on the stick (m.db)")),
+                  "case 35a: and says so: " + undone.value("notes").toString().toStdString());
+            std::cout << "case 35a (a damaged database: asked, then replaced) done\n";
+        }
+        // 35b. Another file does not read either, a catalog or the backup
+        //      itself: the stick, not the file. Nothing asked, nothing
+        //      written. The same when that shows only after the yes.
+        for (const bool archive : {false, true}) {
+            for (const bool afterTheYes : {false, true}) {
+                const std::string what = std::string("case 35b, ") + (archive ? "the backup" : "export.pdb")
+                    + (afterTheYes ? ", after the yes" : "");
+                const std::string id = std::string("35b") + (archive ? "-archive" : "") + (afterTheYes ? "-yes" : "");
+                Stick stick(scratch / ("thirty-five-" + id));
+                LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromStdString(id), stick);
+                const fs::path db = withDatabase(session, stick, what);
+                const std::string cut = read(db);
+                const std::vector<std::string> noted = notedRecords(stick);
+                check(!noted.empty(), what + ": the save noted its records");
+                const fs::path also = archive && !noted.empty()
+                    ? stick.root / "Seabass" / "backups" / pathFromUtf8(noted.front()) / "backup.zip"
+                    : stick.pioneer / "rekordbox" / "export.pdb";
+                std::optional<testing::ReadStops> stops;
+                if (afterTheYes) {
+                    stops.emplace(damage(db));
+                    const QString asked = undo(session).value("undoQuestion").toString();
+                    check(asked == EngineDamaged + LosesSince, what + ": asked first: " + asked.toStdString());
+                    stops.reset();
+                }
+                stops.emplace(damage(db, also));
+                QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                if (afterTheYes) {
+                    session->undoLastSaveOverAsked();
+                } else {
+                    session->undoLastSave();
+                }
+                const QVariantMap refused = finishOne(finished);
+                check(refused.value("undoQuestion").toString().isEmpty() && refused.value("error").toString().contains(StickFails),
+                      what + ": told to check the stick: " + refused.value("undoQuestion").toString().toStdString() + " / "
+                          + refused.value("error").toString().toStdString());
+                check(read(db) == cut && stick.lines() == std::vector<int>{1, 0, 0} && session->canUndo()
+                          && notedRecords(stick) == noted,
+                      what + ": nothing is written, the undo stays on offer");
+                std::cout << what << " (the stick does not read elsewhere: nothing written) done\n";
+            }
+        }
+        // 35c. Held open by another program is not damaged: refused as ever.
+        //      It is held from the failed read on, so that the question of
+        //      damage is what is asked.
+        {
+            Stick stick(scratch / "thirty-five-c");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35c"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35c");
+            const std::string cut = read(db);
+            bool held = false;
+            const testing::ReadStops stops([&held, stop = damage(db)](const fs::path &asked) {
+                const auto at = stop(asked);
+                held = held || at;
+                return at;
+            });
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+                return pathFromUtf8(path).filename() == "m.db" && held;
+            };
+            const QVariantMap refused = undo(session);
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            check(refused.value("undoQuestion").toString().isEmpty()
+                      && refused.value("error").toString().contains(QStringLiteral("Close any program that may have it open"))
+                      && read(db) == cut && session->canUndo(),
+                  "case 35c: refused, not asked: " + refused.value("undoQuestion").toString().toStdString() + " / "
+                      + refused.value("error").toString().toStdString());
+            std::cout << "case 35c (a database another program holds: not damaged) done\n";
+        }
+        // 35e. The undo stops halfway, after it replaced the damaged file:
+        //      the note and the records are there, the person is told to
+        //      press Undo Last Save again, and that undoes it.
+        {
+            Stick stick(scratch / "thirty-five-e");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35e"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35e");
+            const std::string cut = read(db);
+            const std::vector<std::string> noted = notedRecords(stick);
+            const testing::ReadStops stops(damage(db));
+            check(!undo(session).value("undoQuestion").toString().isEmpty(), "case 35e: asked");
+            infrastructure::setDurableStepFailureForTests([](const std::string &path, infrastructure::DurableStep) {
+                if (path.find("stand-in") != std::string::npos && path.find("/Seabass/") == std::string::npos) {
+                    pulled = true;
+                }
+                return pulled ? EIO : 0;
+            });
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QString stopped = finishOne(finished).value("error").toString();
+            infrastructure::setDurableStepFailureForTests(
+                [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(read(db) != cut && stick.lines() == std::vector<int>{1, 0, 0},
+                  "case 35e: stopped after the database was replaced");
+            check(stopped.contains(QStringLiteral("press Undo Last Save again")),
+                  "case 35e: told to press it again: " + stopped.toStdString());
+            const infrastructure::backup::FilesystemBackupStore store(pathToUtf8(stick.root / "Seabass" / "backups"));
+            check(!noted.empty() && notedRecords(stick) == noted
+                      && std::all_of(noted.begin(), noted.end(), [&](const std::string &id) { return store.isRestorable(id); })
+                      && session->canUndo(),
+                  "case 35e: the note and its records are still there");
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(),
+                  "case 35e: pressed again, undone (" + rowsOf(db) + "): " + error.toStdString());
+            std::cout << "case 35e (stopped after a damaged file was replaced: pressed again, undone) done\n";
+        }
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

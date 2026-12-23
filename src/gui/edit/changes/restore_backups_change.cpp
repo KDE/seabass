@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
@@ -343,6 +344,9 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     QStringList unreadable;
     UndoAsked ask;
     std::set<std::string> knownChanged;  // asked keys marked changed for good
+    std::set<std::string> damagedKeys;   // asked keys that do not read (#428)
+    QStringList damaged;                 // what they are
+    bool addedDamaged = false;           // one of them is a file that save made
     std::vector<std::string> log;
     QElapsedTimer sinceSaid;
     sinceSaid.start();
@@ -378,6 +382,30 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
         UndoAskedFile now;
         now.present = there;
+        // It did not read. Asked about when it is damaged, not held open, and
+        // the undo replaces or removes it; refused otherwise (#428).
+        const auto didNotRead = [&] {
+            const std::string of = log_ ? application::normalizedPathKey(file.substr(0, file.rfind('-'))) : key;
+            const bool added = absentBefore.contains(key) && !endsOn.contains(key);
+            const std::string damage = added || endsOn.contains(key) || endsOn.contains(of)
+                ? infrastructure::damageReading(file)
+                : std::string();
+            const QString thing = whatTheFileIs(file, stickRoot);
+            if (damage.empty()) {
+                unreadable << thing;
+                log.push_back("unreadable " + file);
+                return;
+            }
+            now.damaged = true;
+            ask.emplace(key, now);
+            if (marked) {
+                knownChanged.insert(key);
+            }
+            damagedKeys.insert(key);
+            damaged << thing;
+            addedDamaged = addedDamaged || (added && thing.startsWith(QStringLiteral("the file ")));
+            log.push_back("damaged " + file + " (" + damage + ")");
+        };
         bool proven = false;
         if (!there) {
             // Absent where the records noted it absent before the save, or
@@ -406,11 +434,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                     proven = proven || fullySame(landed, path);
                 }
             }
-            if (!proven || marked) {
+            if (!proven || marked || m_uncopied.contains(key)) {
                 const auto whole = infrastructure::undoWholeHashOfFile(path);
-                if (!whole) {
-                    unreadable << whatTheFileIs(file, stickRoot);
-                    log.push_back("unreadable " + file);
+                if (!whole || m_uncopied.contains(key)) {
+                    didNotRead();
                     continue;
                 }
                 now.whole = *whole;
@@ -444,8 +471,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         if (there && now.whole.empty()) {
             const auto whole = infrastructure::undoWholeHashOfFile(path);
             if (!whole) {
-                unreadable << whatTheFileIs(file, stickRoot);
-                log.push_back("unreadable " + file);
+                didNotRead();
                 continue;
             }
             now.whole = *whole;
@@ -476,6 +502,23 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                            "removal damaged may stay unreadable: if you have a full backup of this stick from "
                            "before the save, you can restore it in Manage Backups.")
                 .arg(what, on, plural ? QStringLiteral("them") : QStringLiteral("it")));
+    }
+    // Before the question, and again after the yes: a stick that is failing or
+    // half pulled out gives read errors too, and nothing is replaced on it.
+    if (!damaged.isEmpty()
+        && !restOfStickReads(infrastructure::backup::FilesystemBackupStore(m_backups.front().backupDir.toStdString())
+                                 .archiveFileOf(m_backups.front().id.toStdString()),
+                             ctx.rekordboxPath().toStdString(), ctx.enginePath().toStdString(), damagedKeys)) {
+        if (auto pull = refusalForAPull(ctx, stickRoot)) {
+            return pull;
+        }
+        ctx.log().record("undo: refused after a cut-off run, a file and the rest of the stick do not read");
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        return ChangeOutcome::failure(
+            QStringLiteral("Seabass can't read %1 on %2, and another file there doesn't read either, so the stick itself "
+                           "may be failing or not plugged in properly. Nothing was changed. Take the stick out and plug "
+                           "it in again, then press Undo Last Save again. If this comes back, check the stick for errors.")
+                .arg(named(damaged), on));
     }
     // The yes counts for the content it was given to, and only if nothing
     // else came up since: asked again otherwise.
@@ -514,6 +557,9 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         const bool changed = knownChanged.contains(key);
         const QString thing = whatTheFileIs(file, stickRoot);
         const bool library = !thing.startsWith(QStringLiteral("the file "));
+        if (!changed && damaged.contains(thing)) {
+            continue;  // said as damaged
+        }
         const auto same = std::find_if(shown.begin(), shown.end(), [&](const Shown &s) { return s.thing == thing; });
         if (same != shown.end()) {
             same->changed = same->changed || changed;
@@ -564,6 +610,18 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     const QString after = m_undoCutOff ? QStringLiteral("after Undo Last Save stopped halfway")
                                        : QStringLiteral("after the interrupted save");
     QStringList paragraphs;
+    if (!damaged.isEmpty()) {
+        bool plural = false;
+        const QString what = named(damaged, &plural);
+        const QString them = plural ? QStringLiteral("them") : QStringLiteral("it");
+        paragraphs << QStringLiteral("Seabass can't read %1 any more. %2 may have damaged %3. Seabass can replace %3 from "
+                                     "the backup%4, but can't keep a copy of what is there now.")
+                          .arg(what,
+                               m_undoCutOff ? QStringLiteral("The Undo Last Save that stopped halfway")
+                                            : QStringLiteral("The interrupted save"),
+                               them,
+                               addedDamaged ? QStringLiteral(", or remove %1 if that save added %1").arg(them) : QString());
+    }
     if (!changedThings.isEmpty()) {
         QString first = QStringLiteral("%1 %2 changed %3, by a player or another program.")
                             .arg(list(changedThings),
@@ -576,7 +634,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                           .arg(areMany(unknownThings) ? QStringLiteral("these were") : QStringLiteral("this was"),
                                changedThings.isEmpty() ? QString() : QStringLiteral(" too"), list(unknownThings));
     }
-    paragraphs << QStringLiteral("Put back: everything goes back to how it was before that save, and such changes are lost.");
+    paragraphs << QStringLiteral("Put back: everything goes back to how it was before that save, and %1 are lost.")
+                      .arg(shown.empty() ? QStringLiteral("changes made since") : QStringLiteral("such changes"));
     ctx.setUndoAsk(std::move(ask));
     ctx.setUndoRefusal(SaveContext::UndoRefusal::AskFirst);
     return ChangeOutcome::failure(paragraphs.join(QStringLiteral("\n\n")));
@@ -962,6 +1021,18 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                     analysisFilesCovered.insert(file);
                 }
             }
+        }
+    }
+
+    // Damaged, so not copied: one the person has not said yes to, a song
+    // known by its ends say, is asked about now; the rest are read once more.
+    // Nothing is written yet (#428).
+    if (m_cutOffMode && !uncopied.empty()) {
+        for (const std::string &file : uncopied) {
+            m_uncopied.insert(application::normalizedPathKey(file));
+        }
+        if (auto refusal = refusalAfterCutOff(ctx)) {
+            return std::move(*refusal);
         }
     }
 

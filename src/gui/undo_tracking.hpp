@@ -59,7 +59,10 @@ struct UndoAskedFile
     bool present = false;
     std::uintmax_t size = 0;
     std::filesystem::file_time_type modified{};
-    std::string whole;  // empty when absent
+    std::string whole;  // empty when absent, or damaged
+    // It is there and does not read, though nothing holds it open (#428): the
+    // yes counts while that stays so.
+    bool damaged = false;
     bool operator==(const UndoAskedFile &) const = default;
 };
 using UndoAsked = std::map<std::string, UndoAskedFile>;  // by path key

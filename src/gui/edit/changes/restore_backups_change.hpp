@@ -116,7 +116,9 @@ private:
     // Refuses (and says why) when a file differs from `m_after`; nullopt
     // when the undo may go on.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
-    // The same after a cut-off run (compareAfterCutOff()).
+    // The same after a cut-off run (compareAfterCutOff()). A file that is
+    // damaged, not held open, and that the undo replaces or removes is asked
+    // about too, as long as the rest of the stick reads (#428).
     std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
@@ -126,6 +128,9 @@ private:
     CutOffWrites m_writes;
     bool m_undoCutOff = false;
     UndoAsked m_allowedOver;
+    // Path keys of what could not be copied before the restores, damaged:
+    // never passed as proven.
+    std::set<std::string> m_uncopied;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;
