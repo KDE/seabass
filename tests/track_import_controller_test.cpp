@@ -7171,6 +7171,57 @@ int main(int argc, char **argv)
         }
         std::cout << "case 33u (Import now from another stick: not during its restore, and keeps its restore out) OK\n";
 
+        // 33w. An import from another stick while a long save writes that
+        //      stick (#371): it is staged, and reads that stick's audio
+        //      files only, no library that the save has half written. One
+        //      that came to read its library would need the refusal an
+        //      export has (EditSessionRegistry::librarySourceRefusal).
+        {
+            const fs::path savedStick = computer / "SavedStick";
+            fs::create_directories(savedStick / "PIONEER" / "rekordbox");
+            writeWav(savedStick / "Contents" / "saved one.wav", 44100, 67);
+            auto registry = seabass::gui::EditSessionRegistry::instance();
+            const QString catalog = pathToQString(savedStick / "PIONEER");
+            const QString savedId = registry->libraryIdForPath(catalog);
+            LibraryEditSession *saving = registry->openSession(savedId, QStringLiteral("SAVED"), catalog);
+            auto entered = std::make_shared<std::atomic<bool>>(false);
+            auto release = std::make_shared<std::atomic<bool>>(false);
+            assert(saving->stage(std::make_unique<HoldingChange>(entered, release)));
+            saving->setBackgroundTag(QStringLiteral("sync"));
+            saving->saveInBackground();
+            assert(waitUntil([&] {
+                return entered->load();
+            }));
+            hold->store(false);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer, engine, {QUrl::fromLocalFile(pathToQString(savedStick / "Contents"))},
+                                          QStringLiteral("Saved"), true));
+            assert(waitUntil([&] {
+                return !controller.busy() && session->pendingCount() > 0;
+            }) && "staged beside the other stick's save");
+            assert(saving->writing());
+            int tracks = 0;
+            for (const auto &change : session->pendingChanges()) {
+                assert(change->libraryReadPaths().isEmpty() && "no library of the other stick is read");
+                assert(change->sourceStick().strongId.isEmpty());
+                tracks += std::dynamic_pointer_cast<ImportTrackChange>(change) ? 1 : 0;
+            }
+            assert(tracks == 1);
+            release->store(true);
+            assert(waitUntil([&] {
+                return !saving->writing();
+            }));
+            for (const QVariant &line : registry->backgroundResults()) {
+                registry->dismissBackgroundResult(line.toMap().value("id").toInt());
+            }
+            registry->closeSession(savedId);
+            session->discard();
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+        }
+        std::cout << "case 33w (an import from a stick being saved reads its audio, not its library) OK\n";
+
         // 33d. Cancelled while copied: the files copied are taken off,
         //      nothing is staged, and the lock is let go.
         writeWav(computer / "Gone" / "gone one.wav", 44100, 53);

@@ -2981,6 +2981,48 @@ void aReaderDuringABackgroundSaveLeavesItsJournalAlone()
     closeSessions({&f.stickA});
 }
 
+// A catalog prefetch gives way to a long save in the background (#229,
+// #371) as to any other: told to stop, waited for before the first write,
+// and run again, once, when the save is over.
+void aPrefetchStopsForATaggedSaveAndRunsAfter()
+{
+    Fixture f;
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    PrefetchRegistry &prefetches = PrefetchRegistry::instance();
+    int owner = 0;
+    CancellationToken stop;
+    std::atomic<int> reruns{0};
+    PrefetchRegistry::Ticket ticket = prefetches.begin(seabass::pathToUtf8(f.stickA / "PIONEER"), stop, &owner, "catalog",
+                                                       [&reruns] { ++reruns; });
+    expect(ticket.admitted(), "a prefetch reads stick A");
+
+    seabass::gui::LibraryEditSession *session =
+        registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), f.pioneer(f.stickA));
+    heldSaveEntered = false;
+    letHeldSaveGo = false;
+    expect(session->stage(std::make_unique<HeldSaveChange>()), "a change of A is staged");
+    session->setBackgroundTag(QStringLiteral("sync"));
+    session->saveInBackground();
+    expect(spinUntil([&] { return stop.cancelled(); }), "A's sync tells the prefetch to stop");
+    spinABit();
+    expect(session->writing() && !heldSaveEntered && reruns == 0, "and writes nothing while it still reads");
+    ticket.release();
+    expect(spinUntil([] { return heldSaveEntered.load(); }), "once it let go, the save writes");
+    expect(!prefetches.begin(seabass::pathToUtf8(f.stickA / "PIONEER"), CancellationToken(), &owner, "catalog",
+                             [&reruns] { ++reruns; }).admitted(),
+           "a prefetch asked for meanwhile does not start");
+    expect(reruns == 0, "nor is one run again yet");
+    letHeldSaveGo = true;
+    expect(spinUntil([&] { return !session->writing() && reruns > 0; }), "the save ends");
+    spinABit();
+    expect(reruns == 1, "and the prefetch runs again, once", std::to_string(reruns));
+    prefetches.forgetOwner(&owner);
+    for (const QVariant &l : registry->backgroundResults()) {
+        registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+    }
+    closeSessions({&f.stickA});
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -3106,6 +3148,7 @@ int main(int argc, char **argv)
     theBarSaysWhatALongSaveDoesAndHowItEnded();
     aLongSaveLeavesItsResultOnTheBar();
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
+    aPrefetchStopsForATaggedSaveAndRunsAfter();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();

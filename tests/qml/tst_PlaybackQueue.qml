@@ -163,6 +163,41 @@ TestCase {
         player.libraryBusy = false;
     }
 
+    // A long save in the background (#371) holds the queue of the stick it
+    // writes, and of no other, until it ends.
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+    Component {
+        id: playerOfTheWindow
+        PlaybackController { writePlaces: EditSessionRegistry.writePlaces }
+    }
+    function test_theQueueWaitsForABackgroundSaveOfItsStick() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const mine = createTemporaryObject(playerOfTheWindow, testCase);
+        const library = stick + "/PIONEER";
+        mine.setQueue(queue, "rekordbox", library);
+        mine.load("rekordbox", library, "a", aFile, "Track a", "Artist", "", []);
+        verify(stickFixture.holdBackgroundSave(stick, "sync"), "a sync saves the stick in the background");
+        mine.next();
+        compare(mine.currentSourceId, "a", "next waits for the save");
+        player.setQueue(queue, "rekordbox", "/lib");
+        load("a");
+        player.writePlaces = EditSessionRegistry.writePlaces;
+        player.next();
+        compare(player.currentSourceId, "d", "a queue of another library goes on");
+        player.writePlaces = [];
+        stickFixture.releaseBackgroundSave(stick);
+        tryCompare(EditSessionRegistry, "anyWriting", false);
+        mine.next();
+        compare(mine.currentSourceId, "d", "and works again once it is over");
+        for (const line of EditSessionRegistry.backgroundResults) {
+            EditSessionRegistry.dismissBackgroundResult(line.id);
+        }
+        mine.stop();
+    }
+
     // Letting go of a queue lets go of its signals too. They used to be
     // kept, so every return to a list connected it once more and every
     // change to the list was then announced that many times over.
