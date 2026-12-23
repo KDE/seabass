@@ -1188,7 +1188,10 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
         return false;
     }
 
-    if (!replaceFile(tempPath, target, whenOpen, mayReplace)) {
+    std::error_code replaceEc;
+    if (!replaceFile(tempPath, target, whenOpen, mayReplace, &replaceEc)) {
+        // A rename can need a new directory cluster, and meet a full stick.
+        noteWriteFailure(replaceEc);
         std::error_code ec;
         fs::remove(longPathSafe(tempPath), ec);
         return false;
@@ -1230,6 +1233,14 @@ bool meansNoRoom(const std::error_code &error) noexcept
     if (error == std::errc::no_space_on_device) {
         return true;
     }
+#if defined(_WIN32)
+    // Not every standard library maps these system codes to the condition.
+    if (error.category() == std::system_category()
+        && (error.value() == ERROR_DISK_FULL || error.value() == ERROR_HANDLE_DISK_FULL
+            || error.value() == ERROR_DISK_QUOTA_EXCEEDED)) {
+        return true;
+    }
+#endif
 #if defined(EDQUOT)
     if (error == std::error_condition(EDQUOT, std::generic_category())) {
         return true;

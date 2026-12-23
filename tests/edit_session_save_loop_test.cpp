@@ -671,21 +671,29 @@ int main()
                 };
                 return runSaveLoop(again, full);
             };
+#if !defined(_WIN32)
+            // The settle hook sets errno, which the Windows archive does not read.
             seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = [] { return ENOSPC; };
             const auto archiveFull = saveOnce();
             seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = nullptr;
             assert(saysStickFull(archiveFull.error) && archiveFull.appliedIds.isEmpty() && archiveFull.backups.empty()
                    && "a full stick met by the archive says the stick is full");
+#endif
 
+            int identityRefused = 0;
             seabass::infrastructure::setDurableStepFailureForTests(
-                [](const std::string &path, seabass::infrastructure::DurableStep step) {
-                    return fs::path(path).filename() == ".identity"
-                                   && step == seabass::infrastructure::DurableStep::Write
-                               ? ENOSPC
-                               : 0;
+                [&identityRefused](const std::string &path, seabass::infrastructure::DurableStep step) {
+                    // Written as a temporary file next to it, then renamed.
+                    const bool identity = fs::path(path).filename().string().rfind(".identity", 0) == 0;
+                    if (identity && step == seabass::infrastructure::DurableStep::Write) {
+                        ++identityRefused;
+                        return ENOSPC;
+                    }
+                    return 0;
                 });
             const auto identityFull = saveOnce();
             seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+            assert(identityRefused > 0 && "the record's identity write was the one refused");
             assert(saysStickFull(identityFull.error) && identityFull.appliedIds.isEmpty()
                    && identityFull.backups.empty() && "a full stick met by the record says the stick is full");
         }

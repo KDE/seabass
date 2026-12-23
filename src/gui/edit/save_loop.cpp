@@ -332,7 +332,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
             // user nothing and protects everything.
-            ctx.log().record(std::string("save: could not back up before saving: ") + e.what());
+            const std::string what = e.what();
+            const std::string prefix = "could not back up before saving: ";
+            ctx.log().record("save: " + (what.rfind(prefix, 0) == 0 ? what : prefix + what));
             result.error = isStickFull(e)
                 ? QString::fromStdString(stickFullMessage(true))
                 : QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
