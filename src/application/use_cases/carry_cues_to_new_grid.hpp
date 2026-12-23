@@ -127,9 +127,9 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
 // Those of `after`, Engine's cues as a save leaves them, that were set
 // against Engine's grid and not rekordbox's (#414): each that rekordbox has
 // not within a millisecond as it stores places, a loop's end too, whatever
-// its pad (a memory cue is on one in Engine); and each both have, that is, or
-// ends, on a beat of Engine's grid and on none of rekordbox's: Seabass may
-// have copied it there from Engine. All of them where Engine's grid is not
+// its pad (a memory cue is on one in Engine); and each both have that is, or
+// ends, more than CueOnBeatToleranceMs nearer to a beat of Engine's grid than
+// to any of rekordbox's: Seabass may have copied it there from Engine. All of them where Engine's grid is not
 // known. Junk (domain::isJunkCue) is no cue to the planners and is not among
 // them.
 std::vector<domain::CuePoint> cuesOfEnginesGrid(const std::vector<domain::CuePoint> &after,

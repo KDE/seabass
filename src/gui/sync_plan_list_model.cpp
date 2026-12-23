@@ -433,9 +433,10 @@ QString SyncPlanListModel::analysisText(const SyncRowAnalysis &analysis)
 {
     const QString leftOut = !analysis.gridLeftOut ? QString()
         : analysis.gridNotCompared
-        ? QStringLiteral("Beat grid left out: it could not be compared with Engine's at its cue points")
-        : QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. Sync after rekordbox Export "
-                         "can move them with it, but only for a track that has another change there too");
+        ? QStringLiteral("Beat grid left out: it could not be compared with Engine's at its cue points. Engine keeps its "
+                         "beat grid, and its cue points stay as they are on it")
+        : QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. Engine keeps its beat grid, and "
+                         "its cue points stay on the beat");
     if (!analysis.any()) {
         return leftOut;
     }

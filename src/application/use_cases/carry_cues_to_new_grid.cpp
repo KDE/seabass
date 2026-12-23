@@ -261,10 +261,16 @@ bool sameStoredPlace(const domain::CuePoint &a, const domain::CuePoint &b)
     return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
 }
 
-// On a beat of the old grid, and on none of the new one.
+// Nearer to a beat of the old grid than to any of the new one, by more than
+// a cue on a beat may be off it: one set without quantize, beside its beat,
+// belongs to it too.
 bool leavesItsBeat(const domain::CuePoint &cue, const std::vector<double> &oldBeats, const std::vector<double> &newBeats)
 {
-    const auto leaves = [&](double ms) { return beatAt(oldBeats, ms) && !beatAt(newBeats, ms); };
+    if (oldBeats.empty() || newBeats.empty()) {
+        return !oldBeats.empty();
+    }
+    const auto off = [](const std::vector<double> &beats, double ms) { return std::abs(beats[nearestBeat(beats, ms)] - ms); };
+    const auto leaves = [&](double ms) { return off(newBeats, ms) - off(oldBeats, ms) > CueOnBeatToleranceMs; };
     return leaves(cue.positionMs) || (cue.isLoop && leaves(cue.loopEndMs));
 }
 

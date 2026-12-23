@@ -926,8 +926,7 @@ void gridsCase(const fs::path &fixture)
     }
 
     const QString leftOut = QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. "
-                                           "Sync after rekordbox Export can move them with it, but only for a track that has "
-                                           "another change there too");
+                                           "Engine keeps its beat grid, and its cue points stay on the beat");
     SyncController controller;
     const auto analyze = [&] {
         controller.analyze(stick.pioneerPath(), stick.enginePath());
@@ -988,8 +987,7 @@ void gridsCase(const fs::path &fixture)
     };
     assert(controller.analysisUncheckedText()
            == QStringLiteral("rekordbox's beat grid is left out for 1 track (%1): Engine's cue points would be off its beats. "
-                             "Sync after rekordbox Export can move them with it, but only for a track that has another "
-                             "change there too.").arg(titleOf(Off)));
+                             "Engine keeps its beat grid, and its cue points stay on the beat.").arg(titleOf(Off)));
 
     controller.plansModel()->setAllIncluded(true);
     controller.stageSelected();
@@ -1059,7 +1057,8 @@ void gridsAgainCase(const fs::path &fixture)
     const std::string Default = "beats-B-noencoder-44100.mp3";   // nothing but the player's own main cue
     const std::string DefaultRides = "beats-D-lame-44100.mp3";   // the same, and a cue of rekordbox's on its way
     const std::string Moved = "beats-B-lavc-44100.mp3";          // a main cue somebody set
-    const std::vector<std::string> all{Set, Default, DefaultRides, Moved};
+    const std::string Beside = "beats-C-badcrc-44100.mp3";       // as Set, 12 ms beside the beat, set without quantize
+    const std::vector<std::string> all{Set, Default, DefaultRides, Moved, Beside};
     seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(true);
     seabass::application::SyncAnalysisPolicy::set(true, false);
 
@@ -1095,16 +1094,17 @@ void gridsAgainCase(const fs::path &fixture)
         ledger[key] = engineGrid(file);
         cueInRekordbox(file, {});
         infrastructure::engine::LibdjinteropEngineCueWriter(engineRoot)
-            .writeHotCues(engineId(file), file == Set
-                              ? std::vector<CuePoint>{CuePoint{CuePoint::Kind::Hot, 1, beatsOf(file)[40].timeMs, "", ""}}
+            .writeHotCues(engineId(file), file == Set || file == Beside
+                              ? std::vector<CuePoint>{CuePoint{CuePoint::Kind::Hot, 1,
+                                                               beatsOf(file)[40].timeMs + (file == Beside ? 12.0 : 0.0), "", ""}}
                               : std::vector<CuePoint>{});
-        if (file != Set) {
+        if (file != Set && file != Beside) {
             // As the player's analysis leaves it, or as the DJ moved it.
             auto library = djinterop::engine::v3::engine_library::load(engineRoot);
             auto performance = library.performance_data();
             const auto id = std::stoll(engineId(file));
             auto quickCues = performance.get_quick_cues(id);
-            const double at = (beatsOf(file)[4].timeMs + 60.0) * 44.1;
+            const double at = (beatsOf(file)[4].timeMs + (file == Moved ? 150.0 : 60.0)) * 44.1;
             quickCues.default_main_cue = at;
             quickCues.adjusted_main_cue = at;
             quickCues.is_main_cue_adjusted = file == Moved;
@@ -1152,20 +1152,24 @@ void gridsAgainCase(const fs::path &fixture)
         }
     };
     const auto afterFirst = [&](const std::string &when) {
-        expectGrid(Set, false, when);
         expectGrid(Default, true, when);
         expectGrid(DefaultRides, true, when);
         expectGrid(Moved, false, when);
-        assert(rowsOf(stick, Set)[0].cues.size() == 1 && rowsOf(stick, Set)[1].cues.size() == 1);
+        for (const std::string &file : {Set, Beside}) {
+            expectGrid(file, false, when);
+            assert(rowsOf(stick, file)[0].cues.size() == 1 && rowsOf(stick, file)[1].cues.size() == 1);
+        }
         sameCues(rowsWere[Default][2], rowsOf(stick, Default)[2], 0.0, when + ", the main cue stays");
         assert(rowsOf(stick, DefaultRides)[2].cues.size() == 2);
     };
-    const auto quoted = [&](const std::string &file) {
+    const auto titled = [&](const std::string &file) {
         const Track &row = rowsWere[file][0];
-        return QStringLiteral("(\"%1\")").arg(QString::fromStdString(row.title.empty() ? row.filename : row.title));
+        return QStringLiteral("\"%1\"").arg(QString::fromStdString(row.title.empty() ? row.filename : row.title));
     };
+    const auto quoted = [&](const std::string &file) { return QStringLiteral("(%1)").arg(titled(file)); };
     const QString notCompared = QStringLiteral("rekordbox's beat grid is left out for 1 track %1: it could not be compared "
-                                               "with Engine's at its cue points.").arg(quoted(Moved));
+                                               "with Engine's at its cue points. Engine keeps its beat grid, and its cue "
+                                               "points stay as they are on it.").arg(quoted(Moved));
     analyze();
     assert(controller.analysisUncheckedText() == notCompared);
     syncAll();
@@ -1191,13 +1195,18 @@ void gridsAgainCase(const fs::path &fixture)
     // Both libraries have the cue now, at one place: still no reason for
     // rekordbox's grid to go in under it.
     analyze();
-    assert(controller.analysisUncheckedText().contains(quoted(Set) + QStringLiteral(": Engine's cue points would be off its beats.")));
+    const QString text = controller.analysisUncheckedText();
+    assert(text.startsWith(QStringLiteral("rekordbox's beat grid is left out for 2 tracks (")));
+    assert(text.contains(titled(Set)) && text.contains(titled(Beside)));
+    assert(text.contains(QStringLiteral("): Engine's cue points would be off its beats. Engine keeps its beat grid, ")));
     assert(controller.analysisUncheckedText().endsWith(notCompared));
     if (controller.plansModel()->planCount() > 0) {
         syncAll();
     }
-    expectGrid(Set, false, "the next save");
-    sameCues(rowsWere[Set][2], rowsOf(stick, Set)[2], 0.0, "the next save, the cue on Engine");
+    for (const std::string &file : {Set, Beside}) {
+        expectGrid(file, false, "the next save");
+        sameCues(rowsWere[file][2], rowsOf(stick, file)[2], 0.0, "the next save, the cue on Engine");
+    }
     std::cout << "grids-again OK\n";
 }
 

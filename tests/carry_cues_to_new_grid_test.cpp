@@ -621,8 +621,12 @@ int main()
         assert(gridOverCues({hot(1, 2100.0)}, {}, {}, old) == GridOverCues::CannotTell);
         assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, {}, old) == GridOverCues::CannotTell);
 
-        // Both have the cue. On rekordbox's beat, or on nobody's, it is no
-        // reason; on Engine's alone it is, however it came to rekordbox.
+        // Both have the cue. Nearer to rekordbox's beat it is no reason;
+        // nearer to Engine's it is, however it came to rekordbox.
+        assert(gridOverCues({hot(1, 2112.0)}, {hot(1, 2112.0)}, old, later) == GridOverCues::OffTheBeat);  // no quantize
+        assert(gridOverCues({hot(1, 2147.4)}, {hot(1, 2147.4)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2147.6)}, {hot(1, 2147.6)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, {}) == GridOverCues::OffTheBeat);
         assert(gridOverCues({hot(1, 2200.0)}, {hot(1, 2200.0)}, old, later) == GridOverCues::GoesIn);
         assert(gridOverCues({hot(1, 2250.0)}, {hot(1, 2250.0)}, old, later) == GridOverCues::GoesIn);
         assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, later) == GridOverCues::OffTheBeat);

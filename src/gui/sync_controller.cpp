@@ -1213,9 +1213,11 @@ QString SyncController::analysisUncheckedText() const
         }
     };
     leftOut(m_gridsLeftOut,
-            QStringLiteral(": Engine's cue points would be off its beats. Sync after rekordbox Export can move them with it, "
-                           "but only for a track that has another change there too."));
-    leftOut(m_gridsNotCompared, QStringLiteral(": it could not be compared with Engine's at its cue points."));
+            QStringLiteral(": Engine's cue points would be off its beats. Engine keeps its beat grid, and its cue points stay "
+                           "on the beat."));
+    leftOut(m_gridsNotCompared,
+            QStringLiteral(": it could not be compared with Engine's at its cue points. Engine keeps its beat grid, and its "
+                           "cue points stay as they are on it."));
     return text.join(QLatin1Char(' '));
 }
 
