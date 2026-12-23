@@ -7,9 +7,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
+#include "infrastructure/paths/presence.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
@@ -87,10 +91,20 @@ inline std::filesystem::path damagedListPathFor(const std::filesystem::path &arc
     return path;
 }
 
-inline std::vector<std::string> readDamagedList(const std::filesystem::path &archivePath)
+// nullopt: the list is there and could not be read, which is not an empty
+// one.
+inline std::optional<std::vector<std::string>> readDamagedList(const std::filesystem::path &archivePath)
 {
     std::vector<std::string> names;
-    std::ifstream in(damagedListPathFor(archivePath), std::ios::binary);
+    const std::filesystem::path path = damagedListPathFor(archivePath);
+    if (infrastructure::lookAt(path).notThere()) {
+        return names;
+    }
+    const std::optional<std::string> bytes = infrastructure::readWholeFile(path);
+    if (!bytes) {
+        return std::nullopt;
+    }
+    std::istringstream in(*bytes);
     for (std::string line; std::getline(in, line);) {
         if (!line.empty()) {
             names.push_back(line);

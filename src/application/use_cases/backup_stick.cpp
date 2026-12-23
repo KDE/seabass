@@ -302,10 +302,18 @@ struct OpenedArchive
                 archive = watchedFile(options.archivePath, "archive", PosixArchiveFile::OpenMode::ReadWrite);
                 journal = watchedFile(BackupStick::journalPathFor(options.archivePath), "journal",
                                       PosixArchiveFile::OpenMode::ReadWrite);
+                // Read before the recovery, whose findings are lost if they cannot be added to the list.
+                const auto listed = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
+                if (!listed) {
+                    // Taken as empty, the backup ended Complete and removed the list.
+                    error = "Could not read the list of damaged files beside this backup, so the backup was not started. "
+                            "Check the drive the backup is on, then start the backup again.";
+                    return false;
+                }
                 const RecoveryOutcome recovered = recoverOnOpen(*archive, *journal, false);
                 // What an earlier run that did not finish mending left, and what this open found. Written down
                 // again, since only a committed backup of those files settles it.
-                damagedEntries = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
+                damagedEntries = *listed;
                 const std::size_t alreadyWritten = damagedEntries.size();
                 for (const std::string &name : recovered.damagedEntries) {
                     if (std::find(damagedEntries.begin(), damagedEntries.end(), name) == damagedEntries.end()) {

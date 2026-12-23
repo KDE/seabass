@@ -35,6 +35,8 @@
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
+#include "infrastructure/stick_backup/archive_journal.hpp"
 
 using namespace seabass::application;
 using namespace seabass::infrastructure::stick_backup;
@@ -339,6 +341,23 @@ int main()
         const VerifyOutcome verified = BackupStick::verify(f.archive);
         assert(verified.ok && verified.error.empty());
         std::cout << "case 13 (a write that fails half-way is refused, the lock is free, the next run completes) OK\n";
+    }
+#endif
+
+#if !defined(_WIN32)
+    // The list of damaged files beside an archive cannot be read: taken as
+    // empty, the backup ended Complete and removed it (#415).
+    {
+        Fixture f(root / "unreadable-damaged-list");
+        assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
+        const fs::path list = seabass::infrastructure::stick_backup::journal::damagedListPathFor(f.archive);
+        seabass::testing::makeUnlookable(list);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        std::cout << "  " << outcome.message << '\n';
+        assert(outcome.status == BackupOutcomeStatus::Failed);
+        assert(contains(outcome.message, "Could not read the list of damaged files"));
+        assert(fs::is_symlink(list) && "the list is still there");
+        std::cout << "case 14 (a damaged list that cannot be read is not an empty one) OK\n";
     }
 #endif
 
