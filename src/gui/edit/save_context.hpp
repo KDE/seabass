@@ -174,6 +174,10 @@ public:
     // it is now (asked at the end of the save, under its lock: a restore
     // puts a file's recorded time back after writing it).
     std::map<std::string, std::filesystem::file_time_type> writtenTimes() const;
+    // Asked for by a put-back whose writes the session needs the times of
+    // (Carry On's, #413): only then does the end of the save ask them.
+    void keepWrittenTimes() { m_keepWrittenTimes = true; }
+    bool keepsWrittenTimes() const { return m_keepWrittenTimes; }
     // Told every durable write of the thread the save runs on.
     infrastructure::DurableWriteObserver *writeObserver();
     // Every file this save's records name (copied, noted absent, moved
@@ -928,6 +932,7 @@ private:
     std::map<std::string, WrittenFile> m_written;  // by normalizedPathKey
     std::unique_ptr<infrastructure::DurableWriteObserver> m_writeObserver;
     std::map<std::string, PutBackTime> m_putBackTimes;  // by normalizedPathKey
+    bool m_keepWrittenTimes = false;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;

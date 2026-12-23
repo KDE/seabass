@@ -44,6 +44,7 @@ TestCase {
             signal lockRefused(var holder)
             property bool interruptedSave: false
             property bool saveFinishesInterruptedFirst: false
+            property bool interruptedUndoChecked: false
             function save() { calls.push("save"); }
             function confirmCarryOn() { calls.push("confirmCarryOn"); }
             function saveInBackground() { calls.push("saveInBackground"); }
@@ -683,6 +684,16 @@ TestCase {
         compare(banner.visible, false);
         session.interruptedSave = true;
         tryCompare(banner, "visible", true);
+        // Found on the stick, nothing tells whether a player wrote to it
+        // since (#413): said before the press. Seen cut off here, the undo
+        // checks, and the sentence goes.
+        const words = findByObjectName(host, "interruptedSaveText");
+        const warning = "If the stick was used in a player or another program since, undoing also takes back what "
+            + "they wrote to these files.";
+        verify(words.text.indexOf(warning) >= 0, words.text);
+        session.interruptedUndoChecked = true;
+        verify(words.text.indexOf(warning) < 0, words.text);
+        session.interruptedUndoChecked = false;
         var button = findByObjectName(host, "undoInterruptedSaveButton");
         compare(button.text, "Undo Last Save");
         button.clicked();

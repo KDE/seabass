@@ -23,6 +23,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 
@@ -319,21 +320,27 @@ int main(int argc, char **argv)
     // 14. A path past 260 characters, and its -wal: the same on both sides
     //     (on Windows through longPathSafe(), inside the fingerprint).
     {
-        fs::path dir = scratch / "fourteen";
-        fs::remove_all(scratch / "fourteen");
+        // Set up and cleared through longPathSafe() (on Windows the plain
+        // path fails past MAX_PATH before the fingerprint is reached); the
+        // fingerprint gets the plain path, as Seabass names files.
+        const fs::path top = fs::absolute(scratch) / "fourteen";
+        fs::remove_all(seabass::infrastructure::longPathSafe(top));
+        fs::path dir = top;
         while (pathToUtf8(dir).size() < 280) {
             dir /= std::string(40, 'd');
         }
-        fs::create_directories(dir);
+        fs::create_directories(seabass::infrastructure::longPathSafe(dir));
         const fs::path file = dir / "m.db";
-        write(file, "not a database, read whole");
+        check(pathToUtf8(file).size() > 260, "14: the path is past 260 characters");
+        write(seabass::infrastructure::longPathSafe(file), "not a database, read whole");
         const UndoFingerprint after = undoFingerprintOf(file);
         check(after.readable && after.present, "14: a long path is read");
         check(verdictOf(after, file) == Verdict::Same, "14: the same");
         fs::path wal = file;
         wal += "-wal";
-        write(wal, "frames");
+        write(seabass::infrastructure::longPathSafe(wal), "frames");
         check(verdictOf(after, file) == Verdict::Changed, "14: its -wal is seen");
+        fs::remove_all(seabass::infrastructure::longPathSafe(top));
         std::cout << "case 14 (a long path) OK\n";
     }
 

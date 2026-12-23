@@ -115,6 +115,8 @@ int main(int argc, char **argv)
         LibraryEditSession *session = openOn(stick);
         assert(session->canUndo() && "an interrupted save offers Undo on the replug");
         assert(session->interruptedSave() && "and says it is one that did not finish");
+        assert(!session->interruptedUndoChecked()
+               && "found on the stick, nothing to compare it with: the page says so before the press (#413)");
         const auto &records = session->lastSaveBackups();
         assert(records.size() == 2);
         for (const UndoableBackup &record : records) {

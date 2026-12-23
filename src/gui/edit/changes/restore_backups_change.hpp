@@ -8,10 +8,12 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gui/edit/pending_change.hpp"
 #include "gui/undo_tracking.hpp"
+#include "infrastructure/database_read_copy.hpp"
 
 namespace seabass::gui
 {
@@ -40,16 +42,27 @@ std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backup
 class RestoreBackupsChange : public PendingChange
 {
 public:
+    // Carry On's put-back: the end of the save asks the times of what it
+    // wrote, for the first half's fingerprints (SaveContext::keepWrittenTimes()).
+    void keepWrittenTimes() { m_keepWrittenTimes = true; }
     // `after`: what the files looked like when the save ended
     // (afterFingerprintsOf()). Before writing anything, under the undo's
     // lock, every file the records would restore, remove or move back is
     // compared with what is on the stick now: one that differs refuses the
     // undo, as a player or another program wrote it since (#413); one
-    // without a fingerprint refuses as "cannot tell". Nothing is compared
-    // without `after` (the undo of a save that did not finish).
+    // without a fingerprint refuses as "cannot tell". Without `after` (the
+    // undo of a save that did not finish) only compareWithCutOffStamps()
+    // is compared, if given.
     // `stickName`, for the refusal: "USB Stick X", or empty.
     explicit RestoreBackupsChange(std::vector<UndoableBackup> backups, std::optional<UndoFingerprints> after = std::nullopt,
                                   QString stickName = {});
+    // For the undo of a save this session saw cut off, which has no
+    // fingerprints: Carry On's stamps of its files, as the save last saw
+    // them. A file that reads otherwise now is refused (#413).
+    void compareWithCutOffStamps(std::vector<std::pair<std::string, infrastructure::StickDatabaseStamp::File>> stamps)
+    {
+        m_cutOffStamps = std::move(stamps);
+    }
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
     static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
@@ -89,6 +102,8 @@ private:
     // Refuses (and says why) when a file differs from `m_after`; nullopt
     // when the undo may go on.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
+    bool m_keepWrittenTimes = false;
+    std::vector<std::pair<std::string, infrastructure::StickDatabaseStamp::File>> m_cutOffStamps;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;

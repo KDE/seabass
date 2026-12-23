@@ -101,6 +101,9 @@ class LibraryEditSession : public QObject
     // session cut off on a stick known by a strong id (m_cutOff): one
     // adopted from the stick's note is offered as Undo, never carried on.
     Q_PROPERTY(bool saveFinishesInterruptedFirst READ saveFinishesInterruptedFirst NOTIFY canUndoChanged)
+    // Undo Last Save of an interrupted save can check that nothing wrote
+    // to the stick since (#413): only for one this session saw cut off.
+    Q_PROPERTY(bool interruptedUndoChecked READ interruptedUndoChecked NOTIFY canUndoChanged)
     // The files the cut-off save touched whose state Seabass could not see
     // when it stopped (names only): the page's question names them, since
     // Carry On cannot tell whether something else wrote them since.
@@ -205,6 +208,7 @@ public:
     const UndoFingerprints &lastSaveFingerprints() const { return m_undoFingerprints; }
     bool interruptedSave() const { return m_interruptedSave; }
     bool saveFinishesInterruptedFirst() const;
+    bool interruptedUndoChecked() const { return m_interruptedSave && (m_cutOff || m_cutOffStampsKept); }
     QStringList carryOnUnknownFiles() const;
     // The user said yes to Carry On: the next save() may put back what the
     // cut-off save wrote. Without it save() refuses while
@@ -504,6 +508,10 @@ private:
         UndoFingerprints fingerprints;
     };
     std::optional<CutOffSave> m_cutOff;
+    // m_cutOff's stamps of its files, kept when its changes are discarded
+    // (the undo needs them gone), for Undo Last Save to compare (#413).
+    // Only while m_interruptedSave holds and m_cutOff is gone.
+    std::optional<CarryOnStamps> m_cutOffStampsKept;
     // m_lastBackups that are no part of m_cutOff (a first half's): after a
     // carry on they stay, so Undo Last Save still takes back the click.
     std::vector<UndoableBackup> m_carryOnKept;

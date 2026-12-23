@@ -451,6 +451,7 @@ Item {
             anchors.margins: Theme.rowSpacing
             spacing: Theme.rowSpacing
             Label {
+                objectName: "interruptedSaveText"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: "The last save to this stick did not finish. Undo Last Save puts back everything it had "
@@ -462,8 +463,12 @@ Item {
                        ? " The " + host.plural(host.session.pendingCount, "change still staged includes", "changes still staged include")
                          + " that save's; undoing discards them. Carry On puts back what that save had written, "
                          + "checks the stick, and then saves all of them."
-                       : host.dirty ? " Undoing first discards the "
+                       : (host.dirty ? " Undoing first discards the "
                          + host.plural(host.session.pendingCount, "change", "changes") + " still staged." : "")
+                         // Found on the stick, Seabass has nothing to compare
+                         // the stick with (#413): said before the press.
+                         + (!host.session || host.session.interruptedUndoChecked === true ? "" : " If the stick was used in a player or another program since, undoing also takes "
+                         + "back what they wrote to these files."))
             }
             // Save after the interrupted one, offered where it is explained:
             // the same question as the Save button asks.

@@ -203,6 +203,7 @@ void LibraryEditSession::adoptInterruptedSave()
     }
     m_lastBackups = std::move(found);
     m_undoFingerprints.clear();
+    m_cutOffStampsKept.reset();
     m_interruptedSave = true;
     emit canUndoChanged();
 }
@@ -226,6 +227,7 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
     }
     m_lastBackups = std::move(kept->backups);
     m_undoFingerprints = std::move(kept->fingerprints);
+    m_cutOffStampsKept.reset();
     m_interruptedSave = kept->interrupted;
     emit canUndoChanged();
     return true;
@@ -1814,6 +1816,11 @@ void LibraryEditSession::onSaveFinished()
         m_cutOff.reset();
         m_carryOnKept.clear();
     }
+    // The kept stamps describe the stick only until something more is
+    // written to it, or the undo they were for is no longer on offer.
+    if (!m_interruptedSave || m_cutOff || madeBackups || result.unfinished) {
+        m_cutOffStampsKept.reset();
+    }
     emit canUndoChanged();
 
     QVariantMap summary = {
@@ -2261,6 +2268,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_carryOnKept.clear();
         m_lastBackups.clear();
         m_undoFingerprints.clear();
+        m_cutOffStampsKept.reset();
         m_interruptedSave = false;
         emit canUndoChanged();
         m_carryOnNote = QStringLiteral("The save that did not finish had already been dealt with elsewhere, so "
@@ -2282,6 +2290,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_carryOnKept.clear();
         m_lastBackups.clear();
         m_undoFingerprints.clear();
+        m_cutOffStampsKept.reset();
         m_interruptedSave = false;
         emit canUndoChanged();
         endCarryOn(changedSinceText(), false, false);
@@ -2300,7 +2309,9 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
     }
     m_carryOn = CarryOn::Restoring;
     qCInfo(lcSave) << "session: putting back what the save that did not finish wrote before saving";
-    startSave({std::make_shared<RestoreBackupsChange>(m_cutOff->backups)});
+    auto restore = std::make_shared<RestoreBackupsChange>(m_cutOff->backups);
+    restore->keepWrittenTimes();
+    startSave({restore});
 }
 
 void LibraryEditSession::checkBeforeCarryingOn()
@@ -2560,8 +2571,11 @@ void LibraryEditSession::discard()
     bool hadChanges = !m_changes.empty();
     m_changes.clear();
     // Nothing left to carry on with: what the cut-off save wrote stays,
-    // and Undo Last Save takes it back.
+    // and Undo Last Save takes it back, compared with its stamps.
     if (m_cutOff) {
+        if (m_interruptedSave) {
+            m_cutOffStampsKept = std::move(m_cutOff->stamps);
+        }
         m_cutOff.reset();
         m_carryOnKept.clear();
         emit canUndoChanged();
@@ -2610,11 +2624,18 @@ void LibraryEditSession::undoLastSave()
     if (dirty()) {
         return;
     }
-    // The undo of a save that did not finish is not compared: nothing
-    // vouches for how it left the stick.
-    if (stage(std::make_unique<RestoreBackupsChange>(
-            m_lastBackups, m_interruptedSave ? std::nullopt : std::optional<UndoFingerprints>(m_undoFingerprints),
-            m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel))) {
+    // A save that did not finish has no fingerprints (nothing vouches
+    // for how it left the stick): one this session saw cut off is
+    // compared with the stamps Carry On took of its files as it last saw
+    // them. One found on the stick, after a restart, is not compared: the
+    // page says so before the press (interruptedUndoChecked()).
+    auto restore = std::make_unique<RestoreBackupsChange>(
+        m_lastBackups, m_interruptedSave ? std::nullopt : std::optional<UndoFingerprints>(m_undoFingerprints),
+        m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel);
+    if (m_interruptedSave && (m_cutOff || m_cutOffStampsKept)) {
+        restore->compareWithCutOffStamps(m_cutOff ? m_cutOff->stamps.known : m_cutOffStampsKept->known);
+    }
+    if (stage(std::move(restore))) {
         save();
     }
 }

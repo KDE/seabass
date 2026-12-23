@@ -2605,9 +2605,15 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 const fs::file_time_type after =
                     fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(it->original)), timeEc);
                 if (!timeEc) {
-                    // The first time before this save, the last one after.
+                    // The time before this save first wrote it, the last one
+                    // after. A change rolled back first took its copy after an
+                    // earlier change of this save wrote the file; the save's
+                    // own copy (keptForSave) has the time from before it.
                     const auto [kept, isNew] = m_putBackTimes.try_emplace(
                         application::normalizedPathKey(it->original), PutBackTime{it->original, *it->before, after});
+                    if (it->keptForSave) {
+                        kept->second.before = *it->before;
+                    }
                     kept->second.after = after;
                 }
             }

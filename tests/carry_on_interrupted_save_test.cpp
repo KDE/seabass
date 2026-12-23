@@ -213,8 +213,13 @@ private:
 bool runSql(const fs::path &db, const std::string &sql)
 {
     sqlite3 *handle = nullptr;
+    char *message = nullptr;
     bool ok = sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK
-              && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+              && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << "sql on " << pathToUtf8(db) << ": " << (message ? message : sqlite3_errmsg(handle)) << "\n";
+    }
+    sqlite3_free(message);
     sqlite3_close(handle);
     return ok;
 }
@@ -225,7 +230,7 @@ class DatabaseChange : public PendingChange
 {
 public:
     DatabaseChange(fs::path db, std::string row, bool fail) : m_db(std::move(db)), m_row(std::move(row)), m_fail(fail) {}
-    QString id() const override { return QStringLiteral("test:database"); }
+    QString id() const override { return QStringLiteral("test:database:") + QString::fromStdString(m_row); }
     QString description() const override { return QStringLiteral("add a row"); }
     QString unit() const override { return QStringLiteral("things"); }
     QStringList formatsTouched() const override { return {}; }
@@ -1855,9 +1860,14 @@ int main(int argc, char **argv)
         //      database back with the bytes the last save left, under a new
         //      time. Undo Last Save of that save still undoes (19i), unless
         //      a player wrote the database before the failed save (19j).
-        for (const bool playerWrote : {false, true}) {
-            const char *name = playerWrote ? "nineteen-j" : "nineteen-i";
-            const std::string what = playerWrote ? "case 19j" : "case 19i";
+        // 19n: the failed save wrote the database in two changes, the
+        //      second failed: its own rollback, then the whole save's.
+        for (const char variant : {'i', 'j', 'n'}) {
+            const bool playerWrote = variant == 'j';
+            const bool twoChanges = variant == 'n';
+            const std::string nameText = std::string("nineteen-") + variant;
+            const char *name = nameText.c_str();
+            const std::string what = std::string("case 19") + variant;
             Stick stick(scratch / name);
             const fs::path db = stick.engine / "Database2" / "m.db";
             check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
@@ -1875,6 +1885,9 @@ int main(int argc, char **argv)
             const std::string leftBefore = read(db);
             // The put-back's time then lies past FAT's two seconds.
             std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            if (twoChanges) {
+                session->stage(std::make_unique<DatabaseChange>(db, "the first change of the failed save", false));
+            }
             session->stage(std::make_unique<DatabaseChange>(db, "the failed save", true));
             session->save();
             const QString failed = finishOne(finished).value("error").toString();
@@ -1889,8 +1902,10 @@ int main(int argc, char **argv)
                 check(error.contains(QStringLiteral("has changed since that save")) && read(db) == leftBefore,
                       what + ": the player's write: refused, nothing restored: " + error.toStdString());
             }
-            std::cout << what << (playerWrote ? " (a player wrote, a later save failed: refused)"
-                                              : " (a later save failed and went back whole: undone)")
+            std::cout << what
+                      << (playerWrote  ? " (a player wrote, a later save failed: refused)"
+                          : twoChanges ? " (a later save of two changes failed and went back whole: undone)"
+                                       : " (a later save failed and went back whole: undone)")
                       << " done\n";
         }
         // 19h. Cancel while the press compares the stick: nothing restored,
@@ -2082,6 +2097,62 @@ int main(int argc, char **argv)
                   what + ": the first half's file changed while the stick was out: refused: " + error.toStdString());
         }
         std::cout << what << " (Undo after Carry On, halves with other files) done\n";
+    }
+
+    // 20. A save this session saw cut off has no fingerprints: Carry On's
+    //     stamps of its files stand in, kept through the discard the undo
+    //     needs. A file that reads otherwise is refused and named; one
+    //     only its time moved on is not; one that cannot be read keeps
+    //     the offer.
+    {
+        const auto cutOff = [&](const char *name) {
+            auto stick = std::make_unique<Stick>(scratch / name);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), *stick);
+            check(pullMidSave(session, *stick), std::string(name) + ": the pull leaves an interrupted save");
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(session->interruptedUndoChecked(), std::string(name) + ": its undo is checked");
+            session->discard();
+            check(session->interruptedSave() && session->interruptedUndoChecked(),
+                  std::string(name) + ": discarded, the undo stays on offer and checked");
+            return std::make_pair(std::move(stick), session);
+        };
+        {
+            auto [stick, session] = cutOff("twenty");
+            write(stick->standIns[0], read(stick->standIns[0]) + "a play written by a player\n");
+            const QString error = undo(session).value("error").toString();
+            check(error == QStringLiteral("Undo Last Save did not restore anything: the rekordbox library on USB Stick "
+                                          "S5 has changed since that save, and undoing would throw that away. Playing "
+                                          "from the stick in a player changes its library too. If you have a full "
+                                          "backup of this stick from before the save, you can restore it in Manage "
+                                          "Backups."),
+                  "case 20: a file the cut-off save wrote changed: refused: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 0, 0} && !session->canUndo(),
+                  "case 20: nothing restored (lines " + said(stick->lines()) + "), the offer goes");
+            std::cout << "case 20 (interrupted, a file it wrote changed since: refused) done\n";
+        }
+        {
+            auto [stick, session] = cutOff("twenty-b");
+            fs::last_write_time(stick->standIns[0], fs::last_write_time(stick->standIns[0]) - std::chrono::hours(1));
+            const QString error = undo(session).value("error").toString();
+            check(error.isEmpty() && stick->asBefore(), "case 20b: only a time moved: undone " + error.toStdString());
+            std::cout << "case 20b (interrupted, only a time moved: undone) done\n";
+        }
+        {
+            auto [stick, session] = cutOff("twenty-c");
+            const std::string held = pathToUtf8(stick->standIns[0]);
+            infrastructure::fileIsUnreadableForTesting() = [held](const std::string &path) { return path == held; };
+            const QString error = undo(session).value("error").toString();
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            check(error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass could not read the "
+                                                  "rekordbox library on USB Stick S5")),
+                  "case 20c: unreadable: refused: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 0, 0} && session->canUndo() && session->interruptedUndoChecked(),
+                  "case 20c: nothing written, the offer stays, still checked");
+            const QString again = undo(session).value("error").toString();
+            check(again.isEmpty() && stick->asBefore(), "case 20c: readable again, undone " + again.toStdString());
+            std::cout << "case 20c (interrupted, a file that cannot be read: refused, offer kept) done\n";
+        }
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

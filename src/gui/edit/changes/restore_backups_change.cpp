@@ -29,7 +29,9 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 namespace seabass::gui
 {
@@ -181,7 +183,7 @@ QString named(const QStringList &things, bool *plural = nullptr)
 
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const
 {
-    if (!m_after) {
+    if (!m_after && m_cutOffStamps.empty()) {
         return std::nullopt;
     }
     std::string stickRoot;
@@ -200,7 +202,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     // Every file the undo would restore, remove or move back, as the
     // records name it. One the save left no fingerprint for refuses as
     // "cannot tell". Analysis files are read whole: cues live in them.
-    const std::vector<std::string> files = recordFilesOf(m_backups);
+    // Not for the undo of a save that did not finish (no `m_after`).
+    const std::vector<std::string> files = m_after ? recordFilesOf(m_backups) : std::vector<std::string>{};
     QElapsedTimer sinceSaid;
     sinceSaid.start();
     for (std::size_t i = 0; i < files.size(); ++i) {
@@ -239,6 +242,25 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
             unreadable << whatTheFileIs(file, stickRoot);
             log.push_back("unreadable " + file);
             break;
+        }
+    }
+    // A save that did not finish has no fingerprints: the stamps Carry On
+    // took of its files as the save last saw them stand in (present, size
+    // and first 100 bytes). Their time is not compared: a time zone shift
+    // must not refuse, and with the rest the same, whether the content
+    // changed cannot be told from a stamp.
+    for (const auto &[file, then] : m_cutOffStamps) {
+        auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
+        // An empty log is none, as Carry On stamps it.
+        if (now.present && now.size == 0 && (file.ends_with("-wal") || file.ends_with("-journal"))) {
+            now = {};
+        }
+        if (!now.headRead || infrastructure::unreadableForTesting(file)) {
+            unreadable << whatTheFileIs(file, stickRoot);
+            log.push_back("unreadable " + file);
+        } else if (now.present != then.present || now.size != then.size || now.head != then.head) {
+            changed << whatTheFileIs(file, stickRoot);
+            log.push_back("changed " + file);
         }
     }
     if (changed.isEmpty() && cannotTell.isEmpty() && unreadable.isEmpty()) {
@@ -440,6 +462,9 @@ void RestoreBackupsChange::setBeforeRecordsCheckForTesting(std::function<void()>
 
 ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 {
+    if (m_keepWrittenTimes) {
+        ctx.keepWrittenTimes();
+    }
     if (const auto &hook = beforeRecordsCheckForTesting()) {
         hook();
     }
