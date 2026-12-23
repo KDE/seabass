@@ -725,6 +725,7 @@ add_library(seabass_core STATIC
     src/infrastructure/system/usb_sysfs.cpp
     src/infrastructure/zip_archive_writer.cpp
     src/infrastructure/hashing/sha256.cpp
+    src/infrastructure/undo_fingerprint.cpp
     src/infrastructure/hashing/background_checksum.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/hashing/sha1.cpp
@@ -922,6 +923,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/fs_remove.cpp
     src/infrastructure/no_replace_rename.cpp
     src/infrastructure/hashing/sha256.cpp
+    src/infrastructure/undo_fingerprint.cpp
     src/infrastructure/hashing/background_checksum.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/hashing/sha1.cpp
@@ -7294,6 +7296,15 @@ add_executable(sha256_test
 target_link_libraries(sha256_test PRIVATE seabass_core_testing)
 target_include_directories(sha256_test PRIVATE src)
 add_test(NAME sha256_test COMMAND sha256_test)
+
+add_executable(undo_fingerprint_test
+    tests/undo_fingerprint_test.cpp
+)
+target_link_libraries(undo_fingerprint_test PRIVATE seabass_core_testing)
+target_include_directories(undo_fingerprint_test PRIVATE src)
+add_test(NAME undo_fingerprint_test COMMAND undo_fingerprint_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
+    ${CMAKE_BINARY_DIR}/test-scratch/undo_fingerprint_test)
 
 add_executable(background_checksum_test
     tests/background_checksum_test.cpp
