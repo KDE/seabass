@@ -426,4 +426,8 @@ inline std::function<void(const std::filesystem::path &)> restoreBeforePlacingMa
 // test throws ArchiveIoError from it to stand for the backup's drive gone.
 inline std::function<void()> restoreArchiveReadForTesting;
 
+// Test hook: true for a path on the target makes the exact restore's look
+// at it (is it a file of the backup?) fail, as on a failing drive.
+inline std::function<bool(const std::filesystem::path &)> restoreLookFailsForTesting;
+
 }  // namespace seabass::application

@@ -583,6 +583,51 @@ int main()
         std::cout << "case 4 (overlay keeps extras and repairs differences; exact removes extras) OK\n";
     }
 
+    // ---- Exact keeps what it cannot tell from a backup file (#232) ----
+    // An error when asking the drive whether an extra is the restored file
+    // under another spelling is no "two files": the extra stays, and the
+    // summary says so.
+    {
+        Fixture f("cannot-tell");
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        writeFile(f.target / "case-probe", "", 1'600'000'000);
+        const bool foldsCase = fs::exists(f.target / "CASE-PROBE");
+        fs::remove(f.target / "case-probe");
+        const fs::path extra = f.target / "Contents" / "extra.mp3";
+        // A second spelling of the backup's a.mp3 exists only where the
+        // filesystem keeps the two apart; elsewhere it would be a.mp3 itself.
+        const fs::path variant = f.target / "Contents" / "A.mp3";
+        const fs::path inFolder = f.target / "Contents" / "extra folder" / "kept.mp3";  // its folder stays too, quietly
+        writeFile(extra, pseudoRandom(1000, 9), 1'700'500'001);
+        writeFile(inFolder, pseudoRandom(1000, 11), 1'700'500'003);
+        if (!foldsCase) {
+            writeFile(variant, pseudoRandom(1000, 10), 1'700'500'002);
+        }
+        seabass::application::restoreLookFailsForTesting = [&](const fs::path &path) {
+            return path == extra || path == variant || path == inFolder;
+        };
+        RestoreOptions exact = f.restore;
+        exact.exact = true;
+        const RestoreSummary summary = RestoreStickBackup::execute(exact);
+        seabass::application::restoreLookFailsForTesting = nullptr;
+        assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
+        assert(summary.extrasRemoved == 0);
+        assert(fs::exists(extra) && fs::exists(inFolder));
+        assert(foldsCase || fs::exists(variant));
+        const auto warns = [&](const std::string &name) {
+            return std::any_of(summary.warnings.begin(), summary.warnings.end(), [&](const std::string &w) {
+                return w.find(name) != std::string::npos && w.find("could not tell") != std::string::npos;
+            });
+        };
+        assert(warns("Contents/extra.mp3") && warns("Contents/extra folder/kept.mp3"));
+        assert(foldsCase || warns("Contents/A.mp3"));
+        assert(std::none_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &w) {
+            return w.find("could not remove") != std::string::npos;
+        }));
+        std::cout << "exact keeps an extra it cannot tell from a backup file OK\n";
+    }
+
     // ---- Library check plumbing and problem reporting ----
     {
         Fixture f("check");

@@ -12,6 +12,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/entry_holds_bytes.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/paths/presence.hpp"
 
 #include <zlib.h>
 
@@ -766,8 +767,37 @@ bool compareContent(RestorePlan &plan, const Zip64Reader &reader, const BackupMa
 // The folders holding the stick's own write lock are not extras either: the
 // walk skips the lock file itself, so they are never empty and removing them
 // could only fail.
+// Whether `a` and `b` are one file on the target. Two files when either is
+// not there (before the writes the backup's spelling may not be yet).
+// Nothing when the filesystem could not say: a failing drive, a name it
+// cannot look at. Never "two files" for an error, since that answer
+// removes one (#232).
+std::optional<bool> sameFileOnTarget(const fs::path &a, const fs::path &b)
+{
+    if (restoreLookFailsForTesting && restoreLookFailsForTesting(a)) {
+        return std::nullopt;
+    }
+    const infrastructure::Looked atA = infrastructure::lookAt(a);
+    const infrastructure::Looked atB = infrastructure::lookAt(b);
+    if (atA.notThere() || atB.notThere()) {
+        return false;
+    }
+    if (atA.cannotTell() || atB.cannotTell()) {
+        return std::nullopt;
+    }
+    std::error_code ec;
+    const bool same = fs::equivalent(longPathSafe(a), longPathSafe(b), ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return same;
+}
+
+// `undecided`: what matched a backup file only after folding and could not
+// be compared with it; kept, as it may be the restored file itself.
 std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const RestorePlan &plan,
-                                        std::vector<std::string> *restoreLeftovers = nullptr)
+                                        std::vector<std::string> *restoreLeftovers = nullptr,
+                                        std::vector<std::string> *undecided = nullptr)
 {
     // Key -> the backup's own spelling, so a match that is only a match
     // after folding can be put to the filesystem (below).
@@ -796,11 +826,18 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
             // "Contents/b.mp3". On a case-sensitive filesystem the two are
             // separate files and the variant is a stale extra; skipping it
             // on the key alone made an exact restore there not exact.
-            std::error_code ec;
-            if (match->second == path
-                || (fs::equivalent(longPathSafe(targetRoot / seabass::pathFromUtf8(path)),
-                                   longPathSafe(targetRoot / seabass::pathFromUtf8(match->second)), ec)
-                    && !ec)) {
+            if (match->second == path) {
+                continue;
+            }
+            const std::optional<bool> same = sameFileOnTarget(targetRoot / seabass::pathFromUtf8(path),
+                                                              targetRoot / seabass::pathFromUtf8(match->second));
+            if (!same) {
+                if (undecided != nullptr) {
+                    undecided->push_back(path);
+                }
+                continue;
+            }
+            if (*same) {
                 continue;
             }
         }
@@ -832,22 +869,35 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
 // as one the backup holds -- a name the filesystem folds together that
 // normalizedPathKey does not (letters beyond its tables, Greek final sigma,
 // NFC against NFD on macOS). Asked just before removal, after the restore has
-// written: removing it would remove the restored file.
-bool extraIsBackupFile(const fs::path &targetRoot, const fs::path &extraPath, const RestorePlan &plan)
+// written: removing it would remove the restored file. Nothing when the
+// filesystem could not say, and the extra is kept then (#232).
+std::optional<bool> extraIsBackupFile(const fs::path &targetRoot, const fs::path &extraPath, const RestorePlan &plan)
 {
+    if (restoreLookFailsForTesting && restoreLookFailsForTesting(extraPath)) {
+        return std::nullopt;
+    }
+    const infrastructure::Looked looked = infrastructure::lookAt(extraPath);
+    if (looked.cannotTell()) {
+        return std::nullopt;
+    }
+    if (!looked.isFile()) {
+        return false;  // gone by now, or no plain file: no backup file either
+    }
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(longPathSafe(extraPath), ec);
     if (ec) {
-        return false;
+        return std::nullopt;
     }
+    bool unsure = false;
     const auto [first, last] = plan.backupFilesBySize.equal_range(static_cast<std::uint64_t>(size));
     for (auto it = first; it != last; ++it) {
-        if (fs::equivalent(longPathSafe(extraPath), longPathSafe(targetRoot / it->second), ec) && !ec) {
+        const std::optional<bool> same = sameFileOnTarget(extraPath, targetRoot / it->second);
+        if (same && *same) {
             return true;
         }
-        ec.clear();
+        unsure = unsure || !same;
     }
-    return false;
+    return unsure ? std::nullopt : std::optional<bool>(false);
 }
 
 using infrastructure::backup::availableBytes;
@@ -1686,8 +1736,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // The exact mode's walk also finds what an earlier, stopped restore
     // left; an overlay walks for those after its writes (below).
     std::vector<std::string> leftoversOnTarget;
-    std::vector<std::string> extras =
-        options.exact ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget) : std::vector<std::string>{};
+    std::vector<std::string> undecidedOnTarget;
+    std::vector<std::string> extras = options.exact
+                                          ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget, &undecidedOnTarget)
+                                          : std::vector<std::string>{};
     // A backup that did not read the whole stick leaves out what it could
     // not read, and the stick may well hold it: nothing is extra then, in
     // a Carry On of such a restore as well (extrasFound stays empty).
@@ -1697,6 +1749,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                        + ", so Seabass cannot tell which files are extra.");
         }
         extras.clear();
+        undecidedOnTarget.clear();
     }
 
     const auto freeBytesAtTarget = [&options]() -> std::optional<std::uint64_t> {
@@ -2347,6 +2400,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         }
     }
 
+    // Said once the restore has written, not in one it refused before that.
+    for (const std::string &kept : undecidedOnTarget) {
+        summary.warnings.push_back(kept + " was kept: Seabass could not tell whether it is a file of the backup");
+    }
     if (options.exact && !extras.empty() && (!summary.writeErrors.empty() || !summary.rejected.empty())) {
         // Removal is only safe once everything the backup holds has arrived.
         // An extra can be the stick's own copy of a file whose backup copy
@@ -2359,12 +2416,27 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         report(RestoreProgress::Phase::Removing);
         // Files first, then directories deepest-first so they are empty.
         std::sort(extras.begin(), extras.end(), [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
+        // Their folders stay without a warning of their own.
+        std::vector<std::string> keptUnsure = undecidedOnTarget;
         for (const std::string &extra : extras) {
             fs::path target = options.targetRoot / seabass::pathFromUtf8(extra);
             const bool isDirectory = fs::is_directory(longPathSafe(target), ec);
             ec.clear();
-            if (!isDirectory && extraIsBackupFile(options.targetRoot, target, plan)) {
-                continue;  // the restored file itself, under a spelling of its name
+            if (isDirectory && std::any_of(keptUnsure.begin(), keptUnsure.end(), [&extra](const std::string &kept) {
+                    return kept.size() > extra.size() && kept.compare(0, extra.size() + 1, extra + "/") == 0;
+                })) {
+                continue;
+            }
+            if (!isDirectory) {
+                const std::optional<bool> backupFile = extraIsBackupFile(options.targetRoot, target, plan);
+                if (!backupFile) {
+                    summary.warnings.push_back(extra + " was kept: Seabass could not tell whether it is a file of the backup");
+                    keptUnsure.push_back(extra);
+                    continue;
+                }
+                if (*backupFile) {
+                    continue;  // the restored file itself, under a spelling of its name
+                }
             }
             // A directory goes only if it is empty by now, which the
             // deepest-first order above has seen to.
