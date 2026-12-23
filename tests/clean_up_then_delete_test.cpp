@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/paths/track_path_hook.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "fixture_copy.hpp"
 #include "gui/cleanup_controller.hpp"
@@ -305,6 +306,86 @@ int main(int argc, char **argv)
                                           pathToQString(engineDir));
     QSignalSpy saved(session, &LibraryEditSession::saveFinished);
     const std::set<std::string> before = filesOn(stick);
+
+    // #427: a row whose path could not be read is never offered as a copy to
+    // remove (nor kept as the one the others go into).
+    {
+        std::string unreadRow;
+        const Pair *held = nullptr;
+        seabass::infrastructure::engine::LibdjinteropEngineReader engine(pathToUtf8(engineDir));
+        const auto rows = seabass::application::ScanLibrary(engine).execute();
+        for (const auto &pair : pairs) {
+            for (const auto &t : rows) {
+                std::error_code same;
+                // With an artist: that is what still groups a row with no path.
+                if (held == nullptr && !t.artist.empty() && fs::equivalent(pathFromUtf8(t.filePath), pair.copy, same)) {
+                    unreadRow = t.sourceId;
+                    held = &pair;
+                }
+            }
+        }
+        if (unreadRow.empty()) {
+            fail("no Engine row for the planted copy");
+        }
+        const fs::path db = engineDir / "Database2" / "m.db";
+        int moved = 0;
+        const auto touch = [&db, &moved] {
+            fs::last_write_time(db, fs::last_write_time(db) + std::chrono::seconds(10 * ++moved));
+        };
+        CleanupController control;
+        control.scan(QStringLiteral("engine"), pathToQString(engineDir));
+        waitIdle(control);
+        double length = 0;
+        for (const auto &plan : control.plansModel()->plans()) {
+            if (plan.survivor.title == held->title) {
+                length = plan.survivor.durationSeconds;
+            }
+        }
+        if (control.plansModel()->plans().size() != 3 || length <= 0) {
+            fail("control: with every path read, expected three groups, got "
+                 + std::to_string(control.plansModel()->plans().size()));
+        }
+        fs::copy_file(db, scratch / "m.db.before");
+        // A row with no path groups by title, artist and length alone, and
+        // its Engine row has no length (the other catalogs' rows did).
+        {
+            sqlite3 *raw = nullptr;
+            char *sql = sqlite3_mprintf("UPDATE Track SET length = %d WHERE id = %Q;", static_cast<int>(length),
+                                        unreadRow.c_str());
+            if (sqlite3_open(pathToUtf8(db).c_str(), &raw) != SQLITE_OK
+                || sqlite3_exec(raw, sql, nullptr, nullptr, nullptr) != SQLITE_OK || sqlite3_changes(raw) != 1) {
+                fail("could not give the row a length");
+            }
+            sqlite3_free(sql);
+            sqlite3_close(raw);
+        }
+        seabass::infrastructure::pathUnreadableForTesting = [&unreadRow](std::string_view format, std::string_view id) {
+            return format == "engine" && id == unreadRow;
+        };
+        touch();
+        CleanupController engineSide;
+        engineSide.scan(QStringLiteral("engine"), pathToQString(engineDir));
+        waitIdle(engineSide);
+        for (const auto &plan : engineSide.plansModel()->plans()) {
+            for (const auto &track : plan.group.tracks) {
+                if (track.pathUnread) {
+                    fail("a group with an unreadable path is offered: " + track.title);
+                }
+            }
+        }
+        if (engineSide.plansModel()->plans().size() != 2) {
+            fail("expected the other two groups, got " + std::to_string(engineSide.plansModel()->plans().size()) + "; "
+                 + engineSide.errorMessage().toStdString());
+        }
+        const QString note = engineSide.audioComparisonNote();
+        if (!note.contains(QString::fromStdString(held->title)) || !note.contains("could not be read")
+            || !note.contains("add it again in Engine DJ Desktop")) {
+            fail("the held back group is not said: " + note.toStdString());
+        }
+        seabass::infrastructure::pathUnreadableForTesting = nullptr;
+        fs::copy_file(scratch / "m.db.before", db, fs::copy_options::overwrite_existing);
+        touch();
+    }
 
     CleanupController controller;
     controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));

@@ -32,6 +32,7 @@
 #include <unordered_map>
 
 #include "application/use_cases/collapse_catalog_rows.hpp"
+#include "application/use_cases/find_unreferenced_files.hpp"
 #include "application/use_cases/real_file_sizes.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "application/ports/library_cleanup_writer.hpp"
@@ -956,6 +957,14 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                 result.unreadCues.push_back(*unread);
                 continue;
             }
+            // Nor is a row whose path could not be read offered, or kept as
+            // the one the others go into: which file it names is unknown.
+            const auto noPath = std::find_if(group.tracks.begin(), group.tracks.end(),
+                                             [](const domain::Track &t) { return t.pathUnread; });
+            if (noPath != group.tracks.end()) {
+                result.unreadPaths.push_back(*noPath);
+                continue;
+            }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
             if (plan.toRemove.empty()) {
                 continue;
@@ -1343,6 +1352,21 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             m_audioComparisonNote += QLatin1Char(' ');
         }
         m_audioComparisonNote += unreadCuesText(result.unreadCues);
+    }
+    if (!result.unreadPaths.empty()) {
+        std::vector<application::CatalogTracks::UnreadPath> unread;
+        for (const domain::Track &track : result.unreadPaths) {
+            unread.push_back({track.format, &track});
+        }
+        std::string said = application::unreadPathProblem(unread);
+        said.front() = 'T';
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += QString::fromStdString(said)
+            + (unread.size() == 1 ? QStringLiteral(", so its group of copies is not offered. ")
+                                  : QStringLiteral(", so their groups of copies are not offered. "))
+            + QString::fromStdString(application::unreadPathRemedy(unread)) + QStringLiteral(", then scan again.");
     }
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still

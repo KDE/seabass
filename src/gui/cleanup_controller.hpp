@@ -296,6 +296,8 @@ struct CleanupTaskResult
     int pairsNotLinedUp = 0;
     // The tracks whose group was left alone, their cues unread.
     std::vector<domain::Track> unreadCues;
+    // Of each group held back for it, the row whose path could not be read.
+    std::vector<domain::Track> unreadPaths;
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 
