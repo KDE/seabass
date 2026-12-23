@@ -126,6 +126,115 @@ TestCase {
         verify(view.mode === "over" || view.mode === "entry", "mode " + view.mode);
     }
 
+    // Plays a little on level 2, pauses and leaves for the title: that
+    // suspends the game. Returns the view, sitting on the title.
+    function suspendOnLevelTwo(dir) {
+        const view = makeView(dir);
+        view.gameStore.saveProgress(1, 5, 40, ["shallows", "kelp"]);
+        view.chooseMenu("continue");
+        compare(view.mode, "playing");
+        compare(view.game.levelIndex, 1);
+        view.game.score = 4321;
+        view.game.fish.x = 700;
+        view.game.fish.y = 123;
+        keyClick(Qt.Key_P);
+        compare(view.mode, "paused");
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "title");
+        return view;
+    }
+
+    function test_leavingMidLevelSuspendsAndTheTitleOffersIt() {
+        const view = suspendOnLevelTwo(scratch + "-susp");
+        verify(view.gameStore.hasSuspended, "nothing was suspended");
+        compare(view.menuItems[0].id, "resume");
+        compare(view.menuItems[0].label, "Continue where you left off");
+        compare(view.menuItems[1].id, "continue");
+        compare(view.selected, 0);
+    }
+
+    function test_returnResumesPausedWhereTheFishWas() {
+        const view = suspendOnLevelTwo(scratch + "-resume");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "paused");
+        compare(view.game.levelIndex, 1);
+        compare(view.game.score, 4321);
+        compare(view.game.fish.x, 700);
+        compare(view.game.fish.y, 123);
+        compare(view.game.status, "playing");
+        // It is single use.
+        compare(view.gameStore.hasSuspended, false);
+        keyClick(Qt.Key_P);
+        compare(view.mode, "playing");
+    }
+
+    function test_theJoystickResumesTheSuspendedGame() {
+        const view = suspendOnLevelTwo(scratch + "-padresume");
+        view.padPressed("down");
+        view.padPressed("up");
+        compare(view.selected, 0);
+        view.padPressed("choose");
+        compare(view.mode, "paused");
+        compare(view.game.score, 4321);
+        view.padPressed("pause");
+        compare(view.mode, "playing");
+    }
+
+    function test_aNewGameDiscardsTheSuspendedOne() {
+        const view = suspendOnLevelTwo(scratch + "-newgame");
+        view.chooseMenu("new");
+        compare(view.mode, "playing");
+        compare(view.game.levelIndex, 0);
+        compare(view.gameStore.hasSuspended, false);
+    }
+
+    function test_dyingDiscardsTheSuspendedGame() {
+        failOnWarning(/.*/);
+        const view = suspendOnLevelTwo(scratch + "-die");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "paused");
+        keyClick(Qt.Key_P);
+        compare(view.mode, "playing");
+        // Pausing writes a suspend again; the death must remove it.
+        keyClick(Qt.Key_P);
+        compare(view.mode, "paused");
+        verify(view.gameStore.hasSuspended);
+        keyClick(Qt.Key_P);
+        compare(view.mode, "playing");
+        const g = view.game;
+        g.hurt = 0;
+        g.timers.shield = 0;
+        g.air = 1;
+        Logic.hurtFish(g, []);
+        compare(g.status, "over");
+        view.tick();
+        compare(view.gameStore.hasSuspended, false, "a dead game stayed suspended");
+        view.destroy();
+    }
+
+    function test_nothingIsSuspendedFromTheTitleOrAfterGameOver() {
+        const view = makeView(scratch + "-none");
+        view.saveNow();
+        compare(view.gameStore.hasSuspended, false);
+        view.chooseMenu("new");
+        view.game.status = "over";
+        view.saveNow();
+        compare(view.gameStore.hasSuspended, false);
+    }
+
+    function test_aDamagedSuspendFallsBackToTheTitle() {
+        const view = suspendOnLevelTwo(scratch + "-damaged");
+        // Break the saved state behind the store's back: the version is unknown.
+        const json = view.gameStore.takeSuspended();
+        const saved = JSON.parse(json);
+        saved.version = 99;
+        view.gameStore.suspendGame(JSON.stringify(saved));
+        verify(view.gameStore.hasSuspended);
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "title");
+        compare(view.gameStore.hasSuspended, false);
+    }
+
     // Typing the secret word in time gives unlimited lives; the letters
     // still steer the fish (S and A are movement keys).
     function typeWord(word) {

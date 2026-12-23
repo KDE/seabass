@@ -84,6 +84,9 @@ FocusScope {
 
     readonly property var menuItems: {
         const items = []
+        if (store.hasSuspended) {
+            items.push({ id: "resume", label: qsTr("Continue where you left off") })
+        }
         if (store.hasSave) {
             items.push({ id: "continue", label: qsTr("Continue") })
         }
@@ -130,6 +133,7 @@ FocusScope {
     }
 
     function startLevel(index, pearls, air) {
+        store.discardSuspended()
         game = Logic.newState(index, pearls, air, store.difficulty)
         game.cheat = cheat
         syncJob(false)
@@ -187,7 +191,9 @@ FocusScope {
 
     function chooseMenu(id) {
         cheat = false
-        if (id === "continue") {
+        if (id === "resume") {
+            resumeSuspended()
+        } else if (id === "continue") {
             unlocked = store.unlocked
             const index = Math.min(store.level, Levels.levels.length - 1)
             startLevel(index, store.pearls, store.air)
@@ -201,6 +207,34 @@ FocusScope {
             openSettings()
         }
         audio.playEffect("select")
+    }
+
+    // Brings back the game that was suspended, paused. The file is single use:
+    // it is gone once read, whether or not it could be restored.
+    function resumeSuspended() {
+        let saved = null
+        try {
+            saved = JSON.parse(store.takeSuspended())
+        } catch (e) {
+            saved = null
+        }
+        const where = Logic.savedLevel(saved)
+        if (!where) {
+            return
+        }
+        const state = Logic.newState(where.levelIndex, 0, 0, where.difficulty)
+        if (!Logic.restore(state, saved)) {
+            return
+        }
+        unlocked = store.unlocked
+        cheat = state.cheat === true
+        game = state
+        syncJob(false)
+        mode = "paused"
+        audio.playTune(where.levelIndex)
+        audio.suspend()
+        syncHud()
+        canvas.requestPaint()
     }
 
     // Hands the job's progress and state to the running level. A level that
@@ -251,6 +285,13 @@ FocusScope {
     function saveNow() {
         if (game && (mode === "playing" || mode === "paused")) {
             store.saveProgress(game.levelIndex, game.carryPearls, game.carryAir, unlocked)
+            // Only a living fish mid-level is worth suspending; a dying one is
+            // not, and must not leave an older suspend behind.
+            if (game.status === "playing") {
+                store.suspendGame(JSON.stringify(Logic.serialize(game)))
+            } else {
+                store.discardSuspended()
+            }
         }
     }
 
@@ -374,6 +415,9 @@ FocusScope {
                 audio.playEffect(e)
             }
             syncHud()
+            if (game.status !== "playing") {
+                store.discardSuspended()
+            }
             if (game.status === "levelend") {
                 finishLevel()
             } else if (Logic.deathDone(game)) {
