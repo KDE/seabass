@@ -337,6 +337,10 @@ struct GameController::Impl
         // A game window is not an SDL window; without this SDL drops
         // joystick events for want of focus on one of its own.
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        // SDL would otherwise catch SIGINT and SIGTERM for the whole process
+        // and turn them into a quit event nobody reads: Seabass could then
+        // not be ended by a signal, nor by a logout, while the game is open.
+        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD)) {
             qWarning("Game controllers: SDL could not start: %s", SDL_GetError());
             return;
