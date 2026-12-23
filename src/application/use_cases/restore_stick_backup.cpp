@@ -466,6 +466,9 @@ struct RestorePlan
     // folders they are in: none of them is an extra either.
     std::set<std::string> filesAsRestored;
     std::set<std::string> foldersAsRestored;
+    // The record as the plan took it, so the run's end keeps the covers it
+    // names from this one read and not from a second that could fail.
+    infrastructure::stick_backup::RestoredDatabases restoredRecord;
     // Asking the target about a file failed (not "it is not there"): a
     // reason to read every file that looks unchanged (#407).
     bool targetStatFailed = false;
@@ -537,10 +540,10 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
 {
     RestorePlan plan;
     const fs::path &targetRoot = options.targetRoot;
-    const infrastructure::stick_backup::RestoredDatabases restored =
-        makesCoversLabelProof(options, manifest)
-            ? infrastructure::stick_backup::vouchedRestoredDatabases(targetRoot, options.targetLabel)
-            : infrastructure::stick_backup::RestoredDatabases{};
+    plan.restoredRecord = makesCoversLabelProof(options, manifest)
+                              ? infrastructure::stick_backup::vouchedRestoredDatabases(targetRoot, options.targetLabel)
+                              : infrastructure::stick_backup::RestoredDatabases{};
+    const infrastructure::stick_backup::RestoredDatabases &restored = plan.restoredRecord;
     std::vector<PlannedEntry> databaseFiles;
     std::map<std::string, const ManifestRow *> rowsByPath;
     for (const ManifestRow &row : manifest.rows) {
@@ -2569,11 +2572,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // clone read as behind its own backup a second after it finished, and
     // every run wrote the database again.
     {
-        // Validated as it is read (restored_databases.cpp): every string in
+        // Validated as it was read (restored_databases.cpp): every string in
         // it is UTF-8 and every file a plain path under the library's
-        // Artwork folder, so nothing below can throw on one.
-        const infrastructure::stick_backup::RestoredDatabases before =
-            infrastructure::stick_backup::readRestoredDatabases(options.targetRoot);
+        // Artwork folder, so nothing below can throw on one. The plan's
+        // vouched copy, the one setsAsRestored was decided on: reading the record
+        // again could fail and drop the earlier covers while the set
+        // stays as restored, and the next exact restore would remove them.
+        const infrastructure::stick_backup::RestoredDatabases &before = plan.restoredRecord;
         const fs::path recordFile =
             options.targetRoot / seabass::pathFromUtf8(std::string(infrastructure::stick_backup::RestoredDatabasesPath));
         const bool recordFileThere = fs::exists(longPathSafe(recordFile), ec);

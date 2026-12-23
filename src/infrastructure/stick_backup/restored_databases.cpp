@@ -197,6 +197,9 @@ RestoredDatabases readRestoredDatabases(const fs::path &stickRoot)
             record[fields[1]].files.push_back(fields[2]);
         }
     }
+    if (in.bad()) {
+        return {};  // cut short by a read error: not the whole record
+    }
     for (auto &[path, restored] : record) {
         std::sort(restored.files.begin(), restored.files.end());
         restored.files.erase(std::unique(restored.files.begin(), restored.files.end()), restored.files.end());
