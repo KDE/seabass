@@ -387,6 +387,75 @@ int main()
         }
     }
 
+    // Case 8: beside a save of Seabass's own, a file that cannot be looked
+    // at for a moment (a -journal on its way out, on Windows) is tried
+    // again rather than failing the read, and the copy is then taken
+    // (#422 with #371). With no save of ours, a file that stays that way
+    // says its files could not be looked at, after the last try. A
+    // symlink loop makes the look fail without touching permissions;
+    // POSIX only, as in case 3.
+#if !defined(_WIN32)
+    {
+        const fs::path library = root / "unlooked-beside-save";
+        fs::create_directories(library / "Database2");
+        const fs::path copied = library / "Database2" / "m.db";
+        fs::copy_file(db, copied);
+        const fs::path journal = library / "Database2" / "m.db-journal";
+        const fs::path relative = fs::path("Database2") / "m.db";
+        int asked = 0;
+        pauseForOwnWrite() = [&](const std::string &, std::chrono::milliseconds) {
+            ++asked;
+            return true;
+        };
+        // The first try sees the -journal turn unlookable while it copies,
+        // the second sees it go; the third finds the database still.
+        int tries = 0;
+        StickReadSnapshots::copyHookForTesting() = [&] {
+            ++tries;
+            if (tries == 1) {
+                fs::create_symlink("m.db-journal", journal);
+            } else if (tries == 2) {
+                fs::remove(journal);
+            }
+        };
+        std::shared_ptr<const DatabaseReadCopy> copy;
+        std::string said;
+        try {
+            copy = StickReadSnapshots::instance().snapshotOf(copied, relative);
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        StickReadSnapshots::copyHookForTesting() = nullptr;
+        std::cout << "  case 8 said: " << said << " after " << tries << " tries" << std::endl;
+        assert(said.empty() && "beside our own save a failed look is tried again");
+        // Case 2's row is in the database by now.
+        assert(copy && trackCountReadOnly(copy->path()) == 4 && "and the copy is then taken");
+        assert(tries == 3 && asked >= 3 && "one try at a time, asking each time whether the save still writes");
+        copy.reset();
+        StickReadSnapshots::instance().forget();
+
+        pauseForOwnWrite() = nullptr;
+        fs::create_symlink("m.db-journal", journal);
+        tries = 0;
+        StickReadSnapshots::copyHookForTesting() = [&] { ++tries; };
+        said.clear();
+        try {
+            copy = StickReadSnapshots::instance().snapshotOf(copied, relative);
+        } catch (const StickDatabaseChanging &) {
+            said = "changing";
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        StickReadSnapshots::copyHookForTesting() = nullptr;
+        fs::remove(journal);
+        std::cout << "  case 8 without a save said: " << said << " after " << tries << " tries\n";
+        assert(!copy && said == "its files could not be looked at" && tries == 5
+               && "with no save of ours a look that keeps failing fails the read, after the last try");
+        StickReadSnapshots::instance().forget();
+        std::cout << "case 8 (a failed look beside our own save is tried again, then the copy is taken) OK\n";
+    }
+#endif
+
     fs::remove_all(root);
     return 0;
 }
