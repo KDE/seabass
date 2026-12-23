@@ -320,4 +320,24 @@ QuitTestCase {
         }
         compare(asked.count, 0, "the quit question is not asked again");
     }
+
+    // Nobody closes the window again: it closes by itself once STICKA's
+    // save, and then STICKB's, are in; with STICKB still saved when
+    // STICKA's failed.
+    function test_itWaitsAndClosesByItself_data() {
+        return [{tag: "STICKA saved", fails: false}, {tag: "STICKA fails", fails: true}];
+    }
+    function test_itWaitsAndClosesByItself(data) {
+        const s = windowWaitingForA();
+        verify(!s.w.quitting && !findChild(s.w, "quitNotSavedDialog").opened, "nothing decided while it waits");
+        stickFixture.endBackgroundSave(s.a, data.fails);
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.savingAll, 30000, "the saves end");
+        verify(!sessionOf(s.b).dirty, "STICKB is saved");
+        if (data.fails) {
+            tryVerify(() => findChild(s.w, "quitNotSavedDialog").opened, 5000, "STICKA's failure is said");
+            staysOpen(s.w, ["STICKA"], ["STICKB"]);
+        } else {
+            tryVerify(() => s.w.quitting, 5000, "Seabass closes by itself");
+        }
+    }
 }

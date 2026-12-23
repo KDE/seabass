@@ -2501,10 +2501,18 @@ struct ReadGate
 class ReadsLibraryChange : public seabass::gui::PendingChange
 {
 public:
-    ReadsLibraryChange(QString id, QStringList reads, std::shared_ptr<ReadGate> gate = {})
-        : m_id(std::move(id)), m_reads(std::move(reads)), m_gate(std::move(gate))
+    ReadsLibraryChange(QString id, QStringList reads, std::shared_ptr<ReadGate> gate = {}, SourceStick from = {},
+                       fs::path writes = {})
+        : m_id(std::move(id)), m_reads(std::move(reads)), m_gate(std::move(gate)), m_from(std::move(from)),
+          m_writes(std::move(writes))
     {
     }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        return m_writes.empty() ? std::vector<seabass::gui::BackupTarget>{}
+                                : std::vector<seabass::gui::BackupTarget>{{seabass::pathToUtf8(m_writes), "Test edit"}};
+    }
+    SourceStick sourceStick() const override { return m_from; }
     QString id() const override { return m_id; }
     QString description() const override { return QStringLiteral("copy with its analysis"); }
     QString unit() const override { return QStringLiteral("things"); }
@@ -2526,6 +2534,8 @@ private:
     QString m_id;
     QStringList m_reads;
     std::shared_ptr<ReadGate> m_gate;
+    SourceStick m_from;
+    fs::path m_writes;
 };
 
 QVariantMap lastSaveSummary(QSignalSpy &finished, int count)
@@ -3021,12 +3031,24 @@ void aSaveCopyingFromAHalfWrittenStickIsRefused()
 // Save All with a stick whose changes copy from one a background save is
 // writing (#371): that one waits, then every question is asked again. Also
 // when the background save fails or is cancelled, and when it copies from
-// the waiting stick in turn. Staying (Cancel) ends the wait.
+// the waiting stick in turn. Staying (Cancel) ends the wait. Either stick
+// pulled meanwhile: the waiting one is refused, and its changes stay staged.
 void saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom()
 {
-    for (const std::string how : {"saved", "fails", "cancelled", "each other", "stay", "discarded", "restore starts"}) {
+    for (const std::string how : {"saved", "fails", "cancelled", "each other", "stay", "discarded", "restore starts", "A pulled",
+                                  "B pulled"}) {
         Fixture f;
         EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const QString rootA = pathToQString(f.stickA);
+        const QString idB = libraryIdOf(f.stickB);
+        const fs::path pulledB = f.root / "B in the hand";
+        auto pulledA = std::make_shared<bool>(false);
+        if (how == "A pulled") {
+            EditSessionRegistry::setStickIdentityProbeForTesting([rootA, pulledA](const QString &root) {
+                const bool isA = root == rootA;
+                return EditSessionRegistry::ProbedIdentity{isA && *pulledA ? QString() : root, isA && !*pulledA};
+            });
+        }
         const std::string say = " (" + how + ")";
         auto gate = std::make_shared<ReadGate>();
         seabass::gui::LibraryEditSession *a = nullptr;
@@ -3049,8 +3071,15 @@ void saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom()
         };
         seabass::gui::LibraryEditSession *b =
             registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        seabass::gui::PendingChange::SourceStick from;
+        if (how == "A pulled") {
+            from.root = rootA;
+            from.strongId = rootA;
+        }
         expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
-                                                             QStringList{f.pioneer(f.stickA)})),
+                                                             QStringList{f.pioneer(f.stickA)}, nullptr, from,
+                                                             how == "B pulled" ? f.stickB / "PIONEER" / "rekordbox" / "export.pdb"
+                                                                               : fs::path())),
                "B copies from A" + say);
         std::vector<std::pair<QString, QVariantMap>> ends;
         const auto connection = QObject::connect(registry, &EditSessionRegistry::saveFinished,
@@ -3073,12 +3102,39 @@ void saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom()
         } else if (how == "restore starts") {
             // Something else takes stick B while its save waits.
             restore.emplace(seabass::infrastructure::holdStickForJob(f.stickB, "restore"));
+        } else if (how == "A pulled") {
+            *pulledA = true;
+            registry->onStickRemoved(libraryIdOf(f.stickA), QStringLiteral("STICKA"));
+        } else if (how == "B pulled") {
+            fs::rename(f.stickB, pulledB);
+            registry->onStickRemoved(idB, QStringLiteral("STICKB"));
         }
-        letGoOfA(how == "fails");
+        if (how == "A pulled" || how == "B pulled") {
+            spinABit();
+            expect(registry->savingAll() && !b->writing() && ends.empty(), "B goes on waiting while A's save ends" + say);
+        }
+        letGoOfA(how == "fails" || how == "A pulled");
         expect(spinUntil([&] { return !registry->savingAll() && !a->writing() && !b->writing(); }), "Save All ends" + say);
         spinABit();
         if (how == "stay") {
             expect(b->dirty() && !b->writing() && ends.size() == 1, "B is not saved later" + say, std::to_string(ends.size()));
+        } else if (how == "A pulled" || how == "B pulled") {
+            const QString error = ends.empty() ? QString() : ends.back().second.value("error").toString();
+            expect(ends.size() == 2 && ends.back().first == idB && !error.isEmpty(),
+                   "B is asked again, and not saved" + say, std::to_string(ends.size()));
+            std::cout << "said" << say << ": " << error.toStdString() << std::endl;
+            if (how == "B pulled") {
+                expect(!fs::exists(f.stickB), "nothing is made where B was" + say);
+                std::error_code ec;
+                fs::remove_all(f.stickB, ec);
+                fs::rename(pulledB, f.stickB);
+            }
+            expect(b->dirty(), "B's changes stay staged" + say);
+            expect(a->dirty() == (how == "A pulled"), "and so do those A did not write" + say);
+            EditSessionRegistry::setStickIdentityProbeForTesting({});
+            registry->onStickReturned(libraryIdOf(how == "A pulled" ? f.stickA : f.stickB), QStringLiteral("hardware"),
+                                      pathToQString(how == "A pulled" ? f.stickA : f.stickB));
+            registry->acknowledgeStickReturned();
         } else if (how == "restore starts") {
             expect(b->dirty() && ends.size() == 2 && !ends.back().second.value("error").toString().isEmpty(),
                    "B is asked again, and refused" + say);

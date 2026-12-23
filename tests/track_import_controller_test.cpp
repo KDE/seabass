@@ -7220,7 +7220,7 @@ int main(int argc, char **argv)
             controller.resultClosed();
             assert(session->pendingCount() == 0);
         }
-        std::cout << "case 33w (an import from a stick being saved reads its audio, not its library) OK\n";
+        std::cout << "case 33w (an import from a stick being saved is staged, and names no library of it to read) OK\n";
 
         // 33d. Cancelled while copied: the files copied are taken off,
         //      nothing is staged, and the lock is let go.
