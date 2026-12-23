@@ -62,6 +62,7 @@
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wait_until.hpp"
 
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
@@ -1027,7 +1028,7 @@ int main(int argc, char **argv)
             // pull does not wait; the walk then reports nothing measured.
             if (session->stickBytesCapacity() == 0) {
                 QSignalSpy measured(session, &LibraryEditSession::stickSpaceChanged);
-                const bool measuredInTime = measured.wait(120000);
+                const bool measuredInTime = measured.wait(seabass::tests::HangLimitMs);
                 assert(measuredInTime && session->stickBytesCapacity() > 0);
                 (void)measuredInTime;
             }
@@ -1903,11 +1904,7 @@ int main(int argc, char **argv)
             session->setBackgroundTag(QStringLiteral("dedup"));
             session->saveInBackground();
             assert(session->writing() && session->writingPassively());
-            for (int waited = 0; !firstStarted.load() && waited < 6000; ++waited) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            assert(firstStarted.load() && "the first group is being written");
+            assert(seabass::tests::waitUntil([&] { return firstStarted.load(); }) && "the first group is being written");
             session->cancelWrite();  // what the bar's Cancel calls
             assert(session->cancelRequested());
             releaseFirst = true;
@@ -2039,11 +2036,9 @@ int main(int argc, char **argv)
             assert(session->writing() && session->writingPassively());
 
             releaseMount->store(true);
-            for (int i = 0; i < 400 && (media.busy() || (unmountsRun->load() == 0 && media.errorMessage().isEmpty()));
-                 ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            seabass::tests::waitUntil([&] {
+                return !media.busy() && (unmountsRun->load() != 0 || !media.errorMessage().isEmpty());
+            });
             const QString ejectText = "USB Stick QUEUED is not ejected: Seabass is copying tracks to it. Eject it "
                                       "when the copy is done, or cancel the copy first.";
             if (unmountsRun->load() != 0 || media.errorMessage() != ejectText) {
@@ -2100,13 +2095,6 @@ int main(int argc, char **argv)
         {
             seabass::gui::MediaController media;
             media.detectNow();
-            const auto turn = [&](int rounds, const std::function<bool()> &done) {
-                for (int i = 0; i < rounds && !done(); ++i) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                }
-                return done();
-            };
             int owner = 0;
             std::atomic<int> reruns{0};
             seabass::application::CancellationToken stop;
@@ -2114,7 +2102,7 @@ int main(int argc, char **argv)
             assert(ticket.admitted());
             media.unmountStick(QStringLiteral("/dev/seabass-test-prefetched"));
             assert(media.errorMessage().isEmpty() && "a prefetch is no reason to refuse");
-            assert(turn(500, [&] { return stop.cancelled(); }) && "it is told to stop");
+            assert(seabass::tests::waitUntil([&] { return stop.cancelled(); }) && "it is told to stop");
             media.noteEjectHeldForTesting(QStringLiteral("/dev/seabass-test-prefetched"), QStringLiteral("PREFETCHED"),
                                           QStringLiteral("Preview"), false);
             assert(media.ejectHeldStickHas(QString::fromStdString(catalog)) && !media.ejectHeldStickHas(QStringLiteral("/elsewhere")));
@@ -2123,14 +2111,14 @@ int main(int argc, char **argv)
                 prefetches.stickGone(seabass::pathToUtf8(stick));
                 // Aborts here if the eject still waits; an ordinary end of
                 // the test would wait for it too.
-                assert(turn(500, [&] { return unmountsRun->load() == 1 && !media.busy(); })
+                assert(seabass::tests::waitUntil([&] { return unmountsRun->load() == 1 && !media.busy(); })
                        && "pulled: the eject ends while the prefetch still reads");
             } else if (how != "hangs") {
-                turn(20, [] { return false; });
+                seabass::tests::waitUntil([] { return false; }, 300);
                 assert(unmountsRun->load() == 0 && "and waited for");
                 ticket.release();
             }
-            assert(turn(1000, [&] { return unmountsRun->load() == 1 && !media.busy(); }) && "then the eject runs");
+            assert(seabass::tests::waitUntil([&] { return unmountsRun->load() == 1 && !media.busy(); }) && "then the eject runs");
             assert(!startedMeanwhile->load() && "no other starts meanwhile");
             assert(reruns.load() == (how == "fails" ? 1 : 0));
             ticket.release();

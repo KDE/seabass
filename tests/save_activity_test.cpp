@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "gui/edit/save_activity.hpp"
+#include "hang_limit.hpp"
 
 using namespace std::chrono_literals;
 namespace activity = seabass::gui::save_activity;
@@ -98,7 +99,7 @@ int main()
             std::unique_lock<std::mutex> guard(beganLock);
             beganHeard.wait(guard, [&] { return began; });
         }
-        assert(told.waitFor(1, 5000ms) && "a save with no progress says so");
+        assert(told.waitFor(1, seabass::tests::HangLimit) && "a save with no progress says so");
         {
             const std::lock_guard<std::mutex> guard(told.lock);
             const QString &text = told.messages.front();
@@ -109,7 +110,7 @@ int main()
         }
         const QString snap = activity::snapshot();
         assert(snap.contains(QStringLiteral("change 3 of 10")) && "a test that gives up can read the same from snapshot()");
-        assert(told.waitFor(2, 5000ms) && "and it says so again while the stall goes on");
+        assert(told.waitFor(2, seabass::tests::HangLimit) && "and it says so again while the stall goes on");
         gate.open();
         worker.join();
         assert(activity::snapshot().isEmpty() && "a save that has ended is not watched");
@@ -151,7 +152,7 @@ int main()
             }
             gate.wait();
         });
-        assert(told.waitFor(1, 5000ms) && "a wait that goes on is reported");
+        assert(told.waitFor(1, seabass::tests::HangLimit) && "a wait that goes on is reported");
         {
             const std::lock_guard<std::mutex> guard(told.lock);
             const QString &text = told.messages.front();

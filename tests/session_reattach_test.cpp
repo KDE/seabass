@@ -42,6 +42,7 @@
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/sync_controller.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "reused_address.hpp"
 #include "scratch_path.hpp"
 
@@ -59,11 +60,7 @@ namespace
 template<typename Controller>
 void waitUntilIdle(Controller &controller)
 {
-    QSignalSpy busy(&controller, &Controller::busyChanged);
-    for (int i = 0; i < 3000 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    assert(!controller.busy());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
 }
 
 // The page is left: its session is closed and freed (deleteLater, run

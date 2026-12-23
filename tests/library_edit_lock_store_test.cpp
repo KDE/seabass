@@ -30,6 +30,7 @@
 #include <unistd.h>
 #endif
 
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::local;
@@ -218,9 +219,8 @@ int main()
             _exit(0);
         }
         // Wait for the child's cookie to appear.
-        for (int i = 0; i < 200 && real.probe("CHILD-LIB", "parent").status == EditLockStatus::Free; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        seabass::tests::holdUntil("the case, until the child has taken its lock",
+                                  [&] { return real.probe("CHILD-LIB", "parent").status != EditLockStatus::Free; });
         auto held = real.probe("CHILD-LIB", "parent");
         assert(held.status == EditLockStatus::HeldByOther);
         assert(held.holder && held.holder->pid == child);

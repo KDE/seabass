@@ -51,6 +51,7 @@
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -79,11 +80,14 @@ void writeFile(const fs::path &path, const std::string &content)
     std::ofstream(path, std::ios::binary) << content;
 }
 
-// Events, deferred deletes included, until `done` or about 20 s.
+// Events, deferred deletes included, until `done`. The limit only ends a
+// hang; the caller's check says what did not come.
 template <typename Done>
 bool spinUntil(Done done)
 {
-    for (int i = 0; i < 2000; ++i) {
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QCoreApplication::processEvents(QEventLoop::AllEvents);
         if (done()) {

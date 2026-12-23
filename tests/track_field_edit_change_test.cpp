@@ -59,6 +59,7 @@
 
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -1244,8 +1245,8 @@ int main(int argc, char **argv)
 #endif
             sweeper.setProcessEnvironment(sweeperEnv);
             sweeper.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--sweep-stale-read-copies")});
-            assert(sweeper.waitForStarted(10000) && "the second process started");
-            assert(sweeper.waitForFinished(60000) && sweeper.exitCode() == 0 && "it ran the sweep");
+            assert(sweeper.waitForStarted(seabass::tests::HangLimitMs) && "the second process started");
+            assert(sweeper.waitForFinished(seabass::tests::HangLimitMs) && sweeper.exitCode() == 0 && "it ran the sweep");
         }
         assert(!fs::exists(swept) && "the second process took the copy left in the shared folder");
         (void)buildStickPathIndex(s.pioneerQ(), s.engineQ());

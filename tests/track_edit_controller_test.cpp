@@ -45,6 +45,7 @@
 
 #include "fixture_copy.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -68,17 +69,7 @@ private:
     QString m_id;
 };
 
-// Waits for `done` by the signal that can make it true, never by sleeping:
-// each wait returns as soon as `signal` fires, and gives up after a minute.
-template <typename Object, typename Signal>
-bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
-{
-    QSignalSpy spy(object, signal);
-    for (int i = 0; i < 12 && !done(); ++i) {
-        spy.wait(5000);
-    }
-    return done();
-}
+using seabass::tests::waitFor;
 
 // This process's read copies (#110) in the temporary folder, by name.
 std::set<std::string> ownReadCopies()
@@ -215,7 +206,7 @@ int main(int argc, char **argv)
         });
         auto *held = new TrackEditController;
         held->lookUpTrack(pioneer, engine, file);
-        assert(entered.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+        assert(entered.get_future().wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         const auto start = std::chrono::steady_clock::now();
         delete held;
         const auto took = std::chrono::steady_clock::now() - start;
@@ -294,7 +285,7 @@ int main(int argc, char **argv)
         });
         TrackEditController switching;
         switching.lookUpTrack(pioneer, engine, file);
-        assert(entered.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+        assert(entered.get_future().wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         switching.lookUpTrack(QString(), QString(), file);
         assert(switching.commentLimit().value(QStringLiteral("reading")).toBool() && "while the old read runs");
         TrackEditController::setIndexBuildGateForTesting({});
@@ -360,7 +351,7 @@ int main(int argc, char **argv)
         });
         TrackEditController running;
         running.readIndex(pioneer, engine);
-        assert(entered.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+        assert(entered.get_future().wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         assert(running.indexReading() && running.indexBuildsForTesting() == 1);
         running.invalidate();
         assert(running.indexReading() && "a read is under way");

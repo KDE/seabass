@@ -33,6 +33,7 @@
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -123,7 +124,7 @@ int main(int argc, char **argv)
         }
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->undoLastSave();
-        assert(finished.wait(60000) && "the undo finishes");
+        assert(finished.wait(seabass::tests::HangLimitMs) && "the undo finishes");
         QVariantMap summary = finished.takeFirst().at(0).toMap();
         // Found on the stick, nothing proves the files are Seabass's own
         // except those already as the undo ends on them: one question,
@@ -131,7 +132,7 @@ int main(int argc, char **argv)
         if (!summary.value("undoQuestion").toString().isEmpty()) {
             assert(summary.value("undoQuestion").toString().contains("Seabass can't tell whether"));
             session->undoLastSaveOverAsked();
-            assert(finished.wait(60000) && "the undo after the yes finishes");
+            assert(finished.wait(seabass::tests::HangLimitMs) && "the undo after the yes finishes");
             summary = finished.takeFirst().at(0).toMap();
         }
         assert(summary.value("error").toString().isEmpty());
@@ -157,7 +158,7 @@ int main(int argc, char **argv)
         const std::string anlzBefore = read(stick.anlz);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->undoLastSave();
-        assert(finished.wait(60000) && "the undo finishes");
+        assert(finished.wait(seabass::tests::HangLimitMs) && "the undo finishes");
         const QString error = finished.takeFirst().at(0).toMap().value("error").toString();
         std::cout << "  case 2 said: " << error.toStdString() << "\n";
         assert(error.contains(QStringLiteral("20990101T000000-gone-since")) && "it names the record gone");
