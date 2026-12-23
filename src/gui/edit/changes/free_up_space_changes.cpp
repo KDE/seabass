@@ -234,10 +234,13 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
         return leaveForPull();
     }
     if (!catalogs.failed.empty()) {
-        return leaveAll(QStringLiteral("No file was deleted: this stick has a %1 library that could not be read, so "
+        const QString why = catalogs.unlookable.empty()
+            ? QString()
+            : QStringLiteral(" (%1)").arg(QString::fromStdString(catalogs.unlookable.front()));
+        return leaveAll(QStringLiteral("No file was deleted: the %1 library on this stick could not be read%2, so "
                                        "there is no way to tell whether it still needs the files. Check the stick in "
                                        "Library Health, then save again.")
-                            .arg(QString::fromStdString(catalogs.failed.front())));
+                            .arg(QString::fromStdString(catalogs.failed.front()), why));
     }
 
     // Only what the stick's own list still names goes: the list is read

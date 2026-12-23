@@ -9,6 +9,7 @@
 #include <filesystem>
 
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -69,14 +70,27 @@ StickCatalogRead readAllStickCatalogsAt(const std::string &libraryPath, LibraryC
         }
     };
 
-    std::error_code ec;
-    if (fs::exists(pioneerRoot / "rekordbox" / "export.pdb", ec)) {
+    // A database that cannot be looked at may well be there: a failed read,
+    // never "no such library".
+    auto lookFor = [&](const char *format, const fs::path &database) {
+        const infrastructure::Looked looked = infrastructure::lookAt(database);
+        if (looked.cannotTell()) {
+            result.failed.emplace_back(format);
+            result.unlookable.push_back(pathToUtf8(database) + " (" + looked.error.message() + ")");
+        }
+        return looked;
+    };
+
+    if (lookFor("rekordbox", pioneerRoot / "rekordbox" / "export.pdb").presence == infrastructure::Presence::There) {
         read("rekordbox", pathToUtf8(pioneerRoot), result.catalogs.rekordbox);
     }
-    if (fs::exists(infrastructure::engine::engineMainDatabasePath(root), ec)) {
+    if (lookFor("engine", infrastructure::engine::engineMainDatabasePath(root)).presence
+        == infrastructure::Presence::There) {
         read("engine", pathToUtf8(infrastructure::engine::engineLibraryPath(root)), result.catalogs.engine);
     }
-    if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pathToUtf8(pioneerRoot))) {
+    const fs::path oneLibrary = pathFromUtf8(
+        infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot)));
+    if (lookFor("onelibrary", oneLibrary).isFile()) {
         read("onelibrary", pathToUtf8(pioneerRoot), result.catalogs.oneLibrary);
     }
     return result;

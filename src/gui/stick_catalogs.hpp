@@ -27,6 +27,9 @@ struct StickCatalogRead
     // protects". A caller about to delete files must refuse on a
     // non-empty list rather than proceed with partial knowledge.
     std::vector<std::string> failed;
+    // For those of `failed` whose database could not even be looked at:
+    // "<path> (<why>)".
+    std::vector<std::string> unlookable;
 };
 
 // Reads every catalog present on the stick that `libraryPath` belongs

@@ -86,6 +86,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using seabass::gui::DeletePendingFilesChange;
 using seabass::gui::PruneStaleBackupsChange;
@@ -772,6 +773,43 @@ int main(int argc, char **argv)
         check(notes.contains(QStringLiteral("The stick could not be reached during the save: 2 backups were not deleted")),
               "11: the note says the stick could not be reached: " + notes.toStdString());
         check(!notes.contains(QStringLiteral("could not be deleted")), "11: not counted as failed: " + notes.toStdString());
+    }
+
+    // Case 13: a library that cannot be looked at may still need the files.
+    const std::pair<const char *, fs::path> unseen[] = {
+        {"m.db", fs::path("Engine Library") / "Database2" / "m.db"},
+        {"exportLibrary.db", fs::path("PIONEER") / "rekordbox" / "exportLibrary.db"},
+        {"export.pdb", fs::path("PIONEER") / "rekordbox" / "export.pdb"},
+    };
+    for (const auto &[name, database] : unseen) {
+        const std::string what = std::string("13 ") + name + ": ";
+        const Stick stick = freshStick(scratch, std::string("STICK13-") + name);
+        // A second library that reads, so that one is seen.
+        if (std::string(name) == "export.pdb") {
+            fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs" / "engine",
+                     stick.root / "Engine Library", fs::copy_options::recursive);
+        }
+        setStick((std::string("thirteen-") + name).c_str());
+        const std::string a = plantFile(stick.root / "Contents" / "orphan a.mp3");
+        PendingDeletionManifest(seabass::pathToUtf8(stick.manifest), seabass::pathToUtf8(stick.root)).append(entryFor(a));
+        const QString pioneer = pathToQString(stick.pioneer);
+        const QString libraryId = registry->libraryIdForPath(pioneer);
+        LibraryEditSession *session =
+            registry->openSession(libraryId, QStringLiteral("STICK13"), pioneer, QString());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(a)})),
+              what + "staged");
+        fs::create_directories((stick.root / database).parent_path());
+        if (seabass::testing::makeUnlookable(stick.root / database)) {
+            session->save();
+            const QVariantMap summary = waitForSave(finished);
+            const QString said = summary.value("error").toString() + summary.value("notes").toString();
+            check(fs::exists(seabass::pathFromUtf8(a)), what + "no file is deleted");
+            check(listed(stick) == std::set<std::string>{a}, what + "the list keeps it");
+            check(said.contains(QStringLiteral("No file was deleted")) && said.contains(QString::fromLatin1(name)),
+                  what + "the summary names what could not be read: " + said.toStdString());
+        }
+        registry->closeSession(libraryId);
     }
 
     fs::remove_all(scratch);
