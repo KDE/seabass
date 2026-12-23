@@ -1113,6 +1113,18 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             saidYesTo.insert(key);
         }
         store.setMoveBackChanged(std::move(saidYesTo));
+        // Nor is a file replaced that turns out damaged only now: the next
+        // press asks about it (#428). One replaced by a newer backup of this
+        // undo stays so, as at any other stop. A database's logs go with it.
+        if (m_cutOffMode) {
+            std::set<std::string> known = m_uncopied;
+            for (const std::string &file : uncopied) {
+                for (const char *log : {"-wal", "-shm", "-journal"}) {
+                    known.insert(application::normalizedPathKey(file + log));
+                }
+            }
+            store.setMayReplaceDamaged(std::move(known));
+        }
         // A damaged file has no copy to go back to, so with one every backup
         // is checked before anything is replaced (#428). Should the file read
         // again by the time it is replaced, restore() copies it right then,
@@ -1209,6 +1221,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                      "from before that save in Manage Backups.");
                 return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped: that save moved %1 to %2, and now %3%4")
                                                   .arg(place(stuck->from), place(stuck->to), now, keptNothing));
+            }
+            if (const std::string &file = store.lastRestoreFoundDamaged(); !file.empty()) {
+                ctx.log().record("undo: stopped at backup " + at.toStdString() + ", " + file + " does not read any more: "
+                                 + store.lastRestoreError());
+                return ChangeOutcome::failure(
+                    QStringLiteral("Undo Last Save stopped: Seabass can't read %1 any more.%2 Press Undo Last Save again: "
+                                   "Seabass then asks before it replaces what it can't read.")
+                        .arg(namedOnStick({file}, root),
+                             restored == 0 ? QStringLiteral(" Nothing was changed.") : keptNothing));
             }
             const auto &room = store.lastRestoreShortOfRoom();
             if (!m_keepWrittenTimes && (room || store.lastRestoreBackupUnreadable())) {

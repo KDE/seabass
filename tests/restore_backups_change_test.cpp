@@ -893,6 +893,47 @@ int main()
     }
     std::cout << "case 25 (backups in two folders: refused, and said why) OK\n";
 
+    // 26. After a cut-off save, export.pdb stops reading when the undo makes
+    //     its own copy of it, the newer backup being back already: not
+    //     replaced, and the newer one's file goes back too. Any other undo
+    //     goes on over it, as before (#295).
+    for (const bool afterCutOff : {true, false}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_at_the_copy");
+        const SavedStick saved(scratch.path);
+        const auto runOnce = [&](const seabass::gui::UndoAsked &yes) {
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {},
+                            seabass::gui::pathToQString(saved.pioneer), {});
+            const auto change = std::make_shared<RestoreBackupsChange>(saved.backups);
+            if (afterCutOff) {
+                change->compareAfterCutOff({}, false);
+                change->allowOver(yes);
+            }
+            return runSaveLoop({change}, ctx);
+        };
+        // Nothing tells what that save wrote, so both files are asked about.
+        const seabass::gui::UndoAsked yes = afterCutOff ? runOnce({}).undoAsk : seabass::gui::UndoAsked{};
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            const bool bad = path == seabass::pathToUtf8(saved.pdb) && read(saved.pdb) == "pdb-after" && read(saved.anlz) == "anlz-before";
+            return bad ? std::optional<std::size_t>(3) : std::nullopt;
+        };
+        const SaveLoopResult result = runOnce(yes);
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        const bool right = afterCutOff
+            ? yes.size() == 2 && read(saved.pdb) == "pdb-after" && read(saved.anlz) == "anlz-after"
+                && result.error.contains(QStringLiteral("Seabass can't read the rekordbox library any more. Nothing it had "
+                                                        "restored was kept. Press Undo Last Save again"))
+            : result.error.isEmpty() && read(saved.pdb) == "pdb-before" && read(saved.anlz) == "anlz-before"
+                && result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("One file was damaged on the stick (export.pdb)"));
+        if (!right) {
+            std::cerr << "FAILED: a file damaged at the undo's own copy of it, " << (afterCutOff ? "" : "not ")
+                      << "after a cut-off save: \"" << read(saved.pdb) << "\" \"" << read(saved.anlz) << "\" "
+                      << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 26 (a file that is damaged by the time the undo copies it) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }

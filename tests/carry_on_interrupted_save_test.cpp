@@ -4352,6 +4352,45 @@ int main(int argc, char **argv)
                       + again.value("error").toString().toStdString());
             std::cout << "case 35j (readable again after the yes: asked again) done\n";
         }
+        // 35k. It stops reading only when the undo makes its own copy of it,
+        //      after a yes to a file that did read: nothing is replaced, and
+        //      the next press asks.
+        {
+            Stick stick(scratch / "thirty-five-k");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35k"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35k");
+            const std::string cut = read(db);
+            bool copying = false;
+            const testing::ReadStops stops([&, stop = damage(db)](const fs::path &asked) -> std::optional<std::size_t> {
+                for (const auto &entry : fs::directory_iterator(stick.root / "Seabass" / "backups")) {
+                    copying = copying || pathToUtf8(entry.path().filename()).ends_with("-pre-restore");
+                }
+                return copying ? stop(asked) : std::nullopt;
+            });
+            const QString doubt = undo(session).value("undoQuestion").toString();
+            check(!copying && !doubt.isEmpty() && !doubt.contains(QStringLiteral("can't read")),
+                  "case 35k: asked while it reads: " + doubt.toStdString());
+            QSignalSpy stopped(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QVariantMap first = finishOne(stopped);
+            const QString error = first.value("error").toString();
+            check(copying && first.value("undoQuestion").toString().isEmpty()
+                      && error.contains(QStringLiteral("Undo Last Save stopped: Seabass can't read the Engine library any more. "
+                                                       "Nothing was changed. Press Undo Last Save again: Seabass then asks "
+                                                       "before it replaces what it can't read.")),
+                  "case 35k: stopped: " + error.toStdString());
+            check(read(db) == cut && stick.lines() == std::vector<int>{1, 0, 0} && session->canUndo(),
+                  "case 35k: nothing is replaced, the undo stays on offer");
+            const QString asked = undo(session).value("undoQuestion").toString();
+            check(asked.startsWith(QStringLiteral("Seabass can't read the Engine library any more.")) && read(db) == cut,
+                  "case 35k: the next press asks: " + asked.toStdString());
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QString undone = finishOne(finished).value("error").toString();
+            check(undone.isEmpty() && rowsOf(db) == "before " && stick.asBefore(),
+                  "case 35k: yes: undone (" + rowsOf(db) + "): " + undone.toStdString());
+            std::cout << "case 35k (damaged while the undo copies it: nothing replaced, then asked) done\n";
+        }
         // 35c. A guard, green without #428 too: Undo refused with the same
         //      words before.
         //      Held open by another program is not damaged: refused as ever.

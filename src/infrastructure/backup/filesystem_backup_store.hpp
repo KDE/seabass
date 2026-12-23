@@ -264,6 +264,12 @@ public:
     // the save put it whatever its size is now. Any other file of another
     // size than the save moved is refused.
     void setMoveBackChanged(std::set<std::string> pathKeys) { m_moveBackChanged = std::move(pathKeys); }
+    // The only files, by normalizedPathKey, that restore() may replace or
+    // remove though they are damaged and it has no copy of them. Another one
+    // refuses it before it writes anything (#428). Without a list, any may.
+    void setMayReplaceDamaged(std::set<std::string> pathKeys) { m_mayReplaceDamaged = std::move(pathKeys); }
+    // That other file, when it made the last restore() refuse.
+    const std::string &lastRestoreFoundDamaged() const { return m_lastRestoreFoundDamaged; }
     // Test seam: called in restore() before each file it moves back
     // (#103), with the directory of the pre-restore record the move is
     // noted in and the move's place in the restore's order (0 first). A
@@ -404,6 +410,8 @@ private:
     std::vector<std::string> m_lastRestoreKept;
     std::vector<std::string> m_lastRestoreUncopied;
     std::set<std::string> m_moveBackChanged;
+    std::optional<std::set<std::string>> m_mayReplaceDamaged;
+    std::string m_lastRestoreFoundDamaged;
     // What restore() looks at before it asks for room, reads the checksums and
     // writes: the record, its archive, the moves and what it will overwrite.
     // Reads only. With `after`, for mayRestoreAll(), nothing is logged either.

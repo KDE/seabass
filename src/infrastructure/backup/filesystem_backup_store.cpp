@@ -1870,6 +1870,7 @@ void FilesystemBackupStore::forgetLastRestore()
     m_lastRestoreLeftMoves = false;
     m_lastRestoreKept.clear();
     m_lastRestoreUncopied.clear();
+    m_lastRestoreFoundDamaged.clear();
 }
 
 bool FilesystemBackupStore::restore(const std::string &id)
@@ -2174,6 +2175,10 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // Any other file that does not read still refuses the restore.
         const auto damaged = [this, &dir](const std::string &file) {
             if (damageReading(file).empty() || !recordStillThere(dir)) {
+                return false;
+            }
+            if (m_mayReplaceDamaged && !m_mayReplaceDamaged->contains(application::normalizedPathKey(file))) {
+                m_lastRestoreFoundDamaged = file;
                 return false;
             }
             m_lastRestoreUncopied.push_back(file);
