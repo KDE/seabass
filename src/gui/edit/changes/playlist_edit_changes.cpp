@@ -5173,6 +5173,12 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         // pairing goes along. By the id AND the place, or by the path the
         // pairing was made for (a folder put back).
         std::map<std::pair<std::string, std::int64_t>, std::string> landed;
+        // #411: the folders whose Engine playlist is gone, and where they go.
+        // Nothing of Engine's can say then which child is theirs, another
+        // playlist at the old or the new place neither, so an unclear one
+        // stays unclear there: the pairing's path goes along, or the child
+        // would pass for a playlist of the user's.
+        std::map<std::pair<std::string, std::int64_t>, std::string> engineGone;
         std::string oldPath;
         for (const auto &t : m_playlist) {
             oldPath += (oldPath.empty() ? "" : "/") + t;
@@ -5219,6 +5225,10 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                             return list.path == at && (list.id == pair.engineId || pair.enginePath == at);
                         })) {
                         landed.emplace(std::pair{pair.format, pair.folderId}, at);
+                    } else if (std::none_of(lists.begin(), lists.end(), [&](const auto &list) {
+                                   return list.id == pair.engineId;
+                               })) {
+                        engineGone.emplace(std::pair{pair.format, pair.folderId}, at);
                     }
                 }
             };
@@ -5246,6 +5256,20 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 land("onelibrary", oneLibraryPlan, pioneerTreeOf(writer.playlistTree()));
                 ask("onelibrary", oneLibraryPlan, pioneerTreeOf(writer.playlistTree()),
                     [&](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); });
+            }
+            // #411: the folder's child in the other Pioneer library keeps its
+            // pairing too. Alone without one it would pass for a playlist of
+            // its own, and be made a second time beside the unclear child.
+            std::set<std::int64_t> unclearEngine;
+            for (const auto &pair : children->pairs) {
+                if (unclear.contains({pair.format, pair.folderId})) {
+                    unclearEngine.insert(pair.engineId);
+                }
+            }
+            for (const auto &pair : children->pairs) {
+                if (unclearEngine.contains(pair.engineId)) {
+                    unclear.insert({pair.format, pair.folderId});
+                }
             }
         }
         if (pdbPlan.write) {
@@ -5320,6 +5344,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             for (auto &p : children->pairs) {
                 if (const auto at = landed.find({p.format, p.folderId}); at != landed.end()) {
                     p.enginePath = at->second;
+                } else if (const auto to = engineGone.find({p.format, p.folderId});
+                           to != engineGone.end()) {
+                    p.enginePath = to->second;
                 }
             }
             if (enginePlan.write) {

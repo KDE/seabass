@@ -1533,14 +1533,29 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture)
     int unclearStates = 0;
     int clearStates = 0;
     int saves = 0;
+    int folderMoves = 0;
     for (const std::string folder : {"same", "renamed", "moved"}) {
-        for (const std::string child : {"same", "renamed"}) {
-            for (const std::string engine : {"same", "renamed", "moved", "gone", "another there"}) {
+        for (const std::string child : {"same", "renamed", "renamed in rekordbox only"}) {
+            // The folder elsewhere leaves both libraries' child unclear.
+            const bool oneOnly = child == "renamed in rekordbox only";
+            if (oneOnly && folder != "same") {
+                continue;
+            }
+            for (const std::string engine : {"same", "renamed", "moved", "gone", "another there", "gone, another there",
+                                             "gone, another where the folder goes"}) {
+                if (engine.starts_with("gone, ") && folder != "same") {
+                    continue;
+                }
                 const std::string state = "folder " + folder + ", child " + child + ", Engine's " + engine;
                 CrateStick stick(base, "states");
                 stick.addToChild("Crate tracks", "a03.mp3", A03);
                 if (child == "renamed") {
                     stick.renameChild("Mine");
+                } else if (oneOnly) {
+                    infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+                    const auto tree = rows.playlistTree();
+                    assert(rows.renamePlaylist(CrateStick::idIn(tree, CrateStick::idIn(tree, 0, "Crate"), "Crate tracks"), "Mine"));
+                    assert(rows.commit());
                 }
                 if (folder == "renamed") {
                     stick.renameFolder("Box");
@@ -1563,8 +1578,13 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture)
                     auto crate = *db.root_playlist_by_name("Crate");
                     if (engine == "renamed") {
                         crate.set_name("Box");
-                    } else if (engine == "gone") {
+                    } else if (engine.starts_with("gone")) {
                         db.remove_playlist(crate);
+                        if (engine != "gone") {
+                            auto other = engine == "gone, another there" ? db.create_root_playlist("Crate")
+                                                                         : db.create_root_playlist("A").create_sub_playlist("Crate");
+                            other.add_track_back(db.tracks_by_relative_path(std::string("../Contents/") + A03).front());  // narrow-ok: ASCII fixture name, as Engine stores it
+                        }
                     } else {
                         if (folder == "same") {
                             crate.set_name("Old");
@@ -1581,7 +1601,24 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture)
                     continue;
                 }
                 ++unclearStates;
-                const auto pairsBefore = stick.pairs();
+                // The pairings that cannot be told: a clear one may follow
+                // its folder, or be dropped with it.
+                auto pairsBefore = stick.pairs();
+                if (oneOnly) {
+                    std::erase_if(pairsBefore, [](const auto &p) { return p.format != "rekordbox"; });
+                }
+                // What a refused Follow says, from its reason on: the same
+                // as the conflict, whichever library it names first.
+                const auto reasonIn = [](QString text) {
+                    text.replace(QStringLiteral("So it changes neither."), QStringLiteral("So nothing was changed."));
+                    const auto at = text.indexOf(QStringLiteral("Seabass cannot tell it is still that playlist: "));
+                    return at < 0 ? QString() : text.mid(at);
+                };
+                std::set<QString> reasons;
+                for (const auto &conflict : stick.conflicts()) {
+                    reasons.insert(reasonIn(conflict.text));
+                }
+                int follows = 0;
                 const auto copiesBefore = stick.copiesOfCrate();
                 // Every follow, and Browse's own: the folder moved, a track
                 // added to the playlist at its path, a playlist deleted.
@@ -1630,6 +1667,27 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture)
                         std::cout << "FAILED " << state << ": " << what << (kept ? "" : ": the pairing is dropped")
                                   << (noSecond ? "" : ": a second copy of Crate's tracks") << "\n";
                     }
+                    // The pairing names the folder's new place when Engine's
+                    // playlist is there too, or gone. Else it names the
+                    // place it was made for.
+                    if (what == "move the folder" && folder == "same" && mayHave == 0) {
+                        const std::string expected = engine == "moved" || engine.starts_with("gone") ? "A/Crate" : "Crate";
+                        ++folderMoves;
+                        if (!result.error.isEmpty() || pairs.empty()
+                            || !std::all_of(pairs.begin(), pairs.end(), [&](const auto &p) { return p.enginePath == expected; })) {
+                            ++failures;
+                            std::cout << "FAILED " << state << ": " << what << ": the pairing does not name " << expected << "\n";
+                        }
+                    }
+                    // "Inner" is another playlist, refused or not for its own reasons.
+                    if (what.starts_with("follow ") && what.find("/Inner") == std::string::npos && mayHave == 0) {
+                        ++follows;
+                        if (!result.error.isEmpty() && !reasons.contains(reasonIn(result.error))) {
+                            ++failures;
+                            std::cout << "FAILED " << state << ": " << what << " is refused in other words: "
+                                      << result.error.toStdString() << "\n";
+                        }
+                    }
                     return kept && noSecond && result.error.isEmpty() && !result.appliedIds.empty();
                 };
                 const std::size_t firstActs = acts(stick).size();
@@ -1650,14 +1708,18 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture)
                     }
                     fs::remove_all(once.root);
                 }
+                if (follows == 0) {
+                    ++failures;
+                    std::cout << "FAILED " << state << ": no Follow was tried\n";
+                }
                 fs::remove_all(stick.root);
             }
         }
     }
     fs::remove_all(base.root);
-    std::cout << unclearStates << " states cannot be told, " << clearStates << " can, " << saves << " saves, " << failures
-              << " wrong\n";
-    return failures + (unclearStates < 15 ? 1 : 0);
+    std::cout << unclearStates << " states cannot be told, " << clearStates << " can, " << saves << " saves, " << folderMoves
+              << " folders moved, " << failures << " wrong\n";
+    return failures + (unclearStates < 26 || folderMoves < 14 ? 1 : 0);
 }
 
 int main(int argc, char **argv)
