@@ -12,7 +12,9 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -63,7 +65,8 @@ StickPerformanceHistory::StickPerformanceHistory(fs::path path) : m_path(std::mo
 std::vector<StickPerformanceRecord> StickPerformanceHistory::readAll() const
 {
     std::vector<StickPerformanceRecord> records;
-    std::ifstream in(m_path);
+    const std::optional<std::string> bytes = infrastructure::readWholeFile(m_path);
+    std::istringstream in(bytes.value_or(std::string()));
     std::string line;
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') {
@@ -99,6 +102,15 @@ std::vector<StickPerformanceRecord> StickPerformanceHistory::readAll() const
         }
     }
     return records;
+}
+
+std::vector<StickPerformanceRecord> StickPerformanceHistory::readForRewrite() const
+{
+    std::string why;
+    if (!infrastructure::lookAt(m_path).notThere() && !infrastructure::readWholeFile(m_path, &why)) {
+        throw std::runtime_error("left as it is, could not read " + pathToUtf8(m_path) + ": " + why);
+    }
+    return readAll();
 }
 
 void StickPerformanceHistory::writeAll(const std::vector<StickPerformanceRecord> &records) const
@@ -160,7 +172,7 @@ void capStick(std::vector<StickPerformanceRecord> &records, const std::string &s
 
 void StickPerformanceHistory::append(const StickPerformanceRecord &record)
 {
-    auto records = readAll();
+    auto records = readForRewrite();
     records.push_back(record);
     capStick(records, record.stickIdentifier);
     writeAll(records);
@@ -171,7 +183,7 @@ void StickPerformanceHistory::adoptLegacyRecords(const std::string &legacyIdenti
     if (legacyIdentifier.empty() || identifier.empty() || legacyIdentifier == identifier) {
         return;
     }
-    auto records = readAll();
+    auto records = readForRewrite();
     bool moved = false;
     for (auto &r : records) {
         if (r.stickIdentifier == legacyIdentifier) {
@@ -187,7 +199,7 @@ void StickPerformanceHistory::adoptLegacyRecords(const std::string &legacyIdenti
 
 void StickPerformanceHistory::setLatestWearState(const std::string &stickIdentifier, const std::string &wearState)
 {
-    auto records = readAll();
+    auto records = readForRewrite();
     for (auto it = records.rbegin(); it != records.rend(); ++it) {
         if (it->stickIdentifier == stickIdentifier) {
             it->wearState = wearState;

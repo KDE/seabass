@@ -6995,6 +6995,7 @@ add_test(NAME rekordbox_settings_test COMMAND rekordbox_settings_test)
 # real (scratch) files ---
 
 add_executable(stick_performance_test
+    src/infrastructure/local/stick_performance_history.cpp
     tests/stick_performance_test.cpp
 )
 target_link_libraries(stick_performance_test PRIVATE seabass_core_testing)

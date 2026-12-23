@@ -64,6 +64,9 @@ public:
 
 private:
     std::vector<StickPerformanceRecord> readAll() const;
+    // readAll() for a caller that writes the file back: throws when it is
+    // there and cannot be read.
+    std::vector<StickPerformanceRecord> readForRewrite() const;
     void writeAll(const std::vector<StickPerformanceRecord> &records) const;
 
     std::filesystem::path m_path;

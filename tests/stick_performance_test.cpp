@@ -7,6 +7,9 @@
 #include <iostream>
 
 #include "domain/stick_performance.hpp"
+#include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/whole_file.hpp"
+#include "scratch_path.hpp"
 
 using namespace seabass::domain;
 
@@ -327,6 +330,34 @@ int main()
         assert(unmeasured.summary.find("different port") == std::string::npos);
         assert(unmeasured.summary.find("Nothing was measured") != std::string::npos);
         std::cout << "case 10 (trend over earlier measurements) OK\n";
+    }
+
+    {
+        // #415: a history that cannot be read is left as it is, not replaced
+        // by one measurement.
+        using seabass::infrastructure::local::StickPerformanceHistory;
+        const auto file = seabass::testing::scratchRoot() / "stick-performance-415.tsv";
+        std::filesystem::remove(file);
+        StickPerformanceHistory history(file);
+        seabass::infrastructure::local::StickPerformanceRecord record;
+        record.stickIdentifier = "stick";
+        record.score = 80;
+        history.append(record);
+        history.append(record);
+        seabass::infrastructure::readStopsAtForTesting() = [](const std::string &) {
+            return std::optional<std::size_t>(0);
+        };
+        bool refused = false;
+        try {
+            history.append(record);
+        } catch (const std::exception &) {
+            refused = true;
+        }
+        seabass::infrastructure::readStopsAtForTesting() = {};
+        assert(refused);
+        assert(history.forStick("stick").size() == 2);
+        std::filesystem::remove(file);
+        std::cout << "case 11 (an unreadable history is not replaced) OK\n";
     }
 
     std::cout << "All stick_performance tests passed.\n";
