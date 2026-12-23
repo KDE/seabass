@@ -223,6 +223,8 @@ public:
         bool gone = false;
         std::vector<infrastructure::local::KeptAnalysisFileInfo> files;
         bool included = false;
+        // Kept files that are no entry: nothing to restore from them.
+        bool damaged = false;
         std::uint64_t bytes() const;
     };
     struct Listing

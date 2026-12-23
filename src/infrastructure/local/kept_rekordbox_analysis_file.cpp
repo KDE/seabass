@@ -26,6 +26,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -171,15 +172,10 @@ std::optional<std::string> readWholeFile(const fs::path &file, std::string *prob
         *problem = "is " + std::to_string(size) + " bytes, far more than an entry holds";
         return std::nullopt;
     }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        *problem = "cannot be opened";
-        return std::nullopt;
-    }
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad() || bytes.size() != size) {
-        *problem = "cannot be read whole";
-        return std::nullopt;
+    std::string why;
+    std::optional<std::string> bytes = infrastructure::readWholeFile(file, &why);
+    if (!bytes) {
+        *problem = "cannot be read whole: " + why;
     }
     return bytes;
 }
@@ -639,6 +635,32 @@ std::vector<fs::path> entryFilesIn(const fs::path &dir, const std::string &suffi
     return files;
 }
 
+// Whether the entry's file, read whole, is no entry. Not one a newer
+// Seabass wrote, nor one past what is read.
+bool readWholeAndBad(const fs::path &file)
+{
+    std::string problem;
+    const std::optional<std::string> bytes = readWholeFile(file, &problem);
+    if (!bytes) {
+        return false;
+    }
+    std::istringstream in(*bytes);
+    std::string text;
+    if (!gunzip(in, false, MaxText, &text, &problem)) {
+        return text.size() <= MaxText;
+    }
+    const std::string_view first = std::string_view(text).substr(0, text.find('\n'));
+    const std::vector<std::string_view> fields = splitTabs(first);
+    int version = 0;
+    if (fields.size() >= 2 && fields[0] == Magic) {
+        const auto [end, error] = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), version);
+        if (error == std::errc() && version > KeptRekordboxAnalysisFormatVersion) {
+            return false;
+        }
+    }
+    return parseKeptRekordboxAnalysis(text).status == KeptRekordboxAnalysisLookup::Status::Damaged;
+}
+
 }  // namespace
 
 std::vector<KeptAnalysisFileInfo> listKeptRekordboxAnalyses(const fs::path &stickRoot, std::string *error)
@@ -656,6 +678,8 @@ std::vector<KeptAnalysisFileInfo> listKeptRekordboxAnalyses(const fs::path &stic
         if (head) {
             info.trackFile = head->stickPath;
             info.readable = true;
+        } else {
+            info.damaged = readWholeAndBad(file);
         }
         const fs::path record = keptRekordboxRecordFileBeside(file);
         if (fs::exists(fs::symlink_status(record, ec))) {
@@ -760,11 +784,15 @@ std::vector<KeptAnalysisFileInfo> listKeptEngineAnalyses(const fs::path &stickRo
         std::error_code ec;
         info.bytes = fs::file_size(file, ec);
         std::string problem;
-        if (const auto text = readWholeFile(file, &problem)) {
-            const application::KeptEngineAnalysisLookup parsed = parseKeptEngineAnalysis(*text);
-            if (parsed.status == application::KeptEngineAnalysisLookup::Status::Found) {
-                info.trackFile = parsed.entry.trackFile;
-                info.readable = true;
+        if (!ec && info.bytes <= KeptEngineAnalysisMaxBytes) {
+            if (const auto text = readWholeFile(file, &problem)) {
+                const application::KeptEngineAnalysisLookup parsed = parseKeptEngineAnalysis(*text);
+                if (parsed.status == application::KeptEngineAnalysisLookup::Status::Found) {
+                    info.trackFile = parsed.entry.trackFile;
+                    info.readable = true;
+                } else {
+                    info.damaged = !parsed.foreign;
+                }
             }
         }
         out.push_back(std::move(info));

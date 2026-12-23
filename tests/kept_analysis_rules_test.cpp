@@ -141,8 +141,10 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
+#include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -2461,6 +2463,58 @@ int main(int argc, char **argv)
                 "12: nothing staged, nothing removed");
         registry->lockStore().forceRemove(libraryId.toStdString());
         std::cout << "case 12 (Free Up Space: every group unticked; a held lock refuses the tick and is reported) OK\n";
+    }
+
+    // 13. #423: a kept file read whole and found bad is offered for removal,
+    // apart from the others and unticked. One that could not be read whole,
+    // that a newer Seabass wrote or that is too large to read is not.
+    if (runs(27)) {
+        const fs::path root = testing::scratchRoot() / "kept_analysis_rules_damaged";
+        fs::remove_all(root);
+        const auto rekordboxFile = [&](const std::string &key, const std::string &bytes) {
+            const fs::path file = local::keptRekordboxAnalysisFile(root, key);
+            fs::create_directories(file.parent_path());
+            writeBytes(file, bytes);
+            return file;
+        };
+        const auto engineFile = [&](const std::string &key, const std::string &bytes) {
+            const fs::path file = local::keptEngineAnalysisFile(root, key);
+            fs::create_directories(file.parent_path());
+            writeBytes(file, bytes);
+            return file;
+        };
+        const fs::path bad = rekordboxFile("bad", "damaged");
+        const fs::path badEngine = engineFile("bad", "seabass-engine-analysis\t3\ndamaged");
+        std::string problem;
+        const std::optional<std::string> newer =
+            local::gzipBytes("seabass-rekordbox-analysis\t99\t/Contents/a.wav\nnewer\n", &problem);
+        require(newer.has_value(), "27: a newer entry is made: " + problem);
+        rekordboxFile("newer", *newer);
+        engineFile("newer", "seabass-engine-analysis\t4\nnewer\n");
+        const fs::path partial = rekordboxFile("partial", "damaged");
+        engineFile("partial", "seabass-engine-analysis\t3\ndamaged");
+        const fs::path large = rekordboxFile("large", "damaged");
+        fs::resize_file(large, 65u * 1024u * 1024u);
+        fs::resize_file(engineFile("large", "x"), 17u * 1024u * 1024u);
+        infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            const fs::path file = pathFromUtf8(path);
+            const bool stops = file.stem() == partial.stem() || file == local::keptEngineAnalysisFile(root, "partial");
+            return stops ? std::optional<std::size_t>(1) : std::nullopt;
+        };
+        const auto listing = KeptAnalysisSpaceController::listKept(pathToUtf8(root), std::string());
+        infrastructure::readStopsAtForTesting() = nullptr;
+        std::set<std::string> offered;
+        for (const auto &group : listing.groups) {
+            require(!group.included, "27: unticked");
+            for (const auto &file : group.files) {
+                offered.insert(file.file);
+            }
+        }
+        require(offered == std::set<std::string>{pathToUtf8(bad), pathToUtf8(badEngine)},
+                "27: the two read whole and bad are offered, and only they (" + std::to_string(offered.size()) + ")");
+        require(listing.unchecked.startsWith(QStringLiteral("6 kept original analyses")),
+                "27: the others are said: " + listing.unchecked.toStdString());
+        std::cout << "case 27 (Free Up Space: a damaged kept file can be removed, one not read cannot) OK\n";
     }
 
     std::cout << "kept_analysis_rules_test: all cases passed\n";

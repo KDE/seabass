@@ -65,6 +65,8 @@ namespace seabass::infrastructure::local
 {
 
 inline constexpr int KeptEngineAnalysisFormatVersion = 3;
+// A larger file is not read.
+inline constexpr std::uintmax_t KeptEngineAnalysisMaxBytes = 16u * 1024u * 1024u;
 
 // The file of a track's entry.
 std::filesystem::path keptEngineAnalysisFile(const std::filesystem::path &stickRoot, const std::string &pathKey);

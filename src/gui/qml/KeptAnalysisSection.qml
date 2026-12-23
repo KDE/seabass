@@ -35,11 +35,12 @@ ColumnLayout {
     visible: keptController.totalCount > 0 || keptController.uncheckedNote.length > 0
     // The tracks of the ticked groups that are on the stick: what the
     // page's confirmation warns about.
-    readonly property int includedOnStick: includedWhere(group => !group.gone)
+    readonly property int includedOnStick: includedWhere(group => !group.gone && !group.damaged)
     // The ticked tracks not on the stick under their name, and the ticked
     // player's analyses (Restore Engine's Analysis goes with them).
     readonly property int includedGone: includedWhere(group => group.gone)
-    readonly property int includedEngine: includedWhere(group => group.kind === "engine")
+    readonly property int includedEngine: includedWhere(group => group.kind === "engine" && !group.damaged)
+    readonly property int includedDamaged: includedWhere(group => group.damaged)
 
     function includedWhere(test) {
         let n = 0;
@@ -65,6 +66,11 @@ ColumnLayout {
     }
     function groupText(group) {
         const tracks = trackCountText(group.count);
+        if (group.damaged) {
+            return group.kind === "engine"
+                ? qsTr("Damaged: the player's analysis kept for %1, which cannot be restored").arg(tracks)
+                : qsTr("Damaged: the original analysis kept for %1, which cannot be restored").arg(tracks);
+        }
         if (group.gone) {
             if (group.kind === "engine") {
                 return qsTr("The player's analysis kept for %1 not on the stick under that name any more").arg(tracks);
@@ -101,6 +107,10 @@ ColumnLayout {
             parts.push(qsTr("%n of the kept original analyses are of tracks not on the stick under the name they "
                             + "were kept for any more. If a track was moved or renamed outside Seabass, its original "
                             + "analysis is lost too.", "", section.includedGone));
+        }
+        if (section.includedDamaged > 0) {
+            parts.push(qsTr("%n of the ticked kept original analyses are damaged and cannot be restored.", "",
+                            section.includedDamaged));
         }
         return parts.join("\n\n");
     }

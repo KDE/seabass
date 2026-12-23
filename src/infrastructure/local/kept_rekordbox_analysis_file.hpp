@@ -274,6 +274,10 @@ struct KeptAnalysisFileInfo
     std::uintmax_t bytes = 0;
     std::string trackFile;
     bool readable = false;
+    // Read whole and found to be no entry: nothing can be restored from
+    // it. Never set for a file that was not read, or is from a newer
+    // Seabass, or is too large to be read.
+    bool damaged = false;
     // A rekordbox entry's record, when it is there ("" otherwise): its
     // size is in `bytes`, and it goes with the entry wherever the entry
     // goes. `originKnown` is false where the record says the origin is

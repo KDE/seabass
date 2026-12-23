@@ -677,6 +677,8 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     // on the stick before, whoever made it.
     Group earlier{QStringLiteral("earlier"), false, {}, false};
     Group earlierGone{QStringLiteral("earlier"), true, {}, false};
+    Group rekordboxDamaged{QStringLiteral("rekordbox"), false, {}, false, true};
+    Group engineDamaged{QStringLiteral("engine"), false, {}, false, true};
     std::string error;
     // The kept files of one track share their name's stem (both are the
     // hash of its key).
@@ -703,6 +705,10 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     };
     for (auto &info : infrastructure::local::listKeptRekordboxAnalyses(root, &error)) {
         analysedAgain.insert(stemOf(info.file));
+        if (info.damaged) {
+            rekordboxDamaged.files.push_back(std::move(info));
+            continue;
+        }
         const std::optional<bool> known = goneOrNot(QStringLiteral("rekordbox"), info);
         if (!known) {
             continue;
@@ -724,7 +730,9 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     for (auto &info : analysedAgain.empty() ? std::vector<infrastructure::local::KeptAnalysisFileInfo>{}
                                             : infrastructure::local::listKeptEngineAnalyses(root, &engineError,
                                                                                             ofAnalysedAgain)) {
-        if (const std::optional<bool> gone = goneOrNot(QStringLiteral("engine"), info)) {
+        if (info.damaged) {
+            engineDamaged.files.push_back(std::move(info));
+        } else if (const std::optional<bool> gone = goneOrNot(QStringLiteral("engine"), info)) {
             (*gone ? engineGone : engine).files.push_back(std::move(info));
         }
     }
@@ -742,7 +750,8 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     }
     const std::string both = error.empty() ? engineError : engineError.empty() ? error : error + "; " + engineError;
     listing.error = QString::fromStdString(both);
-    for (Group *group : {&rekordbox, &earlier, &engine, &rekordboxGone, &earlierGone, &engineGone}) {
+    for (Group *group : {&rekordbox, &earlier, &engine, &rekordboxGone, &earlierGone, &engineGone,
+                         &rekordboxDamaged, &engineDamaged}) {
         if (!group->files.empty()) {
             listing.groups.push_back(std::move(*group));
         }
@@ -759,7 +768,8 @@ QVariantList KeptAnalysisSpaceController::groups() const
                             {QStringLiteral("count"), static_cast<int>(group.files.size())},
                             {QStringLiteral("bytes"), static_cast<qlonglong>(group.bytes())},
                             {QStringLiteral("sizeHuman"), humanSize(group.bytes())},
-                            {QStringLiteral("included"), group.included}};
+                            {QStringLiteral("included"), group.included},
+                            {QStringLiteral("damaged"), group.damaged}};
     }
     return rows;
 }

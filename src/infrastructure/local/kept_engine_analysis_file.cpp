@@ -40,7 +40,6 @@ using stick_backup::unescapeManifestField;
 constexpr std::string_view Magic = "seabass-engine-analysis";
 // An entry is a few kB; this only stops a damaged file from taking the
 // machine's memory with it.
-constexpr std::uintmax_t MaxBytes = 16u * 1024u * 1024u;
 
 constexpr char Base64Digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -494,7 +493,7 @@ KeptEngineAnalysisLookup StickKeptEngineAnalysisStore::find(const std::string &p
     if (ec) {
         return unread("cannot be read (" + ec.message() + ")");
     }
-    if (size > MaxBytes) {
+    if (size > KeptEngineAnalysisMaxBytes) {
         damaged("is " + std::to_string(size) + " bytes, far more than an entry holds");
         out.foreign = true;
         return out;
