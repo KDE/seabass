@@ -40,6 +40,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -88,7 +89,7 @@ int ticksIn(int ms)
     return ticks;
 }
 
-bool waitUntil(const std::function<bool()> &done, int ms)
+bool waitUntil(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer clock;
     clock.start();
@@ -133,7 +134,7 @@ int main(int argc, char **argv)
     assert(ticks >= 15 && "the event loop keeps running while a drive does not answer");
     assert(listed() == 0 && "nothing is listed before the drives answer");
     held = false;
-    assert(waitUntil([&] { return listed() == 1; }, 5000) && "the answer arrives once the drive lets go");
+    assert(waitUntil([&] { return listed() == 1; }) && "the answer arrives once the drive lets go");
     std::cout << "case 1 (a drive that does not answer does not stop the window; the answer is applied when it comes) OK\n";
 
     // ---- 2. a second plug-in while the first is out -----------------------
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
     controller.detectInBackground();
     controller.detectInBackground();
     held = false;
-    assert(waitUntil([&] { return listed() == 0 && asked.load() >= 2; }, 5000) && "the request made while one was out is answered");
+    assert(waitUntil([&] { return listed() == 0 && asked.load() >= 2; }) && "the request made while one was out is answered");
     ticksIn(200);
     assert(asked.load() == 2 && "two requests while one was out are answered by one more run, not two");
     std::cout << "case 2 (requests while one is out are answered by one more run) OK\n";
@@ -182,7 +183,7 @@ int main(int argc, char **argv)
     controller.checkCatalogStampsForTesting();
     assert(asking.elapsed() <= 200 && "the check of the stamps does not wait for the stat on the GUI thread");
     held = false;
-    assert(waitUntil([&] { return listed() == 1; }, 5000));
+    assert(waitUntil([&] { return listed() == 1; }));
     ticksIn(200);
     MediaController::setCatalogStampForTesting({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
@@ -347,7 +348,7 @@ int main(int argc, char **argv)
         assert(opened.listing() && "the list says it is being looked for");
         assert(opened.sticksModel()->sticks().empty());
         held = false;
-        assert(waitUntil([&] { return !opened.listing(); }, 30000) && "the answer ends the looking");
+        assert(waitUntil([&] { return !opened.listing(); }) && "the answer ends the looking");
         assert(opened.sticksModel()->sticks().size() == 1);
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 9 (the constructor does not wait for a drive that does not answer) OK\n";
@@ -358,7 +359,7 @@ int main(int argc, char **argv)
         seabass::infrastructure::media::setStandInSticksForTesting(
             []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
         MediaController failing;
-        assert(waitUntil([&] { return !failing.listing(); }, 30000) && "a walk that throws ends the looking, it is not shown for good");
+        assert(waitUntil([&] { return !failing.listing(); }) && "a walk that throws ends the looking, it is not shown for good");
         assert(failing.sticksModel()->sticks().empty());
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 10 (a first walk that throws does not leave the list looking for ever) OK\n";

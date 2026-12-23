@@ -26,6 +26,7 @@
 #include "gui/async_request.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
+#include "hang_limit.hpp"
 
 using seabass::application::CancellationToken;
 using seabass::gui::AsyncRequest;
@@ -45,7 +46,7 @@ void check(bool condition, const std::string &what)
     }
 }
 
-bool pumpUntil(const std::function<bool()> &done, int timeoutMs = 10000)
+bool pumpUntil(const std::function<bool()> &done, int timeoutMs = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();

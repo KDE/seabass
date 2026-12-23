@@ -27,6 +27,7 @@
 
 #include "application/ports/removable_media_locator.hpp"
 #include "infrastructure/media/media_factory.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/unfinished_restores.hpp"
@@ -45,6 +46,9 @@ namespace
 {
 std::atomic<bool> held{false};
 
+// Holds while `held` is set, and three seconds at most, on purpose: a page
+// that asks it on the GUI thread (the bug) then fails the check of how long
+// that took, instead of never ending.
 std::vector<DetectedStick> aHungDrive()
 {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
@@ -75,7 +79,7 @@ int ticksIn(int ms)
     return ticks;
 }
 
-bool waitUntil(const std::function<bool()> &done, int ms)
+bool waitUntil(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer clock;
     clock.start();
@@ -102,7 +106,7 @@ void check(const char *page)
     assert(ticks >= 10 && "the event loop keeps running while a drive does not answer");
     assert(controller.disks().isEmpty() && "nothing is listed before the drives answer");
     held = false;
-    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 5000) && "the drives are listed once they answer");
+    assert(waitUntil([&] { return !controller.disks().isEmpty(); }) && "the drives are listed once they answer");
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a drive that does not answer does not stop the window OK\n";
 }
@@ -115,7 +119,7 @@ void checkThrow(const char *page)
         []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive went away"); });
     Controller controller;
     assert(controller.listing() && "the first walk is out");
-    assert(waitUntil([&] { return !controller.listing(); }, 5000) && "a walk that threw ends the looking");
+    assert(waitUntil([&] { return !controller.listing(); }) && "a walk that threw ends the looking");
     assert(controller.disks().isEmpty());
     assert(controller.errorMessage().contains(QStringLiteral("the drive went away")) && "and says why");
     assert(controller.errorMessage().contains(QStringLiteral("again")) && "and what to do");
@@ -123,7 +127,7 @@ void checkThrow(const char *page)
     seabass::infrastructure::media::setStandInSticksForTesting([]() { return aHungDrive(); });
     held = false;
     seabass::infrastructure::media::announceMediaChangeForTesting();
-    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "a plug-in lists the drives again");
+    assert(waitUntil([&] { return !controller.disks().isEmpty(); }) && "a plug-in lists the drives again");
     assert(!controller.errorMessage().contains(QStringLiteral("could not be listed")) && "and takes the error away");
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a walk that throws ends the looking and says so OK\n";
@@ -136,7 +140,7 @@ void checkKeepsOtherErrors()
         RestoreStickBackupController controller;
         controller.setArchivePath(QStringLiteral("/nonexistent/folder/backup.zip"));
         controller.analyze(QString());
-        assert(waitUntil([&] { return !controller.errorMessage().isEmpty(); }, 8000) && "the backup cannot be read: said");
+        assert(waitUntil([&] { return !controller.errorMessage().isEmpty(); }) && "the backup cannot be read: said");
         const QString said = controller.errorMessage();
         seabass::infrastructure::media::setStandInSticksForTesting(
             []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive went away"); });
@@ -151,7 +155,7 @@ void checkKeepsOtherErrors()
     seabass::infrastructure::media::setStandInSticksForTesting([]() { return std::vector<DetectedStick>{}; });
     {
         FormatUsbController controller;
-        assert(waitUntil([&] { return !controller.listing(); }, 8000));
+        assert(waitUntil([&] { return !controller.listing(); }));
         controller.format(QStringLiteral("/dev/not-chosen"), QStringLiteral("fat32"), QStringLiteral("L"));
         const QString said = controller.errorMessage();
         assert(!said.isEmpty() && "the format of a drive nobody picked is refused, and says so");
@@ -193,7 +197,7 @@ void checkFormatRefusedDuringJob()
     });
     {
         FormatUsbController controller;
-        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }) && "the drive is listed");
         controller.chooseDrive(QStringLiteral("/dev/jobdisk"));
         {
             const auto job = seabass::infrastructure::holdStickForJob(mount, "restore");
@@ -264,11 +268,11 @@ void checkFormatForgetsAnUnfinishedRestore()
     for (const bool fail : {true, false}) {
         failIt = fail;
         FormatUsbController controller;
-        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }) && "the drive is listed");
         controller.chooseDrive(QStringLiteral("/dev/halfdisk"));
         controller.format(QStringLiteral("/dev/halfdisk"), QStringLiteral("fat32"), QStringLiteral("HALF"));
         assert(controller.busy() && "the format started");
-        assert(waitUntil([&] { return !controller.busy(); }, 8000));
+        assert(waitUntil([&] { return !controller.busy(); }));
         const auto left = store.find(strongId).lookup;
         if (fail && left != seabass::gui::UnfinishedRestoreStore::Lookup::Found) {
             std::cerr << "a failed format dropped the unfinished-restore record\n";
@@ -328,10 +332,10 @@ void checkHalfFormatted()
         FormatUsbController controller;
         int wentAway = 0;
         QObject::connect(&controller, &FormatUsbController::chosenDriveWentAway, [&wentAway] { ++wentAway; });
-        assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "the drive is listed");
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }) && "the drive is listed");
         controller.chooseDrive(QStringLiteral("/dev/cutdisk"));
         controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
-        assert(waitUntil([&] { return !controller.busy(); }, 8000));
+        assert(waitUntil([&] { return !controller.busy(); }));
         const QString said = controller.errorMessage();
         std::cout << "  format cut (state " << int(row.state) << ", gone " << row.gone << "): " << said.toStdString()
                   << "\n";
@@ -359,7 +363,7 @@ void checkHalfFormatted()
             assert(!controller.busy() && controller.errorMessage().startsWith(QStringLiteral("Pick the drive again"))
                    && "the old device is not formatted again without a new pick");
         } else {
-            assert(waitUntil([&] { return !controller.busy(); }, 8000));
+            assert(waitUntil([&] { return !controller.busy(); }));
         }
         assert(runs == (started ? 1 : 2));
     }

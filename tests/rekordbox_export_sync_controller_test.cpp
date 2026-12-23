@@ -103,6 +103,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 #include "scratch_path.hpp"
 
@@ -138,11 +139,7 @@ constexpr int FixtureChecked = 952;
 
 void waitUntilIdle(RekordboxExportSyncController &controller)
 {
-    QSignalSpy busy(&controller, &RekordboxExportSyncController::busyChanged);
-    for (int i = 0; i < 3000 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    assert(!controller.busy());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
 }
 
 void analyze(RekordboxExportSyncController &controller, const testing::EngineChangeStick &stick)
@@ -229,9 +226,7 @@ QVariantMap saveAndWait(LibraryEditSession *session, RekordboxExportSyncControll
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     start(session, controller);
-    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
     assert(!finished.isEmpty() && "the save finished");
     // The page is analysed again after every save of its session.
     waitUntilIdle(controller);

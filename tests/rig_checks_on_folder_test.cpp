@@ -26,6 +26,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -101,7 +102,7 @@ int main(int argc, char **argv)
     QProcess tool;
     tool.setProcessChannelMode(QProcess::ForwardedChannels);
     tool.start(QString::fromUtf8(argv[2]), arguments);
-    if (!tool.waitForFinished(120000)) {
+    if (!tool.waitForFinished(seabass::tests::HangLimitMs)) {
         fail("the tool did not finish: " + tool.errorString().toStdString());
     }
     if (tool.exitStatus() != QProcess::NormalExit || tool.exitCode() != 0) {

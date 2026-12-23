@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "application/prefetch_registry.hpp"
+#include "hang_limit.hpp"
 
 using seabass::application::CancellationToken;
 using seabass::application::PrefetchRegistry;
@@ -90,7 +91,7 @@ int main()
         auto writer = writeAsync(registry, "/media/a");
         assert(stillWaiting(writer));
         registry.beginShutdown();
-        assert(writer.wait_for(5s) == std::future_status::ready);
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         assert(writer.get().entered() == PrefetchRegistry::Entered::Quitting);
         assert(!registry.begin("/media/c", CancellationToken(), &owner, "k", [] {}).admitted());
         std::cout << "case 3 (quitting ends the wait on a stuck read) OK\n";
@@ -110,7 +111,7 @@ int main()
         assert(stillWaiting(writer));
         assert(waiting == 1 && "said once that it waits");
         options.cancel.cancel();
-        assert(writer.wait_for(5s) == std::future_status::ready);
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         assert(writer.get().entered() == PrefetchRegistry::Entered::Cancelled);
         std::cout << "case 4 (Cancel ends the wait) OK\n";
     }
@@ -133,7 +134,7 @@ int main()
         assert(stillWaiting(writer) && "waits for the stick to come back");
         assert(gone == 1);
         registry.stickBack("/media/a", same ? "uuid-a" : "", same);
-        assert(writer.wait_for(5s) == std::future_status::ready);
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         auto scope = writer.get();
         if (same) {
             assert(scope.clear() && scope.stickCameBack());
@@ -181,7 +182,7 @@ int main()
         }
         PrefetchRegistry::Entered ended()
         {
-            const bool ready = writer.wait_for(5s) == std::future_status::ready;
+            const bool ready = writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
             if (!ready) {
                 registry.beginShutdown();  // let the thread go before failing
             }
@@ -211,7 +212,7 @@ int main()
         auto writer = writeAsync(registry, "/media/a", options);
         assert(stillWaiting(writer));
         registry.stickBack("/media/a", "uuid-b", false);
-        const bool ready = writer.wait_for(5s) == std::future_status::ready;
+        const bool ready = writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         if (!ready) {
             registry.beginShutdown();
         }
@@ -261,7 +262,7 @@ int main()
         assert(stillWaiting(writer));
         CancellationToken byTheController = options.cancel;
         byTheController.cancel();
-        const bool ready = writer.wait_for(5s) == std::future_status::ready;
+        const bool ready = writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         if (!ready) {
             registry.wakeWriters();
         }
@@ -274,7 +275,7 @@ int main()
         auto second = writeAsync(registry, "/media/a", both);
         assert(stillWaiting(second));
         page.cancel();
-        const bool secondReady = second.wait_for(5s) == std::future_status::ready;
+        const bool secondReady = second.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         if (!secondReady) {
             registry.wakeWriters();
         }
@@ -317,7 +318,7 @@ int main()
         registry.stickGone("/media/x/Backups/lib");
         const bool unaffected = stillWaiting(writer) && gone == 0;
         stuck.release();
-        assert(writer.wait_for(5s) == std::future_status::ready);
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         const auto scope = writer.get();
         assert(unaffected && "still waiting on its prefetch, its stick not gone");
         assert(scope.clear() && !scope.stickCameBack() && clear == 1);
@@ -339,7 +340,7 @@ int main()
         PrefetchRegistry registry;
         auto read = registry.beginRead("/media/a/m.db", CancellationToken(), none, true);
         auto writer = writeAsync(registry, "/media/a");
-        assert(writer.wait_for(5s) == std::future_status::ready && writer.get().clear());
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready && writer.get().clear());
         std::cout << "case 12 (switched off, nobody waits) OK\n";
     }
     PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
@@ -376,19 +377,19 @@ int main()
         assert(nested.admitted() && "a read inside a read does not wait");
         auto other = readAsync(registry, "/media/a/m.db");
         assert(other.wait_for(200ms) == std::future_status::timeout && "a new read waits");
-        assert(readAsync(registry, "/media/b/m.db").wait_for(5s) == std::future_status::ready && "not on another stick");
+        assert(readAsync(registry, "/media/b/m.db").wait_for(seabass::tests::HangLimit) == std::future_status::ready && "not on another stick");
         second.release();
         assert(stillWaiting(writer));
         first.release();
         assert(stillWaiting(writer) && "the one inside is still open");
         nested.release();
-        assert(writer.wait_for(5s) == std::future_status::ready);
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         auto scope = writer.get();
         assert(scope.clear());
         assert((said == std::vector<std::string>{"Sync", "Library Health"}));
         assert(other.wait_for(200ms) == std::future_status::timeout && "until the writer is done");
         scope.leave();
-        assert(other.wait_for(5s) == std::future_status::ready);
+        assert(other.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         std::cout << "case 13 (a writer and the user's reads wait for each other, never both) OK\n";
     }
 
@@ -401,7 +402,7 @@ int main()
         assert(scope.clear() && "its own read is not waited for");
         registry.beginRead("/media/a/m.db", CancellationToken(), none, true).release();
         auto gui = std::async(std::launch::async, [&] { return registry.beginRead("/media/a/m.db", CancellationToken(), none, false); });
-        assert(gui.wait_for(5s) == std::future_status::ready && !gui.get().admitted());
+        assert(gui.wait_for(seabass::tests::HangLimit) == std::future_status::ready && !gui.get().admitted());
         scope.leave();
         before.release();
 
@@ -414,8 +415,8 @@ int main()
             registry.beginRead("/media/a/m.db", CancellationToken(), none, true).release();
             ticket.release();
         });
-        assert(work.wait_for(5s) == std::future_status::ready && "a prefetch that has begun may read");
-        assert(writer.wait_for(5s) == std::future_status::ready && writer.get().clear());
+        assert(work.wait_for(seabass::tests::HangLimit) == std::future_status::ready && "a prefetch that has begun may read");
+        assert(writer.wait_for(seabass::tests::HangLimit) == std::future_status::ready && writer.get().clear());
         std::cout << "case 14 (the writer's own reads, the GUI thread's and a prefetch's do not wait) OK\n";
     }
 
@@ -444,7 +445,7 @@ int main()
         } else {
             registry.stickGone("/media/a");
         }
-        assert(read.wait_for(5s) == std::future_status::ready);
+        assert(read.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         assert(read.get() == std::string("cancelled"));
         std::cout << "case 15 (a waiting read ends: " << how << ") OK\n";
     }
@@ -510,7 +511,7 @@ int main()
         });
         assert(long_.wait_for(200ms) == std::future_status::timeout);
         scope.leave();
-        assert(long_.wait_for(5s) == std::future_status::ready && long_.get());
+        assert(long_.wait_for(seabass::tests::HangLimit) == std::future_status::ready && long_.get());
         assert(!asked("/media/a/m.db"));
         std::cout << "case 17 (a read pauses while a save writes its stick) OK\n";
     }
@@ -538,7 +539,7 @@ int main()
         } else {
             registry.stickGone("/media/a");
         }
-        assert(read.wait_for(5s) == std::future_status::ready);
+        assert(read.wait_for(seabass::tests::HangLimit) == std::future_status::ready);
         assert(read.get() == std::string("cancelled"));
         std::cout << "case 18 (a pausing read ends: " << how << ") OK\n";
     }

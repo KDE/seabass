@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "gui/latest_answer.hpp"
+#include "hang_limit.hpp"
 
 using seabass::gui::AskKind;
 using seabass::gui::LatestAnswer;
@@ -35,7 +36,7 @@ using namespace std::chrono_literals;
 
 namespace
 {
-bool waitUntil(const std::function<bool()> &done, int ms)
+bool waitUntil(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer clock;
     clock.start();
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
         asking.ask([&] { ++ran; return 2; });
         asking.ask([&] { ++ran; return 3; });  // replaces the one before it
         hold = false;
-        assert(waitUntil([&] { return applied.size() == 2; }, 5000));
+        assert(waitUntil([&] { return applied.size() == 2; }));
         settle(100);
         assert(ran == 2 && "three asks while one was out are two runs, not three");
         assert(applied == (std::vector<int>{1, 3}) && "the first, then the newest of the rest");
@@ -85,7 +86,7 @@ int main(int argc, char **argv)
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });
         settle(300);  // out longer than stuckAfter
         asking.ask([] { return 2; });
-        assert(waitUntil([&] { return applied.size() == 1; }, 5000) && "the next ask is answered while the first hangs");
+        assert(waitUntil([&] { return applied.size() == 1; }) && "the next ask is answered while the first hangs");
         assert(applied[0] == 2);
         hold = false;
         settle(300);
@@ -105,7 +106,7 @@ int main(int argc, char **argv)
         settle(300);
         assert(applied.empty() && "an answer to an ask made before dropOlder() is not applied");
         asking.ask([] { return 5; });
-        assert(waitUntil([&] { return applied.size() == 1; }, 5000));
+        assert(waitUntil([&] { return applied.size() == 1; }));
         assert(applied[0] == 5);
         std::cout << "case 3 (dropOlder() drops what was asked before) OK\n";
     }
@@ -133,12 +134,12 @@ int main(int argc, char **argv)
         LatestAnswer<int> telling(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); },
                                   [&](const QString &why) { told = why; });
         telling.ask([]() -> int { throw std::runtime_error("the drive is gone"); });
-        assert(waitUntil([&] { return !told.isEmpty(); }, 5000) && told.contains(QStringLiteral("the drive is gone")));
+        assert(waitUntil([&] { return !told.isEmpty(); }) && told.contains(QStringLiteral("the drive is gone")));
         asking.ask([]() -> int { throw std::runtime_error("the drive is gone"); });
         settle(200);
         assert(applied.empty());
         asking.ask([] { return 9; });
-        assert(waitUntil([&] { return applied.size() == 1; }, 5000));
+        assert(waitUntil([&] { return applied.size() == 1; }));
         std::cout << "case 5 (an ask that throws is not applied and does not stop the next) OK\n";
     }
 
@@ -187,7 +188,7 @@ int main(int argc, char **argv)
         settle(20);
         asking.ask([] { return 3; });  // C: waits for B, as for any run
         holdSide = false;
-        assert(waitUntil([&] { return applied.size() == 2; }, 5000) && "the newest ask runs when the side run lands");
+        assert(waitUntil([&] { return applied.size() == 2; }) && "the newest ask runs when the side run lands");
         assert(applied == (std::vector<int>{2, 3}));
         hold = false;
         settle(200);
@@ -208,7 +209,7 @@ int main(int argc, char **argv)
         });
         settle(100);
         asking.ask([] { return 2; });  // B: beside it, answered and applied
-        assert(waitUntil([&] { return applied.size() == 1; }, 5000));
+        assert(waitUntil([&] { return applied.size() == 1; }));
         hold = false;
         settle(400);
         assert(told.isEmpty() && "a failure of an ask older than the one applied is not told");

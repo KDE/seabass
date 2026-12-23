@@ -54,6 +54,7 @@
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -105,7 +106,7 @@ void waitForAnswer(DetectedStickListModel &model, const std::string &mountPoint,
 {
     QElapsedTimer timer;
     timer.start();
-    while (answers < expected && timer.elapsed() < 60000) {
+    while (answers < expected && timer.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
     }
     assert(answers == expected && "the request answered");
@@ -478,7 +479,7 @@ int main(int argc, char **argv)
         const auto waitHeld = [&] {
             QElapsedTimer timer;
             timer.start();
-            while (!g_held && timer.elapsed() < 60000) {
+            while (!g_held && timer.elapsed() < seabass::tests::HangLimitMs) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             }
             assert(g_held && "the request's rekordbox pass started");

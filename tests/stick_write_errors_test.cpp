@@ -26,6 +26,7 @@
 #include "infrastructure/local/stick_trouble_history.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -179,9 +180,7 @@ int main(int argc, char **argv)
         QSignalSpy finished(session, &gui::LibraryEditSession::saveFinished);
         check(session->stage(std::make_unique<WriteOne>(writesAFile ? file : std::string(), fails)), "staged");
         session->save();
-        for (int i = 0; finished.isEmpty() && i < 600; ++i) {
-            finished.wait(50);
-        }
+        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
         check(!finished.isEmpty(), "the save ended");
         infrastructure::setDurableStepFailureForTests({});
         session->discard();

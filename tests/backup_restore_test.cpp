@@ -32,6 +32,7 @@
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "hang_limit.hpp"
 #include "stick_fixture.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
@@ -170,14 +171,14 @@ int main()
         // prefetches on the target to stop as it registers, and this one
         // does not, so the restore is in its wait from then on. However
         // long the archive lock, its open and the target check take.
-        assert(told.get_future().wait_for(std::chrono::seconds(60)) == std::future_status::ready
+        assert(told.get_future().wait_for(seabass::tests::HangLimit) == std::future_status::ready
                && "the restore reached its wait");
         assert(restored.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout && "and waits");
         registry.stickGone(target);
         appendEngineDbRow(f.target / "Engine Library" / "Database2" / "m.db", "Contents/elsewhere.mp3");
         const auto changed = snapshot(f.target);
         registry.stickBack(target, "uuid-target", true);
-        const bool ended = restored.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+        const bool ended = restored.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         if (!ended) {
             registry.beginShutdown();  // let the thread go before failing
         }

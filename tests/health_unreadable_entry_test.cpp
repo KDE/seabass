@@ -7,6 +7,7 @@
 // copy, and no file is offered as a moved one, since that file may be the
 // row's own.
 
+#include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/library_consistency_controller.hpp"
@@ -107,7 +108,7 @@ int main(int argc, char **argv)
             fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(scans * 10));
         }
         health.scan(stick.pioneerPath(), stick.enginePath(), {});
-        require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan ends");
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the scan ends");
         QCoreApplication::processEvents();
         require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
     };

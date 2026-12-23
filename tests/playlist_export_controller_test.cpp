@@ -56,6 +56,7 @@
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "analysis_place_fixture.hpp"
 #include "engine_change_fixture.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -125,7 +126,7 @@ void makePlaylist(const testing::EngineChangeStick &stick, const std::string &na
     require(made.error.isEmpty() && made.skippedIds.isEmpty(), "the stick gets the playlist " + name);
 }
 
-bool waitUntil(const std::function<bool()> &done, int milliseconds = 120000)
+bool waitUntil(const std::function<bool()> &done, int milliseconds = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();
@@ -577,7 +578,7 @@ int main(int argc, char **argv)
             require(waitUntil([] { return prepareEntered.load(); }), "the run reads A");
         };
         const auto marked = [&] { return !registry->libraryReadRefusal(rootA).isEmpty(); };
-        const auto markGone = [&] { return waitUntil([&] { return !marked(); }, 30000); };
+        const auto markGone = [&] { return waitUntil([&] { return !marked(); }); };
 
         // Ends well.
         {

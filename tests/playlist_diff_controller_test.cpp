@@ -41,6 +41,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "fixture_copy.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::PlaylistDiffController;
@@ -52,11 +53,7 @@ namespace
 
 void waitUntilIdle(PlaylistDiffController &controller)
 {
-    QSignalSpy busy(&controller, &PlaylistDiffController::busyChanged);
-    for (int i = 0; i < 600 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    assert(!controller.busy());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
 }
 
 int foldRows(const PlaylistDiffRowModel &rows)

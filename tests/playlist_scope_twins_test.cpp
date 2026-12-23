@@ -17,6 +17,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 
 #include <QGuiApplication>
@@ -56,7 +57,7 @@ void require(bool ok, const std::string &what)
 template <typename Controller>
 void settle(Controller &controller, const std::string &what)
 {
-    require(QTest::qWaitFor([&] { return !controller.busy(); }, 120000), what + ": the scan ends");
+    require(QTest::qWaitFor([&] { return !controller.busy(); }, seabass::tests::HangLimitMs), what + ": the scan ends");
     QCoreApplication::processEvents();
 }
 
@@ -205,7 +206,7 @@ int main(int argc, char **argv)
     {
         BeatGridsController grids;
         grids.load(pioneer, engine);
-        require(QTest::qWaitFor([&] { return !grids.loading(); }, 120000), "beat grids: the library is read");
+        require(QTest::qWaitFor([&] { return !grids.loading(); }, seabass::tests::HangLimitMs), "beat grids: the library is read");
         QCoreApplication::processEvents();
         const QStringList names = grids.playlistNames();
         check(names.contains(inFolder(inOne)) && names.contains(atTop(inOne)) && !names.contains(inOne),

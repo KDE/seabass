@@ -37,6 +37,7 @@
 #include "gui/async_request.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/process_end.hpp"
+#include "hang_limit.hpp"
 
 using seabass::gui::LibraryCatalogCache;
 
@@ -69,10 +70,7 @@ int childListening(int argc, char **argv)
                     std::vector<seabass::domain::Track> &, LibraryCatalogCache::StageNotes &,
                     seabass::application::ProgressReporter &, seabass::application::CancellationToken cancel) {
         ++passesRunning;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (!cancel.cancelled() && std::chrono::steady_clock::now() < until) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        seabass::tests::holdUntil("a prefetch pass, until the end of the process cancels it", [&] { return cancel.cancelled(); });
         --passesRunning;
         cancel.throwIfCancelled();
     };
@@ -134,7 +132,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     QProcess process;
     process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("child")});
-    if (!process.waitForFinished(30000)) {
+    if (!process.waitForFinished(seabass::tests::HangLimitMs)) {
         std::cerr << "FAIL: the child did not end with a prefetch running\n";
         process.kill();
         return 1;
@@ -151,7 +149,7 @@ int main(int argc, char **argv)
     }
     QProcess listening;
     listening.start(QCoreApplication::applicationFilePath(), {QStringLiteral("child-listening")});
-    if (!listening.waitForFinished(30000)) {
+    if (!listening.waitForFinished(seabass::tests::HangLimitMs)) {
         std::cerr << "FAIL: the child with a listening pass did not end\n";
         listening.kill();
         return 1;

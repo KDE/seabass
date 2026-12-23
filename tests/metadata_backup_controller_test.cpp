@@ -73,6 +73,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
@@ -94,6 +95,9 @@ void check(bool ok, const std::string &what)
         ++failures;
     }
 }
+
+// Only ends a wait that hangs.
+constexpr int HangLimitSeconds = seabass::tests::HangLimitMs / 1000;
 
 // Runs the event loop until `done`, or fails after `seconds`.
 bool waitFor(const std::function<bool()> &done, int seconds, const std::string &what)
@@ -532,7 +536,7 @@ int main(int argc, char **argv)
               "6: on, the changed grid is there to keep (" + std::to_string(controller.analysesToKeep()) + ")");
         // The one box off: none of the analysis part is kept or counted.
         controller.setBeatGridsAndWaveforms(false);
-        waitFor(recounted, 300, "the count with the box off");
+        waitFor(recounted, HangLimitSeconds, "the count with the box off");
         check(!MetadataBackupController().beatGridsAndWaveforms(), "6: off is remembered");
         check(controller.analysesToKeep() == 0 && controller.cueOriginsToKeep() == 0
                   && controller.stagedAddCount() == ticked && controller.pendingCount() == ticked
@@ -566,7 +570,7 @@ int main(int argc, char **argv)
         run.scan();
         controller.stageAllForAdd();
         controller.setBeatGridsAndWaveforms(true);
-        waitFor(recounted, 300, "the count with the box on");
+        waitFor(recounted, HangLimitSeconds, "the count with the box on");
         check(controller.beatGridsAndWaveforms() && controller.analysesToKeep() == 2 && controller.dirty(),
               "6: on again, the changed grid and the rows stored meanwhile are there to keep ("
                   + std::to_string(controller.analysesToKeep()) + ")");
@@ -575,9 +579,9 @@ int main(int argc, char **argv)
         controller.unstageAllForAdd();
         const int pendingUnstaged = controller.pendingCount();
         controller.setBeatGridsAndWaveforms(false);
-        waitFor(recounted, 300, "the count with the box off, unstaged");
+        waitFor(recounted, HangLimitSeconds, "the count with the box off, unstaged");
         controller.setBeatGridsAndWaveforms(true);
-        waitFor(recounted, 300, "the count with the box on, unstaged");
+        waitFor(recounted, HangLimitSeconds, "the count with the box on, unstaged");
         check(controller.analysesToKeep() == 0 && controller.pendingCount() == pendingUnstaged,
               "6: unstaged by hand, off and on again keeps the analyses unstaged ("
                   + std::to_string(controller.pendingCount()) + " of " + std::to_string(pendingUnstaged) + ")");
@@ -820,11 +824,11 @@ int main(int argc, char **argv)
             saveFails = fails;
             session->stage(std::make_unique<HeldSaveChange>());
             session->save();
-            return waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing();
+            return waitFor([] { return saveEntered.load(); }, HangLimitSeconds, "the stick's save") && session->writing();
         };
         const auto letTheSaveGo = [&] {
             saveGo = true;
-            waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+            waitFor([&] { return !session->writing(); }, HangLimitSeconds, "the stick's save to end");
             if (session->dirty()) {
                 session->discard();
             }
@@ -874,7 +878,7 @@ int main(int argc, char **argv)
         settle();
         controller.discardStagingAndSelectStick(QStringLiteral("/nonexistent/OTHER/PIONEER"), QStringLiteral("other"),
                                                 QStringLiteral("OTHER"));
-        waitFor([&] { return !controller.busy(); }, 60, "the other stick's read");
+        waitFor([&] { return !controller.busy(); }, HangLimitSeconds, "the other stick's read");
         letTheSaveGo();
         settle();
         check(controller.sourceLibraryPath() == QStringLiteral("/nonexistent/OTHER/PIONEER") && !controller.hasScanned()
@@ -901,7 +905,7 @@ int main(int argc, char **argv)
         const fs::path away = scratch / "stick-away";
         mustHappen("8f", seabass::testing::pullStick(root, away));
         letTheSaveGo();
-        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        waitFor([&] { return !controller.busy(); }, HangLimitSeconds, "the wait to end");
         check(!controller.hasScanned() && controller.scanCancelled(), "8f: nothing read from a stick that is gone");
         mustHappen("8f", seabass::testing::putStickBack(away, root));
 
@@ -956,11 +960,11 @@ int main(int argc, char **argv)
             saveFails = fails;
             session->stage(std::make_unique<HeldSaveChange>());
             session->save();
-            return waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing();
+            return waitFor([] { return saveEntered.load(); }, HangLimitSeconds, "the stick's save") && session->writing();
         };
         const auto letTheSaveGo = [&] {
             saveGo = true;
-            waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+            waitFor([&] { return !session->writing(); }, HangLimitSeconds, "the stick's save to end");
             if (session->dirty()) {
                 session->discard();
             }
@@ -995,7 +999,7 @@ int main(int argc, char **argv)
             settle();
             check(controller.busy(), "9b: the count waits for the save");
             letTheSaveGo();
-            waitFor([&] { return !controller.busy(); }, 300, "the count again");
+            waitFor([&] { return !controller.busy(); }, HangLimitSeconds, "the count again");
             check(!controller.busy(), "9b: counted once the save is over");
         }
 
@@ -1030,10 +1034,10 @@ int main(int argc, char **argv)
             storeGo = false;
             storeThrows = throws;
             page.save();
-            return waitFor([&] { return storeEntered.load(); }, 60, "the Save's worker");
+            return waitFor([&] { return storeEntered.load(); }, HangLimitSeconds, "the Save's worker");
         };
         const auto markGone = [&] {
-            return waitFor([&] { return registry->libraryReadRefusal(stickRoot).isEmpty(); }, 60, "the mark to go");
+            return waitFor([&] { return registry->libraryReadRefusal(stickRoot).isEmpty(); }, HangLimitSeconds, "the mark to go");
         };
 
         // 9c. While the Save reads the stick, a save of it is refused.
@@ -1059,7 +1063,7 @@ int main(int argc, char **argv)
         check(markGone(), "9c: after a whole Save the stick may be saved");
         saveGo = true;
         session->save();
-        waitFor([&] { return !session->writing(); }, 60, "the stick's save");
+        waitFor([&] { return !session->writing(); }, HangLimitSeconds, "the stick's save");
         check(session->pendingCount() == 0, "9c: and its change is saved");
 
         // 9d. A Save that fails lets go of the mark.
@@ -1117,7 +1121,7 @@ int main(int argc, char **argv)
         check(controller.busy(), "9h: the Save waits");
         mustHappen("9h", seabass::testing::pullStick(root, away));
         letTheSaveGo();
-        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        waitFor([&] { return !controller.busy(); }, HangLimitSeconds, "the wait to end");
         check(controller.errorMessage()
                   == QStringLiteral("Nothing was backed up: USB Stick FIX149 was taken out while the Save waited for a "
                                     "save of it to finish. What you picked stays picked: put the stick back and press "
@@ -1142,7 +1146,7 @@ int main(int argc, char **argv)
         check(controller.busy() && !controller.hasScanned(), "9k: the read waits, and the Save with it");
         mustHappen("9k", seabass::testing::pullStick(root, away));
         letTheSaveGo();
-        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        waitFor([&] { return !controller.busy(); }, HangLimitSeconds, "the wait to end");
         check(controller.errorMessage()
                   == QStringLiteral("Nothing was backed up: USB Stick FIX149 was taken out while the Save waited for a "
                                     "save of it to finish. Put the stick back, pick it again and press Save."),
@@ -1210,7 +1214,7 @@ int main(int argc, char **argv)
         saveGo = false;
         session->stage(std::make_unique<CommentSaveChange>(db));
         session->save();
-        check(waitFor([] { return saveEntered.load(); }, 60, "the stick's save") && session->writing(),
+        check(waitFor([] { return saveEntered.load(); }, HangLimitSeconds, "the stick's save") && session->writing(),
               "10: the stick's save changes the comment");
         bool completed = false;
         const auto connection =
@@ -1218,7 +1222,7 @@ int main(int argc, char **argv)
         controller.save();
         check(controller.busy() && !completed, "10: the Save waits");
         saveGo = true;
-        waitFor([&] { return !session->writing(); }, 60, "the stick's save to end");
+        waitFor([&] { return !session->writing(); }, HangLimitSeconds, "the stick's save to end");
         waitFor([&] { return completed && !controller.busy(); }, 900, "the Save after the stick's save");
         QObject::disconnect(connection);
         const auto stored = [] {

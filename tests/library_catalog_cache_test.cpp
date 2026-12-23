@@ -41,6 +41,7 @@
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 #include "empty_library_fixture.hpp"
+#include "hang_limit.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
 #include "wal_left_behind.hpp"
@@ -306,7 +307,7 @@ void stagedCases()
 
         const auto started = std::chrono::steady_clock::now();
         auto tracksCall = std::async(std::launch::async, [&] { return cache.tracksFor("rekordbox", stick, Detail::Tracks); });
-        const bool returned = tracksCall.wait_for(10s) == std::future_status::ready;
+        const bool returned = tracksCall.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         const auto took = std::chrono::steady_clock::now() - started;
         const bool cuesStillHeld = !readyNow(cuesCall);
         cuesGate.open();  // before asserting, so a failure cannot hang the process
@@ -570,7 +571,7 @@ void stagedCases()
             std::this_thread::yield();
         }
         token.cancel();
-        const bool left = waiter.wait_for(5s) == std::future_status::ready;
+        const bool left = waiter.wait_for(seabass::tests::HangLimit) == std::future_status::ready;
         const bool cuesStillHeld = !readyNow(first);
         cuesGate.open();  // before asserting, so a failure cannot hang the process
         assert(left && "a cancelled waiter must leave while the pass is still held");
@@ -846,15 +847,10 @@ void stagedCases()
         } recorder;
         auto waiter = std::async(std::launch::async, [&] { return cache.tracksFor("rekordbox", stick, Detail::Tracks, recorder); });
         // The waiter shows the pass as far as it has got before it ends.
-        for (int i = 0; i < 100; ++i) {
-            {
-                std::lock_guard<std::mutex> lock(recorder.m);
-                if (!recorder.ticks.empty()) {
-                    break;
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
+        seabass::tests::holdUntil("the case, until the waiter shows how far the pass is", [&] {
+            const std::lock_guard<std::mutex> lock(recorder.m);
+            return !recorder.ticks.empty();
+        });
         {
             std::lock_guard<std::mutex> lock(recorder.m);
             assert(recorder.starts.size() == 1 && recorder.starts[0].second == 10 && "the waited pass's stretch, as planned");

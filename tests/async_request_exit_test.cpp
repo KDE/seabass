@@ -35,6 +35,7 @@
 #include "gui/async_request.hpp"
 #include "gui/detached_completion.hpp"
 #include "gui/process_end.hpp"
+#include "hang_limit.hpp"
 
 using seabass::application::CancellationToken;
 using seabass::gui::AsyncRequest;
@@ -99,7 +100,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     QProcess process;
     process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("child")});
-    if (!process.waitForFinished(30000)) {
+    if (!process.waitForFinished(seabass::tests::HangLimitMs)) {
         std::cerr << "FAIL: the child did not end with a worker stuck\n";
         process.kill();
         return 1;

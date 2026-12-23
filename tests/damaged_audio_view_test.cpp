@@ -57,6 +57,7 @@
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -69,13 +70,13 @@ namespace
 
 int failures = 0;
 
-// Until `done`, or ten seconds; the events delivered meanwhile.
+// Until `done`; the events delivered meanwhile. The limit only ends a hang.
 template <typename Done>
 bool waitUntil(Done done)
 {
     QElapsedTimer waited;
     waited.start();
-    while (!done() && waited.elapsed() < 10000) {
+    while (!done() && waited.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
     }
     return done();
@@ -172,7 +173,7 @@ int main(int argc, char **argv)
         gui::DamagedAudioView view;
         QSignalSpy changed(&view, &gui::DamagedAudioView::changed);
         view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("a.flac")));
-        check(changed.wait(10000) || !view.remark().isEmpty(), "the view answers");
+        check(changed.wait(seabass::tests::HangLimitMs) || !view.remark().isEmpty(), "the view answers");
         check(view.remark() == QStringLiteral("Audio damaged at 1:01: the beat grid after it may be off."),
               "the view's sentence: \"" + view.remark().toStdString() + "\"");
         view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("c.flac")));
@@ -242,7 +243,7 @@ int main(int argc, char **argv)
               "marks: nothing before the stick's ledger is in");
         (void)marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"));
         (void)marks.remarkFor(QStringLiteral("engine"), otherEngine, onOther("damaged.flac"));
-        check(revised.wait(10000) || marks.revision() != revision, "marks: the revision moves when the ledger is in");
+        check(revised.wait(seabass::tests::HangLimitMs) || marks.revision() != revision, "marks: the revision moves when the ledger is in");
         check(gui::damagedAudioLedgerReadsForTesting() == reads + 1, "marks: one read for the stick, not one per row");
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
                   == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
@@ -307,7 +308,7 @@ int main(int argc, char **argv)
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
                   == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
               "refresh: what was known stays shown while the ledger is checked");
-        check(revised.wait(10000) || marks.revision() != refreshed, "refresh: the new ledger comes in");
+        check(revised.wait(seabass::tests::HangLimitMs) || marks.revision() != refreshed, "refresh: the new ledger comes in");
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"))
                   == QStringLiteral("Audio unreadable from 3:20: analysed up to there."),
               "refresh: the rewritten ledger answers: \""
@@ -322,7 +323,7 @@ int main(int argc, char **argv)
         check(marks.checksUnderwayForTesting() == 1, "refresh of an unchanged ledger: one check of it");
         QElapsedTimer waited;
         waited.start();
-        while (marks.checksUnderwayForTesting() > 0 && waited.elapsed() < 10000) {
+        while (marks.checksUnderwayForTesting() > 0 && waited.elapsed() < seabass::tests::HangLimitMs) {
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
         }
         check(marks.checksUnderwayForTesting() == 0 && marks.revision() == unchanged,

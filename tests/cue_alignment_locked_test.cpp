@@ -18,6 +18,7 @@
 
 #include "gui/cue_alignment_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -39,7 +40,7 @@ void scan(gui::CueAlignmentController &controller, const QString &engine)
     controller.scan(QString(), engine);
     QElapsedTimer timer;
     timer.start();
-    while (controller.busy() && timer.elapsed() < 120000) {
+    while (controller.busy() && timer.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::processEvents();
         QThread::msleep(5);
     }

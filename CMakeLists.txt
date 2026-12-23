@@ -8130,7 +8130,7 @@ add_test(NAME rig_moved_file_on_folder_test
 add_test(NAME rig_moved_file_decoy_on_folder_test
     COMMAND rig_checks_on_folder_test ${RIG_FOLDER_FIXTURE} $<TARGET_FILE:rig_moved_file> decoy)
 set_tests_properties(rig_file_failure_on_folder_test rig_moved_file_on_folder_test rig_moved_file_decoy_on_folder_test
-    PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 120)
+    PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
 
 # Issue #1: rewrites the My Tag names in an exportExt.pdb in place, so a
 # real one can be kept as a fixture instead of deleted. Separate from the

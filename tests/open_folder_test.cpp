@@ -28,6 +28,7 @@
 #include <unistd.h>
 #endif
 
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/library_access.hpp"
@@ -458,7 +459,7 @@ int main(int argc, char **argv)
         const auto readingsLanded = [model] {
             QElapsedTimer clock;
             clock.start();
-            while (model->readingsPending() && clock.elapsed() < 20000) {
+            while (model->readingsPending() && clock.elapsed() < seabass::tests::HangLimitMs) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             }
             return !model->readingsPending();

@@ -9,6 +9,7 @@
 #include "engine_change_fixture.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "unlookable.hpp"
 
@@ -57,7 +58,7 @@ int main(int argc, char **argv)
     LibraryConsistencyController health;
     const auto scan = [&] {
         health.scan(stick.pioneerPath(), {}, {});
-        require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan ends");
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the scan ends");
         QCoreApplication::processEvents();
         require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
     };

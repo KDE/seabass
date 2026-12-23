@@ -23,6 +23,7 @@
 
 #include "gui/cover_cache.hpp"
 #include "gui/qt_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -209,7 +210,7 @@ void twoProcessesShareTheFile()
     QProcess child;
     child.start(QCoreApplication::applicationFilePath(),
                 {QStringLiteral("--child"), db, folder, QString::number(count)});
-    const bool started = child.waitForStarted(10000);
+    const bool started = child.waitForStarted(seabass::tests::HangLimitMs);
     assert(started);
     {
         CoverCache cache(db);
@@ -218,7 +219,7 @@ void twoProcessesShareTheFile()
         }
         assert(cache.counters().stores == count);
     }
-    const bool finished = child.waitForFinished(60000);
+    const bool finished = child.waitForFinished(seabass::tests::HangLimitMs);
     assert(finished);
     if (child.exitCode() != 0) {
         std::cerr << "child exited " << child.exitCode() << ": " << child.readAllStandardError().toStdString() << "\n";

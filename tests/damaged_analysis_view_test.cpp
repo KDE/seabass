@@ -34,6 +34,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -63,13 +64,13 @@ void check(const QString &got, const QString &wanted, const char *what)
     }
 }
 
-// Until `done`, or ten seconds; the events delivered meanwhile.
+// Until `done`; the events delivered meanwhile. The limit only ends a hang.
 template <typename Done>
 bool waitUntil(Done done)
 {
     QElapsedTimer waited;
     waited.start();
-    while (!done() && waited.elapsed() < 10000) {
+    while (!done() && waited.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
     }
     return done();

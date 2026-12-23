@@ -32,6 +32,7 @@
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
+#include "hang_limit.hpp"
 
 using namespace seabass::infrastructure::system;
 
@@ -126,7 +127,8 @@ int main()
         // The rename happens after the fork returns in the parent, so
         // wait for it rather than racing it.
         bool seen = false;
-        for (int attempt = 0; attempt < 100 && !seen; ++attempt) {
+        const auto limit = std::chrono::steady_clock::now() + seabass::tests::HangLimit;
+        while (!seen && std::chrono::steady_clock::now() < limit) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             seen = isProcessRunning(probeName);
         }
@@ -138,12 +140,8 @@ int main()
         ::waitpid(child, &status, 0);
 
         assert(seen && "a renamed child process was running and the scan did not see it");
-        bool gone = false;
-        for (int attempt = 0; attempt < 100 && !gone; ++attempt) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            gone = !isProcessRunning(probeName);
-        }
-        assert(gone);
+        seabass::tests::holdUntil("the case, until the killed child is no longer seen",
+                                  [&] { return !isProcessRunning(probeName); });
         std::cout << "case 4 (a renamed child process is seen, and unseen once it exits) OK\n";
     }
 #endif

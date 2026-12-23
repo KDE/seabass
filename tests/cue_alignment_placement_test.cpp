@@ -49,6 +49,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -100,10 +101,7 @@ Stick copyStick(const std::string &name)
 
 void waitIdle(CueAlignmentController &c)
 {
-    for (int i = 0; i < 1200 && (c.busy() || !c.checked()); ++i) {
-        QSignalSpy spy(&c, &CueAlignmentController::busyChanged);
-        spy.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !(c.busy() || !c.checked()); });
     check(c.checked() && !c.busy(), "the stick is measured");
     check(c.errorMessage().isEmpty(), "no error: " + c.errorMessage().toStdString());
 }
@@ -244,9 +242,7 @@ void saveAndWait(const Stick &stick, int written = 2)
     session->setLibraryPaths(stick.pioneer(), stick.engine());
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->save();
-    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
     check(!finished.isEmpty(), "the save finished");
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     check(summary.value(QStringLiteral("error")).toString().isEmpty(),

@@ -54,7 +54,6 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
-#include <QSignalSpy>
 
 #include <algorithm>
 #include <atomic>
@@ -77,6 +76,7 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 #include "wal_left_behind.hpp"
 
@@ -158,11 +158,7 @@ Scan scan(SyncController &controller, const QString &pioneer, const QString &eng
         }
     });
     controller.analyze(pioneer, engine, playlist);
-    QSignalSpy busy(&controller, &SyncController::busyChanged);
-    for (int i = 0; i < 3000 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    assert(!controller.busy());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
     QObject::disconnect(recording);  // the next scan of this controller records its own
     if (!controller.errorMessage().isEmpty()) {
         std::cerr << "scan: " << controller.errorMessage().toStdString() << "\n";

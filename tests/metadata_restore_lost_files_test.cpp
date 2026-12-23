@@ -117,6 +117,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -145,7 +146,7 @@ bool waitFor(const std::function<bool()> &done, const std::string &what)
     QElapsedTimer timer;
     timer.start();
     while (!done()) {
-        if (timer.elapsed() > 60'000) {
+        if (timer.elapsed() > seabass::tests::HangLimitMs) {
             check(false, "timed out waiting for " + what);
             return false;
         }

@@ -90,6 +90,7 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "onelibrary_rows_apart.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -287,11 +288,7 @@ CuePoint memory(double ms)
 
 void waitUntilIdle(SyncController &controller)
 {
-    QSignalSpy busy(&controller, &SyncController::busyChanged);
-    for (int i = 0; i < 3000 && controller.busy(); ++i) {
-        busy.wait(100);
-    }
-    assert(!controller.busy());
+    assert(seabass::tests::waitUntil([&] { return !controller.busy(); }));
 }
 
 void analyze(SyncController &controller, const Stick &stick)
@@ -321,9 +318,7 @@ QVariantMap saveAndWait(const Stick &stick, SyncController &controller, bool und
     } else {
         session->save();
     }
-    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
     assert(!finished.isEmpty() && "the save finished");
     waitUntilIdle(controller);
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -1212,9 +1207,7 @@ void testOriginsUndo()
     }
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSave();
-    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
-        finished.wait(100);
-    }
+    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
     if (finished.isEmpty() || !fs::exists(file) || testing::fileBytes(file) != afterFirst) {
         fail("origins-undo: Undo Last Save did not put the record back as the first save left it");
     }

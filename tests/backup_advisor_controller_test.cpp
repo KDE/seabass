@@ -39,6 +39,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -89,12 +90,13 @@ struct FakeReader
         if (held[k]) {
             entered[k] = true;
             cv.notify_all();
-            // A deadline so a missing cancel fails the test rather than
-            // hanging it.
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            // Let go by the case or by its cancel. The limit only ends a hang,
+            // when the cancel does not come.
+            const auto deadline = std::chrono::steady_clock::now() + seabass::tests::HoldLimit;
             while (held[k] && !cancel.cancelled() && std::chrono::steady_clock::now() < deadline) {
                 cv.wait_for(lock, std::chrono::milliseconds(5));
             }
+            assert((!held[k] || cancel.cancelled()) && "the held step is let go or cancelled");
             endedByCancel[k] = cancel.cancelled();
             cv.notify_all();
         }
@@ -108,7 +110,7 @@ struct FakeReader
     void waitEntered(const QString &k)
     {
         std::unique_lock<std::mutex> lock(mutex);
-        const bool ok = cv.wait_for(lock, std::chrono::seconds(10), [&] { return entered[k]; });
+        const bool ok = cv.wait_for(lock, seabass::tests::HangLimit, [&] { return entered[k]; });
         assert(ok && "the held step started");
         (void)ok;
     }
@@ -139,7 +141,7 @@ void waitUntilIdle(BackupAdvisorController &controller)
     timer.start();
     while (controller.busy()) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-        assert(timer.elapsed() < 20000 && "the advisor drains its queue");
+        assert(timer.elapsed() < seabass::tests::HangLimitMs && "the advisor drains its queue");
     }
 }
 
@@ -248,7 +250,7 @@ void forgetCancelsTheCuesStep(const fs::path &root)
     timer.start();
     while (!fake.hasEntered(aCues)) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-        assert(timer.elapsed() < 10000 && "the Cues step started");
+        assert(timer.elapsed() < seabass::tests::HangLimitMs && "the Cues step started");
     }
     assert(controller.advice().contains(a.mountPoint) && controller.busy());
 
@@ -262,7 +264,7 @@ void forgetCancelsTheCuesStep(const fs::path &root)
         // at the token; waited for here, since the check is that it was
         // told, not that it had already listened.
         std::unique_lock<std::mutex> lock(fake.mutex);
-        fake.cv.wait_for(lock, std::chrono::seconds(5), [&] { return fake.endedByCancel.count(aCues) > 0; });
+        fake.cv.wait_for(lock, seabass::tests::HangLimit, [&] { return fake.endedByCancel.count(aCues) > 0; });
         assert(fake.endedByCancel[aCues] && "forget() cancels the Cues step it is running");
     }
     assert(elapsed < 5000 && "and the advisor is free again at once, not after the pass");

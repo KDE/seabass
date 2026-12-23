@@ -7,7 +7,6 @@
 // in Seabass's words, any other error keeps its own text. Through
 // SyncController, on a catalog whose read throws, the way the page sees it.
 
-#include <QSignalSpy>
 #include <QTest>
 
 #include <chrono>
@@ -23,6 +22,7 @@
 #include "gui/sync_controller.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -47,10 +47,7 @@ class SyncUnsupportedSchemaTest : public QObject
         fs::create_directories(engine);
         SyncController controller;
         controller.analyze(QString(), seabass::gui::pathToQString(engine), QString());
-        QSignalSpy busy(&controller, &SyncController::busyChanged);
-        for (int i = 0; i < 300 && controller.busy(); ++i) {
-            busy.wait(100);
-        }
+        seabass::tests::waitUntil([&] { return !controller.busy(); });
         const QString error = controller.errorMessage();
         const bool stillBusy = controller.busy();
         LibraryCatalogCache::setInstanceForTesting(nullptr);

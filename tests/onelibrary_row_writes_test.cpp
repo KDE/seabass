@@ -64,6 +64,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
 
@@ -1184,7 +1185,7 @@ bool settingReachesAStartedProcess()
         QProcess probe;
         probe.setProcessEnvironment(cliEnvironment());
         probe.start(QString::fromStdString(selfPath), {QString::fromLatin1(PrintRemovableMediaSetting)});
-        const bool finished = probe.waitForFinished(60000);
+        const bool finished = probe.waitForFinished(seabass::tests::HangLimitMs);
         const QString said = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
         verdict = finished && said == QStringLiteral("1") ? 1 : 0;
         if (verdict == 0) {
@@ -1209,7 +1210,7 @@ std::string runCli(const QStringList &arguments, const fs::path &out)
     cli.setProcessEnvironment(cliEnvironment());
     cli.setProcessChannelMode(QProcess::MergedChannels);
     cli.start(QString::fromUtf8(SEABASS_CLI), arguments);
-    const bool finished = cli.waitForFinished(600000);
+    const bool finished = cli.waitForFinished(seabass::tests::HangLimitMs);
     lastExit = finished && cli.exitStatus() == QProcess::NormalExit ? cli.exitCode() : -1;
     const std::string text = cli.readAll().toStdString();
     // Kept beside the stick as before, for a look after a failure.
