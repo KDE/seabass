@@ -5472,6 +5472,17 @@ if(TARGET seabass_edit)
         set_tests_properties(health_unchecked_file_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # A row whose path cannot be read is neither missing nor a row to
+        # repair away, and no moved file is offered beside it.
+        add_executable(health_unreadable_entry_test ${health_controller_sources} tests/health_unreadable_entry_test.cpp)
+        target_include_directories(health_unreadable_entry_test PRIVATE src tests)
+        target_link_libraries(health_unreadable_entry_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME health_unreadable_entry_test COMMAND health_unreadable_entry_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_unreadable_entry_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Analyse again keeps the analysis rekordbox and the player made, and
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.

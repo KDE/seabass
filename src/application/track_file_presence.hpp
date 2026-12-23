@@ -37,6 +37,13 @@ inline infrastructure::Presence trackFilePresence(const domain::Track &track, st
 {
     using infrastructure::Presence;
     if (track.filePath.empty()) {
+        // A path that could not be read is not a row without a file.
+        if (track.pathUnread) {
+            if (why != nullptr) {
+                *why = "its path could not be read";
+            }
+            return Presence::CannotTell;
+        }
         return Presence::NotThere;
     }
     const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(track.filePath));

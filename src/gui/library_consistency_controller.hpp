@@ -334,6 +334,9 @@ struct LibraryConsistencyScanResult
     std::vector<DamagedAnalysisTrack> damagedAnalysis;
     // Track files that could not be looked at, each with why.
     std::vector<std::pair<std::string, std::string>> uncheckedFiles;
+    // Rows whose path could not be read: "<format>/<row id>" and what to
+    // say of it.
+    std::vector<std::pair<std::string, std::string>> unreadEntries;
     // The last leg only: rows whose file is gone, paired with the files
     // on the stick no catalog names (#103, domain::findMovedFiles). The
     // walk of the stick happens only when some row is missing.
@@ -547,6 +550,8 @@ private:
     // Track files the scan could not look at, one "<path> (<why>)" each.
     // Their rows are in no finding: whether the file is there is unknown.
     Q_PROPERTY(QStringList uncheckedFiles READ uncheckedFiles NOTIFY uncheckedFilesChanged)
+    // Rows whose path could not be read: neither there nor missing.
+    Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
     // the stick that may be it (#103): "N tracks point at a file that has
     // moved. Found on the stick: M." Checked by the last leg of a full
@@ -722,6 +727,7 @@ public:
     QVariantList cueTableRows() const;
     QVariantList damagedAnalysisTracks() const;
     QStringList uncheckedFiles() const;
+    QStringList unreadEntries() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
     bool movedFilesChecked() const { return m_movedFilesChecked; }
@@ -1044,6 +1050,7 @@ private:
     QString m_cueTablesError;
     std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
     std::map<std::string, QString> m_uncheckedFiles;                // by path key, "<path> (<why>)"
+    std::map<std::string, QString> m_unreadEntries;                 // by "<format>/<row id>"
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,
     // in place of the one staged before. False when staging refused.

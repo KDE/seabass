@@ -258,19 +258,29 @@ Page {
     readonly property int artworkRepairableCount: healthController.artworkRepairableCount
     readonly property int artworkUncheckedCount: healthController.artworkUncheckedCount
 
-    // Track files the scan could not look at: neither there nor missing.
+    // Track files the scan could not look at, and rows whose path it could
+    // not read: neither there nor missing.
     readonly property var uncheckedFiles: healthController.uncheckedFiles
+    readonly property var unreadEntries: healthController.unreadEntries
     readonly property string uncheckedText: {
+        const parts = [];
         const count = root.uncheckedFiles.length;
-        if (count === 0) {
-            return "";
+        if (count > 0) {
+            parts.push((count === 1
+                    ? "One file could not be checked, so whether it is there is unknown: " + root.uncheckedFiles[0]
+                      + ". Its tracks are left as they are."
+                    : count + " files could not be checked, so whether they are there is unknown; the first is "
+                      + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
+                + " Check the stick, then scan again.");
         }
-        return (count === 1
-                ? "One file could not be checked, so whether it is there is unknown: " + root.uncheckedFiles[0]
-                  + ". Its tracks are left as they are."
-                : count + " files could not be checked, so whether they are there is unknown; the first is "
-                  + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
-            + " Check the stick, then scan again.";
+        const unread = root.unreadEntries.length;
+        if (unread > 0) {
+            parts.push(unread === 1
+                ? root.unreadEntries[0] + ", then scan again. Until then it is left as it is."
+                : unread + " tracks have a path that could not be read; they are left as they are. The first: "
+                  + root.unreadEntries[0] + ", then scan again.");
+        }
+        return parts.join(" ");
     }
 
     readonly property string brokenSummary: {
@@ -534,6 +544,9 @@ Page {
             return healthController.movedFilesError;
         }
         if (root.movedFileCount === 0) {
+            if (root.uncheckedText.length > 0) {
+                return "No moved file was found for the tracks that could be checked.";
+            }
             return "Every track's file is where its library expects it.";
         }
         return (root.movedFileCount === 1 ? "One track points" : root.movedFileCount + " tracks point")

@@ -1019,7 +1019,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 break;
             case infrastructure::Presence::CannotTell:
                 // Neither a copy to repair from nor a row to remove.
-                result.uncheckedFiles.push_back({t.filePath, why});
+                if (t.pathUnread) {
+                    // No path to name it by: the track, and what to do.
+                    const std::vector<application::CatalogTracks::UnreadPath> one{{t.format, &t}};
+                    std::string said = application::unreadPathProblem(one);
+                    said.front() = 'T';
+                    result.unreadEntries.push_back(
+                        {t.format + "/" + t.sourceId, said + ". " + application::unreadPathRemedy(one)});
+                } else {
+                    result.uncheckedFiles.push_back({t.filePath, why});
+                }
                 break;
             }
         }
@@ -1057,72 +1066,82 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                             catalogs.oneLibrary = std::move(rows);
                         }
                     }
-                    const std::string stickRoot =
-                        infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
-                    progress.start("Looking for the files of missing tracks", 1);
-                    // Follow: in a library whose Contents is a link every
-                    // row already names its file through it, so refusing
-                    // the link would only find nothing. What is found is
-                    // offered two ways: pointing the rows at the file
-                    // (a catalog write, nothing on disk moves), and
-                    // moving the file back where the rows expect it.
-                    // Moving back renames and may make a folder, so it
-                    // refuses a file or folder that is not the stick's
-                    // own (RelocateMovedFileChange). Nothing here deletes;
-                    // a deletion goes through the pending-deletion
-                    // applier, which refuses a file reached through a link.
-                    const auto walk = infrastructure::cleanup::walkAudioFiles(
-                        pathToUtf8(pathFromUtf8(stickRoot) / "Contents"), cancel,
-                        infrastructure::cleanup::LinkedRoot::Follow);
-                    progress.tick(1);
-                    const auto unreferenced = application::findUnreferencedFiles(walk.files, catalogs);
-                    std::vector<domain::Track> files;
-                    if (unreferenced.usable) {
-                        // Each stray file as a Track: its name and size
-                        // for every file, its tags where they can be
-                        // read (cached on the stick, as Clean Up's scan
-                        // caches them), so a file whose tags cannot be
-                        // read is still found by its name.
-                        infrastructure::local::MetadataCache cache(stickRoot);
-#ifdef SEABASS_HAVE_TAGLIB
-                        infrastructure::audio::TagLibMetadataProbe probe;
-#else
-                        application::NullTrackMetadataProbe probe;
-#endif
-                        progress.start("Reading the files no library names", unreferenced.unreferenced.size());
-                        size_t done = 0;
-                        for (const auto &file : unreferenced.unreferenced) {
-                            cancel.throwIfCancelled();
-                            auto read = application::unreferencedFilesAsTracks({file}, probe, &cache, cancel);
-                            if (!read.empty()) {
-                                files.push_back(std::move(read.front()));
-                            } else {
-                                domain::Track bare;
-                                bare.format = "disk";
-                                bare.isUnreferenced = true;
-                                bare.sourceId = file.filePath;
-                                bare.filePath = file.filePath;
-                                bare.filename = pathToUtf8(pathFromUtf8(file.filePath).filename());
-                                bare.fileSizeBytes = file.fileSizeBytes;
-                                files.push_back(std::move(bare));
+                    // A row whose path could not be read may name any of
+                    // the files that look unnamed: none is offered.
+                    if (const auto unread = catalogs.unreadPaths(); !unread.empty()) {
+                        std::string said = application::unreadPathProblem(unread);
+                        said.front() = 'T';
+                        result.movedFilesError = said + ", so which files are still in use is unknown. No moved files "
+                                                        "are offered. "
+                            + application::unreadPathRemedy(unread) + ", then scan again.";
+                    } else {
+                        const std::string stickRoot =
+                            infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
+                        progress.start("Looking for the files of missing tracks", 1);
+                        // Follow: in a library whose Contents is a link every
+                        // row already names its file through it, so refusing
+                        // the link would only find nothing. What is found is
+                        // offered two ways: pointing the rows at the file
+                        // (a catalog write, nothing on disk moves), and
+                        // moving the file back where the rows expect it.
+                        // Moving back renames and may make a folder, so it
+                        // refuses a file or folder that is not the stick's
+                        // own (RelocateMovedFileChange). Nothing here deletes;
+                        // a deletion goes through the pending-deletion
+                        // applier, which refuses a file reached through a link.
+                        const auto walk = infrastructure::cleanup::walkAudioFiles(
+                            pathToUtf8(pathFromUtf8(stickRoot) / "Contents"), cancel,
+                            infrastructure::cleanup::LinkedRoot::Follow);
+                        progress.tick(1);
+                        const auto unreferenced = application::findUnreferencedFiles(walk.files, catalogs);
+                        std::vector<domain::Track> files;
+                        if (unreferenced.usable) {
+                            // Each stray file as a Track: its name and size
+                            // for every file, its tags where they can be
+                            // read (cached on the stick, as Clean Up's scan
+                            // caches them), so a file whose tags cannot be
+                            // read is still found by its name.
+                            infrastructure::local::MetadataCache cache(stickRoot);
+    #ifdef SEABASS_HAVE_TAGLIB
+                            infrastructure::audio::TagLibMetadataProbe probe;
+    #else
+                            application::NullTrackMetadataProbe probe;
+    #endif
+                            progress.start("Reading the files no library names", unreferenced.unreferenced.size());
+                            size_t done = 0;
+                            for (const auto &file : unreferenced.unreferenced) {
+                                cancel.throwIfCancelled();
+                                auto read = application::unreferencedFilesAsTracks({file}, probe, &cache, cancel);
+                                if (!read.empty()) {
+                                    files.push_back(std::move(read.front()));
+                                } else {
+                                    domain::Track bare;
+                                    bare.format = "disk";
+                                    bare.isUnreferenced = true;
+                                    bare.sourceId = file.filePath;
+                                    bare.filePath = file.filePath;
+                                    bare.filename = pathToUtf8(pathFromUtf8(file.filePath).filename());
+                                    bare.fileSizeBytes = file.fileSizeBytes;
+                                    files.push_back(std::move(bare));
+                                }
+                                progress.tick(++done);
                             }
-                            progress.tick(++done);
+                            cache.save();
                         }
-                        cache.save();
-                    }
-                    const auto key = [](const std::string &p) { return application::normalizedPathKey(p); };
-                    for (auto &finding : domain::findMovedFiles(missing, files, key)) {
-                        cancel.throwIfCancelled();
-                        MovedFileEntry entry;
-                        if (const auto *one = finding.only()) {
-                            entry.relinkRefusal = relinkRefusalFor(rekordboxPath, finding, one->file.filePath);
+                        const auto key = [](const std::string &p) { return application::normalizedPathKey(p); };
+                        for (auto &finding : domain::findMovedFiles(missing, files, key)) {
+                            cancel.throwIfCancelled();
+                            MovedFileEntry entry;
+                            if (const auto *one = finding.only()) {
+                                entry.relinkRefusal = relinkRefusalFor(rekordboxPath, finding, one->file.filePath);
+                            }
+                            entry.finding = std::move(finding);
+                            entries.push_back(std::move(entry));
                         }
-                        entry.finding = std::move(finding);
-                        entries.push_back(std::move(entry));
                     }
                 }
                 result.movedFiles = std::move(entries);
-                result.movedFilesChecked = true;
+                result.movedFilesChecked = result.movedFilesError.empty();
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
@@ -1420,6 +1439,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_damagedAnalysis.clear();
     emit damagedAnalysisChanged();
     m_uncheckedFiles.clear();
+    m_unreadEntries.clear();
     emit uncheckedFilesChanged();
     m_movedFiles.clear();
     m_movedFilesChecked = false;
@@ -1688,6 +1708,12 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             for (const auto &[file, why] : result.uncheckedFiles) {
                 m_uncheckedFiles.emplace(application::normalizedPathKey(file),
                                          QString::fromStdString(file + " (" + why + ")"));
+            }
+            emit uncheckedFilesChanged();
+        }
+        if (!result.unreadEntries.empty()) {
+            for (const auto &[key, said] : result.unreadEntries) {
+                m_unreadEntries.emplace(key, QString::fromStdString(said));
             }
             emit uncheckedFilesChanged();
         }
@@ -3215,6 +3241,15 @@ QStringList LibraryConsistencyController::uncheckedFiles() const
     QStringList out;
     for (const auto &[key, file] : m_uncheckedFiles) {
         out << file;
+    }
+    return out;
+}
+
+QStringList LibraryConsistencyController::unreadEntries() const
+{
+    QStringList out;
+    for (const auto &[key, said] : m_unreadEntries) {
+        out << said;
     }
     return out;
 }
