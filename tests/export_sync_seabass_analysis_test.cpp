@@ -758,6 +758,10 @@ int main(int argc, char **argv)
         cue.color = "#00FF00";
         infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8())
             .writeHotCues(engineRow("s one.wav").sourceId, {cue});
+        // And s eighteen's in rekordbox, where the move would have put
+        // Engine's.
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
+            .writeHotCues(pdbRow("s eighteen.wav").sourceId, {hot(1, seabassBeat8["s eighteen.wav"] + 40.0)});
     }
     require(saveNow().value("error").toString().isEmpty(), "the sync is saved");
     waitUntilIdle(controller);
@@ -769,6 +773,13 @@ int main(int argc, char **argv)
     require(std::abs(hotCueOf("s one.wav") - seabassBeat8["s one.wav"] - 40.0) < 1.0, "s one's cue as the DJ moved it");
     require(engineGrid("s one.wav") == seabassEngineGrid["s one.wav"], "s one keeps Seabass's grid on Engine");
     require(originsOf("s one.wav").empty(), "s one has no record");
+    require(logText().find("its cue points in rekordbox changed since they were checked, so its cue points were not "
+                           "moved and rekordbox's analysis was not written")
+                != std::string::npos,
+            "the log says why s eighteen was left alone");
+    require(std::abs(hotCueOf("s eighteen.wav") - seabassBeat8["s eighteen.wav"]) < 1.0, "s eighteen's cue on Engine stays");
+    require(engineGrid("s eighteen.wav") == seabassEngineGrid["s eighteen.wav"], "s eighteen keeps Seabass's grid on Engine");
+    require(originsOf("s eighteen.wav").empty(), "s eighteen has no record");
     undoNow();
     waitUntilIdle(controller);
     invalidate();
@@ -780,6 +791,8 @@ int main(int argc, char **argv)
         cue.color = "#00FF00";
         infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8())
             .writeHotCues(engineRow("s one.wav").sourceId, {cue});
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
+            .writeHotCues(pdbRow("s eighteen.wav").sourceId, {hot(1, seabassBeat8["s eighteen.wav"] + 6.0)});
     }
 
     // A record that cannot be written (a folder in its place): no cue

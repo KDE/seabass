@@ -124,23 +124,25 @@ enum class GridAtCues {
 GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                       const std::vector<double> &newBeats);
 
-// Where rekordbox has the cues `plan` leaves or moves on Engine, against
-// where the plan leaves them (#236). rekordbox's were set against its own
+// Where rekordbox has Engine's cues, against where `plan` writes them
+// (cuesWrittenWithGrid(), #236). rekordbox's were set against its own
 // grid, so they say where a cue belongs. A counterpart is a cue of the same
 // pad, however far, or, without one, any cue less than `toleranceMs` away:
 // rekordbox's memory cues are on pads in Engine. Within a millisecond as
 // rekordbox stores places (domain::storedCueMs), a loop's end too, the two
-// agree.
+// agree. Junk (domain::isJunkCue) that stays is no cue to the planners and
+// is not looked at.
 struct CounterpartsLeft
 {
-    // Cues at one place in both now, and no longer after the plan.
+    // Cues at one place in both now, and no longer after the move.
     int level = 0;
     // Cues that are apart, and still would be.
     int apart = 0;
     bool none() const { return level == 0 && apart == 0; }
 };
 CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
-                                  const std::vector<domain::CuePoint> &rekordboxCues, double toleranceMs);
+                                  double writeShiftMs, const std::vector<domain::CuePoint> &rekordboxCues,
+                                  double toleranceMs);
 
 // One move from `oldMs` to `newMs` as an amount (earlier and later
 // alike), and as it is stored: rekordbox's analysis files keep whole ms,
@@ -163,5 +165,12 @@ bool cuesFollowOnTheirOwn(const CueGridPlan &plan, double thresholdMs);
 // plan must have been made from these cues: an index out of range throws
 // std::out_of_range.
 std::vector<domain::CuePoint> cuesMovedOntoNewGrid(std::vector<domain::CuePoint> cues, const CueGridPlan &plan);
+
+// Engine's cues as a move with rekordbox's grid writes them: never before
+// Engine's 0:00, which is at `writeShiftMs` on rekordbox's timeline. A main
+// cue that would be there stays, as Analyse again keeps it, and so does a
+// loop that would have no length left.
+std::vector<domain::CuePoint> cuesWrittenWithGrid(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
+                                                  double writeShiftMs);
 
 }  // namespace seabass::application

@@ -37,6 +37,8 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
@@ -1078,6 +1080,17 @@ QString SyncAnalysisChange::changedSincePage(infrastructure::engine::Libdjintero
         if (!now || !domain::sameCuesAsRead(asRead, *now, 1.0, true)) {
             return QStringLiteral("its cue points on Engine changed since they were checked") + stay;
         }
+        // Where rekordbox has its cues is why the page offered the move.
+        // Another change of this save may have moved them.
+        if (order.move) {
+            bool damaged = false;
+            const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(m_rekordboxPath.toStdString());
+            const auto rekordboxNow =
+                infrastructure::rekordbox::readAnalysisFileCues(*source, m_track.rekordbox.analysisFile, nullptr, &damaged);
+            if (damaged || !rekordboxNow || !domain::sameCuesAsRead(order.move->rekordboxCues, *rekordboxNow, 1.0, true)) {
+                return QStringLiteral("its cue points in rekordbox changed since they were checked") + stay;
+            }
+        }
         // The page compared Engine's grid with the cues over this shift.
         if ((order.move || !order.engine.cues.empty())
             && std::abs(writer.cueTimelineShiftMs(engineId) - order.engine.engineCueWriteShiftMs) > 0.01) {
@@ -1116,25 +1129,8 @@ QString SyncAnalysisChange::moveEngineCues(SaveContext &ctx, infrastructure::eng
         != application::BeatGridWriteResult::Outcome::Written) {
         return QStringLiteral("rekordbox's beat grid would not be written") + stay;
     }
-    // Never before Engine's 0:00, which is at the write's shift on
-    // rekordbox's timeline; a main cue that would be there stays, as Analyse
-    // again keeps it.
-    std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(order.engine.cues, plan);
-    for (std::size_t i = 0; i < moved.size() && i < order.engine.cues.size(); ++i) {
-        domain::CuePoint &cue = moved[i];
-        const bool mainCue = cue.kind == domain::CuePoint::Kind::Memory && !cue.isLoop;
-        if (mainCue && cue.positionMs < writeShiftMs + application::CueMoveMinimumMs) {
-            cue = order.engine.cues[i];
-            continue;
-        }
-        cue.positionMs = std::max(writeShiftMs, cue.positionMs);
-        if (cue.isLoop) {
-            cue.loopEndMs = std::max(writeShiftMs, cue.loopEndMs);
-            if (cue.loopEndMs - cue.positionMs < application::CueMoveMinimumMs) {
-                cue = order.engine.cues[i];
-            }
-        }
-    }
+    const std::vector<domain::CuePoint> moved =
+        application::cuesWrittenWithGrid(order.engine.cues, plan, writeShiftMs);
     // Where each cue was first (#192), on the stick before a cue moves.
     try {
         recordCueMoves(ctx, m_enginePath.toStdString(), order.engine, "engine",

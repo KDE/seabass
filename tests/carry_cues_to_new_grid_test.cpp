@@ -548,7 +548,8 @@ int main()
             return cue;
         };
         const auto left = [&](const std::vector<CuePoint> &engine, const std::vector<CuePoint> &rekordbox) {
-            const auto result = counterpartsLeft(engine, application::planCueGridMoves(engine, old, later), rekordbox, 250.0);
+            const auto result =
+                counterpartsLeft(engine, application::planCueGridMoves(engine, old, later), 0.0, rekordbox, 250.0);
             return std::pair<int, int>{result.level, result.apart};
         };
         using P = std::pair<int, int>;
@@ -572,6 +573,27 @@ int main()
         assert((left({loop(5100.0, 7100.0)}, {loop(5104.0, 7104.0)}) == P{0, 0}));
         assert((left({loop(5100.0, 7100.0)}, {loop(5104.0, 7150.0)}) == P{0, 1}));
         assert((left({loop(5100.0, 7100.0)}, {loop(5100.0, 7100.0)}) == P{1, 0}));
+        // A main cue in the first second is junk to the planners: one that
+        // stays asks nothing. On a loop, or past it, it does.
+        assert((left({hot(1, 2100.0), memory(300.0)}, {memory(340.0)}) == P{0, 0}));
+        assert((left({hot(1, 2100.0), loop(300.0, 800.0)}, {loop(340.0, 840.0)}) == P{0, 1}));
+        assert((left({hot(1, 2100.0), memory(1300.0)}, {memory(1340.0)}) == P{0, 1}));
+
+        // Held at Engine's 0:00, here at 50 ms on rekordbox's timeline: what
+        // counts is where a cue is written, not where the beat went.
+        const std::vector<double> early = grid(60.0, 500.0, 40);
+        const std::vector<double> earlier = grid(20.0, 500.0, 40);
+        const std::vector<CuePoint> starts{hot(1, 60.0), memory(60.0), loop(60.0, 560.0)};
+        const auto held = application::cuesWrittenWithGrid(starts, application::planCueGridMoves(starts, early, earlier), 50.0);
+        assert(held.at(0).positionMs == 50.0);                                     // a pad: at 0:00
+        assert(held.at(1).positionMs == 60.0);                                     // the main cue stays
+        assert(held.at(2).positionMs == 50.0 && held.at(2).loopEndMs == 520.0);    // a loop: its start at 0:00
+        const auto loopLeft = [&](double at) {
+            const std::vector<CuePoint> one{starts[2]};
+            return counterpartsLeft(one, application::planCueGridMoves(one, early, earlier), 50.0, {loop(at, 520.0)}, 250.0);
+        };
+        assert(loopLeft(20.0).apart == 1);
+        assert(loopLeft(50.0).none());
         std::cout << "case 19 (rekordbox's own cues: a plan that lands on them, or takes the two apart) OK\n";
     }
 

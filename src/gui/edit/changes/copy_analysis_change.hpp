@@ -362,6 +362,9 @@ public:
             {
                 std::vector<double> engineBeats;
                 double largestMoveMs = 0.0;
+                // rekordbox's cues as the page read them: Engine's move to
+                // where these are.
+                std::vector<domain::CuePoint> rekordboxCues;
             };
             std::optional<CueMove> move;
         };

@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "domain/cue_tolerance.hpp"
+#include "domain/junk_cue.hpp"
 
 namespace seabass::application
 {
@@ -251,8 +252,10 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
 }
 
 CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
-                                  const std::vector<domain::CuePoint> &rekordboxCues, double toleranceMs)
+                                  double writeShiftMs, const std::vector<domain::CuePoint> &rekordboxCues,
+                                  double toleranceMs)
 {
+    const std::vector<domain::CuePoint> written = cuesWrittenWithGrid(engineCues, plan, writeShiftMs);
     const auto near = [](double a, double b) { return std::abs(domain::storedCueMs(a) - domain::storedCueMs(b)) <= 1.0; };
     const auto agree = [&](const domain::CuePoint &a, const domain::CuePoint &b) {
         return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
@@ -260,6 +263,10 @@ CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCue
     CounterpartsLeft left;
     for (std::size_t i = 0; i < engineCues.size(); ++i) {
         const domain::CuePoint &now = engineCues[i];
+        const domain::CuePoint &after = written.at(i);
+        if (domain::isJunkCue(now) && after.positionMs == now.positionMs) {
+            continue;
+        }
         std::vector<domain::CuePoint> counterparts;
         // Engine has cue pads and loop pads: pad 1 of either is another cue.
         std::copy_if(rekordboxCues.begin(), rekordboxCues.end(), std::back_inserter(counterparts),
@@ -272,13 +279,6 @@ CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCue
                          [&](const domain::CuePoint &cue) {
                              return std::abs(cue.positionMs - now.positionMs) < toleranceMs;
                          });
-        }
-        domain::CuePoint after = now;
-        for (const CueGridMove &move : plan.moves) {
-            if (move.cueIndex == i) {
-                after.positionMs = move.newMs;
-                after.loopEndMs = now.isLoop ? move.newEndMs : now.loopEndMs;
-            }
         }
         const auto any = [&](const domain::CuePoint &cue) {
             return std::any_of(counterparts.begin(), counterparts.end(),
@@ -324,6 +324,28 @@ std::vector<domain::CuePoint> cuesMovedOntoNewGrid(std::vector<domain::CuePoint>
         }
     }
     return cues;
+}
+
+std::vector<domain::CuePoint> cuesWrittenWithGrid(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
+                                                  double writeShiftMs)
+{
+    std::vector<domain::CuePoint> moved = cuesMovedOntoNewGrid(engineCues, plan);
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        domain::CuePoint &cue = moved[i];
+        const bool mainCue = cue.kind == domain::CuePoint::Kind::Memory && !cue.isLoop;
+        if (mainCue && cue.positionMs < writeShiftMs + CueMoveMinimumMs) {
+            cue = engineCues[i];
+            continue;
+        }
+        cue.positionMs = std::max(writeShiftMs, cue.positionMs);
+        if (cue.isLoop) {
+            cue.loopEndMs = std::max(writeShiftMs, cue.loopEndMs);
+            if (cue.loopEndMs - cue.positionMs < CueMoveMinimumMs) {
+                cue = engineCues[i];
+            }
+        }
+    }
+    return moved;
 }
 
 }  // namespace seabass::application

@@ -464,7 +464,7 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                 + cuesStay;
         }
         const application::CounterpartsLeft apart = application::counterpartsLeft(
-            pair.engine.cues, plan, pair.rekordbox.cues,
+            pair.engine.cues, plan, pair.engine.engineCueWriteShiftMs, pair.rekordbox.cues,
             domain::cueToleranceFor(pair.rekordbox.bpm, pair.engine.bpm).unsureUpToMs);
         if (!apart.none()) {
             return replacedText
@@ -505,7 +505,8 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             }
         }
         move.engineGrid = seabass.engineGrid;
-        over.move = SyncAnalysisChange::Track::OverSeabassGrid::CueMove{std::move(engineBeats), move.largestMoveMs};
+        over.move = SyncAnalysisChange::Track::OverSeabassGrid::CueMove{std::move(engineBeats), move.largestMoveMs,
+                                                                                pair.rekordbox.cues};
         replaced.settled.emplace(id, std::move(over));
         proposal.cueMovesToEngine.push_back(std::move(move));
         return {};
