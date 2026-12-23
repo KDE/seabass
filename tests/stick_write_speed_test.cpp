@@ -25,7 +25,9 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/stick_write_speed_history.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass::domain;
 namespace fs = std::filesystem;
@@ -296,6 +298,40 @@ void testHistoryNeverWaitsForAnOpenFile(const fs::path &root)
     assert(StickWriteSpeedHistory(file).forStick("A").size() == 2);
 }
 
+// A history that cannot be read is not an empty one (#415): appending to it
+// would replace what it holds.
+void testUnreadableHistoryIsLeftAlone(const fs::path &root)
+{
+    namespace infrastructure = seabass::infrastructure;
+    using infrastructure::local::StickWriteSpeedHistory;
+    const auto appendSays = [](const fs::path &file) {
+        try {
+            StickWriteSpeedHistory(file).append("A", {sample("2026-12-02", "2-1", WriteSpeedSample::kFold, 0.5)});
+        } catch (const std::runtime_error &e) {
+            return std::string(e.what());
+        }
+        return std::string();
+    };
+
+    const fs::path file = root / "short-read" / "speeds.tsv";
+    StickWriteSpeedHistory(file).append("A", {sample("2026-12-01", "2-1", WriteSpeedSample::kFold, 0.4)});
+    infrastructure::readStopsAtForTesting() = [held = seabass::pathToUtf8(file)](const std::string &path) {
+        return path == held ? std::optional<std::size_t>(5) : std::nullopt;
+    };
+    const std::string partRead = appendSays(file);
+    infrastructure::readStopsAtForTesting() = nullptr;
+    assert(partRead.find("could not read") != std::string::npos && "and the caller is told");
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == 1 && "the file is as it was");
+
+    const fs::path loop = root / "unlookable" / "speeds.tsv";
+    fs::create_directories(loop.parent_path());
+    if (seabass::testing::makeUnlookable(loop)) {
+        const std::string said = appendSays(loop);
+        assert(said.find("could not read") != std::string::npos && "and the caller is told");
+        assert(fs::is_symlink(loop) && "the file is not replaced");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -308,6 +344,7 @@ int main()
     testHistoryFile(root);
     testHistoryLock(root);
     testHistoryNeverWaitsForAnOpenFile(root);
+    testUnreadableHistoryIsLeftAlone(root);
     std::cout << "stick_write_speed_test: ok\n";
     return 0;
 }

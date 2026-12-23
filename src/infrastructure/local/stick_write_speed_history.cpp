@@ -5,7 +5,6 @@
 #include "infrastructure/local/stick_write_speed_history.hpp"
 
 #include <chrono>
-#include <fstream>
 #include <locale>
 #include <memory>
 #include <sstream>
@@ -16,6 +15,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -67,9 +67,22 @@ StickWriteSpeedHistory::StickWriteSpeedHistory(fs::path path) : m_path(std::move
 std::vector<StickWriteSpeedHistory::Line> StickWriteSpeedHistory::readAll() const
 {
     std::vector<Line> lines;
-    std::ifstream in(m_path);
+    std::error_code ec;
+    if (!fs::exists(longPathSafe(m_path), ec) && !ec) {
+        return lines;
+    }
+    std::string why;
+    const auto bytes = readWholeFile(m_path, &why);
+    if (!bytes) {
+        // Not an empty history: written back, that would lose every speed.
+        throw std::runtime_error("could not read " + pathToUtf8(m_path) + ": " + why);
+    }
+    std::istringstream in(*bytes);
     std::string text;
     while (std::getline(in, text)) {
+        if (!text.empty() && text.back() == '\r') {
+            text.pop_back();
+        }
         if (text.empty() || text[0] == '#') {
             continue;
         }
