@@ -37,6 +37,7 @@
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 
 #include "scratch_path.hpp"
+#include "whole_stick.hpp"
 
 using namespace seabass::infrastructure::backup;
 using seabass::pathFromUtf8;
@@ -267,6 +268,32 @@ int main()
         s.assertRecordedFilesBack();
         assert(readFile(s.next) == s.nextOriginal);
         std::cout << "torn append (garbage after the end record): recorded files restore, the next append works OK\n";
+    }
+
+    // The same in the older of two records that are checked together before
+    // the first is restored (#428): no reason to refuse, nothing cut or
+    // written, and said once, by the restore.
+    {
+        Stick s(root / "torn-and-checked");
+        const std::string newer = s.store.backup({pathToUtf8(s.next)}, "newer").id;
+        writeFile(s.archive, readFile(s.archive) + seabass::testing::incompressible(3000, 12));
+        s.changeEverything();
+        std::vector<std::string> said;
+        s.store.setArchiveRepairLog([&said](const std::string &note) { said.push_back(note); });
+        const auto before = seabass::testing::wholeStick(s.root);
+        std::size_t read = 0;
+        std::string refusedAt;
+        const bool mayRestore = s.store.mayRestoreAll({newer, s.id}, [&read](std::size_t done, std::size_t total) {
+            assert(done == read + 1 && total == RecordedFiles + 1);
+            read = done;
+            return true;
+        }, &refusedAt);
+        assert(mayRestore && read == RecordedFiles + 1 && said.empty());
+        assert(seabass::testing::wholeStick(s.root) == before && "the check writes nothing");
+        assert(s.store.restore(newer) && s.store.restore(s.id) && said.size() == 1);
+        s.assertRecordedFilesBack();
+        assert(readFile(s.next) == s.nextOriginal);
+        std::cout << "a torn record checked with a newer one: goes through, nothing written OK\n";
     }
 
     // Two trailers that both name every recorded file: an append of a

@@ -36,6 +36,8 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
@@ -157,6 +159,31 @@ std::vector<std::string> keptBeforeTheUndo(const fs::path &stick)
     }
     return names;
 }
+
+// A save's two backups, the later one of an m.db that is damaged by now, so
+// it has no copy to go back to once the undo has replaced it (#428).
+struct DamagedDbStick
+{
+    SavedStick saved;
+    fs::path db;
+    fs::path backupDir;
+    std::vector<UndoableBackup> backups;  // export.pdb's, then m.db's
+    std::unique_ptr<DamagedFile> damaged;
+
+    explicit DamagedDbStick(const fs::path &stick)
+        : saved(stick), db(stick / "Engine Library" / "Database2" / "m.db"), backupDir(stick / "Seabass" / "backups")
+    {
+        write(db, "db-before");
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup({seabass::pathToUtf8(db)}, "engine-save").id;
+        write(db, "db-after");
+        backups = {saved.backups.front(), {seabass::gui::pathToQString(backupDir), QString::fromStdString(id)}};
+        damaged = std::make_unique<DamagedFile>(db, "db-after");
+    }
+    bool untouched(const fs::path &stick) const
+    {
+        return read(db) == "db-after" && read(saved.pdb) == "pdb-after" && keptBeforeTheUndo(stick).empty();
+    }
+};
 
 }  // namespace
 
@@ -756,6 +783,107 @@ int main()
         }
     }
     std::cout << "case 21 (a damaged backup: nothing changed, and what is left to do) OK\n";
+
+    // 22. A file is damaged, so the undo has no copy of it to go back to: what
+    //     stops the older backup is found before the damaged file is
+    //     replaced (#428). A flipped byte in it, a moved song that is gone,
+    //     and room for either backup but not for both.
+    for (const std::string what : {"flipped", "moved", "room"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / ("seabass_undo_checked_first_" + what));
+        const DamagedDbStick stick(scratch.path);
+        QString expected;
+        if (what == "flipped") {
+            const fs::path archive = stick.backupDir / pathFromUtf8(stick.saved.pdbRecord) / "backup.zip";
+            std::uint64_t at = 0;
+            {
+                namespace sb = seabass::infrastructure::stick_backup;
+                sb::PosixArchiveFile file(archive, sb::PosixArchiveFile::OpenMode::ReadOnly);
+                at = sb::Zip64Reader::open(file).dataOffset(0);
+            }
+            std::string bytes = read(archive);
+            bytes.at(at) = static_cast<char>(bytes.at(at) ^ 0x5a);
+            write(archive, bytes);
+            expected = QStringLiteral("Seabass can't read the backup of that save, so nothing was changed. If you have a full "
+                                      "backup of this stick, press Restore\u2026 in Manage Backups.");
+        } else if (what == "moved") {
+            const fs::path contents = scratch.path / "Contents";
+            FilesystemBackupStore(seabass::pathToUtf8(stick.backupDir))
+                .recordMoved(stick.saved.pdbRecord, seabass::pathToUtf8(contents / "a.mp3"), seabass::pathToUtf8(contents / "b.mp3"), 3);
+            expected = QStringLiteral("Undo Last Save stopped: that save moved Contents/a.mp3 to Contents/b.mp3, and now the file "
+                                      "is in neither place. Put it back in one of them, then press Undo Last Save again. If you "
+                                      "don't have it any more, you can restore a full backup of this stick from before that save "
+                                      "in Manage Backups. Nothing was changed.");
+        } else {
+            // One byte less than case 23 has.
+            FilesystemBackupStore::setRoomForTesting(655388);
+            expected = QStringLiteral("Undo Last Save needs about 0.7 MB free on the stick, and 0.6 MB are free. Nothing was "
+                                      "changed. Remove files from the stick that aren't part of your music library, then press "
+                                      "Undo Last Save again.");
+        }
+        const SaveLoopResult result = runUndo(stick.saved.pioneer, stick.backups);
+        FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        if (result.error != expected || !stick.untouched(scratch.path)) {
+            std::cerr << "FAILED: an undo over a damaged file, older backup " << what << ": \"" << read(stick.db) << "\" \""
+                      << read(stick.saved.pdb) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 22 (with a damaged file, every backup is checked before anything is replaced) OK\n";
+
+    // 23. Just enough room for both together: 8 bytes there, 1 more comes
+    //     back; then 9 there, 10 come back, 1 more; and 320 KB for each.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_just_enough_room");
+        const DamagedDbStick stick(scratch.path);
+        FilesystemBackupStore::setRoomForTesting(655389);
+        const SaveLoopResult result = runUndo(stick.saved.pioneer, stick.backups);
+        FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        if (!result.error.isEmpty() || read(stick.db) != "db-before" || read(stick.saved.pdb) != "pdb-before"
+            || !result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("One file was damaged on the stick (m.db)"))) {
+            std::cerr << "FAILED: an undo over a damaged file with just enough room: " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 23 (a damaged file, and just enough room for every backup) OK\n";
+
+    // 24. Cancelled while the backups are checked: nothing is replaced.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_check_cancelled");
+        const DamagedDbStick stick(scratch.path);
+        CancellationToken token;
+        const auto cancelAtTheCheck = [&token](const QString &status) {
+            if (status == QStringLiteral("Checking the backups of that save (1 of 2 files)")) {
+                token.cancel();
+            }
+        };
+        SaveContext ctx(token, application::NullProgressReporter::instance(), cancelAtTheCheck,
+                        seabass::gui::pathToQString(stick.saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(stick.backups)}, ctx);
+        if (!token.cancelled() || !result.error.contains(QStringLiteral("cancelled while it checked the stick"))
+            || !stick.untouched(scratch.path)) {
+            std::cerr << "FAILED: an undo cancelled while it checks the backups: \"" << read(stick.db) << "\" "
+                      << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 24 (cancelled while the backups are checked: nothing replaced) OK\n";
+
+    // 25. Backups in two folders, which no save makes: one store can't check
+    //     both, and that is said, not that a backup is missing.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_two_folders");
+        DamagedDbStick stick(scratch.path);
+        const fs::path other = scratch.path / "Seabass" / "other";
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(other)).backup({seabass::pathToUtf8(stick.saved.pdb)}, "elsewhere").id;
+        stick.backups.front() = {seabass::gui::pathToQString(other), QString::fromStdString(id)};
+        const SaveLoopResult result = runUndo(stick.saved.pioneer, stick.backups);
+        if (!result.error.contains(QStringLiteral("are in more than one folder")) || !stick.untouched(scratch.path)) {
+            std::cerr << "FAILED: an undo of backups in two folders: \"" << read(stick.db) << "\" " << result.error.toStdString()
+                      << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 25 (backups in two folders: refused, and said why) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;

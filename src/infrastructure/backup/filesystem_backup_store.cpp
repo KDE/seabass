@@ -1861,7 +1861,93 @@ bool FilesystemBackupStore::restore(const std::string &id)
     }
 }
 
-bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestore &record)
+bool FilesystemBackupStore::mayRestoreAll(const std::vector<std::string> &ids,
+                                          const std::function<bool(std::size_t, std::size_t)> &onFile, std::string *refusedAt)
+{
+    forgetLastRestore();
+    try {
+        AfterRestores after;
+        std::vector<PreparedRestore> records;
+        std::vector<std::string> overwritten;
+        std::size_t files = 0;
+        std::uint64_t used = 0;  // for good, by the restores so far
+        std::uint64_t peak = 0;
+        const auto willBe = [&](const fs::path &path, std::optional<std::uintmax_t> size) {
+            after[application::normalizedPathKey(pathToUtf8(path))] = size;
+        };
+        for (const std::string &id : ids) {
+            *refusedAt = id;
+            PreparedRestore &record = records.emplace_back();
+            if (!prepareRestore(id, record, &after)) {
+                return false;
+            }
+            files += record.manifest.entries.size();
+            overwritten.insert(overwritten.end(), record.currentPaths.begin(), record.currentPaths.end());
+            std::uint64_t largest = 0;
+            std::uint64_t needed = restoreSpaceNeeded(record.manifest.entries, record.opened, &after, &largest);
+            // Then the stick as this restore leaves it, in its order.
+            for (std::size_t i = 0; i < record.manifest.entries.size(); ++i) {
+                willBe(resolveRecordedPath(record.manifest.entries[i].second),
+                       record.opened.reader->entries()[record.opened.indexes[i]].size);
+            }
+            for (const std::string &recorded : record.manifest.absent) {
+                const fs::path target = resolveRecordedPath(recorded);
+                if (!record.keep.contains(application::normalizedPathKey(pathToUtf8(target)))) {
+                    std::error_code ec;
+                    const std::uintmax_t size = sizeNow(target, ec, &after);
+                    needed += ec ? 0 : size;  // copied before it is removed
+                    willBe(target, std::nullopt);
+                }
+            }
+            for (const auto &move : record.moves) {
+                willBe(move.to, std::nullopt);
+                willBe(move.from, move.sizeBytes);
+            }
+            // The copies of what it replaced stay; the temporary file goes.
+            peak = std::max(peak, used + needed);
+            used += needed - largest;
+        }
+        if (!roomFor(peak, files, overwritten)) {
+            return false;
+        }
+        std::size_t done = 0;
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            *refusedAt = ids[i];
+            if (!verifyArchive(records[i].manifest.entries, &m_lastRestoreError, records[i].opened,
+                               [&] { return onFile(++done, files); })) {
+                m_lastRestoreBackupUnreadable = true;
+                return false;
+            }
+        }
+        return true;
+    } catch (const std::exception &e) {
+        m_lastRestoreError = std::string("the check stopped: ") + e.what();
+        return false;
+    }
+}
+
+bool FilesystemBackupStore::thereNow(const fs::path &path, std::error_code &ec, const AfterRestores *after)
+{
+    if (after) {
+        if (const auto it = after->find(application::normalizedPathKey(pathToUtf8(path))); it != after->end()) {
+            return it->second.has_value();
+        }
+    }
+    return existsAsWindowsSaysIt(longPathSafe(path), ec);
+}
+
+std::uintmax_t FilesystemBackupStore::sizeNow(const fs::path &path, std::error_code &ec, const AfterRestores *after)
+{
+    if (after) {
+        if (const auto it = after->find(application::normalizedPathKey(pathToUtf8(path))); it != after->end()) {
+            ec = it->second ? std::error_code() : std::make_error_code(std::errc::no_such_file_or_directory);
+            return it->second.value_or(0);
+        }
+    }
+    return fs::file_size(longPathSafe(path), ec);
+}
+
+bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestore &record, const AfterRestores *after)
 {
     fs::path &dir = record.dir;
     Manifest &manifest = record.manifest;
@@ -1904,7 +1990,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
         return false;
     }
     m_lastArchiveRepair = opened.repair;
-    if (!m_lastArchiveRepair.empty() && m_archiveRepairLog) {
+    if (!m_lastArchiveRepair.empty() && m_archiveRepairLog && !after) {
         m_archiveRepairLog(m_lastArchiveRepair);
     }
 
@@ -1925,8 +2011,8 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
         const fs::path to = resolveRecordedPath(note.to);
         std::error_code fromEc;
         std::error_code toEc;
-        const bool atFrom = existsAsWindowsSaysIt(longPathSafe(from), fromEc);
-        const bool atTo = existsAsWindowsSaysIt(longPathSafe(to), toEc);
+        const bool atFrom = thereNow(from, fromEc, after);
+        const bool atTo = thereNow(to, toEc, after);
         if (fromEc || toEc) {
             m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there ("
                                  + (fromEc ? fromEc : toEc).message() + "). It was not moved back; check that Seabass "
@@ -1946,7 +2032,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
             if (madeNew) {
                 keep.insert(application::normalizedPathKey(pathToUtf8(from)));
                 m_lastRestoreKept.push_back(pathToUtf8(from));
-                if (m_archiveRepairLog) {
+                if (m_archiveRepairLog && !after) {
                     m_archiveRepairLog(pathToUtf8(from) + " is kept: the file it took the place of is no longer at "
                                        + pathToUtf8(to));
                 }
@@ -1973,7 +2059,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
             return false;
         }
         std::error_code sizeEc;
-        const std::uintmax_t size = fs::file_size(longPathSafe(to), sizeEc);
+        const std::uintmax_t size = sizeNow(to, sizeEc, after);
         if (sizeEc) {
             m_lastRestoreError = "could not read the size of " + pathToUtf8(to) + ": " + sizeEc.message();
             return false;
@@ -2001,7 +2087,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
         // protected rather than quietly written over -- and it is also
         // what the free-space check is computed from.
         std::error_code existsEc;
-        if (existsAsWindowsSaysIt(longPathSafe(target), existsEc) || existsEc) {
+        if (thereNow(target, existsEc, after) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -2013,7 +2099,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
             continue;
         }
         std::error_code existsEc;
-        if (existsAsWindowsSaysIt(longPathSafe(target), existsEc) || existsEc) {
+        if (thereNow(target, existsEc, after) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -2023,7 +2109,7 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
 bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
 {
     PreparedRestore record;
-    if (!prepareRestore(id, record)) {
+    if (!prepareRestore(id, record, nullptr)) {
         return false;
     }
     const fs::path &dir = record.dir;
@@ -2324,12 +2410,17 @@ bool FilesystemBackupStore::openArchive(const fs::path &dir, const std::vector<s
 }
 
 bool FilesystemBackupStore::verifyArchive(const std::vector<std::pair<std::string, std::string>> &entries,
-                                          std::string *failure, const OpenedArchive &opened) const
+                                          std::string *failure, const OpenedArchive &opened,
+                                          const std::function<bool()> &onFile) const
 {
     try {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             if (!opened.reader->verifyCrc(opened.indexes[i])) {
                 *failure = entries[i].first + " in the backup's archive is damaged (checksum)";
+                return false;
+            }
+            if (onFile && !onFile()) {
+                *failure = "cancelled";
                 return false;
             }
         }
@@ -2341,7 +2432,8 @@ bool FilesystemBackupStore::verifyArchive(const std::vector<std::pair<std::strin
 }
 
 std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::pair<std::string, std::string>> &entries,
-                                                        const OpenedArchive &opened) const
+                                                        const OpenedArchive &opened, const AfterRestores *after,
+                                                        std::uint64_t *largestFile) const
 {
     // A plain sum of what comes back plus what is there now overstated the
     // peak by about half -- the pre-restore copy is deflated, and each file
@@ -2372,11 +2464,14 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
         // anything that is not a regular file, which is all the first
         // stat was asking; a size it cannot give is read as nothing
         // there, the same as before for a file that is absent.
-        const std::uintmax_t measured = fs::file_size(target, ec);
-        const std::uint64_t thereNow = ec ? 0 : measured;
-        current += thereNow;
+        const std::uintmax_t measured = sizeNow(target, ec, after);
+        const std::uint64_t sizeThere = ec ? 0 : measured;
+        current += sizeThere;
         largest = std::max(largest, comesBack);
-        growth += comesBack > thereNow ? comesBack - thereNow : 0;
+        growth += comesBack > sizeThere ? comesBack - sizeThere : 0;
+    }
+    if (largestFile) {
+        *largestFile = largest;
     }
     return current + largest + growth + HeadroomBase + HeadroomPerFile * entries.size();
 }

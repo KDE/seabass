@@ -1075,13 +1075,14 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         ctx.protectForThisChange(pendingPath);
     }
 
-    // Closed or pulled halfway, this undo is offered again (#271).
-    {
-        std::vector<std::string> ids;
-        for (const UndoableBackup &backup : m_backups) {
-            ids.push_back(backup.id.toStdString());
-        }
-        ctx.noteUndoInProgress(std::move(ids));
+    std::vector<std::string> ids;
+    for (const UndoableBackup &backup : m_backups) {
+        ids.push_back(backup.id.toStdString());
+    }
+    // Closed or pulled halfway, this undo is offered again (#271). With a
+    // damaged file, only once the backups are checked, below.
+    if (uncopied.empty()) {
+        ctx.noteUndoInProgress(ids);
     }
 
     int restored = 0;
@@ -1103,7 +1104,45 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             saidYesTo.insert(key);
         }
         store.setMoveBackChanged(std::move(saidYesTo));
-        const bool ok = store.restore(it->id.toStdString());
+        // A damaged file has no copy to go back to, so with one every backup
+        // is checked before anything is replaced (#428). Should the file read
+        // again by the time it is replaced, restore() copies it right then,
+        // into its own record, which stays; the rollback doesn't know of that
+        // copy and leaves the file as the undo made it.
+        QString at = it->id;
+        bool checksOut = true;
+        if (!uncopied.empty() && it == m_backups.rbegin()) {
+            // One store checks them all. A save keeps its backups in one folder.
+            if (std::any_of(m_backups.begin(), m_backups.end(),
+                            [&](const UndoableBackup &backup) { return backup.backupDir != it->backupDir; })) {
+                ctx.log().record("undo: refused, a file is damaged and the backups are in more than one folder");
+                return ChangeOutcome::failure(QStringLiteral(
+                    "A file on the stick is damaged, and the backups of that save are in more than one folder, so Seabass "
+                    "can't check them all before it starts. Nothing was changed. If you have a full backup of this stick, "
+                    "press Restore\u2026 in Manage Backups."));
+            }
+            QElapsedTimer sinceSaid;
+            std::string refusedAt;
+            checksOut = store.mayRestoreAll({ids.rbegin(), ids.rend()}, [&](std::size_t done, std::size_t total) {
+                if (!sinceSaid.isValid() || sinceSaid.elapsed() >= 1000) {
+                    ctx.status(QStringLiteral("Checking the backups of that save (%1 of %2 files)").arg(done).arg(total));
+                    sinceSaid.start();
+                }
+                return !ctx.cancel().cancelled();
+            }, &refusedAt);
+            if (checksOut) {
+                ctx.noteUndoInProgress(ids);
+            } else {
+                if (ctx.cancel().cancelled()) {
+                    return cancelledWhileChecking(ctx);
+                }
+                if (auto pull = m_keepWrittenTimes ? std::nullopt : refusalForAPull(ctx, root)) {
+                    return std::move(*pull);
+                }
+                at = QString::fromStdString(refusedAt);
+            }
+        }
+        const bool ok = checksOut && store.restore(it->id.toStdString());
         // The files this restore moved (#103) go back if a later restore
         // of this undo fails, or the save does: an undo is all or nothing
         // for moves as for files. Their notes are in the restore's own
@@ -1126,12 +1165,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             // and then the store's own message names the files instead.
             // Nor is it said with a damaged file among them: replaced, that
             // one stays, and the rollback names it (#295).
-            const QString keptNothing = store.lastRestoreLeftFilesMoved() || !uncopied.empty()
-                ? QString()
+            const QString keptNothing = !checksOut ? QStringLiteral(" Nothing was changed.")
+                : store.lastRestoreLeftFilesMoved() || !uncopied.empty() ? QString()
                 : KeptNothing;
             if (const auto &unwritten = store.lastRestoreUnwritten()) {
                 // By what it is; the paths are in the log.
-                ctx.log().record("undo: stopped at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError());
                 return ChangeOutcome::failure((m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
                                               + QStringLiteral("%1 could not be put back: %2.%3")
                                                   .arg(namedOnStick({unwritten->file}, root),
@@ -1139,7 +1178,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             if (const auto &stuck = store.lastRestoreStuckMove(); stuck && !m_keepWrittenTimes) {
                 // What to do by hand, with the folders; the paths are in the log.
-                ctx.log().record("undo: stopped at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError());
                 // Pulled just now, it reads as in neither.
                 if (auto pull = restored == 0 ? refusalForAPull(ctx, root) : std::nullopt) {
                     return std::move(*pull);
@@ -1160,7 +1199,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             const auto &room = store.lastRestoreShortOfRoom();
             if (!m_keepWrittenTimes && (room || store.lastRestoreBackupUnreadable())) {
-                ctx.log().record("undo: refused at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                ctx.log().record("undo: refused at backup " + at.toStdString() + ": " + store.lastRestoreError());
                 // A pull reads as a backup that is not whole.
                 if (auto pull = restored == 0 ? refusalForAPull(ctx, root) : std::nullopt) {
                     return std::move(*pull);
@@ -1180,7 +1219,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                     + QStringLiteral(" If you have a full backup of this stick, press Restore\u2026 in Manage Backups."));
             }
             return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
-                                              .arg(it->id, QString::fromStdString(store.lastRestoreError()), keptNothing));
+                                              .arg(at, QString::fromStdString(store.lastRestoreError()), keptNothing));
         }
         restored++;
         for (const std::string &file : store.lastRestoreUncopied()) {

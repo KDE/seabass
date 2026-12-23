@@ -170,6 +170,16 @@ public:
                                           std::vector<std::string> *released = nullptr);
     void setDescription(const std::string &id, const std::string &description) override;
     bool restore(const std::string &id) override;
+    // Whether restore() of all of `ids`, in this order, has what it needs,
+    // asked before the first (#428): every manifest and archive reads, every
+    // checksum is right, every moved file can go back, and there is room for
+    // them together at the worst moment. A later one is looked at as the
+    // earlier ones will leave the stick. Nothing is written. On a false,
+    // `refusedAt` is the record and lastRestoreError() and its siblings say
+    // why, as after a restore(). `onFile` is told how many of the files in the
+    // backups were read; a false from it ends the check.
+    bool mayRestoreAll(const std::vector<std::string> &ids,
+                       const std::function<bool(std::size_t done, std::size_t total)> &onFile, std::string *refusedAt);
     // Why the last restore() returned false, for the caller's message: a
     // backup that could not be read is not a stick that has no room for
     // its files, and the user is told which (issue #27).
@@ -326,10 +336,17 @@ private:
     // directory only); verifyArchive() then inflates each to check it.
     bool openArchive(const std::filesystem::path &dir, const std::vector<std::pair<std::string, std::string>> &entries,
                      std::string *failure, OpenedArchive &opened) const;
+    // `onFile` after each; a false from it stops.
     bool verifyArchive(const std::vector<std::pair<std::string, std::string>> &entries, std::string *failure,
-                       const OpenedArchive &opened) const;
+                       const OpenedArchive &opened, const std::function<bool()> &onFile = {}) const;
+    // The files as restores still to be made will leave them, by path key:
+    // the size, or none when it is not there. Any other is as it is on disk.
+    using AfterRestores = std::map<std::string, std::optional<std::uintmax_t>>;
+    static bool thereNow(const std::filesystem::path &path, std::error_code &ec, const AfterRestores *after);
+    static std::uintmax_t sizeNow(const std::filesystem::path &path, std::error_code &ec, const AfterRestores *after);
     std::uint64_t restoreSpaceNeeded(const std::vector<std::pair<std::string, std::string>> &entries,
-                                     const OpenedArchive &opened) const;
+                                     const OpenedArchive &opened, const AfterRestores *after = nullptr,
+                                     std::uint64_t *largestFile = nullptr) const;
     // False, with the reason, when the stick has less than `needed`.
     bool roomFor(std::uint64_t needed, std::size_t files, const std::vector<std::string> &overwritten);
     // Before the restored bytes `contents` take the name of the database
@@ -384,9 +401,9 @@ private:
     std::set<std::string> m_moveBackChanged;
     // What restore() looks at before it asks for room, reads the checksums and
     // writes: the record, its archive, the moves and what it will overwrite.
-    // Reads only.
+    // Reads only. With `after`, for mayRestoreAll(), nothing is logged either.
     struct PreparedRestore;
-    bool prepareRestore(const std::string &id, PreparedRestore &record);
+    bool prepareRestore(const std::string &id, PreparedRestore &record, const AfterRestores *after);
     void forgetLastRestore();
     // restore() without its catch-all; see restore().
     bool restoreUnguarded(const std::string &id);

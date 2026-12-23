@@ -26,6 +26,7 @@
 
 #include "folder_link.hpp"
 #include "scratch_path.hpp"
+#include "whole_stick.hpp"
 
 #ifndef _WIN32
 #include <csignal>
@@ -1819,6 +1820,81 @@ int main()
         fs::remove_all(otherBase);
         fs::remove(ownFile);
         std::cout << "case 26 (every function taking an id refuses one that leads out of the store) OK\n";
+    }
+
+    // mayRestoreAll() (#428): a later record is looked at as the restores
+    // before it will leave the stick, and the check writes nothing.
+    const auto goOn = [](std::size_t, std::size_t) { return true; };
+    {
+        const fs::path stick = root / "case27";
+        const auto a = stick / "Contents" / "a.mp3";
+        const auto b = stick / "Contents" / "b.mp3";
+        const auto c = stick / "Contents" / "c.mp3";
+        writeFile(c, "a song");
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        const std::string older = store.backup({}, "older").id;
+        store.recordMoved(older, pathToUtf8(a), pathToUtf8(b), 6);
+        const std::string newer = store.backup({}, "newer").id;
+        store.recordMoved(newer, pathToUtf8(b), pathToUtf8(c), 6);
+
+        const auto before = seabass::testing::wholeStick(stick);
+        std::string refusedAt;
+        assert(store.mayRestoreAll({newer, older}, goOn, &refusedAt) && "the newer one brings it to where the older looks");
+        assert(!store.mayRestoreAll({older, newer}, goOn, &refusedAt) && refusedAt == older);
+        assert(store.lastRestoreStuckMove().has_value());
+        assert(seabass::testing::wholeStick(stick) == before && "the check writes nothing");
+        assert(store.restore(newer) && store.restore(older));
+        assert(readFile(a) == "a song" && !fs::exists(b) && !fs::exists(c));
+        std::cout << "case 27 (a file moved by two saves: checked as the newer undo leaves it) OK\n";
+    }
+    {
+        const fs::path stick = root / "case28";
+        const auto name = stick / "PIONEER" / "ANLZ0000.DAT";
+        const auto aside = stick / "PIONEER" / "ANLZ0000.DAT.unreadable";
+        writeFile(aside, "the old one");
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        const std::string older = store.backup({}, "older").id;
+        store.recordMoved(older, pathToUtf8(name), pathToUtf8(aside), 11);
+        const std::string newer = store.backup({}, "newer").id;
+        store.recordAbsent(newer, {pathToUtf8(name)});
+        writeFile(name, "the new one, longer");
+
+        const auto before = seabass::testing::wholeStick(stick);
+        std::string refusedAt;
+        assert(store.mayRestoreAll({newer, older}, goOn, &refusedAt) && "the newer one takes the new file away");
+        assert(seabass::testing::wholeStick(stick) == before && "the check writes nothing");
+        assert(store.restore(newer) && store.restore(older));
+        assert(readFile(name) == "the old one" && !fs::exists(aside));
+        std::cout << "case 28 (a place the newer undo empties is free for the older) OK\n";
+    }
+    // The room for both together, to the byte: per record the files there now,
+    // the largest that comes back, what they grow by, 256 KB and 64 KB a file.
+    // The first one's temporary file is gone by the second.
+    {
+        const fs::path stick = root / "case29";
+        const auto file = stick / "Engine Library" / "Database2" / "m.db";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(file, std::string(3000, '1'));
+        const std::string older = store.backup({pathToUtf8(file)}, "older").id;
+        writeFile(file, std::string(1000, '2'));
+        const std::string newer = store.backup({pathToUtf8(file)}, "newer").id;
+        writeFile(file, std::string(5000, '3'));
+
+        const std::uint64_t margin = (256 + 64) * 1024;
+        // First 5000 bytes are copied and stay; then 1000 are, 3000 come
+        // back in a temporary file, 2000 more than were there.
+        const std::uint64_t both = (5000 + margin) + (1000 + 3000 + 2000 + margin);
+        const auto before = seabass::testing::wholeStick(stick);
+        std::string refusedAt;
+        FilesystemBackupStore::setRoomForTesting(both - 1);
+        assert(!store.mayRestoreAll({newer, older}, goOn, &refusedAt));
+        assert(store.lastRestoreShortOfRoom() && store.lastRestoreShortOfRoom()->needed == both);
+        FilesystemBackupStore::setRoomForTesting(both);
+        assert(store.mayRestoreAll({newer, older}, goOn, &refusedAt));
+        FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        assert(seabass::testing::wholeStick(stick) == before && "the check writes nothing");
+        assert(store.restore(newer) && store.restore(older) && readFile(file) == std::string(3000, '1'));
+        std::cout << "case 29 (the room for two restores together) OK\n";
     }
 
     std::cout << "all cases passed\n";
