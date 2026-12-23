@@ -2069,8 +2069,10 @@ int main(int argc, char **argv)
     // Case 26b: an eject stops the prefetches on its stick itself (#371)
     // and unmounts once they let go; none starts meanwhile. A failed
     // eject has them run again; after one that worked they wait for the
-    // stick. One that hangs does not keep the eject from being tried.
-    for (const std::string how : {"works", "fails", "hangs"}) {
+    // stick. One that hangs does not keep the eject from being tried, nor
+    // does the stick pulled while the eject waits: the row, and a quit,
+    // would wait for that eject for good.
+    for (const std::string how : {"works", "fails", "hangs", "pulled"}) {
         const fs::path stick = scratch / "stick-eject-prefetch";
         fs::remove_all(stick);
         fs::create_directories(stick / "PIONEER");
@@ -2117,7 +2119,13 @@ int main(int argc, char **argv)
                                           QStringLiteral("Preview"), false);
             assert(media.ejectHeldStickHas(QString::fromStdString(catalog)) && !media.ejectHeldStickHas(QStringLiteral("/elsewhere")));
             media.dismissHeldEject();
-            if (how != "hangs") {
+            if (how == "pulled") {
+                prefetches.stickGone(seabass::pathToUtf8(stick));
+                // Aborts here if the eject still waits; an ordinary end of
+                // the test would wait for it too.
+                assert(turn(500, [&] { return unmountsRun->load() == 1 && !media.busy(); })
+                       && "pulled: the eject ends while the prefetch still reads");
+            } else if (how != "hangs") {
                 turn(20, [] { return false; });
                 assert(unmountsRun->load() == 0 && "and waited for");
                 ticket.release();

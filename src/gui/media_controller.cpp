@@ -117,7 +117,8 @@ constexpr std::chrono::milliseconds EjectWaitsForReads{3000};
 // and count prefetches end and let go of their files, as for a save, and
 // none starts meanwhile. One that hangs is waited for only so long; the
 // unmount then says who holds the stick. An eject that fails has them run
-// again; after one that worked they wait for the stick to come back.
+// again; after one that worked they wait for the stick to come back. A
+// stick pulled meanwhile is not waited for: it need not come back.
 MediaTaskResult runEject(const std::string &mountPoint, const QString &devicePath)
 {
     if (mountPoint.empty()) {
@@ -127,6 +128,7 @@ MediaTaskResult runEject(const std::string &mountPoint, const QString &devicePat
     application::PrefetchRegistry::WaitOptions options;
     options.waitingShownAfter = EjectWaitsForReads;
     options.onWaiting = [enough = options.cancel](const std::string &) mutable { enough.cancel(); };
+    options.onStickGone = [enough = options.cancel]() mutable { enough.cancel(); };
     const auto scope = prefetches.beginWrite(mountPoint, options);
     MediaTaskResult result = runMediaTask(false, devicePath);
     if (result.success) {
