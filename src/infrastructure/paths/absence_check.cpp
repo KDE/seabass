@@ -31,7 +31,8 @@ void absenceAsWindowsSaysIt([[maybe_unused]] const std::filesystem::path &file, 
         return;
     }
     const DWORD error = ::GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+    // No file can have an invalid name.
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_INVALID_NAME) {
         return;
     }
     ec = error == ERROR_ACCESS_DENIED ? std::make_error_code(std::errc::permission_denied)

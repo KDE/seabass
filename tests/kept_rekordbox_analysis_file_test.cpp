@@ -52,6 +52,7 @@
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -512,6 +513,19 @@ int main()
         }
         fs::remove_all(stickRoot);
         std::cout << "case 10 (a fresh stick's notes are stored) OK\n";
+    }
+
+    // 11. A kept folder that cannot be looked at is not an empty one.
+    {
+        const fs::path stickRoot = stick / "unlooked-folder";
+        const fs::path keptDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
+        fs::create_directories(keptDir.parent_path());
+        if (seabass::testing::makeUnlookable(keptDir)) {
+            std::string error;
+            const auto listed = infrastructure::local::listKeptRekordboxAnalyses(stickRoot, &error);
+            check(listed.empty() && !error.empty(), "11: it is said that the folder was not read");
+            std::cout << "case 11 (a kept folder that cannot be looked at) OK\n";
+        }
     }
 
     if (failures > 0) {

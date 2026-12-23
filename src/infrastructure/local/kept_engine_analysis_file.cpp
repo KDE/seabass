@@ -19,6 +19,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
@@ -481,14 +482,14 @@ KeptEngineAnalysisLookup StickKeptEngineAnalysisStore::find(const std::string &p
         out.unread = true;
         return out;
     };
-    std::error_code ec;
-    const bool exists = fs::exists(file, ec);
-    if (ec) {
-        return unread("cannot be looked at (" + ec.message() + ")");
+    const Looked looked = lookAt(file);
+    if (looked.cannotTell()) {
+        return unread("cannot be looked at (" + looked.error.message() + ")");
     }
-    if (!exists) {
+    if (looked.notThere()) {
         return out;
     }
+    std::error_code ec;
     const std::uintmax_t size = fs::file_size(file, ec);
     if (ec) {
         return unread("cannot be read (" + ec.message() + ")");

@@ -23,6 +23,7 @@
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 #include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
@@ -489,15 +490,14 @@ KeptRekordboxAnalysisLookup StickKeptRekordboxAnalysisStore::find(const std::str
         out.error = name + ": " + why;
         return out;
     };
-    std::error_code ec;
-    const bool exists = fs::exists(file, ec);
-    if (ec) {
-        return damaged("cannot be looked at (" + ec.message() + ")");
+    const Looked looked = lookAt(file);
+    if (looked.cannotTell()) {
+        return damaged("cannot be looked at (" + looked.error.message() + ")");
     }
-    if (!exists) {
+    if (looked.notThere()) {
         return out;
     }
-    if (!fs::is_regular_file(file, ec)) {
+    if (!looked.isFile()) {
         return damaged("is not a file");
     }
     std::string problem;
@@ -616,7 +616,7 @@ std::vector<fs::path> entryFilesIn(const fs::path &dir, const std::string &suffi
 {
     std::vector<fs::path> files;
     std::error_code ec;
-    if (!fs::exists(dir, ec)) {
+    if (!fs::exists(dir, ec) && !ec) {
         return files;
     }
     fs::directory_iterator it(dir, ec);

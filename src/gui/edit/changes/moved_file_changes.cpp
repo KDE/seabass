@@ -25,6 +25,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/cleanup/stick_containment.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -669,8 +670,14 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     // again resolves them already, and pointing them away from it would
     // break a track that works.
     for (const std::string &old : oldPaths) {
-        const bool there = fs::exists(pathFromUtf8(old), ec);
-        if (there || ec) {
+        const auto looked = infrastructure::lookAt(pathFromUtf8(old));
+        if (looked.cannotTell()) {
+            return ChangeOutcome::failure(QStringLiteral("Whether %1 is there cannot be told, so the library is not "
+                                                         "pointed away from it. Check the stick, then run the check "
+                                                         "again.")
+                                              .arg(QString::fromStdString(old)));
+        }
+        if (!looked.notThere()) {
             return ChangeOutcome::failure(QStringLiteral("%1 is there again, so the library is not pointed away from "
                                                          "it. Run the check again.")
                                               .arg(QString::fromStdString(old)));
