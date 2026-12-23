@@ -64,6 +64,7 @@ namespace testing = seabass::testing;
 using domain::CuePoint;
 using domain::Track;
 using seabass::pathFromUtf8;
+using seabass::pathToGenericUtf8;
 using seabass::pathToUtf8;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
@@ -293,13 +294,14 @@ std::string bytesOf(const fs::path &file)
     return testing::fileBytes(file);
 }
 
+// By name with forward slashes on every platform, as a rekordbox row names them.
 std::map<std::string, std::string> filesUnder(const fs::path &root, const std::vector<std::string> &folders)
 {
     std::map<std::string, std::string> files;
     for (const std::string &folder : folders) {
         for (const auto &entry : fs::recursive_directory_iterator(root / folder)) {
             if (entry.is_regular_file()) {
-                files[pathToUtf8(fs::relative(entry.path(), root))] = bytesOf(entry.path());
+                files[pathToGenericUtf8(fs::relative(entry.path(), root))] = bytesOf(entry.path());
             }
         }
     }
