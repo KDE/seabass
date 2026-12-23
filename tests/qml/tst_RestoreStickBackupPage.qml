@@ -120,6 +120,7 @@ TestCase {
             hasDjLibrary: false,
             usable: true,
             rootEntries: [],
+            rootUnlisted: false,
         };
         for (var key in overrides) {
             disk[key] = overrides[key];
@@ -1500,6 +1501,15 @@ TestCase {
         again.disks = [other, makeDisk({label: "NEWER", mountPoint: "", devicePath: "/dev/sde1", mounted: true, usable: false}),
                        makeDisk({label: "THIRD", mountPoint: "/media/THIRD", devicePath: "/dev/sdd1"})];
         compare(second.selectedIndex, -1, "a mount that gave no usable row does not hand the choice to another stick");
+    }
+
+    // A mounted drive whose top level could not be listed is not called
+    // empty: the restore may overwrite what is on it.
+    function test_unlistedDriveIsNotCalledEmpty() {
+        const page = makePage([makeDisk({rootUnlisted: true})]);
+        compare(findChild(findChild(page, "driveRadio_0"), "driveContentsLabel").text, "/media/STICK · contents unknown");
+        const empty = makePage([makeDisk({})]);
+        compare(findChild(findChild(empty, "driveRadio_0"), "driveContentsLabel").text, "/media/STICK · empty");
     }
 
     // A formatted stick that is not mounted (fresh from Format USB Stick)

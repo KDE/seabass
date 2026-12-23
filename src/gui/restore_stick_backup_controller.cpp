@@ -94,6 +94,7 @@ QVariantMap diskToVariant(const DetectedStick &disk)
         rootEntries.push_back(QString::fromStdString(entry));
     }
     map["rootEntries"] = rootEntries;
+    map["rootUnlisted"] = disk.rootUnlisted;
     return map;
 }
 

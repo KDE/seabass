@@ -1004,10 +1004,14 @@ Page {
                                         color: Theme.textMuted
                                         font.family: Theme.dataFamily
                                         font.pointSize: Theme.fontTiny
+                                        objectName: "driveContentsLabel"
                                         text: driveRadio.modelData.hasNoFilesystem
                                             ? driveRadio.modelData.wholeDiskPath + " · no filesystem"
                                             : (driveRadio.modelData.mounted
-                                               ? driveRadio.modelData.mountPoint + (driveRadio.modelData.rootEntries.length > 0 ? " · " + driveRadio.modelData.rootEntries.join(", ") : " · empty")
+                                               ? driveRadio.modelData.mountPoint + " · "
+                                                 + (driveRadio.modelData.rootEntries.length > 0
+                                                    ? driveRadio.modelData.rootEntries.join(", ")
+                                                    : (driveRadio.modelData.rootUnlisted ? "contents unknown" : "empty"))
                                                : driveRadio.modelData.devicePath + " · not mounted")
                                     }
                                 }
