@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Sync after rekordbox Export over Seabass's own analysis (#236). Tracks
 // imported with Seabass's analysis, a hot cue on Engine on a beat of
