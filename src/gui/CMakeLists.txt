@@ -293,6 +293,8 @@ set(SEABASS_GUI_SOURCES
     game_store.cpp
     chiptune.hpp
     chiptune.cpp
+    game_controller.hpp
+    game_controller.cpp
     scan_controller.hpp
     scan_controller.cpp
     listen_passes.hpp
@@ -691,6 +693,10 @@ target_link_libraries(seabass PRIVATE
 # See the find_package(Qt6 ...) call in the top-level CMakeLists.txt for
 # why these two are conditional: an official (aqtinstall-fetched) Qt kit
 # ships only their *Private counterparts, unlike MSYS2's packaging.
+if(SEABASS_HAVE_SDL3)
+    target_link_libraries(seabass PRIVATE SDL3::SDL3)
+    target_compile_definitions(seabass PRIVATE SEABASS_HAVE_SDL3=1)
+endif()
 if(TARGET Qt6::QuickEffects)
     target_link_libraries(seabass PRIVATE Qt6::QuickEffects)
 endif()

@@ -1194,6 +1194,34 @@ option(SEABASS_EXPERIMENTAL "Compile in the experimental-features opt-in (Settin
 # tested against: Windows runs 6.8.3, and the Linux CI image ships 6.10.
 find_package(Qt6 6.8 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 QuickLayouts QuickDialogs2 Multimedia Concurrent Svg Network
     OPTIONAL_COMPONENTS Test QuickTest QuickEffects QuickShapes ShaderTools)
+# --- SDL3: optional, joystick / gamepad support for the built-in game ---
+#
+# Without SDL3 everything builds and the game is keyboard-only; the KDE
+# CI image has no SDL3 and must keep building. -DSEABASS_SDL3=OFF (or
+# -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON) forces it off.
+option(SEABASS_SDL3 "Build joystick and gamepad support (needs SDL3)" ON)
+set(SEABASS_HAVE_SDL3 OFF)
+if(SEABASS_SDL3)
+    find_package(SDL3 CONFIG QUIET)
+    if(TARGET SDL3::SDL3)
+        set(SEABASS_HAVE_SDL3 ON)
+    else()
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(SEABASS_PKG_SDL3 QUIET IMPORTED_TARGET sdl3)
+            if(SEABASS_PKG_SDL3_FOUND)
+                add_library(SDL3::SDL3 INTERFACE IMPORTED)
+                target_link_libraries(SDL3::SDL3 INTERFACE PkgConfig::SEABASS_PKG_SDL3)
+                set(SEABASS_HAVE_SDL3 ON)
+            endif()
+        endif()
+    endif()
+endif()
+if(SEABASS_HAVE_SDL3)
+    message(STATUS "Game controllers: SDL3 found, joystick support built")
+else()
+    message(STATUS "Game controllers: SDL3 not used, the game is keyboard-only")
+endif()
 # --- QtMultimedia duration probe (see TrackDurationProbe) ---
 #
 # Deliberately its own tiny target rather than sources in seabass_core:
@@ -1869,6 +1897,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # audio" line when it is absent -- so without this the tests
         # screenshot a warning the real app never shows, and a screenshot
         # nobody can trust is worse than no screenshot.
+        if(SEABASS_HAVE_SDL3)
+            target_link_libraries(seabass_qml_tests PRIVATE SDL3::SDL3)
+            target_compile_definitions(seabass_qml_tests PRIVATE SEABASS_HAVE_SDL3=1)
+        endif()
         if(TARGET seabass_audio_qt)
             target_link_libraries(seabass_qml_tests PRIVATE seabass_audio_qt)
         endif()
@@ -5928,6 +5960,16 @@ if(TARGET seabass_edit)
     target_include_directories(game_store_test PRIVATE src)
     target_link_libraries(game_store_test PRIVATE Qt6::Core Qt6::Qml)
     add_test(NAME game_store_test COMMAND game_store_test)
+
+# Joystick / gamepad: driven through SDL3's virtual devices, headless.
+if(SEABASS_HAVE_SDL3 AND TARGET Qt6::Test)
+    add_executable(game_controller_test tests/game_controller_test.cpp src/gui/game_controller.cpp)
+    target_include_directories(game_controller_test PRIVATE src)
+    target_compile_definitions(game_controller_test PRIVATE SEABASS_HAVE_SDL3=1)
+    target_link_libraries(game_controller_test PRIVATE Qt6::Core Qt6::Qml Qt6::Test SDL3::SDL3)
+    add_test(NAME game_controller_test COMMAND game_controller_test)
+    set_tests_properties(game_controller_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+endif()
 
     add_executable(chiptune_test tests/chiptune_test.cpp src/gui/chiptune.cpp)
     target_include_directories(chiptune_test PRIVATE src)
