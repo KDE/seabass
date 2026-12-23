@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "domain/playlist_tracks_child.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -332,6 +333,20 @@ int main()
               "case 5: rekordbox's pair says nothing about OneLibrary's ids");
         std::cout << "case 5 (a paired child is compared as its Engine playlist) "
                   << (failures != before ? "FAILED" : "OK") << "\n";
+    }
+
+    // 6. #415: a read that stops at a line's end is a prefix, not the list.
+    {
+        const fs::path stick = freshStick("short_read");
+        std::string error;
+        check(writePlaylistTracksChildren(stick, pairs, [](const std::string &) {}, &error), "case 6: written");
+        const std::string text = fileText(stick);
+        const std::size_t stop = text.rfind('\n', text.size() - 2) + 1;
+        infrastructure::readStopsAtForTesting() = [&](const std::string &) { return std::optional<std::size_t>(stop); };
+        const auto read = readPlaylistTracksChildren(stick, &error);
+        infrastructure::readStopsAtForTesting() = {};
+        check(!read && !error.empty(), "case 6: a short read is refused");
+        std::cout << "case 6 (a short read) done\n";
     }
 
     if (failures != 0) {

@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -157,6 +158,23 @@ int main()
               "a stick root that is not a directory is refused");
         check(!fs::exists(stick / "not-there"), "and not made");
         std::cout << "case 4 (the writer's refusals) done\n";
+    }
+
+    // 5. #415: a read that stops at a line's end is a prefix, not the ledger.
+    {
+        const fs::path stick = freshStick("short-read");
+        std::string error;
+        BeatGridLedger ledger{{"contents/a.mp3", fingerprint('a')}, {"contents/b.mp3", fingerprint('b')}};
+        check(writeBeatGridLedger(stick, ledger, &error), "the ledger is written");
+        const std::string text = fileText(stick);
+        const std::size_t stop = text.rfind('\n', text.size() - 2) + 1;
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &) {
+            return std::optional<std::size_t>(stop);
+        };
+        const BeatGridLedger read = readBeatGridLedger(stick, &error);
+        seabass::infrastructure::readStopsAtForTesting() = {};
+        check(read.empty() && !error.empty(), "a short read is refused, got " + std::to_string(read.size()) + " entries");
+        std::cout << "case 5 (a short read) done\n";
     }
 
     if (failures == 0) {

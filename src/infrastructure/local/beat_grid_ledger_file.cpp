@@ -16,6 +16,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -93,14 +94,14 @@ BeatGridLedger readBeatGridLedger(const fs::path &stickRoot, std::string *error)
     if (size > MaxBytes) {
         return refuse("is " + std::to_string(size) + " bytes, far more than a ledger holds");
     }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return refuse("cannot be opened");
+    // Counted against the size: a prefix ending on a line would pass, and
+    // the rest be dropped at the next save.
+    std::string why;
+    const std::optional<std::string> whole = infrastructure::readWholeFile(file, &why);
+    if (!whole) {
+        return refuse("cannot be read: " + why);
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return refuse("cannot be read");
-    }
+    const std::string &text = *whole;
     if (text.empty() || text.back() != '\n') {
         return refuse("does not end with a newline: it was cut short");
     }
