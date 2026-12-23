@@ -277,7 +277,7 @@ void FormatWriteSession::commit(bool ok)
     // and first bytes within that span; the checks above are what catch a
     // writer of this save.
     if (!m_ctx.commitScratchCopy(pathToUtf8(scratchFile), m_dbFile)) {
-        const std::string open = infrastructure::lastReplaceNote();
+        const std::string open = infrastructure::lastReplaceNote() + m_ctx.notLookedAtNote();
         if (m_ctx.changedByOthers(m_dbFile)) {
             m_ctx.log().record(m_label + ": the stick's " + pathToUtf8(m_scratchFilename)
                                + " was written since the scratch copy was taken; not committing the " + m_format

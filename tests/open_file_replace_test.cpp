@@ -46,6 +46,7 @@
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -968,6 +969,53 @@ int main()
             undoPutsBack(stick, result);
         }
     }
+#if !defined(_WIN32)
+    // A file that can no longer be looked at is not one another program
+    // changed, and nothing is put over it (#418): a log that may be there
+    // now, and m.db itself.
+    for (const bool itsLog : {true, false}) {
+        const std::string what = std::string(itsLog ? "m.db's log" : "m.db") + " cannot be looked at before the commit";
+        const Stick stick("not_looked_at");
+        const fs::path file = itsLog ? pathFromUtf8(pathToUtf8(stick.db) + "-wal") : stick.db;
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &ctx) {
+            auto &session = sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
+            check(session.usesScratch(), "the large save writes a scratch copy");
+            write(pathFromUtf8(session.writeRoot()) / "Database2" / "m.db", "db after");
+            session.noteItemApplied();
+            testing::makeUnlookable(file);
+            return ChangeOutcome::success();
+        })});
+        const std::string said = result.error.toStdString();
+        check(said.find(pathToUtf8(file.filename()) + " could not be looked at") != std::string::npos, what + ", that is said: " + said);
+        check(said.find("another program") == std::string::npos, what + ", nobody is blamed");
+        check(fs::is_symlink(file) && (!itsLog || read(stick.db) == stick.dbBefore), what + ", nothing is put over it");
+    }
+    {
+        // And in a wait: m.db is held, and then cannot be looked at. The
+        // change's rollback stops there; the save's puts it back.
+        const Stick stick("not_looked_at_in_a_wait");
+        int asked = 0;
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            const ChangeOutcome wrote = writes(stick.db, "db after");
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                if (pathFromUtf8(path) != stick.db || asked > 3) {
+                    return false;
+                }
+                if (++asked > 3) {
+                    testing::makeUnlookable(stick.db);
+                    return false;
+                }
+                return true;
+            };
+            return wrote.ok ? ChangeOutcome::failure("refused on purpose") : wrote;
+        })});
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        const std::string said = result.error.toStdString();
+        check(asked > 3, "the rollback waited for m.db");
+        check(said.find("another program") == std::string::npos, "not looked at in a wait, nobody is blamed: " + said);
+        check(result.rolledBack && stick.before(), "and m.db is back in the end");
+    }
+#endif
     {
         // The same for export.pdb, which a large save copies too.
         const Stick stick("theirs_pdb_before_the_commit");

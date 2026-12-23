@@ -24,6 +24,7 @@
 #include <cmath>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <fstream>
 #include <array>
 
@@ -1241,6 +1242,7 @@ void SaveContext::retakeUndoCopy()
         const double notEditBefore = m_changeNotEditSeconds;
         backupAllNow(m_undoCopyTargets);
         std::string changed;
+        std::string notLookedAt;
         for (Copied &file : m_undoCopyBefore) {
             const std::string key = application::normalizedPathKey(databaseOf(file.path));
             // Compared by its commit (mayReplace()), which knows a time that
@@ -1248,9 +1250,13 @@ void SaveContext::retakeUndoCopy()
             if (m_scratchSources.contains(key) && m_redirects.contains(key)) {
                 continue;
             }
-            const auto differs = [this, &file] {
+            const auto differs = [this, &file, &notLookedAt] {
                 const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100);
                 if (now.sameAsFarAsRead(file.before)) {
+                    return false;
+                }
+                if (!now.looked || !file.before.looked) {
+                    notLookedAt = pathToUtf8(pathFromUtf8(file.path).filename());
                     return false;
                 }
                 if (!onlyTimeMoved(file.path, file.before, now)) {
@@ -1270,6 +1276,9 @@ void SaveContext::retakeUndoCopy()
             throw std::runtime_error(changed
                                      + " was changed by another program while Seabass waited for an open file. Open "
                                        "the stick again to see what is on it now.");
+        }
+        if (!notLookedAt.empty()) {
+            throw std::runtime_error(notLookedAt + " could not be looked at");
         }
         m_changeNotEditSeconds = notEditBefore;
     } catch (const std::exception &e) {
@@ -2280,8 +2289,9 @@ std::string databaseOf(const std::string &path)
 infrastructure::StickDatabaseStamp::File stampOf(const std::string &path, bool head)
 {
     const auto stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(path), head ? 100 : 0);
-    // An empty log is none: a program that only reads may leave one.
-    return stamp.size == 0 && databaseOf(path) != path ? infrastructure::StickDatabaseStamp::File{} : stamp;
+    // An empty log is none: a program that only reads may leave one. One that
+    // could not be looked at is not empty.
+    return stamp.looked && stamp.size == 0 && databaseOf(path) != path ? infrastructure::StickDatabaseStamp::File{} : stamp;
 }
 
 infrastructure::StickDatabaseStamp stampOfSet(const std::string &database)
@@ -2299,6 +2309,7 @@ void SaveContext::beforeScratchCopy(const std::string &liveFile)
 infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
 {
     using infrastructure::MayReplace;
+    m_notLookedAt.clear();
     const std::string database = databaseOf(path);
     const auto source = m_scratchSources.find(application::normalizedPathKey(database));
     if (source == m_scratchSources.end()) {
@@ -2313,6 +2324,15 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
             return MayReplace::NotNow;
         }
         now = stampOfSet(database);
+    }
+    // What cannot be looked at, now or when the copy was made, may have been
+    // changed: nothing is put over it, and no program is blamed (#418).
+    for (const auto &[file, was, suffix] : {std::tuple{&now.db, &before.db, ""}, std::tuple{&now.wal, &before.wal, "-wal"},
+                                            std::tuple{&now.journal, &before.journal, "-journal"}}) {
+        if (!file->looked || !was->looked) {
+            m_notLookedAt = pathToUtf8(pathFromUtf8(database + suffix).filename());
+            return MayReplace::NotNow;
+        }
     }
     const bool logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
     // Held with no sharing, so what it holds cannot be told yet, and it
@@ -2351,6 +2371,11 @@ bool SaveContext::commitScratchCopy(const std::string &scratchFile, const std::s
     // Seabass's own from here on.
     m_scratchSources.erase(application::normalizedPathKey(liveFile));
     return true;
+}
+
+std::string SaveContext::notLookedAtNote() const
+{
+    return m_notLookedAt.empty() ? std::string() : " (" + m_notLookedAt + " could not be looked at)";
 }
 
 void SaveContext::noteWrittenBesideScratch(const std::string &liveFile)
@@ -2412,7 +2437,7 @@ std::optional<infrastructure::StickDatabaseStamp::File> SaveContext::stampForCar
         return std::nullopt;
     }
     auto stamp = stampOf(path, true);
-    if (!stamp.headRead || (!stamp.present && databaseOf(path) == path)) {
+    if (!stamp.looked || !stamp.headRead || (!stamp.present && databaseOf(path) == path)) {
         return std::nullopt;
     }
     return stamp;
@@ -2506,9 +2531,16 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
 {
     std::vector<std::string> changed;
     m_unsettled = false;
+    m_cannotTell = false;
     const auto differs = [this](Stamp &stamp) {
         const auto now = stampOf(stamp.path, stamp.head);
         if (now.sameAsFarAsRead(stamp.before)) {
+            return false;
+        }
+        if (!now.looked || !stamp.before.looked) {
+            // Not known to be changed (#418). One that could be looked at
+            // and no longer can, or the other way round, is not tried on.
+            m_cannotTell = m_cannotTell || now.looked != stamp.before.looked;
             return false;
         }
         if (!m_ctx.onlyTimeMoved(stamp.path, stamp.before, now)) {
@@ -2561,6 +2593,7 @@ void SaveContext::WaitWatch::begins(const std::vector<std::string> &files)
         return;
     }
     m_stamps.clear();
+    m_cannotTell = false;
     m_allStamped = false;
     stamp(false);
 }
@@ -2826,7 +2859,7 @@ void SaveContext::putCopyBack(const std::string &copy, const std::string &origin
         }
     }
     if (!infrastructure::copyFileDurablyAtomic(copy, original, infrastructure::WhenOpen::Wait, replaceGuard(original))) {
-        throw std::runtime_error("could not put back " + original + infrastructure::lastReplaceNote());
+        throw std::runtime_error("could not put back " + original + infrastructure::lastReplaceNote() + notLookedAtNote());
     }
 }
 

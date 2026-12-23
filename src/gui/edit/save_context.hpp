@@ -553,6 +553,9 @@ public:
     // changed that since. False as copyFileDurablyAtomic() says it, and the
     // rollback then leaves `liveFile` to that program.
     bool commitScratchCopy(const std::string &scratchFile, const std::string &liveFile);
+    // " (m.db-wal could not be looked at)", when that is why the last such
+    // replace was not made; else nothing. For the end of a message.
+    std::string notLookedAtNote() const;
     // This save writes `liveFile` itself although it has a scratch copy
     // that is not committed (a writer made on the wrong file): its changes
     // are the save's own from here on, and a rollback takes them back.
@@ -640,7 +643,7 @@ public:
         // then nothing may be written: another may be in its place by then.
         bool settle();
         bool stickIsThere() const override { return m_ctx.stickIsThere(); }
-        bool mayTry() const override { return !m_unsettled && !m_ctx.stickWent(); }
+        bool mayTry() const override { return !m_unsettled && !m_cannotTell && !m_ctx.stickWent(); }
 
     private:
         struct Stamp
@@ -663,6 +666,7 @@ public:
         std::chrono::steady_clock::time_point m_began;
         bool m_allStamped = false;
         bool m_unsettled = false;
+        bool m_cannotTell = false;  // one of the last compare() could not be looked at
     };
 
     // A database this save wrote through a connection that keeps a
@@ -1126,7 +1130,9 @@ private:
     std::map<std::string, ScratchSource> m_scratchSources;  // normalizedPathKey
     // Whether the database `path` belongs to may be replaced. Yes when it
     // has no scratch copy; one found changed is noted in m_changedByOthers.
+    // NotNow when one of its files cannot be looked at (m_notLookedAt).
     infrastructure::MayReplace mayReplace(const std::string &path);
+    std::string m_notLookedAt;
     // mayReplace() for a database with a scratch copy, none for any other
     // file: its replace then leaves it when its size or time moved.
     std::function<infrastructure::MayReplace()> replaceGuard(const std::string &path);

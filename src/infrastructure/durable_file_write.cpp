@@ -9,6 +9,7 @@
 #endif
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -684,6 +685,7 @@ struct FileLook
 {
     std::uintmax_t size = 0;
     fs::file_time_type modified{};
+    bool looked = true;  // false when even whether it is there cannot be told
     bool operator==(const FileLook &) const = default;
 
     static FileLook at(const fs::path &file)
@@ -692,7 +694,9 @@ struct FileLook
         FileLook look;
         const fs::path full = longPathSafe(file);
         look.size = fs::file_size(full, ec);
-        look.modified = lastWriteTime(full, ec);
+        std::error_code timeEc;
+        look.modified = lastWriteTime(full, timeEc);
+        look.looked = !(ec || timeEc) || !lookAt(file).cannotTell();
         return look;
     }
 };
@@ -788,17 +792,28 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
     // `mayReplace` alone says whether the target changed meanwhile: a time
     // that moved on the same bytes is no change to it (#271).
     const FileLook before = FileLook::at(target);
+    // One that can no longer be looked at is not known to be changed, and
+    // not replaced either (#418).
     std::function<bool()> stillFine;
+    bool cannotTell = false;
     if (!mayReplace) {
-        stillFine = [&] { return FileLook::at(target) == before; };
+        stillFine = [&] {
+            const FileLook now = FileLook::at(target);
+            cannotTell = now.looked != before.looked;
+            return cannotTell || now == before;
+        };
     }
     const bool replaced = tryWhileOpen(
         {target, from},
         [&] {
             std::error_code ec;
-            // The prefix only here, at the system call: the names the wait
-            // watches and the test hooks answer to stay as they were given.
-            fs::rename(longPathSafe(from), longPathSafe(target), ec);
+            if (cannotTell) {
+                ec = std::make_error_code(std::errc::io_error);
+            } else {
+                // The prefix only here, at the system call: the names the wait
+                // watches and the test hooks answer to stay as they were given.
+                fs::rename(longPathSafe(from), longPathSafe(target), ec);
+            }
             if (error) {
                 *error = ec;
             }
