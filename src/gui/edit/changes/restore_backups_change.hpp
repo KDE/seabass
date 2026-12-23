@@ -120,6 +120,7 @@ private:
     std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
+    std::string stickRootOfBackups() const;
     bool m_keepWrittenTimes = false;
     bool m_cutOffMode = false;
     CutOffWrites m_writes;

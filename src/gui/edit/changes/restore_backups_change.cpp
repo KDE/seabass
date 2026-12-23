@@ -211,6 +211,32 @@ QString namedOnStick(const std::vector<std::string> &files, const std::string &s
     return named(things, plural);
 }
 
+std::string RestoreBackupsChange::stickRootOfBackups() const
+{
+    std::string stickRoot;
+    for (const UndoableBackup &backup : m_backups) {
+        stickRoot = backup.stickRoot.isEmpty()
+            ? infrastructure::backup::stickRootForBackupDir(backup.backupDir.toStdString())
+            : backup.stickRoot.toStdString();
+        if (!stickRoot.empty()) {
+            break;
+        }
+    }
+    return stickRoot;
+}
+
+namespace
+{
+ChangeOutcome cancelledWhileChecking(SaveContext &ctx)
+{
+    ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
+    ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    return ChangeOutcome::failure(QStringLiteral(
+        "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
+        "Last Save again to undo that save."));
+}
+}  // namespace
+
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const
 {
     // Asked of the records, on the stick and read a moment ago, rather
@@ -241,15 +267,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     namespace fs = std::filesystem;
     using infrastructure::UndoFingerprintKind;
     using infrastructure::UndoFingerprintVerdict;
-    std::string stickRoot;
-    for (const UndoableBackup &backup : m_backups) {
-        stickRoot = backup.stickRoot.isEmpty()
-            ? infrastructure::backup::stickRootForBackupDir(backup.backupDir.toStdString())
-            : backup.stickRoot.toStdString();
-        if (!stickRoot.empty()) {
-            break;
-        }
-    }
+    const std::string stickRoot = stickRootOfBackups();
     // What the records say, oldest first: the files the save backed up,
     // those it noted absent before it, and for each file the record the
     // undo ends on (the oldest that names it).
@@ -331,11 +349,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     for (std::size_t i = 0; i < files.size(); ++i) {
         const std::string &file = files[i];
         if (ctx.cancel().cancelled()) {
-            ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
-            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
-            return ChangeOutcome::failure(QStringLiteral(
-                "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
-                "Last Save again to undo that save."));
+            return cancelledWhileChecking(ctx);
         }
         if (i == 0 || sinceSaid.elapsed() >= 1000) {
             ctx.status(QStringLiteral("Checking that nothing changed on the stick since that save (%1 of %2 files)")
@@ -576,15 +590,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     if (!m_after) {
         return std::nullopt;
     }
-    std::string stickRoot;
-    for (const UndoableBackup &backup : m_backups) {
-        stickRoot = backup.stickRoot.isEmpty()
-            ? infrastructure::backup::stickRootForBackupDir(backup.backupDir.toStdString())
-            : backup.stickRoot.toStdString();
-        if (!stickRoot.empty()) {
-            break;
-        }
-    }
+    const std::string stickRoot = stickRootOfBackups();
     QStringList changed;
     QStringList cannotTell;
     QStringList unreadable;
@@ -601,11 +607,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
             continue;
         }
         if (ctx.cancel().cancelled()) {
-            ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
-            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
-            return ChangeOutcome::failure(QStringLiteral(
-                "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
-                "Last Save again to undo that save."));
+            return cancelledWhileChecking(ctx);
         }
         if (i == 0 || sinceSaid.elapsed() >= 1000) {
             ctx.status(QStringLiteral("Checking that nothing changed on the stick since that save (%1 of %2 files)")
