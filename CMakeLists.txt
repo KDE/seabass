@@ -5201,6 +5201,9 @@ if(TARGET seabass_edit)
         # tests beside it (2026-11-21, processor at full speed): too near
         # the rig's 900 s to stay under it with five beside it.
         set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 2400)
+    else()
+        # Longer than its waits, as in the list near this file's end.
+        set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 1200)
     endif()
 
     # Metadata Backup's beat grids and waveforms through its controller
