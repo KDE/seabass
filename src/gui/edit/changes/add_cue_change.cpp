@@ -160,7 +160,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     m_written.reset();
     // Never trust whatever cue list the calling page had cached --
     // re-scan fresh (via the shared cache, which itself re-reads
-    // whenever the catalog's mtime has moved) so the augmented list
+    // whenever the catalog's stamp has moved) so the augmented list
     // below always starts from this track's real current state.
     //
     // Engine through the save's write session for m.db: when an earlier
@@ -257,6 +257,10 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         ctx.log().record("add-cue: added " + kind + " cue at " + positionText + "ms to OneLibrary track id=" + id
                          + " (\"" + track->title + "\")");
         m_written = RekordboxWrite{track->filePath, cues, std::nullopt};
+        // As below for the other formats: the next cue of this save reads
+        // the list again, and must not get it from before this write.
+        LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(m_format.toStdString(),
+                                                                       m_path.toStdString());
         return ChangeOutcome::success();
     }
 
@@ -307,9 +311,10 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     }
     // Right away, not after the save: the next AddCueChange in this save
     // re-reads the track through the cache, and the cache's freshness
-    // key is the catalog's mtime, which FAT32 keeps in 2-second steps. A
-    // second cue added within those two seconds read the list from before
-    // the first write and wrote it back without that cue.
+    // key, the catalog's stamp, can miss a write: FAT32 keeps times in
+    // 2-second steps, and a rewrite of the same size within one keeps
+    // them. A second cue added within those two seconds read the list
+    // from before the first write and wrote it back without that cue.
     LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(m_format.toStdString(), m_path.toStdString());
     ctx.log().record("add-cue: added " + kind + (m_isLoop ? " loop" : " cue") + " at " + positionText + "ms to track id="
                      + id + " (\"" + track->title + "\")");

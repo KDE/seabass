@@ -730,8 +730,9 @@ namespace
 // Every catalog cached from a stick that is no longer mounted where it
 // was, dropped along with any background read queued for it. A stick
 // pulled and plugged back in can come back with its cues changed on a
-// player and export.pdb's mtime untouched; the catalog cache compares
-// only that mtime, so without this the re-inserted stick was served
+// player and export.pdb's mtime untouched; the catalog cache's stamp
+// (database, -wal, -journal) can still miss such a change within FAT's
+// 2-second step, so without this the re-inserted stick could be served
 // from RAM as it was before. Keyed on the mount point and the library
 // id together, so a different stick mounted at the same place in
 // between two refreshes counts as the first one gone. Every row counts:
