@@ -19,6 +19,8 @@
 // a job that keeps talking but never finishes. A real hang still fails
 // within the quiet window.
 
+#include "wait_until.hpp"
+
 #include <QElapsedTimer>
 #include <QMetaMethod>
 #include <QMetaObject>
