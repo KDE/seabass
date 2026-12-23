@@ -1389,75 +1389,95 @@ FocusScope {
                     spacing: Theme.sectionSpacing
                     Repeater {
                         model: root.mode === "help" ? [
-                            { head: qsTr("Keyboard"), rows: [
-                                { keys: ["←", "↑", "→", "↓", "W", "A", "S", "D"], what: qsTr("Swim") },
+                            { head: qsTr("Keyboard"), note: "", rows: [
+                                { keys: ["←↑→↓", "WASD"], what: qsTr("Swim") },
                                 { keys: ["Space", "Z", "X"], what: qsTr("Bubbles") },
-                                { keys: ["C", "V"], what: qsTr("Harpoon (the count shows as xN)") },
+                                { keys: ["C", "V"], what: qsTr("Harpoon") },
                                 { keys: ["P", "Esc"], what: qsTr("Pause") },
                                 { keys: ["M"], what: qsTr("Sound") },
                                 { keys: ["F"], what: qsTr("Fullscreen") },
                                 { keys: ["?"], what: qsTr("Help") }
                             ] },
-                            { head: qsTr("Joystick or gamepad"), rows: [
+                            { head: qsTr("Joystick"),
+                              note: qsTr("Gamepad: A bubbles, B or X harpoon.\nOne button: hold fire for a harpoon, fire and down pauses, fire and up shows help."),
+                              rows: [
                                 { keys: ["Stick"], what: qsTr("Swim") },
-                                { keys: ["Left fire"], what: qsTr("Bubbles (gamepad: A)") },
-                                { keys: ["Right fire"], what: qsTr("Harpoon (gamepad: B or X)") },
+                                { keys: ["Left fire"], what: qsTr("Bubbles") },
+                                { keys: ["Right fire"], what: qsTr("Harpoon") },
                                 { keys: ["Start"], what: qsTr("Pause") },
-                                { keys: ["Back"], what: qsTr("Help") },
-                                { keys: ["Hold fire"], what: qsTr("One button: harpoon") },
-                                { keys: ["Fire", "↓"], what: qsTr("One button: pause") },
-                                { keys: ["Fire", "↑"], what: qsTr("One button: help") }
+                                { keys: ["Back"], what: qsTr("Help") }
                             ] }
                         ] : []
                         delegate: Column {
+                            id: helpColumn
                             required property var modelData
                             width: (helpColumns.width - helpColumns.spacing) / 2
                             spacing: Theme.tightSpacing
+                            // Keycaps right-aligned in a fixed column, the action beside them.
+                            readonly property real capsWidth: width * 0.5
                             Text {
                                 width: parent.width
                                 color: "#ffcf4a"
                                 font.pointSize: Theme.fontLarge
                                 font.bold: true
-                                text: modelData.head
+                                text: helpColumn.modelData.head
                             }
                             Repeater {
-                                model: modelData.rows
-                                delegate: Column {
+                                model: helpColumn.modelData.rows
+                                delegate: Row {
+                                    id: helpRow
                                     required property var modelData
-                                    width: parent.width
-                                    spacing: 2
-                                    Flow {
-                                        width: parent.width
-                                        spacing: 3
-                                        Repeater {
-                                            model: modelData.keys
-                                            delegate: Rectangle {
-                                                required property string modelData
-                                                width: Math.max(height, capLabel.implicitWidth + Theme.rowSpacing)
-                                                height: Theme.fontNormal * 1.7
-                                                radius: 3
-                                                color: "#24394a"
-                                                border.width: 2
-                                                border.color: "#eef4f7"
-                                                Text {
-                                                    id: capLabel
-                                                    anchors.centerIn: parent
-                                                    color: "#eef4f7"
-                                                    font.pointSize: Theme.fontNormal
-                                                    font.bold: true
-                                                    text: parent.modelData
+                                    spacing: Theme.rowSpacing
+                                    Item {
+                                        width: helpColumn.capsWidth
+                                        height: caps.height
+                                        Row {
+                                            id: caps
+                                            anchors.right: parent.right
+                                            spacing: 4
+                                            Repeater {
+                                                model: helpRow.modelData.keys
+                                                delegate: Rectangle {
+                                                    required property string modelData
+                                                    width: Math.max(height, capLabel.implicitWidth + Theme.rowSpacing)
+                                                    height: Theme.fontLarge * 1.8
+                                                    radius: 3
+                                                    color: "#24394a"
+                                                    border.width: 2
+                                                    border.color: "#eef4f7"
+                                                    Text {
+                                                        id: capLabel
+                                                        anchors.centerIn: parent
+                                                        color: "#eef4f7"
+                                                        font.pointSize: Theme.fontLarge
+                                                        font.bold: true
+                                                        text: parent.modelData
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                     Text {
-                                        width: parent.width
-                                        color: "#eef4f7"
-                                        font.pointSize: Theme.fontSmall
-                                        wrapMode: Text.WordWrap
-                                        text: modelData.what
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: helpColumn.width - helpColumn.capsWidth - Theme.rowSpacing
+                                        color: "#ffffff"
+                                        font.pointSize: Theme.fontLarge
+                                        font.bold: true
+                                        style: Text.Outline
+                                        styleColor: "#04121e"
+                                        elide: Text.ElideRight
+                                        text: helpRow.modelData.what
                                     }
                                 }
+                            }
+                            Text {
+                                visible: text !== ""
+                                width: parent.width
+                                topPadding: Theme.tightSpacing
+                                color: "#cfe0ea"
+                                font.pointSize: Theme.fontSmall
+                                wrapMode: Text.WordWrap
+                                text: helpColumn.modelData.note
                             }
                         }
                     }
