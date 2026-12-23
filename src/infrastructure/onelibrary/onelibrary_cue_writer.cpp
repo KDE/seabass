@@ -1601,8 +1601,7 @@ OneLibraryCueWriter::ScannedRow OneLibraryCueWriter::scannedRow(int64_t contentI
 }
 
 void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doomedFilePath,
-                                                           const std::string &survivorFilePath,
-                                                           OtherSpelling otherSpelling)
+                                                           const std::string &survivorFilePath)
 {
     // Same staleness guard as writeCuesForPath(), see its own comment
     // for the reasoning.
@@ -1632,10 +1631,14 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
         throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
                                    + doomedContentPath);
     }
-    if (otherSpelling == OtherSpelling::OnlyIfNoFile) {
-        const std::string stored = storedPathOf(doomedIds.front()).value_or(std::string());
-        if (stored != doomedContentPath
-            && !lookAt(pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored))).notThere()) {
+    // A row in another spelling may be another file's (#417, #432). A file
+    // that cannot be looked at counts as there, and as another one.
+    const std::string stored = storedPathOf(doomedIds.front()).value_or(std::string());
+    if (stored != doomedContentPath) {
+        const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored));
+        std::error_code ec;
+        if (!lookAt(named).notThere()
+            && !(std::filesystem::equivalent(longPathSafe(named), longPathSafe(pathFromUtf8(doomedFilePath)), ec) && !ec)) {
             throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
                                        + doomedContentPath + "; " + stored + " is another file");
         }

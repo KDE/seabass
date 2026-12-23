@@ -6524,7 +6524,7 @@ endif()
         writer-other-spelling align-no-path align-spellings align-device-spellings
         align-sibling-table merge-cues-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
-        cleanup-survivor sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
+        cleanup-survivor removal-spellings sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
         sync-rows-unknown cli-sync cli-scan cli-scan-spellings)
     foreach(_case IN LISTS _onelibrary_row_write_cases)
         add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})

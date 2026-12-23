@@ -426,11 +426,11 @@ public:
     // doomed row was also in, that membership is just dropped (not
     // duplicated) rather than inserting a second row for the same
     // (playlist, survivor) pair.
-    // Whether rows found only under another spelling of the doomed path
-    // (contentIdsMatching) are taken while the file they name is there.
-    enum class OtherSpelling { Take, OnlyIfNoFile };
-    void removeTrackByPathReplacingWith(const std::string &doomedFilePath, const std::string &survivorFilePath,
-                                        OtherSpelling otherSpelling = OtherSpelling::Take);
+    // Rows found only under another spelling of the doomed path
+    // (contentIdsMatching) are taken only while the file they name is not
+    // there, or is the doomed file itself (exFAT ignores letter case).
+    // Otherwise OneLibraryRowMissing: the row is another file's.
+    void removeTrackByPathReplacingWith(const std::string &doomedFilePath, const std::string &survivorFilePath);
     // The row `doomedContentId` alone, its playlists moved to a row of
     // survivorFilePath.
     void removeTrackByIdReplacingWithFile(int64_t doomedContentId, const std::string &survivorFilePath);

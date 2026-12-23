@@ -67,6 +67,7 @@
 #include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 #include <sqlite3.h>
 
@@ -537,6 +538,79 @@ void cleanUpSurvivorMirror()
         save(t->stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), t->stick.pioneerQ(), plan, 1)});
     check(result.error.isEmpty(), "the clean up saves");
     mirroredOnlyIntoTheSharedRow(*t, plan.mergedCuesForSurvivor, "Clean Up's survivor, DeviceLibrary's row");
+}
+
+// Clean Up and Library Health's repair each remove a DeviceLibrary copy that
+// OneLibrary does not list. A OneLibrary row in another spelling of that
+// copy's path goes with it only while it can be no other file's (#417, #432).
+void removeInAnotherSpelling(bool cleanUp, bool unlookable)
+{
+    const std::string by = cleanUp ? "Clean Up" : "the repair";
+    const std::string name = std::string(cleanUp ? "cleanup" : "repair") + (unlookable ? "_unlookable" : "_spelled");
+    auto t = twoRows(name);
+    if (!t) return ++failures, void();
+    const auto doomed = deviceLibraryCopyOf102(*t);
+    if (!doomed) return ++failures, void();
+
+    std::string stored = "/" + pathToGenericUtf8(fs::relative(pathFromUtf8(doomed->filePath), t->stick.root));
+    const std::size_t folder = stored.find("removed copy");
+    stored.replace(folder, 12, "REMOVED COPY");
+    const fs::path named = pathFromUtf8(t->stick.str() + stored);
+    const std::string row = testing::copyOneLibraryRow(t->stick.str(), t->own);
+    std::string quoted;
+    for (const char c : stored) {
+        quoted += c;
+        if (c == '\'') {
+            quoted += c;
+        }
+    }
+    testing::execOnOneLibrary(t->stick.str(), "UPDATE content SET path = '" + quoted + "' WHERE content_id = " + row);
+
+    bool stays = true;
+    if (unlookable) {
+        fs::create_directories(named.parent_path());
+        if (!testing::makeUnlookable(named)) {
+            return;
+        }
+    } else if (fs::exists(named)) {
+        stays = false;  // one file however it is spelled: the copy's own row
+    } else {
+        fs::create_directories(named.parent_path());
+        fs::copy_file(pathFromUtf8(doomed->filePath), named);
+    }
+
+    std::shared_ptr<PendingChange> change;
+    if (cleanUp) {
+        domain::DuplicateCleanupPlan plan;
+        plan.survivor = deviceRow(*t);
+        plan.toRemove = {*doomed};
+        plan.group.tracks = {plan.survivor, *doomed};
+        plan.removedShiftMs = {0.0};
+        plan.mergedCuesForSurvivor = t->device;
+        change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), t->stick.pioneerQ(), plan, 1);
+    } else {
+        domain::LibraryConsistencyIssue issue;
+        issue.survivor = deviceRow(*t);
+        issue.brokenGroup = {*doomed};
+        change = std::make_shared<RepairIssueChange>(t->stick.pioneerQ(), issue, 1);
+    }
+    const auto result = save(t->stick, {change});
+    check(result.error.isEmpty(), by + " saves: " + result.error.toStdString());
+    check(!testing::deviceLibraryRowWithCues(t->stick.str(), doomed->sourceId),
+          by + " removes the copy's DeviceLibrary row");
+    check(t->stick.oneLibraryRow(row).has_value() == stays,
+          by + (unlookable ? " keeps a row whose file cannot be looked at"
+                           : stays ? " keeps a row that names another file"
+                                   : " takes the copy's own row in another spelling"));
+}
+
+void removalsInAnotherSpelling()
+{
+    for (const bool cleanUp : {true, false}) {
+        for (const bool unlookable : {true, false}) {
+            removeInAnotherSpelling(cleanUp, unlookable);
+        }
+    }
 }
 
 std::shared_ptr<SyncPlanChange> syncOnto(const TwoRows &t, const Track &target, const std::vector<CuePoint> &cues)
@@ -1459,6 +1533,7 @@ int main(int argc, char **argv)
         {"repair-device", repairDeviceLibrarySurvivor},
         {"restore-metadata-device", restoreMetadataDeviceLibrary},
         {"cleanup-survivor", cleanUpSurvivorMirror},
+        {"removal-spellings", removalsInAnotherSpelling},
         {"sync-device", syncOntoDeviceLibrary},
         {"sync-own", syncOntoOwnRow},
         {"sync-device-spellings", syncOntoDeviceLibraryRowsInOtherSpellings},

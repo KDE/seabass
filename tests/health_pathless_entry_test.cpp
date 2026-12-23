@@ -273,27 +273,35 @@ int main(int argc, char **argv)
     check(undone.error.isEmpty() && rowThere(named), "Undo brings the row back: " + undone.error.toStdString());
 
     // The rekordbox repair's mirror has no row id, only the path: another
-    // spelling is taken only while the file it names is not there.
+    // spelling is taken only while the file it names is not there, or is
+    // the file being removed.
     {
         using Writer = ol::OneLibraryCueWriter;
         const std::int64_t other = third;
         const std::string scanned = root + "/Contents/" + nfc + "-417.mp3";
         const auto mirror = [&] {
             Writer writer(seabass::pathToUtf8(stick.pioneer));
-            writer.removeTrackByPathReplacingWith(scanned, root + keptPath, Writer::OtherSpelling::OnlyIfNoFile);
+            writer.removeTrackByPathReplacingWith(scanned, root + keptPath);
         };
         const auto there = seabass::pathFromUtf8(root + "/Contents/" + nfd + "-417.mp3");
-        seabass::testing::writeSilentWav(there, 44100, 1);
-        bool refused = false;
-        try {
-            mirror();
-        } catch (const ol::OneLibraryRowMissing &) {
-            refused = true;
-        }
-        check(refused && rowThere(other), "a row naming a file that is there is not taken for another spelling");
+        // Two files only where the volume keeps the spellings apart; APFS
+        // reads them as one, and then it is the scanned file's own row.
+        const auto doomed = seabass::pathFromUtf8(scanned);
         std::filesystem::remove(there);
+        seabass::testing::writeSilentWav(doomed, 44100, 1);
+        if (!std::filesystem::exists(there)) {
+            seabass::testing::writeSilentWav(there, 44100, 1);
+            bool refused = false;
+            try {
+                mirror();
+            } catch (const ol::OneLibraryRowMissing &) {
+                refused = true;
+            }
+            check(refused && rowThere(other), "a row naming a file that is there is not taken for another spelling");
+            std::filesystem::remove(there);
+        }
         mirror();
-        check(!rowThere(other), "one naming no file is, as before");
+        check(!rowThere(other), "one naming no file, or the file being removed, is taken");
     }
 
     if (failed != 0) {

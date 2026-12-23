@@ -223,9 +223,7 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
                     // Reassigns playlist membership onto the survivor
                     // instead of dropping it -- see OneLibraryCueWriter::
                     // removeTrackByPathReplacingWith()'s own comment.
-                    sharedOneLibraryWriter(ctx, root).removeTrackByPathReplacingWith(
-                        broken.filePath, survivor.filePath,
-                        infrastructure::onelibrary::OneLibraryCueWriter::OtherSpelling::OnlyIfNoFile);
+                    sharedOneLibraryWriter(ctx, root).removeTrackByPathReplacingWith(broken.filePath, survivor.filePath);
                 } catch (const infrastructure::onelibrary::OneLibraryRowMissing &e) {
                     // The broken row is not in Device Library Plus at
                     // all, so there is no second copy of it to remove and
