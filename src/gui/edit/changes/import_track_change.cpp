@@ -35,6 +35,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
@@ -578,9 +579,10 @@ void ImportTrackChange::setAnalysis(std::shared_ptr<const ImportAnalysis> analys
     }
 }
 
-void ImportTrackChange::setStickSource(StickTrackSource source)
+void ImportTrackChange::setStickSource(StickTrackSource source, std::optional<domain::ImportedTrack> asTagged)
 {
     m_stickSource = std::move(source);
+    m_asTagged = std::move(asTagged);
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(m_sourceFile)), ec);
     m_stagedSourceSize = ec ? std::nullopt : std::optional<std::uintmax_t>(size);
@@ -607,6 +609,50 @@ domain::ImportedTrack StickTrackSource::fieldsOver(domain::ImportedTrack track) 
     if (bpm > 0.0 && bpm < 1000.0) {
         track.bpm = bpm;
     }
+    return track;
+}
+
+bool StickSourceMoment::changed() const
+{
+    using infrastructure::UndoFingerprintVerdict;
+    // A file that cannot be read or told about counts as changed: it is
+    // read again, never taken for the one it was.
+    return std::any_of(databases.begin(), databases.end(), [](const auto &one) {
+        return infrastructure::compareUndoFingerprintWithFile(one.second, pathFromUtf8(one.first))
+               != UndoFingerprintVerdict::Same;
+    });
+}
+
+QString stickSourceUnreadable(const std::string &why)
+{
+    return QStringLiteral("The stick these tracks are copied from could not be read (%1), so nothing was written and "
+                          "the export stays staged. Put that stick back or check it, then press Save again.")
+        .arg(QString::fromStdString(why));
+}
+
+std::string analysisFilesStamp(const std::map<std::string, std::string> &files)
+{
+    std::string stamp;
+    for (const auto &[extension, bytes] : files) {
+        infrastructure::hashing::Sha256 sha;
+        sha.update(bytes);
+        stamp += extension + ":" + infrastructure::hashing::toHex(sha.finish()) + "\n";
+    }
+    return stamp;
+}
+
+domain::ImportedTrack withShorterComment(domain::ImportedTrack track, size_t characters)
+{
+    // Cut between two characters.
+    const std::string &text = track.comment;
+    size_t at = 0;
+    for (size_t seen = 0; at < text.size() && seen < characters; ++seen) {
+        ++at;
+        while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) {
+            ++at;
+        }
+    }
+    track.comment = domain::storableText(text.substr(0, at));
     return track;
 }
 
@@ -775,6 +821,40 @@ QString sourceBeingRestored(const QStringList &sources, const QString &subject)
     return {};
 }
 
+// The other stick of an export as this save finds it, looked at once for
+// all its tracks (StickSourceMoment).
+struct SourceNow
+{
+    // Read again, as something there changed: every track is taken from it.
+    std::optional<StickSourceMoment::Tracks> tracks;
+    // The imports of this save from there, and those left out so far.
+    int imports = 0;
+    int leftOut = 0;
+    void readAgain(const StickSourceMoment &moment, SaveContext &ctx)
+    {
+        ctx.log().record(std::string(Label) + ": the stick the tracks are copied from changed since the export was "
+                         "prepared; its cue points and details are read again");
+        tracks = moment.readAgain(ctx.cancel());
+    }
+};
+
+SourceNow &sourceNow(SaveContext &ctx, const StickSourceMoment &moment)
+{
+    const std::string key = "stick-source-now:" + std::to_string(reinterpret_cast<std::uintptr_t>(&moment));
+    return ctx.sharedForWholeSave<SourceNow>(key, [&] {
+        auto now = std::make_unique<SourceNow>();
+        // Compared once, at the start: nothing else writes to a stick while
+        // Seabass does, and holdLibraryReads() keeps Seabass's own saves
+        // of that stick out until this one is over.
+        if (moment.changed()) {
+            now->readAgain(moment, ctx);
+        }
+        return now;
+    });
+}
+
+constexpr const char *LeftOutKey = "track-import-left-out";
+
 // The analysis files of a track on another stick as they were read and
 // checked (anlzNamesPlace), by their extension ("DAT", "EXT", "2EX"): what
 // the grid and the waveforms are taken from, rather than the files there
@@ -838,6 +918,33 @@ bool engineRowIsFile(const std::string &rowPath, const std::string &engineLibrar
 }
 }  // namespace
 
+QString ImportTrackChange::refusalBeforeSave(SaveContext &ctx)
+{
+    if (!m_stickSource || !m_stickSource->moment) {
+        return {};
+    }
+    // While a restore replaces that stick nothing is read there: said so,
+    // not as a stick that cannot be read.
+    if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
+        return restoring;
+    }
+    try {
+        SourceNow &now = sourceNow(ctx, *m_stickSource->moment);
+        ++now.imports;
+        return now.tracks && !now.tracks->error.empty() ? stickSourceUnreadable(now.tracks->error) : QString();
+    } catch (const application::OperationCancelled &) {
+        return {};  // the save's own cancel check ends it, before the first change
+    } catch (const std::exception &e) {
+        return stickSourceUnreadable(e.what());
+    }
+}
+
+bool ImportTrackChange::leftOut(SaveContext &ctx, const std::string &file)
+{
+    const auto *files = ctx.sharedForWholeSaveIfPresent<std::set<std::string>>(LeftOutKey);
+    return files != nullptr && files->count(file) > 0;
+}
+
 ChangeOutcome ImportTrackChange::apply(SaveContext &ctx)
 {
     ChangeOutcome outcome;
@@ -872,12 +979,82 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
         return ChangeOutcome::failure(restoring);
     }
+    // A track of another stick: what that stick says of it now where it
+    // changed since the export was prepared, else as staged (#371).
+    std::optional<StickTrackSource> stickSource = m_stickSource;
+    domain::ImportedTrack track = m_track;
+    CoverReader coverReader = m_coverReader;
+    const std::shared_ptr<const StickSourceMoment> moment = stickSource ? stickSource->moment : nullptr;
+    // The track stays out and the others go on, unless its reason is the
+    // whole stick, gone during the save. Before anything of it is written.
+    const auto leaveOut = [&](const QString &why) {
+        for (const auto &[file, print] : moment->databases) {
+            std::error_code there;
+            if (print.present && !infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(file)), there)) {
+                return ChangeOutcome::failure(stickSourceUnreadable(pathToUtf8(pathFromUtf8(file).filename()) + " is not there"));
+            }
+        }
+        // Every one of them: no save that leaves an empty playlist. The
+        // loop takes back what it wrote so far, and all stays staged.
+        SourceNow &now = sourceNow(ctx, *moment);
+        if (++now.leftOut == now.imports && !moment->othersOnTarget) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Nothing was exported, as none of the tracks can be copied from the stick they come "
+                               "from: %1, for one, because %2. Check that stick, then discard these changes and export "
+                               "the playlist again.")
+                    .arg(subject(), why));
+        }
+        ctx.sharedForWholeSave<std::set<std::string>>(LeftOutKey, [] { return std::make_unique<std::set<std::string>>(); })
+            .insert(destination);
+        const QString note = QStringLiteral("%1 was not exported: %2. The other tracks go on without it. To have it on "
+                                            "this stick too, check it on the stick it comes from, then export the "
+                                            "playlist again.")
+                                 .arg(subject(), why);
+        ctx.addSummaryNote(note);
+        ctx.log().record(std::string(Label) + ": " + note.toStdString());
+        return ChangeOutcome::leaveAlone();
+    };
+    // Takes the track from the second read; false when it is gone there.
+    const auto takeFromSecondRead = [&](const StickSourceMoment::Tracks &tracks) {
+        const auto found = tracks.byFile.find(application::normalizedPathKey(source));
+        if (found == tracks.byFile.end()) {
+            return false;
+        }
+        stickSource = found->second;
+        track = stickSource->fieldsOver(m_asTagged.value_or(m_track));
+        coverReader = moment->coverReader;
+        if (!stickSource->artworkFile.empty() && moment->pictureReader) {
+            coverReader = [&moment, &stickSource](const std::string &) {
+                return moment->pictureReader(stickSource->artworkFile);
+            };
+        }
+        return true;
+    };
+    const QString goneThere = QStringLiteral("it is no longer in a library of the stick it comes from");
+    if (moment) {
+        const SourceNow &now = sourceNow(ctx, *moment);
+        if (now.tracks && !now.tracks->error.empty()) {
+            return ChangeOutcome::failure(stickSourceUnreadable(now.tracks->error));
+        }
+        if (now.tracks && !takeFromSecondRead(*now.tracks)) {
+            return leaveOut(goneThere);
+        }
+        std::error_code there;
+        const fs::path file = infrastructure::longPathSafe(pathFromUtf8(source));
+        if (!infrastructure::existsAsWindowsSaysIt(file, there)) {
+            return leaveOut(there ? QStringLiteral("its file on the stick it comes from cannot be read")
+                                  : QStringLiteral("its file is no longer on the stick it comes from"));
+        }
+        if (!fs::is_regular_file(file, there) || !std::ifstream(file, std::ios::binary)) {
+            return leaveOut(QStringLiteral("its file on the stick it comes from cannot be read"));
+        }
+    }
     // A track of another stick is still the file it was staged as: the
     // cues and fields staged with it were read for that file, and would
     // go with another one (a restore of that stick since, #342). Its time
     // to within 2 seconds (FAT), or exactly an hour off (a Windows FAT
     // volume across a summer-time switch).
-    if (m_stickSource && m_stagedSourceSize && m_stagedSourceMtime) {
+    if (stickSource && m_stagedSourceSize && m_stagedSourceMtime) {
         std::error_code sizeError;
         const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
         const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
@@ -888,7 +1065,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // The other stick by its folder's name, as it is mounted; a
             // drive root (Windows) has none.
             const std::string &library =
-                !m_stickSource->pioneerRoot.empty() ? m_stickSource->pioneerRoot : m_stickSource->engineLibraryDir;
+                !stickSource->pioneerRoot.empty() ? stickSource->pioneerRoot : stickSource->engineLibraryDir;
             QString stick = library.empty()
                 ? QString()
                 : pathToQString(pathFromUtf8(library).lexically_normal().parent_path().filename());
@@ -938,7 +1115,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             unusable = "it was made for another place";
         } else if (!ahead.flushed) {
             unusable = "it was not written out to the stick";
-        } else if (m_stickSource && !stickSourceUnchangedSince(ahead)) {
+        } else if (stickSource && !stickSourceUnchangedSince(ahead)) {
             // A track of another stick is read there now, its analysis
             // and its rows: the file is taken as it is now too, or they
             // could be another file's (a restore of that stick, #342).
@@ -981,7 +1158,6 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // time, and they move by an hour across a switch to or from summer
     // time.
     std::shared_ptr<const ImportAnalysis> analysis = m_analysis;
-    domain::ImportedTrack track = m_track;
     bool keyFromAnalysis = m_keyFromAnalysis;
     // A copy made ahead carries the time its source had: the copy's own
     // time is the source's only when the stick took it.
@@ -1059,12 +1235,43 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // track's place, which is the place it gets here, so they are copied
     // as they are; files naming another place are not this track's.
     std::optional<infrastructure::local::BackedUpAnalysis> stickAnlz;
-    if (m_stickSource && !m_stickSource->analysisFile.empty()) {
-        std::string error;
-        std::vector<std::string> leftOut;
+    std::string error;
+    std::vector<std::string> leftOut;
+    const auto readAnalysisFiles = [&] {
+        error.clear();
+        leftOut.clear();
+        stickAnlz.reset();
+        if (stickSource->analysisFile.empty()) {
+            return;
+        }
         stickAnlz = infrastructure::local::readAnlzAnalysisForBackup(
-            pathFromUtf8(m_stickSource->pioneerRoot), infrastructure::local::AnalysisLibraryRekordbox,
-            m_stickSource->analysisFile, sourceSize, &error, true, &leftOut);
+            pathFromUtf8(stickSource->pioneerRoot), infrastructure::local::AnalysisLibraryRekordbox,
+            stickSource->analysisFile, sourceSize, &error, true, &leftOut);
+    };
+    if (stickSource) {
+        readAnalysisFiles();
+        // Not the files the staged cues were read from (a player keeps
+        // cues in them without touching a database): the rows once more,
+        // and what they name, all of one moment.
+        if (moment && !sourceNow(ctx, *moment).tracks
+            && (!error.empty()
+                || analysisFilesStamp(stickAnlz ? stickAnlz->anlzFiles : std::map<std::string, std::string>())
+                       != stickSource->analysisStamp)) {
+            SourceNow &now = sourceNow(ctx, *moment);
+            now.readAgain(*moment, ctx);
+            if (!now.tracks->error.empty()) {
+                return ChangeOutcome::failure(stickSourceUnreadable(now.tracks->error));
+            }
+            if (!takeFromSecondRead(*now.tracks)) {
+                return leaveOut(goneThere);
+            }
+            readAnalysisFiles();
+        }
+    }
+    if (stickSource && !stickSource->analysisFile.empty()) {
+        if (!error.empty() && moment) {
+            return leaveOut(QStringLiteral("its analysis file on the stick it comes from cannot be read"));
+        }
         if (!error.empty()) {
             return ChangeOutcome::failure(
                 QStringLiteral("The analysis file of %1 on the other stick cannot be read (%2). Nothing was imported.")
@@ -1081,6 +1288,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         } else {
             for (const auto &[extension, bytes] : stickAnlz->anlzFiles) {
                 if (!anlzNamesPlace(bytes, track.stickPath)) {
+                    if (moment) {
+                        return leaveOut(QStringLiteral("its analysis file on the stick it comes from is of another file"));
+                    }
                     return ChangeOutcome::failure(
                         QStringLiteral("The analysis file %1 on the other stick is not the one of %2. Nothing was "
                                        "imported.")
@@ -1090,10 +1300,17 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
     }
 
+    // Read again, a long comment is cut as it is when staged.
+    if (moment && track.comment.size() > 250 && !rowRefusal(track, m_libraries, sourceSize, stickAnlz.has_value()).empty()) {
+        track = withShorterComment(std::move(track));
+    }
     infrastructure::rekordbox::PdbRowWriter::NewTrack pdbRow = deviceLibraryRow(track, sourceSize);
     infrastructure::onelibrary::OneLibraryCueWriter::NewTrack oneRow = oneLibraryRow(track, destination, sourceSize);
     if (const std::string refusal = rowRefusal(track, m_libraries, sourceSize, analysis || stickAnlz);
         !refusal.empty()) {
+        if (moment) {
+            return leaveOut(QString::fromStdString(refusal));
+        }
         return ChangeOutcome::failure(QString::fromStdString(refusal + ". Nothing was imported."));
     }
     if (toEngine) {
@@ -1112,7 +1329,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // name that is taken means the library's ids and files do not agree,
     // and the track then goes without a cover there rather than over
     // another track's picture.
-    std::optional<CoverPictures> cover = m_coverReader ? m_coverReader(source) : std::nullopt;
+    std::optional<CoverPictures> cover = coverReader ? coverReader(source) : std::nullopt;
     if (cover && (cover->small.empty() || cover->medium.empty() || cover->large.empty())) {
         cover.reset();
     }
@@ -1469,10 +1686,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             row.source.comment = track.comment;
             row.source.fileSizeBytes = copied.bytes;
             row.source.filePath = destination;
-            if (m_stickSource) {
+            if (stickSource) {
                 // On rekordbox's timeline; the row's own shift is taken
                 // off where Engine's cues are written.
-                row.source.cues = m_stickSource->cues;
+                row.source.cues = stickSource->cues;
             }
             domain::TrackTags tags;
             tags.album = track.album;
@@ -1512,7 +1729,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // Engine row there.
             bool fromEngineRow = false;
             std::string engineRowGone;
-            if (m_stickSource && m_stickSource->engineTrackId >= 0) {
+            if (stickSource && stickSource->engineTrackId >= 0) {
                 // The other stick's Engine analysis, as it is stored
                 // there: grid, overview and the row's analysis columns.
                 //
@@ -1521,7 +1738,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
                     return ChangeOutcome::failure(restoring);
                 }
-                const fs::path otherLibrary = pathFromUtf8(m_stickSource->engineLibraryDir);
+                const fs::path otherLibrary = pathFromUtf8(stickSource->engineLibraryDir);
                 const std::string otherDatabase = pathToUtf8(
                     otherLibrary / std::string(infrastructure::engine::Database2Dir)
                     / std::string(infrastructure::engine::MainDbName));
@@ -1532,16 +1749,16 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 // track's: an id the other stick has given to another file
                 // since (a restore, a new library) holds that file's
                 // analysis, which is taken as no row is.
-                const auto otherRow = otherRows.read(m_stickSource->engineTrackId, &readError);
+                const auto otherRow = otherRows.read(stickSource->engineTrackId, &readError);
                 std::optional<infrastructure::local::BackedUpAnalysis> kept;
                 if (readError.empty() && !otherRow) {
                     engineRowGone = "is gone";
                 } else if (readError.empty()
-                           && !engineRowIsFile(otherRow->trackFile, m_stickSource->engineLibraryDir, m_sourceFile)) {
+                           && !engineRowIsFile(otherRow->trackFile, stickSource->engineLibraryDir, m_sourceFile)) {
                     engineRowGone = "is now another track's (" + otherRow->trackFile + ")";
                 } else if (readError.empty()) {
                     kept = infrastructure::local::readEngineAnalysisForBackup(
-                        otherRows, otherLibrary, m_stickSource->engineTrackId, sourceSize, &readError);
+                        otherRows, otherLibrary, stickSource->engineTrackId, sourceSize, &readError);
                     // A row of this track with no analysis to take (never
                     // analysed there): its checked rekordbox analysis, as
                     // for a track with no row.
@@ -1549,7 +1766,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 }
                 if (!engineRowGone.empty()) {
                     ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's row "
-                                     + std::to_string(m_stickSource->engineTrackId) + " on the other stick "
+                                     + std::to_string(stickSource->engineTrackId) + " on the other stick "
                                      + engineRowGone + "; nothing of it is taken"
                                      + (stickAnlz ? ", the grid and overview come from its rekordbox analysis" : ""));
                 }
@@ -1571,16 +1788,16 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             }
             if (fromEngineRow) {
                 // Taken from the row above.
-            } else if (m_stickSource && stickAnlz) {
+            } else if (stickSource && stickAnlz) {
                 // No Engine row there: the grid and overview from its
                 // rekordbox analysis, as Create Engine Library takes them.
                 application::BeatGridCopyItem item;
-                item.key = m_stickSource->key;
-                item.bpm = m_stickSource->bpm;
+                item.key = stickSource->key;
+                item.bpm = stickSource->bpm;
                 // From the files read and checked above, not read there
                 // again (#342).
                 const application::RekordboxAnalysis forEngine =
-                    rekordboxAnalysisOfKept(stickAnlz->anlzFiles, m_stickSource->analysisFile, item);
+                    rekordboxAnalysisOfKept(stickAnlz->anlzFiles, stickSource->analysisFile, item);
                 application::AnalysisImportOptions options;
                 options.fileSampleRateHz = static_cast<double>(track.sampleRateHz);
                 options.fileIsMp3 = isMp3;
@@ -1676,11 +1893,11 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         } else if (m_analysis && !analysis) {
             noteWithoutGrid(ctx, id(), false);
         }
-        if (m_stickSource) {
+        if (stickSource) {
             ctx.log().record(std::string(Label) + ": " + track.stickPath + " came from another stick, with "
                              + (stickAnlz ? std::to_string(stickAnlz->anlzFiles.size()) + " analysis file(s)"
                                           : std::string("no analysis files"))
-                             + (m_stickSource->engineTrackId >= 0 ? " and its Engine analysis" : ""));
+                             + (stickSource->engineTrackId >= 0 ? " and its Engine analysis" : ""));
         }
         ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "

@@ -31,6 +31,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -39,7 +40,9 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -48,6 +51,7 @@
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "analysis_place_fixture.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -68,8 +72,8 @@ void require(bool ok, const std::string &what)
 }
 
 // The file of a track both rekordbox libraries of the stick list, in no
-// playlist of either.
-std::string freeTrack(const testing::EngineChangeStick &stick)
+// playlist of either, with analysis files that name it.
+std::string freeTrack(const testing::EngineChangeStick &stick, const std::string &except = {})
 {
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
     StickCatalogRead read = readAllStickCatalogTracks(pathToUtf8(stick.pioneer), application::CancellationToken::none());
@@ -79,7 +83,10 @@ std::string freeTrack(const testing::EngineChangeStick &stick)
     std::set<std::string> held;
     for (const auto &track : *read.catalogs.rekordbox) {
         const std::string k = application::normalizedPathKey(track.filePath);
-        if (!track.filePath.empty()) {
+        const std::string root = pathToGenericUtf8(stick.root);
+        const std::string generic = pathToGenericUtf8(pathFromUtf8(track.filePath));
+        if (!track.filePath.empty() && generic.rfind(root + "/", 0) == 0
+            && testing::analysisFilesName(stick.root, track.analysisFile, generic.substr(root.size()))) {
             fileOf.emplace(k, track.filePath);
         }
         if (!track.playlists.empty()) {
@@ -94,7 +101,7 @@ std::string freeTrack(const testing::EngineChangeStick &stick)
         }
     }
     for (const auto &[k, file] : fileOf) {
-        if (inOneLibrary.count(k) && !held.count(k)) {
+        if (inOneLibrary.count(k) && !held.count(k) && k != application::normalizedPathKey(except)) {
             return file;
         }
     }
@@ -586,6 +593,181 @@ int main(int argc, char **argv)
         PlaylistExportController::setPrepareGateForTesting({});
     }
     std::cout << "case 9 (a save of A waits for an export reading A) OK\n";
+
+    // 10. Save All with an edit of A and an export of A's track to B both
+    //     staged, the edit after the export: B gets the track as A has it
+    //     once A is saved, not the fields read before with the rest read
+    //     after (#371).
+    {
+        const auto rowOn = [](const testing::EngineChangeStick &stick, const std::string &of) -> std::optional<domain::Track> {
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+            const StickCatalogRead read =
+                readAllStickCatalogTracks(pathToUtf8(stick.pioneer), application::CancellationToken::none());
+            require(read.catalogs.rekordbox.has_value(), "the stick reads");
+            for (const auto &track : *read.catalogs.rekordbox) {
+                if (application::samePath(track.filePath, of)) {
+                    return track;
+                }
+            }
+            return std::nullopt;
+        };
+        const QStringList rekordboxOnes{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+        const auto loseOnB = [&](const std::string &of) {
+            const std::optional<domain::Track> there = rowOn(b, of);
+            require(there.has_value(), "B has the track so far");
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (const auto &held : there->playlists) {
+                changes.push_back(std::make_shared<DeletePlaylistChange>(b.pioneerPath(), QString(), held.name, rekordboxOnes));
+            }
+            DeleteTracksChange::Entry entry{there->filePath, there->title, there->artist, {}};
+            for (const char *format : {"rekordbox", "onelibrary"}) {
+                domain::Track row;
+                row.format = format;
+                row.filePath = there->filePath;
+                entry.rows.push_back(row);
+                entry.standIns.push_back(format);
+            }
+            changes.push_back(std::make_shared<DeleteTracksChange>(b.pioneerPath(), QString(),
+                                                                   std::vector<DeleteTracksChange::Entry>{entry}));
+            const auto removed = testing::saveChanges(changes, b.pioneerPath(), QString());
+            require(removed.error.isEmpty() && !rowOn(b, of), "B loses the track: " + removed.error.toStdString());
+            fs::remove(pathFromUtf8(of));
+        };
+        const std::string onB = pathToUtf8(b.root / pathFromUtf8(place));
+        loseOnB(onB);
+        const std::string otherFile = freeTrack(a, file);
+        const std::string otherPlace = pathToGenericUtf8(pathFromUtf8(otherFile)).substr(prefix.size());
+        testing::zeroPadAnalysisPaths(a.pioneer, {place, otherPlace});
+        fs::create_directories(pathFromUtf8(file).parent_path());
+        fs::copy_file(fixture.parent_path() / "beat-click" / "beats-D-lame-44100.mp3", pathFromUtf8(file),
+                      fs::copy_options::overwrite_existing);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+
+        PlaylistExportController c;
+        const auto landed = [&] {
+            require(waitUntil([&] { return !c.busy(); }), "the run lands");
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+        };
+        require(c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
+                "the export is prepared: " + c.errorMessage().toStdString());
+        landed();
+        require(c.setExistingPlaylist(QStringLiteral("rename"), QStringLiteral("Saved Together")), "under a new name");
+        landed();
+        if (!c.overview().value(QStringLiteral("staged")).toBool()) {
+            c.setUnsureChoice(QString::fromStdString(file), QStringLiteral("copy"));
+            landed();
+        }
+        require(c.overview().value(QStringLiteral("staged")).toBool() && c.overview().value(QStringLiteral("toCopy")).toInt() == 1,
+                "the track is staged to be copied: "
+                    + QString::fromUtf8(QJsonDocument::fromVariant(c.overview()).toJson(QJsonDocument::Compact)).toStdString());
+        LibraryEditSession *onA = registry->sessionFor(registry->libraryIdForPath(a.pioneerPath()));
+        LibraryEditSession *ofB = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
+        require(onA->stage(std::make_unique<TrackFieldEditChange>(
+                    a.pioneerPath(), a.enginePath(), file, "T",
+                    TrackFieldValue{TrackField::Comment, std::nullopt, "edited beside"},
+                    findTrackRows(a.pioneerPath(), a.enginePath(), file))),
+                "an edit of the track on A is staged after it");
+        QStringList errors;
+        const auto connection = QObject::connect(registry, &EditSessionRegistry::saveFinished,
+                                                 [&](const QString &, const QVariantMap &summary) {
+                                                     errors << summary.value(QStringLiteral("error")).toString();
+                                                 });
+        registry->saveAll();
+        require(waitUntil([&] { return errors.size() == 2 && !onA->writing() && !ofB->writing(); }), "both saves end");
+        QObject::disconnect(connection);
+        require(errors.join(QString()).isEmpty() && onA->pendingCount() == 0 && ofB->pendingCount() == 0,
+                "both land: " + errors.join(QStringLiteral(" | ")).toStdString());
+        const auto copied = rowOn(b, onB);
+        require(copied && copied->comment == "edited beside",
+                "B's track has the comment A was saved with, not \"" + (copied ? copied->comment : std::string("no row")) + "\"");
+
+        // 11. Two tracks staged, then another stick where A was: refused
+        //     before anything is written, and the export waits. A pulled and
+        //     back is A. Then one of the two is gone from A: left out, and
+        //     the save's summary counts it as one track and names it.
+        fs::create_directories(pathFromUtf8(otherFile).parent_path());
+        fs::copy_file(pathFromUtf8(file), pathFromUtf8(otherFile), fs::copy_options::overwrite_existing);
+        {
+            std::string tag = "TAGthe other one";
+            tag.resize(128, '\0');
+            std::ofstream(pathFromUtf8(otherFile), std::ios::binary | std::ios::app) << tag;
+        }
+        loseOnB(onB);
+        const std::string otherOnB = pathToUtf8(b.root / pathFromUtf8(otherPlace));
+        loseOnB(otherOnB);
+        const auto grown = testing::saveChanges(
+            {std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), playlist, otherFile, QString(),
+                                                   rekordboxOnes)},
+            a.pioneerPath(), a.enginePath());
+        require(grown.error.isEmpty() && grown.skippedIds.isEmpty(), "A's playlist holds two tracks");
+
+        QString atA = QStringLiteral("STICK-A");
+        const QString rootA = QString::fromStdString(pathToUtf8(a.root));
+        EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
+            return EditSessionRegistry::ProbedIdentity{root == rootA ? atA : QStringLiteral("STICK-B"), true};
+        });
+        PlaylistExportController two;
+        const auto twoLanded = [&] {
+            require(waitUntil([&] { return !two.busy(); }), "the run lands");
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+        };
+        require(two.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
+                "the export is prepared: " + two.errorMessage().toStdString());
+        twoLanded();
+        if (!two.overview().value(QStringLiteral("staged")).toBool()) {
+            two.setUnsureChoice(QString::fromStdString(file), QStringLiteral("copy"));
+            twoLanded();
+            two.setUnsureChoice(QString::fromStdString(otherFile), QStringLiteral("copy"));
+            twoLanded();
+        }
+        require(two.overview().value(QStringLiteral("staged")).toBool() && two.overview().value(QStringLiteral("toCopy")).toInt() == 2,
+                "both tracks are staged to be copied: "
+                    + QString::fromUtf8(QJsonDocument::fromVariant(two.overview()).toJson(QJsonDocument::Compact)).toStdString());
+        const auto pdbOfB = [&] {
+            std::ifstream pdb(b.pioneer / "rekordbox" / "export.pdb", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(pdb), {});
+        };
+        const std::string before = pdbOfB();
+        const int waiting = ofB->pendingCount();
+        atA = QStringLiteral("STICK-C");
+        ofB->save();
+        require(waitUntil([&] { return !ofB->writing(); }), "the save ends");
+        const QString swapped = ofB->lastSummary().value(QStringLiteral("error")).toString();
+        require(swapped.startsWith(QStringLiteral("The stick these tracks are copied from could not be read (another stick is in its place)")),
+                "another stick where A was: refused, saying so: \"" + swapped.toStdString() + "\"");
+        require(pdbOfB() == before && ofB->pendingCount() == waiting && waiting > 0, "nothing on B, the export still staged");
+
+        atA = QStringLiteral("STICK-A");
+        const fs::path hidden = pathFromUtf8(otherFile).parent_path() / "away";
+        fs::rename(pathFromUtf8(otherFile), hidden);
+        ofB->save();
+        require(waitUntil([&] { return !ofB->writing(); }), "the save ends");
+        fs::rename(hidden, pathFromUtf8(otherFile));
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        const QVariantMap summary = ofB->lastSummary();
+        const std::string said =
+            QString::fromUtf8(QJsonDocument::fromVariant(summary).toJson(QJsonDocument::Compact)).toStdString();
+        const auto number = [&](const char *key) { return summary.value(QLatin1String(key)).toInt(); };
+        require(summary.value(QStringLiteral("error")).toString().isEmpty() && rowOn(b, onB) && !rowOn(b, otherOnB),
+                "A back in its place: the track it still has is copied: " + said);
+        require(number("written") == 1 && number("total") == 2 && number("skipped") == 1 && number("leftAlone") == 1
+                    && number("leftAloneNoted") == 1 && summary.value(QStringLiteral("unit")).toString() == QStringLiteral("tracks")
+                    && summary.value(QStringLiteral("verb")).toString() == QStringLiteral("imported"),
+                "the result line counts tracks, one of two left out: " + said);
+        const QString notes = summary.value(QStringLiteral("notes")).toString();
+        require(notes.contains(QStringLiteral(" was not exported: its file is no longer on the stick it comes from."))
+                    && !notes.contains(QLatin1Char('\n')),
+                "the note names the track and why: " + notes.toStdString());
+        // As the bar at the bottom says a save in the background.
+        QVariantMap onTheBar = summary;
+        onTheBar[QStringLiteral("backgroundTag")] = QStringLiteral("sync");
+        const QString bar = EditSessionRegistry::backgroundSaveResult(onTheBar, QStringLiteral("USB Stick B"), false, false, false)
+                                .value(QStringLiteral("text")).toString();
+        require(bar == QStringLiteral("1 of 2 tracks imported on USB Stick B. 1 was skipped. Show details says why."),
+                "and on the bar: " + bar.toStdString());
+    }
+    std::cout << "case 10 (Save All with an edit of A and an export from it: one moment of A) OK\n";
+    std::cout << "case 11 (another stick where A was: refused; a track left out: counted and named) OK\n";
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
 }

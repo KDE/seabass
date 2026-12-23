@@ -248,7 +248,8 @@ bool PlaylistExportController::attachSession()
             });
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
                 const int written = summary.value(QStringLiteral("written")).toInt();
-                const bool wrote = m_applied > 0 && written > 0;
+                const bool wrote =
+                    m_applied > 0 && written + summary.value(QStringLiteral("leftAlone")).toInt() > 0;
                 const bool whole = wrote && m_staged.empty() && written == summary.value(QStringLiteral("total")).toInt()
                     && summary.value(QStringLiteral("error")).toString().isEmpty();
                 m_applied = 0;
@@ -331,6 +332,8 @@ bool PlaylistExportController::start()
         return false;
     }
     m_request.date = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();
+    m_request.sourceStick.root = stickRootOf(m_request.sourceRekordboxPath, m_request.sourceEnginePath);
+    m_request.sourceStick.strongId = EditSessionRegistry::instance()->strongStickIdentityAt(m_request.sourceStick.root);
     m_request.coverReader = readCoverPictures;
     m_request.pictureReader = readPictureFile;
     // While the run reads the stick exported from, a save of it is refused

@@ -665,6 +665,21 @@ TestCase {
         dialog.close();
     }
 
+    // An exported track left out at the save (#371): counted in the result
+    // line, named below it.
+    function test_summaryDialogNamesATrackAnExportLeftOut() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const note = "Song was not exported: its file is no longer on the stick it comes from. The other tracks go on "
+            + "without it. To have it on this stick too, check it on the stick it comes from, then export the "
+            + "playlist again.";
+        dialog.show({written: 3, total: 4, skipped: 1, leftAlone: 1, leftAloneNoted: 1, unit: "tracks",
+                     verb: "imported", cancelled: false, error: "", notes: note});
+        tryCompare(dialog, "opened", true);
+        compare(findByObjectName(dialog, "countLabel").text, "3 of 4 tracks imported.");
+        compare(findByObjectName(dialog, "detailLabel").text, "1 track left alone; the note below says why.\n" + note);
+        dialog.close();
+    }
+
     // A change not written because it met a damaged Engine row, or is of
     // the same unit as one that did, is a skip too: it neither changed on
     // the stick after the scan nor was left alone by Sync, and the save's

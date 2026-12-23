@@ -61,6 +61,9 @@ struct PlaylistExportRequest
     QString sourceEnginePath;
     QString targetRekordboxPath;
     QString targetEnginePath;
+    // A's mount point and strong id, for the save to tell it from another
+    // stick put in its place.
+    PendingChange::SourceStick sourceStick;
     // The playlist on A, by the name Browse lists it under (the one its
     // menu was opened on). Only looked up whole in A's libraries, never
     // cut at a "/": preparing finds the one node of that name and goes on

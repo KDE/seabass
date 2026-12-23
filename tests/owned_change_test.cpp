@@ -115,6 +115,8 @@ public:
     QString unit() const override { return QStringLiteral("probes"); }
     QStringList formatsTouched() const override { return {}; }
     void beforeSave(SaveContext &) override { ++m_calls; }
+    QString refusalBeforeSave(SaveContext &) override { return QStringLiteral("refused"); }
+    SourceStick sourceStick() const override { return {QStringLiteral("/a"), QStringLiteral("id")}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
 
 private:
@@ -230,6 +232,8 @@ int main(int argc, char **argv)
             OwnedChange probe(rekordboxExportSyncOwner(), std::make_unique<BeforeSaveProbe>(calls));
             probe.beforeSave(ctx);
             assert(calls == 1 && "the step before the save reaches the wrapped change");
+            assert(probe.refusalBeforeSave(ctx) == QStringLiteral("refused") && probe.sourceStick().strongId == QStringLiteral("id")
+                   && "its refusal and the stick it copies from are the wrapped change's");
         }
         assert(OwnedChange(rekordboxExportSyncOwner(), syncChange(stick)).id()
                == QStringLiteral("rekordbox-export-sync:sync:engine:6"));

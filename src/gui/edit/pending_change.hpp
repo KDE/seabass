@@ -323,6 +323,19 @@ public:
         return {};
     }
 
+    // Why the save cannot be made at all, asked of every change before the
+    // undo copy: nothing is written then and everything stays staged. For
+    // what only a look at the disk tells (another stick an export reads).
+    virtual QString refusalBeforeSave(SaveContext &) { return {}; }
+    // Another stick this change copies from, as it was when staged: its
+    // mount point and its strong id (EditSessionRegistry::
+    // strongStickIdentityAt), either empty for none or not known.
+    struct SourceStick
+    {
+        QString root;
+        QString strongId;
+    };
+    virtual SourceStick sourceStick() const { return {}; }
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
 };
 

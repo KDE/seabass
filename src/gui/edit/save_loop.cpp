@@ -212,6 +212,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // What this thread writes durably, kept for Undo Last Save (#413).
     const infrastructure::ObservedDurableWrites observed(ctx.writeObserver());
 
+    for (const auto &change : changes) {
+        if (result.error = change->refusalBeforeSave(ctx); !result.error.isEmpty()) {
+            return result;
+        }
+    }
+
     // Everything that can say what it will overwrite is backed up before
     // anything is applied, in one pass. Two reasons, and the ordering one
     // matters more than the speed: per-item backups meant the backup of

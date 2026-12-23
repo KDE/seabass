@@ -28,12 +28,15 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_catalog_stamps.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
@@ -431,8 +434,10 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
 // ("/Contents/..."), read and tested as the save reads and tests them
 // (ImportTrackChange, anlzNamesPlace): empty when they can, or when there
 // are none to take. The save would refuse the track, and with it the
-// whole batch, so the row says so now.
-std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes)
+// whole batch, so the row says so now. `stamp`: what was read, for the
+// save to compare (StickTrackSource::analysisStamp).
+std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes,
+                            std::string &stamp)
 {
     if (source.analysisFile.empty()) {
         return {};
@@ -444,6 +449,7 @@ std::string analysisRefusal(const StickTrackSource &source, const std::string &s
     if (!error.empty()) {
         return "its analysis file on this stick cannot be read (" + error + ")";
     }
+    stamp = read ? analysisFilesStamp(read->anlzFiles) : std::string();
     if (!read || !read->anlzFiles.contains("DAT")) {
         return {};
     }
@@ -566,6 +572,46 @@ std::string catalogFilesStamp(const std::string &libraryPath)
     }
     return stamp;
 }
+
+std::map<std::string, infrastructure::UndoFingerprint> databasesNow(const std::string &libraryPath)
+{
+    std::map<std::string, infrastructure::UndoFingerprint> prints;
+    for (const fs::path &file : infrastructure::stickCatalogFiles(catalogPathForFormat(libraryPath, "rekordbox"),
+                                                                  catalogPathForFormat(libraryPath, "engine"))) {
+        prints.emplace(pathToUtf8(file), infrastructure::undoFingerprintOf(file));
+    }
+    return prints;
+}
+
+// The stick's tracks as they are now, past every cache: an edit may keep a
+// file's size and time. `libraries`: those it had, each to be there still.
+StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::vector<std::string> &libraries,
+                                    const QString &pioneerRoot, const QString &enginePath,
+                                    const application::CancellationToken &cancel)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(pathFromUtf8(libraryPath).parent_path()));
+    infrastructure::StickReadSnapshots::instance().forget();
+    application::NullProgressReporter quiet;
+    const StickCatalogRead read = readAllStickCatalogs(libraryPath, quiet, cancel);
+    cancel.throwIfCancelled();
+    std::vector<std::string> missing = read.failed;
+    const std::vector<std::string> present = read.catalogs.present();
+    for (const std::string &format : libraries) {
+        if (std::find(present.begin(), present.end(), format) == present.end()
+            && std::find(missing.begin(), missing.end(), format) == missing.end()) {
+            missing.push_back(format);
+        }
+    }
+    StickSourceMoment::Tracks tracks;
+    if (!missing.empty()) {
+        tracks.error = "its library in " + joined(missing);
+        return tracks;
+    }
+    for (const domain::Track &track : application::collapseCatalogRows(allRows(read.catalogs))) {
+        tracks.byFile.emplace(application::normalizedPathKey(track.filePath), stickSourceOf(track, pioneerRoot, enginePath));
+    }
+    return tracks;
+}
 }  // namespace
 
 PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &request,
@@ -594,6 +640,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // setStickSource), or a restore of A, or another program, wrote them
     // in between and the fields read may not belong to the files noted
     // (#342).
+    // And by content, for the save, which may come much later (#371).
+    const auto moment = std::make_shared<StickSourceMoment>();
+    moment->databases = databasesNow(sourceLibrary);
     const std::string sourceCatalogsBefore = catalogFilesStamp(sourceLibrary);
     application::NullProgressReporter quiet;
     const StickCatalogRead source = readAllStickCatalogs(sourceLibrary, quiet, cancel);
@@ -1057,6 +1106,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             : QString();
     const QString sourceEngine =
         source.catalogs.engine ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "engine")) : QString();
+    moment->stick = request.sourceStick;
+    moment->pictureReader = request.pictureReader;
+    moment->coverReader = request.coverReader;
+    moment->readAgain = [sourceLibrary, libraries = source.catalogs.present(), sourcePioneer,
+                         sourceEngine](const application::CancellationToken &now) {
+        return tracksNow(sourceLibrary, libraries, sourcePioneer, sourceEngine, now);
+    };
+    std::map<std::string, std::string> analysisStamps;
     std::vector<domain::ImportFile> files;
     for (const std::string &file : toCopy) {
         cancel.throwIfCancelled();
@@ -1146,7 +1203,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         cancel.throwIfCancelled();
         if (const std::string refusal = analysisRefusal(stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine),
-                                                        "/" + place, entry.offered.file.fileSizeBytes);
+                                                        "/" + place, entry.offered.file.fileSizeBytes, analysisStamps[file]);
             !refusal.empty()) {
             notCopied[file] = refusal;
             continue;
@@ -1255,6 +1312,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         entry.verdict = domain::ImportVerdict::AlreadyOnStick;
         entry.existingPath = row.targetFile;
         entry.inLibrary = true;
+        moment->othersOnTarget = true;
         orderedPlan.entries.push_back(std::move(entry));
     }
 
@@ -1270,7 +1328,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         if (track == sourceTrackOf.end()) {
             return std::nullopt;
         }
-        return stickSourceOf(*track->second, sourcePioneer, sourceEngine);
+        StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine);
+        from.moment = moment;
+        from.analysisStamp = analysisStamps[file];
+        return from;
     };
 
     // What B's libraries say of each of its files.

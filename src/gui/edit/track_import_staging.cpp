@@ -25,24 +25,6 @@
 namespace seabass::gui
 {
 
-namespace
-{
-
-// The first `characters` characters of `text`, cut between two of them.
-std::string firstCharacters(const std::string &text, size_t characters)
-{
-    size_t at = 0;
-    for (size_t seen = 0; at < text.size() && seen < characters; ++seen) {
-        ++at;
-        while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) {
-            ++at;
-        }
-    }
-    return text.substr(0, at);
-}
-
-}  // namespace
-
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
@@ -287,15 +269,14 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         // A track of another stick: that stick's fields over the tags,
         // and its analysis file instead of an analysis made here.
         const std::optional<StickTrackSource> fromStick = target.stickSource ? target.stickSource(source) : std::nullopt;
+        const domain::ImportedTrack asTagged = track;
         if (fromStick) {
             track = fromStick->fieldsOver(std::move(track));
         }
         const bool withAnalysisFile = fromStick ? !fromStick->analysisFile.empty() : target.analysisPlanned;
         std::string refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, withAnalysisFile);
         if (!refusal.empty() && track.comment.size() > 250) {
-            // The one text that is long in real files (a tracklist, a
-            // licence): shortened in the row, whole in the file.
-            track.comment = domain::storableText(firstCharacters(track.comment, 250));
+            track = withShorterComment(std::move(track));
             refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, withAnalysisFile);
         }
         if (!refusal.empty()) {
@@ -312,7 +293,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         }
         bool covered = false;
         if (fromStick) {
-            change->setStickSource(*fromStick);
+            change->setStickSource(*fromStick, asTagged);
             // The other stick's picture for it, when it has one.
             if (!fromStick->artworkFile.empty() && target.pictureReader) {
                 change->setCover([reader = target.pictureReader, picture = fromStick->artworkFile](const std::string &) {
@@ -342,6 +323,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         staged.createdIn.clear();
         return staged;
     }
+    // An export's summary counts its tracks alone.
+    const bool countsTracks = target.stickSource
+        && std::any_of(entered.begin(), entered.end(), [](const Entered &one) { return one.import != nullptr; });
     if (playlist && !staged.createdIn.isEmpty()) {
         // The batch's size, so the save's scratch-copy decision is made
         // for the batch; and one unit with the first import, so a cancel
@@ -349,6 +333,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         auto made = std::make_shared<CreatePlaylistChange>(target.pioneerRoot, target.enginePath, playlist->path,
                                                            staged.createdIn, toImport);
         made->stageForImport();
+        if (countsTracks) {
+            made->notAUnit();
+        }
         if (importTitlesSpell(playlist->titles, playlist->path)) {
             made->makeFoldersFrom(playlist->titles);
         }
@@ -370,6 +357,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             auto entry = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, playlist->path,
                                                                one.file, one.title, target.libraries);
             entry->stageForImport();
+            if (countsTracks) {
+                entry->notAUnit();
+            }
             if (importTitlesSpell(playlist->titles, playlist->path)) {
                 entry->findByTitles(playlist->titles);
             }

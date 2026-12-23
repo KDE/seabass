@@ -81,9 +81,11 @@
 #include "application/ports/cancellation_token.hpp"
 #include "domain/imported_track.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/playlist_export_prepare.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
@@ -95,6 +97,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "analysis_place_fixture.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 
@@ -110,6 +113,17 @@ void require(bool ok, const std::string &what)
     if (!ok) {
         std::cerr << "FAILED: " << what << "\n";
         std::exit(1);
+    }
+}
+
+// As require(), and the cases after it still run: each of the last ones
+// (#371) shows on its own whether it holds.
+int failures = 0;
+void expect(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << "\n";
+        ++failures;
     }
 }
 
@@ -277,110 +291,6 @@ PreparedPlaylistExport prepare(const PlaylistExportRequest &request, const testi
     return preparePlaylistExport(request, application::CancellationToken::none());
 }
 
-std::uint32_t bigEndian32(const std::string &bytes, size_t at)
-{
-    std::uint32_t value = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
-    }
-    return value;
-}
-
-std::string fileBytes(const fs::path &file)
-{
-    std::ifstream in(file, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
-// The place an analysis file's PPTH names, trailing spaces taken off;
-// empty when it has none. The anonymized places are ASCII.
-std::string analysisPlace(const std::string &bytes)
-{
-    const size_t at = bytes.find("PPTH");
-    if (at == std::string::npos || bytes.size() < at + 16) {
-        return {};
-    }
-    const std::uint32_t header = bigEndian32(bytes, at + 4);
-    const std::uint32_t length = bigEndian32(bytes, at + 12);
-    if (bytes.size() < at + header + length) {
-        return {};
-    }
-    std::string place;
-    for (size_t i = 0; i + 1 < length; i += 2) {
-        const unsigned char high = static_cast<unsigned char>(bytes[at + header + i]);
-        const unsigned char low = static_cast<unsigned char>(bytes[at + header + i + 1]);
-        if (high == 0 && low != 0) {
-            place += static_cast<char>(low);
-        }
-    }
-    while (!place.empty() && place.back() == ' ') {
-        place.pop_back();
-    }
-    return place;
-}
-
-// Every analysis file beside `analysisFile` (its .DAT, .EXT, .2EX, named
-// from the stick's root) names
-// `place` ("/Contents/x.mp3"): the anonymized fixture has a few whose
-// files name other tracks, which the import rightly refuses to copy.
-bool analysisFilesName(const fs::path &root, const std::string &analysisFile, const std::string &place)
-{
-    const fs::path dir = (root / pathFromUtf8(analysisFile).relative_path()).parent_path();
-    if (!fs::is_directory(dir)) {
-        return false;
-    }
-    for (const auto &entry : fs::directory_iterator(dir)) {
-        if (entry.is_regular_file() && analysisPlace(fileBytes(entry.path())) != place) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// The anonymized fixture pads each analysis file's path (PPTH) with
-// spaces to the original's length, which no stick has: rekordbox ends the
-// place with a zero, and a file may carry more zeros after it. The import
-// copies only analysis files that name the track's place, and takes zeros
-// after the name for padding. This turns the spaces after the place in A's
-// copy of the files of `places` into zeros, every length as the fixture
-// has it, so the export runs on the fixture's own sections, padded as a
-// stick's can be.
-void zeroPadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &places)
-{
-    std::vector<fs::path> files;
-    for (const auto &entry : fs::recursive_directory_iterator(pioneer / "USBANLZ")) {
-        if (entry.is_regular_file()) {
-            files.push_back(entry.path());
-        }
-    }
-    for (const fs::path &file : files) {
-        std::string bytes = fileBytes(file);
-        const std::string place = analysisPlace(bytes);
-        if (place.empty() || places.count(place.substr(1)) == 0) {
-            continue;
-        }
-        const size_t at = bytes.find("PPTH");
-        const size_t start = at + bigEndian32(bytes, at + 4);
-        const size_t length = bigEndian32(bytes, at + 12);
-        bool changed = false;
-        for (size_t i = start + place.size() * 2; i + 1 < start + length; i += 2) {
-            if (bytes[i] == '\0' && bytes[i + 1] == ' ') {
-                bytes[i + 1] = '\0';
-                changed = true;
-            }
-        }
-        if (!changed) {
-            continue;
-        }
-        // A new file put in its place: the stick's analysis files are hard
-        // links to the committed fixture's (fixture_copy.hpp), which must
-        // stay as they are.
-        const fs::path rewritten = fs::path(file).concat(".zeropadded");
-        std::ofstream(rewritten, std::ios::binary | std::ios::trunc) << bytes;
-        fs::rename(rewritten, file);
-    }
-}
-
 }  // namespace
 
 int main(int argc, char **argv)
@@ -424,7 +334,7 @@ int main(int argc, char **argv)
                 formatsOf[key(place)].insert(catalog.format);
                 placeOfKey.emplace(key(place), place);
                 const bool ownAnalysis = catalog.format != "rekordbox" || track.analysisFile.empty() ||
-                                         analysisFilesName(a.root, track.analysisFile, "/" + place);
+                                         testing::analysisFilesName(a.root, track.analysisFile, "/" + place);
                 inAPlaylist[key(place)] = inAPlaylist[key(place)] || !track.playlists.empty() || !ownAnalysis;
             }
         }
@@ -459,7 +369,7 @@ int main(int argc, char **argv)
     require(plan.going.size() == 2 && plan.staying.size() == 2 && plan.withoutFile == 0,
             "the playlist has two tracks of its own and two of the seed's");
 
-    zeroPadAnalysisPaths(a.pioneer, std::set<std::string>(placesInOrder.begin(), placesInOrder.end()));
+    testing::zeroPadAnalysisPaths(a.pioneer, std::set<std::string>(placesInOrder.begin(), placesInOrder.end()));
     // A stand-in file at each of the playlist's tracks on A: a short LAME
     // MP3 of the test fixtures, whose lead-in is known, each with a tag of
     // its own, so that Engine's
@@ -528,9 +438,7 @@ int main(int argc, char **argv)
         goingPlaces.insert(placeOf(track.filePath, a.root));
     }
 
-    // B without any of the four tracks, then with the seed's two in all
-    // three libraries.
-    {
+    const auto loseTheFour = [&] {
         std::vector<DeleteTracksChange::Entry> entries;
         for (const auto &track : whole.going) {
             DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows};
@@ -553,6 +461,24 @@ int main(int argc, char **argv)
             {std::make_shared<DeleteTracksChange>(b.pioneerPath(), b.enginePath(), std::move(entries))},
             b.pioneerPath(), b.enginePath());
         require(removed.error.isEmpty() && removed.skippedIds.isEmpty(), "B loses the four tracks");
+    };
+
+    // B as it is without them and without the export's playlist, kept for
+    // cases 19 on.
+    const fs::path bareB = b.root.parent_path() / "b-bare";
+    fs::remove_all(bareB);
+    const QStringList allLibraries{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    const auto bareAgain = [&] {
+        fs::remove_all(b.root);
+        fs::copy(bareB, b.root, fs::copy_options::recursive);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+    };
+
+    // B without any of the four tracks, then with the seed's two in all
+    // three libraries.
+    {
+        loseTheFour();
+        fs::copy(b.root, bareB, fs::copy_options::recursive);
 
         PlaylistExportRequest seeding = requestFor(a, b, seed, probe, tags);
         PreparedPlaylistExport seeded = prepare(seeding, b);
@@ -770,12 +696,12 @@ int main(int argc, char **argv)
         const auto rowsOfA = byPlace(onABefore.rekordbox, a.root);
         const domain::Track &ra = *rowsOfA.at(key(placeOf(going, a.root))).front();
         const fs::path dat = fs::path(a.root / pathFromUtf8(ra.analysisFile).relative_path()).replace_extension(".DAT");
-        const std::string original = fileBytes(dat);
+        const std::string original = testing::fileBytes(dat);
         std::string bytes = original;
         const size_t at = bytes.find("PPTH");
         require(at != std::string::npos, "A's .DAT has a path");
         // The first letter after the leading slash, another one.
-        const size_t letter = at + bigEndian32(bytes, at + 4) + 3;
+        const size_t letter = at + testing::bigEndian32(bytes, at + 4) + 3;
         require(letter < bytes.size(), "A's .DAT path has a letter");
         bytes[letter] = bytes[letter] == 'X' ? 'Y' : 'X';
         // New files put in place: A's analysis files are hard links to
@@ -1487,5 +1413,381 @@ int main(int argc, char **argv)
     }
     std::cout << "case 18 (A's libraries written while the export is prepared: refused, nothing staged) OK\n";
 
+    // The export of `playlist` to B, which has none of its tracks, as a new
+    // playlist `name`, or into the one B has: prepared and staged, to be
+    // saved after A has changed (#371).
+    const auto staged = [&](bool intoTheOneThere = false) {
+        PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+        request.choices.existing = intoTheOneThere ? PlaylistExportChoices::Existing::AddMissing
+                                                   : PlaylistExportChoices::Existing::Ask;
+        PreparedPlaylistExport ready = prepare(request, b);
+        for (const auto &row : ready.rows) {
+            if (row.status == PlaylistExportRow::Status::Unsure) {
+                request.choices.unsure[row.sourceFile] = "copy";
+            }
+        }
+        ready = prepare(request, b);
+        require(ready.refusal.empty() && ready.staged, "the export is staged: " + ready.refusal);
+        return ready;
+    };
+    const auto saveOnB = [&](const PreparedPlaylistExport &ready) {
+        return testing::saveChanges(ready.staging.changes, b.pioneerPath(), b.enginePath());
+    };
+    const auto fileOnA = [&](const std::string &place) { return pathToUtf8(a.root / pathFromUtf8(place)); };
+    const auto commentOnA = [&](const std::string &place, const std::string &text) {
+        const auto done = testing::saveChanges(
+            {std::make_shared<TrackFieldEditChange>(a.pioneerPath(), a.enginePath(), fileOnA(place), "T",
+                                                    TrackFieldValue{TrackField::Comment, std::nullopt, text},
+                                                    findTrackRows(a.pioneerPath(), a.enginePath(), fileOnA(place)))},
+            a.pioneerPath(), a.enginePath());
+        require(done.error.isEmpty() && done.skippedIds.isEmpty(), "A's comment is edited: " + done.error.toStdString());
+    };
+    const auto cueOnA = [&](const std::string &place, double at, int slot) {
+        const domain::Track row = *byPlace(readBack(a).rekordbox, a.root).at(key(place)).front();
+        const auto done = testing::saveChanges(
+            {std::make_shared<AddCueChange>(QStringLiteral("rekordbox"), a.pioneerPath(), QString::fromStdString(row.sourceId),
+                                            at, QStringLiteral("hot"), slot, QStringLiteral("#FF0000"), QString(), false, 0.0,
+                                            QStringLiteral("T"))},
+            a.pioneerPath(), a.enginePath());
+        require(done.error.isEmpty() && done.skippedIds.isEmpty(), "A's track gets a cue: " + done.error.toStdString());
+    };
+    // B's three rows of the track against A's export.pdb row now.
+    const auto expectAsOnA = [&](const std::string &place, const std::string &when) {
+        const domain::Track onA = *byPlace(readBack(a).rekordbox, a.root).at(key(place)).front();
+        const Libraries now = readBack(b);
+        for (const auto &[tracks, library] : {std::pair{&now.rekordbox, "export.pdb"}, std::pair{&now.oneLibrary, "OneLibrary"},
+                                              std::pair{&now.engine, "Engine DJ"}}) {
+            const auto rows = byPlace(*tracks, b.root);
+            const auto row = rows.find(key(place));
+            expect(row != rows.end() && row->second.size() == 1, when + ": B lists the track in " + library);
+            if (row == rows.end()) {
+                continue;
+            }
+            const domain::Track &onB = *row->second.front();
+            expect(onB.comment == onA.comment, when + ": " + library + " has A's comment \"" + onA.comment + "\", not \""
+                                                   + onB.comment + "\"");
+            const auto atA = cuePositions(onA);
+            const auto atB = cuePositions(onB);
+            bool same = atA.size() == atB.size();
+            for (std::size_t i = 0; same && i < atA.size(); ++i) {
+                same = std::fabs(atA[i] - atB[i]) < 1.0;
+            }
+            expect(same, when + ": " + library + " has A's cues (" + std::to_string(atA.size()) + " against "
+                             + std::to_string(atB.size()) + ")");
+        }
+    };
+    const auto expectPlaylistOnB = [&](const std::string &name, const std::vector<std::string> &places, const std::string &when) {
+        const Libraries now = readBack(b);
+        expect(playlistOf(now.rekordbox, name, b.root) == places && playlistOf(now.oneLibrary, name, b.root) == places
+                   && playlistOf(now.engine, name, b.root) == places,
+               when + ": the playlist on B holds what is expected, in order");
+    };
+    // How often A was read past the cache: a second read drops A's catalogs
+    // from it first, once for each read.
+    const auto readsAgain = [&] {
+        return LibraryCatalogCache::instance().invalidationCount("rekordbox", pathToUtf8(a.pioneer));
+    };
+    const std::vector<std::string> inOrder = placesInOrder;
+    const auto without = [&](const std::string &gone) {
+        std::vector<std::string> left = inOrder;
+        left.erase(std::remove(left.begin(), left.end(), gone), left.end());
+        return left;
+    };
+    const std::string first = inOrder.front();
+    const std::string second = inOrder[1];
+
+    // 19. A edited between the export's staging and the save: cues, fields
+    //     and analysis of a copy are all those A has at the save.
+    {
+        bareAgain();
+        commentOnA(first, "before");
+        const PreparedPlaylistExport ready = staged();
+        commentOnA(first, "after");
+        cueOnA(first, 4321.0, 7);
+        const auto readsBefore = readsAgain();
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "19: it saves: " + done.error.toStdString());
+        expect(readsAgain() == readsBefore + 1, "19: A is read once more for the whole save, not once a track");
+        expectAsOnA(first, "19");
+        expectAsOnA(second, "19");
+        expectPlaylistOnB(playlist, inOrder, "19");
+    }
+    std::cout << "case 19 (A edited after staging: all of a track from the save's moment) done\n";
+
+    // 20. A as it was, or its files only touched: nothing is read again.
+    {
+        bareAgain();
+        const PreparedPlaylistExport ready = staged();
+        const fs::path pdb = a.pioneer / "rekordbox" / "export.pdb";
+        fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::seconds(10));
+        const auto readsBefore = readsAgain();
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "20: it saves: " + done.error.toStdString());
+        expect(readsAgain() == readsBefore, "20: A unchanged is not read again");
+        expectAsOnA(first, "20");
+        expectPlaylistOnB(playlist, inOrder, "20");
+    }
+    std::cout << "case 20 (A unchanged: no second read) done\n";
+
+    // 21. An edit of A that leaves every file's size and time as they were.
+    {
+        bareAgain();
+        commentOnA(first, "same length 1");
+        const PreparedPlaylistExport ready = staged();
+        std::map<fs::path, std::pair<std::uintmax_t, fs::file_time_type>> were;
+        for (const fs::path &dir : {a.pioneer / "rekordbox", a.engine / "Database2"}) {
+            for (const auto &entry : fs::directory_iterator(dir)) {
+                if (entry.is_regular_file()) {
+                    were[entry.path()] = {entry.file_size(), entry.last_write_time()};
+                }
+            }
+        }
+        commentOnA(first, "same length 2");
+        for (const auto &[file, was] : were) {
+            if (fs::exists(file)) {
+                expect(fs::file_size(file) == was.first, "21: " + pathToUtf8(file.filename()) + " keeps its size");
+                fs::last_write_time(file, was.second);
+            }
+        }
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "21: it saves: " + done.error.toStdString());
+        expectAsOnA(first, "21");
+        // What a page reads of A after it, from the cache as it is: every
+        // library of the one moment, none kept from before.
+        const StickCatalogRead cached =
+            readAllStickCatalogTracks(pathToUtf8(a.pioneer), application::CancellationToken::none());
+        for (const auto *library : {&cached.catalogs.rekordbox, &cached.catalogs.oneLibrary, &cached.catalogs.engine}) {
+            expect(library->has_value(), "21: A reads");
+            const auto rows = byPlace(library->value(), a.root);
+            const auto row = rows.find(key(first));
+            expect(row == rows.end() || row->second.front()->comment == "same length 2",
+                   "21: A's cached rows are of the save's moment");
+        }
+    }
+    std::cout << "case 21 (an edit of A with sizes and times kept: seen) done\n";
+
+    // 22. Only an analysis file of A changed, as a player writes cues into
+    //     it: the databases are byte for byte as they were.
+    {
+        bareAgain();
+        const PreparedPlaylistExport ready = staged();
+        const auto was = databaseBytes(a);
+        cueOnA(second, 8765.0, 6);
+        const auto putBack = [](const fs::path &file, const std::string &bytes) {
+            const fs::path beside = file.parent_path() / "put-back";
+            std::ofstream(beside, std::ios::binary) << bytes;
+            fs::rename(beside, file);
+        };
+        putBack(a.pioneer / "rekordbox" / "export.pdb", was.at("export.pdb"));
+        putBack(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer))),
+                was.at("exportLibrary.db"));
+        require(databaseBytes(a) == was, "22: A's databases are as they were");
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "22: it saves: " + done.error.toStdString());
+        expectAsOnA(second, "22");
+    }
+    std::cout << "case 22 (cues changed in A's analysis file alone: seen) done\n";
+
+    const auto notesName = [](const SaveLoopResult &done, const QString &what) {
+        return done.notes.size() == 1 && done.notes.front().contains(what)
+               && done.notes.front().contains(QStringLiteral("was not exported"));
+    };
+    // The rows of a track on A deleted there, with the playlists that hold
+    // it, and put back.
+    const auto deleteOnA = [&](const std::set<std::string> &places) {
+        std::set<std::vector<std::string>> holding;
+        const Libraries now = readBack(a);
+        for (const auto *tracks : {&now.rekordbox, &now.oneLibrary, &now.engine}) {
+            for (const auto &track : *tracks) {
+                if (!track.filePath.empty() && places.count(placeOf(track.filePath, a.root))) {
+                    for (const auto &held : track.playlists) {
+                        holding.insert(held.titles.empty() ? std::vector<std::string>{held.name} : held.titles);
+                    }
+                }
+            }
+        }
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const std::vector<std::string> &titles : holding) {
+            std::string name;
+            for (const std::string &title : titles) {
+                name += (name.empty() ? "" : "/") + title;
+            }
+            auto gone = std::make_shared<DeletePlaylistChange>(a.pioneerPath(), a.enginePath(), name, allLibraries);
+            gone->onlyOf(domain::PlaylistPath::of(titles));
+            changes.push_back(std::move(gone));
+        }
+        std::vector<DeleteTracksChange::Entry> entries;
+        for (const auto &track : whole.going) {
+            if (places.count(placeOf(track.filePath, a.root)) == 0) {
+                continue;
+            }
+            DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows};
+            entries.push_back(std::move(entry));
+        }
+        require(entries.size() == places.size(), "each track is A's");
+        changes.push_back(std::make_shared<DeleteTracksChange>(a.pioneerPath(), a.enginePath(), std::move(entries)));
+        const auto gone = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(gone.error.isEmpty() && gone.skippedIds.isEmpty(), "A loses the tracks: " + gone.error.toStdString());
+        return gone;
+    };
+    const auto undoOnA = [&](const SaveLoopResult &gone) {
+        const auto back = testing::undoSave(gone, a.pioneerPath(), a.enginePath());
+        require(back.error.isEmpty(), "A has them again: " + back.error.toStdString());
+    };
+
+    // 23. One track gone from A after staging, then one whose analysis file
+    //     cannot be read: left out and named, the others in order.
+    {
+        bareAgain();
+        const PreparedPlaylistExport ready = staged();
+        const auto gone = deleteOnA({second});
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty(), "23: the others are saved: " + done.error.toStdString());
+        expect(notesName(done, QStringLiteral("no longer")), "23: one note names the track and why: "
+                                                                  + done.notes.join(QStringLiteral(" | ")).toStdString());
+        expect(done.leftAloneIds.size() == 2 && done.skippedIds.size() == 2,
+               "23: its import and its playlist entry are left alone, nothing else");
+        int all = 0;
+        int left = 0;
+        for (const auto &change : ready.staging.changes) {
+            all += change->unitsWritten();
+            left += done.leftAloneIds.contains(change->id()) ? change->unitsWritten() : 0;
+        }
+        expect(all == static_cast<int>(inOrder.size()) && left == 1,
+               "23: the summary counts tracks, one left out (" + std::to_string(left) + " of " + std::to_string(all) + ")");
+        expect(!fs::exists(b.root / pathFromUtf8(second)), "23: no file of it on B");
+        expectPlaylistOnB(playlist, without(second), "23");
+        expectAsOnA(first, "23");
+        undoOnA(gone);
+
+        bareAgain();
+        const PreparedPlaylistExport again = staged();
+        const domain::Track row = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
+        const fs::path dat = a.root / pathFromUtf8(row.analysisFile).relative_path();
+        const fs::path away = dat.parent_path() / "away";
+        fs::rename(dat, away);
+        fs::create_directory(dat);
+        const auto unread = saveOnB(again);
+        fs::remove(dat);
+        fs::rename(away, dat);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        expect(unread.error.isEmpty(), "23b: the others are saved: " + unread.error.toStdString());
+        expect(notesName(unread, QStringLiteral("analysis file")), "23b: one note names the track and why: "
+                                                                       + unread.notes.join(QStringLiteral(" | ")).toStdString());
+        expectPlaylistOnB(playlist, without(first), "23b");
+
+        bareAgain();
+        const PreparedPlaylistExport third = staged();
+        const fs::path audio = pathFromUtf8(fileOnA(first));
+        const fs::path audioAway = audio.parent_path() / "away";
+        fs::rename(audio, audioAway);
+        const auto noFile = saveOnB(third);
+        fs::rename(audioAway, audio);
+        expect(noFile.error.isEmpty() && notesName(noFile, QStringLiteral("its file is no longer")),
+               "23c: a track whose file is gone is left out: " + noFile.error.toStdString());
+        expectPlaylistOnB(playlist, without(first), "23c");
+    }
+    std::cout << "case 23 (a track gone from A, or unreadable: left out, named, the others in order) done\n";
+
+    // 24. Every track gone from A: nothing on B, no empty playlist, and the
+    //     export can be saved once A has them again.
+    {
+        bareAgain();
+        const PreparedPlaylistExport ready = staged();
+        const auto bWas = databaseBytes(b);
+        const auto gone = deleteOnA(std::set<std::string>(inOrder.begin(), inOrder.end()));
+        const auto done = saveOnB(ready);
+        expect(done.error.contains(QStringLiteral("none of the tracks can be copied")) && done.appliedIds.isEmpty(),
+               "24: refused, saying why: " + done.error.toStdString());
+        expect(databaseBytes(b) == bWas, "24: B's libraries are as they were");
+        undoOnA(gone);
+        const auto later = saveOnB(ready);
+        expect(later.error.isEmpty() && later.skippedIds.isEmpty(), "24: saved later: " + later.error.toStdString());
+        expectPlaylistOnB(playlist, inOrder, "24");
+    }
+    std::cout << "case 24 (every track gone from A: nothing written, no empty playlist) done\n";
+
+    // 25. Into a playlist B has, with tracks of its own: it keeps them,
+    //     whether one track of the export is left out or all of them.
+    {
+        bareAgain();
+        const domain::Track *own = nullptr;
+        const Libraries now = readBack(b);
+        const auto engineRows = byPlace(now.engine, b.root);
+        const auto oneRows = byPlace(now.oneLibrary, b.root);
+        for (const auto &track : now.rekordbox) {
+            if (!track.filePath.empty() && oneRows.count(key(placeOf(track.filePath, b.root)))) {
+                own = &track;
+                break;
+            }
+        }
+        require(own != nullptr, "25: B has a track of its own");
+        const std::string ownPlace = placeOf(own->filePath, b.root);
+        // The playlist of the export's name on B, with that one track.
+        const auto ofRekordbox = [&] { return playlistOf(readBack(b).rekordbox, playlist, b.root); };
+        for (const std::string &place : ofRekordbox()) {
+            require(place == ownPlace, "25: the playlist on B is empty at first");
+        }
+        const auto made = testing::saveChanges({std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), playlist,
+                                                                                       allLibraries),
+                                                std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), playlist,
+                                                                                      own->filePath, QString(), rekordboxOnes)},
+                                               b.pioneerPath(), b.enginePath());
+        require(made.error.isEmpty() && made.skippedIds.isEmpty(), "25: B's playlist has a track of its own");
+        const PreparedPlaylistExport ready = staged(true);
+        const auto bWas = databaseBytes(b);
+        const auto all4 = deleteOnA(std::set<std::string>(inOrder.begin(), inOrder.end()));
+        const auto none = saveOnB(ready);
+        expect(!none.error.isEmpty() && databaseBytes(b) == bWas, "25: every track gone: B's playlist and libraries as they were");
+        undoOnA(all4);
+        const auto gone = deleteOnA({second});
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.notes.size() == 1, "25: one left out, the others saved: " + done.error.toStdString());
+        std::vector<std::string> wanted = without(second);
+        wanted.insert(wanted.begin(), ownPlace);
+        expect(ofRekordbox() == wanted, "25: its own track first, then the export's in order");
+        undoOnA(gone);
+    }
+    std::cout << "case 25 (into a playlist B has: it keeps its tracks) done\n";
+
+    // 26. A as a whole: pulled, then a library of it unreadable. Nothing is
+    //     written to B, and the export saves once A reads again.
+    {
+        bareAgain();
+        const PreparedPlaylistExport ready = staged();
+        const auto bWas = databaseBytes(b);
+        const fs::path away = a.root.parent_path() / "a-pulled";
+        fs::rename(a.root, away);
+        const auto pulled = saveOnB(ready);
+        fs::rename(away, a.root);
+        const auto refused = [&](const SaveLoopResult &done, const std::string &when) {
+            expect(done.error.startsWith(QStringLiteral("The stick these tracks are copied from could not be read ("))
+                       && done.appliedIds.isEmpty() && done.backups.empty(),
+                   when + ": refused before anything is written: " + done.error.toStdString());
+            expect(databaseBytes(b) == bWas && !fs::exists(b.root / pathFromUtf8(first)), when + ": B is as it was");
+        };
+        refused(pulled, "26 pulled");
+        const fs::path pdb = a.pioneer / "rekordbox" / "export.pdb";
+        const fs::path pdbAway = a.pioneer / "rekordbox" / "away";
+        fs::rename(pdb, pdbAway);
+        fs::create_directory(pdb);
+        const auto damaged = saveOnB(ready);
+        fs::remove(pdb);
+        std::ofstream(pdb, std::ios::binary) << std::string(100, 'x');
+        const auto garbage = saveOnB(ready);
+        fs::remove(pdb);
+        fs::rename(pdbAway, pdb);
+        refused(damaged, "26 a folder in export.pdb's place");
+        refused(garbage, "26 a damaged export.pdb");
+        const auto later = saveOnB(ready);
+        expect(later.error.isEmpty() && later.skippedIds.isEmpty(), "26: A back, it saves: " + later.error.toStdString());
+        expectPlaylistOnB(playlist, inOrder, "26");
+    }
+    std::cout << "case 26 (A unreadable as a whole: nothing written, saved once A is back) done\n";
+
+    if (failures > 0) {
+        std::cerr << failures << " check(s) of cases 19 to 26 failed\n";
+        return 1;
+    }
     return 0;
 }

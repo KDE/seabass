@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 
 namespace seabass::gui
 {
@@ -312,6 +314,8 @@ struct RekordboxAnalysisFiles
 RekordboxAnalysisFiles rekordboxAnalysisFilesFor(const ImportAnalysis &analysis, const std::string &audioFile,
                                                  const std::string &stickPath, double durationSeconds);
 
+struct StickSourceMoment;
+
 // A track that comes from another stick rather than from the computer
 // (#347, Export Playlist to Another Stick): what that stick has of it
 // besides the audio file, which ImportTrackChange then carries over in
@@ -348,10 +352,59 @@ struct StickTrackSource
     double bpm = 0.0;
     // The other stick's cover picture file; empty for none.
     std::string artworkFile;
+    // What the save compares the above with (StickSourceMoment); without
+    // it the save takes the above as it is.
+    std::shared_ptr<const StickSourceMoment> moment;
+    // analysisFilesStamp() of the analysis files when the above was read.
+    std::string analysisStamp;
 
     // `track` with the fields above put over its own.
     domain::ImportedTrack fieldsOver(domain::ImportedTrack track) const;
 };
+
+// The other stick as an export read it, one for all tracks of the export
+// (#371). The save reads a track's analysis files and Engine analysis there
+// itself, so its cues and fields have to be of that same moment: the save
+// compares, and where something changed takes them from a second read.
+//
+// Between that comparison and the save's last read Seabass writes nothing
+// there: a save is refused by EditSessionRegistry::holdLibraryReads(), held
+// by LibraryEditSession::save() for the whole of this one, and a restore by
+// holdSaveReadingFrom().
+struct StickSourceMoment
+{
+    // Every database there, by path, taken before the first read. Whole
+    // contents where a page is not enough (a WAL database, OneLibrary's).
+    std::map<std::string, infrastructure::UndoFingerprint> databases;
+    // Whether one of them is not as it was, or cannot be read to tell.
+    bool changed() const;
+    // The tracks there now, by application::normalizedPathKey() of their
+    // file; or why the stick's libraries cannot be read. Never cached.
+    struct Tracks
+    {
+        std::map<std::string, StickTrackSource> byFile;
+        std::string error;
+    };
+    std::function<Tracks(const application::CancellationToken &)> readAgain;
+    // Which stick it was: another one in its place is not read
+    // (LibraryEditSession::saveRefusal).
+    PendingChange::SourceStick stick;
+    // The playlist gets tracks the target has already too: it is not left
+    // empty when every import is left out.
+    bool othersOnTarget = false;
+    // As ImportTarget has them, for a track read again.
+    CoverReader pictureReader;
+    CoverReader coverReader;
+};
+// What a save says when that stick cannot be read as a whole.
+QString stickSourceUnreadable(const std::string &why);
+// The analysis files as read (BackedUpAnalysis::anlzFiles), as one hash.
+std::string analysisFilesStamp(const std::map<std::string, std::string> &files);
+
+// `track` with its comment cut to `characters`: the one text that is long
+// in real files (a tracklist, a licence), shortened in the row where a
+// library refuses it whole.
+domain::ImportedTrack withShorterComment(domain::ImportedTrack track, size_t characters = 250);
 
 // Whether the analysis file `datBytes` (a .DAT) is of the audio file at
 // `stickPath` ("/Contents/..."): its PPTH spells that place, zeros after
@@ -444,7 +497,15 @@ public:
     // staged: a file another size or time at the save (a restore of that
     // stick, another program) fails the change before anything is read,
     // since the staged cues and fields may not be its own (#342).
-    void setStickSource(StickTrackSource source);
+    //
+    // With source.moment: where the other stick changed since, its cues,
+    // fields and cover are the ones there at the save, put over `asTagged`
+    // (the track before fieldsOver()). A track gone from there or
+    // unreadable is left out (ChangeOutcome::leaveAlone, a note says why)
+    // and the others go on; a stick unreadable as a whole refuses the save.
+    void setStickSource(StickTrackSource source, std::optional<domain::ImportedTrack> asTagged = std::nullopt);
+    // Whether this save left the import of `file` (on the stick) out.
+    static bool leftOut(SaveContext &ctx, const std::string &file);
 
     // The audio file is on the stick already, copied ahead of the save
     // (infrastructure::track_import::CopyAhead) under its waiting name:
@@ -490,6 +551,12 @@ public:
     QStringList sourcePaths() const override;
     QStringList libraryReadPaths() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    QString refusalBeforeSave(SaveContext &ctx) override;
+    SourceStick sourceStick() const override
+    {
+        return m_stickSource && m_stickSource->moment ? m_stickSource->moment->stick : SourceStick{};
+    }
+    bool notesWhyLeftAlone() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override;
@@ -525,6 +592,7 @@ private:
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
     std::optional<StickTrackSource> m_stickSource;
+    std::optional<domain::ImportedTrack> m_asTagged;
     // The source's size and modification time when setStickSource() was
     // called; nullopt where they could not be read then.
     std::optional<std::uintmax_t> m_stagedSourceSize;

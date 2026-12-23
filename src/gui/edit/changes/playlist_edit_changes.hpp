@@ -483,6 +483,8 @@ public:
     // Both may stand in one save: a playlist that is there by its turn is
     // not made again.
     void stageForImport() { m_forImport = true; }
+    // Beside tracks imported in the same save, which its summary counts.
+    void notAUnit() { m_countsAsUnit = false; }
     // Made inside its folders, each one a library lacks made first: the
     // playlist's titles from the top level down, spelling its path; a
     // title may hold a "/" (createPlaylistIn's makeFolders).
@@ -497,6 +499,7 @@ public:
     QString description() const override;
     QString subject() const override;
     QString unit() const override;
+    int unitsWritten() const override { return m_countsAsUnit ? 1 : 0; }
     QString verb() const override;
     QStringList playlistNamesMade() const override { return {QString::fromStdString(m_playlist)}; }
     QString playlistEdited() const override;
@@ -515,6 +518,7 @@ private:
     QStringList m_libraries;
     int m_itemCountHint = 1;
     QString m_unitKey;
+    bool m_countsAsUnit = true;
     bool m_forImport = false;
     std::vector<std::string> m_folderTitles;
 };
@@ -623,6 +627,7 @@ public:
     QString description() const override;
     QString subject() const override;
     QString unit() const override;
+    int unitsWritten() const override { return m_countsAsUnit ? 1 : 0; }
     QString verb() const override;
     QString playlistEdited() const override;
     bool writesRows() const override { return false; }  // playlist tables only
@@ -630,6 +635,7 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return m_importLeftOut; }
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     // The import stages its adds in one batch with what places them.
@@ -650,6 +656,8 @@ public:
     // CreatePlaylistChange::stageForImport() says. Both may stand in one
     // save: a file the playlist holds by its turn is not added again.
     void stageForImport() { m_forImport = true; }
+    // Beside tracks imported in the same save, which its summary counts.
+    void notAUnit() { m_countsAsUnit = false; }
     // The libraries the stager left out because the node at the path is
     // a folder there: the save's summary says so once the save lands.
     void sayLeftAlone(QStringList folders) { m_leftOutFolders = std::move(folders); }
@@ -688,7 +696,10 @@ private:
     QStringList m_libraries;
     std::optional<int> m_toIndex;
     QString m_unitKey;
+    bool m_countsAsUnit = true;
     bool m_forImport = false;
+    // The last apply() had no row to add: the import was left out.
+    bool m_importLeftOut = false;
     QStringList m_leftOutFolders;
     std::vector<std::string> m_titles;
     OnlyPlaylist m_only;

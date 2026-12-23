@@ -27,6 +27,7 @@
 #include <set>
 #include <utility>
 
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "application/path_key.hpp"
 #include "application/prefetch_registry.hpp"
@@ -940,6 +941,18 @@ void LibraryEditSession::save()
     }
 }
 
+namespace
+{
+// The change whose noun and verb the summary's count goes by: the first
+// that carries any of the count.
+const PendingChange &countedFirst(const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    const auto counted =
+        std::find_if(changes.begin(), changes.end(), [](const auto &change) { return change->unitsWritten() > 0; });
+    return counted != changes.end() ? **counted : *changes.front();
+}
+}  // namespace
+
 void LibraryEditSession::holdLibraryReads()
 {
     // Taken before writing is set, both on this thread: no other save's
@@ -954,8 +967,8 @@ void LibraryEditSession::holdLibraryReads()
 
 void LibraryEditSession::beginSave()
 {
-    m_savingUnit = m_changes.front()->unit();
-    m_savingVerb = m_changes.front()->verb();
+    m_savingUnit = countedFirst(m_changes).unit();
+    m_savingVerb = countedFirst(m_changes).verb();
     m_savingOwner = m_changes.front()->owner();
     // Undo Last Save is staged alone (undoLastSave() refuses while
     // anything else is pending), so the first change says what the save is.
@@ -1052,6 +1065,18 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
                 if (!refusal.isEmpty()) {
                     return refusal;
                 }
+            }
+        }
+    }
+    // Nor from another stick in the place of the one these changes copy
+    // from. Two strong ids that differ, as for the session's own stick; the
+    // same stick pulled and put back goes on.
+    if (refusal.isEmpty()) {
+        for (const auto &change : changes) {
+            const PendingChange::SourceStick from = change->sourceStick();
+            const QString now = from.strongId.isEmpty() ? QString() : m_registry->strongStickIdentityAt(from.root);
+            if (!now.isEmpty() && now != from.strongId) {
+                return stickSourceUnreadable("another stick is in its place");
             }
         }
     }
@@ -2193,8 +2218,8 @@ void LibraryEditSession::startCarryOn()
     // user's save throughout.
     m_carryOn = CarryOn::Comparing;
     const quint64 generation = ++m_carryOnGeneration;
-    m_savingUnit = m_changes.front()->unit();
-    m_savingVerb = m_changes.front()->verb();
+    m_savingUnit = countedFirst(m_changes).unit();
+    m_savingVerb = countedFirst(m_changes).verb();
     m_savingOwner = m_changes.front()->owner();
     m_savingUndo = true;
     m_writeCancel = application::CancellationToken();

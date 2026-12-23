@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "application/path_key.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/product_names.hpp"
 
 #include <algorithm>
@@ -3222,6 +3223,11 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
     m_foundInPlaylist = false;
     m_reordered = false;
+    // Its import was left out, which said why: no row to look for.
+    m_importLeftOut = m_forImport && ImportTrackChange::leftOut(ctx, m_filePath);
+    if (m_importLeftOut) {
+        return ChangeOutcome::leaveAlone();
+    }
     QStringList libraries;
     try {
         // An import's add finds the playlist by its titles in each library.
