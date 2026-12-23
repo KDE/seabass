@@ -74,29 +74,28 @@ using domain::SyncPlan;
 namespace
 {
 
-// One catalog file as a scan's reads know it: its modification time and
-// its size, so a rewrite that keeps the time (FAT32 keeps it to two
-// seconds) is still another file. A file that is not there, or one whose
-// stat fails, stamps as neither.
-struct CatalogStamp
-{
-    std::chrono::system_clock::time_point mtime;
-    std::uintmax_t size = 0;
-    bool operator==(const CatalogStamp &) const = default;
-};
+// One catalog file as a scan's reads know it: the stamp the catalog cache
+// keys its rows on (#422), the file's size, time and head and those of its
+// -wal and -journal. A rewrite that keeps the time (FAT32 keeps it to two
+// seconds) is still another file, and so is a commit a player left in the
+// -wal alone. A file that is not there stamps as not there.
+using CatalogStamp = infrastructure::StickDatabaseStamp;
 
 CatalogStamp catalogStampOf(const std::string &path)
 {
-    std::error_code ec;
-    const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(pathFromUtf8(path), ec);
-    if (ec) {
-        return {};
-    }
-    const std::uintmax_t size = fs::file_size(pathFromUtf8(path), ec);
-    if (ec) {
-        return {};
-    }
-    return {infrastructure::toSystemClock(modified), size};
+    return CatalogStamp::of(pathFromUtf8(path));
+}
+
+// What the planner is handed as the catalog's time: its database file's.
+std::chrono::system_clock::time_point mtimeOf(const CatalogStamp &stamp)
+{
+    return stamp.db.present ? infrastructure::toSystemClock(stamp.db.modified) : std::chrono::system_clock::time_point{};
+}
+
+bool sameAsFarAsRead(const std::vector<CatalogStamp> &a, const std::vector<CatalogStamp> &b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const CatalogStamp &x, const CatalogStamp &y) { return x.sameAsFarAsRead(y); });
 }
 
 // Builds SyncTaskResult::playlistNames/playlistTrackCounts from the union
@@ -396,14 +395,14 @@ std::vector<domain::CueOffsetFinding> findCueOffsetsIn(const std::vector<domain:
 }
 
 // The playlists' sizes the last scan of a library counted, with the
-// stamps (modification time and size) of the catalog files it read them
-// from, taken as each read returned: a scan scoped to a playlist
+// stamps of the catalog files it read them from, taken before each read
+// began: a scan scoped to a playlist
 // plans its passes after the reads at the playlist's size, and a page
 // makes its controller afresh, so the first scan of a page opened on a
 // remembered playlist has only this to go by when the catalog cache holds
 // none of the library. Process wide, keyed by the library's paths; a
 // catalog written since, or another stick at the same path, has other
-// stamps (its modification time or its size) and is not taken.
+// stamps and is not taken.
 struct PlaylistSizes
 {
     std::vector<CatalogStamp> catalogStamps;
@@ -476,7 +475,7 @@ std::optional<size_t> playlistSizeBeforeTheReads(LibraryCatalogCache &cache, con
     const std::vector<CatalogStamp> stamps = catalogStampsOf(rekordboxPath, enginePath, hasOneLibrary);
     std::lock_guard<std::mutex> lock(s_playlistSizesMutex);
     const auto it = s_playlistSizes.find(librarySizesKey(rekordboxPath, enginePath));
-    if (it == s_playlistSizes.end() || it->second.catalogStamps != stamps) {
+    if (it == s_playlistSizes.end() || !sameAsFarAsRead(it->second.catalogStamps, stamps)) {
         return std::nullopt;
     }
     const auto counted = it->second.counts.constFind(playlistName);
@@ -597,17 +596,22 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
         application::WeightedStretches oneLibraryProgress(bar, std::move(oneLibraryPlan));
         application::WeightedStretches progress(bar, std::move(comparisonsPlan));
 
+        // Each catalog is stamped before it is read, not after: a write
+        // landing during the read then shows as a stamp the next scan does
+        // not match, rather than as the stamp of rows read before it.
         if (hasRekordbox) {
+            rekordboxStamp = catalogStampOf(pathToUtf8(pathFromQString(rekordboxPath) / "rekordbox" / "export.pdb"));
+            rekordboxMtime = mtimeOf(rekordboxStamp);
             // Full, not Cues: matching refuses to pair two tracks of one
             // name while either length is unknown, and the lengths a
             // catalog leaves out are probed in the Full stage.
             rekordboxTracks = catalogCache.tracksFor("rekordbox", rekordboxPath.toStdString(),
                                                      LibraryCatalogCache::Detail::Full, rekordboxProgress, cancel);
             rekordboxProgress.settle();
-            rekordboxStamp = catalogStampOf(pathToUtf8(pathFromQString(rekordboxPath) / "rekordbox" / "export.pdb"));
-            rekordboxMtime = rekordboxStamp.mtime;
         }
         if (hasEngine) {
+            engineStamp = catalogStampOf(pathToUtf8(pathFromQString(enginePath) / "Database2" / "m.db"));
+            engineMtime = mtimeOf(engineStamp);
             engineTracks = catalogCache.tracksFor("engine", enginePath.toStdString(), LibraryCatalogCache::Detail::Full, engineProgress, cancel);
             engineProgress.settle();
             // Streaming tracks (TIDAL) have no real local file. Never
@@ -616,23 +620,21 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             engineTracks.erase(std::remove_if(engineTracks.begin(), engineTracks.end(),
                                                [](const domain::Track &t) { return !t.streamingSource.empty(); }),
                                 engineTracks.end());
-            engineStamp = catalogStampOf(pathToUtf8(pathFromQString(enginePath) / "Database2" / "m.db"));
-            engineMtime = engineStamp.mtime;
         }
         if (hasOneLibrary) {
-            oneLibraryTracks = catalogCache.tracksFor("onelibrary", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full, oneLibraryProgress, cancel);
-            oneLibraryProgress.settle();
             oneLibraryStamp =
                 catalogStampOf(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(rekordboxPath.toStdString()));
-            oneLibraryMtime = oneLibraryStamp.mtime;
+            oneLibraryMtime = mtimeOf(oneLibraryStamp);
+            oneLibraryTracks = catalogCache.tracksFor("onelibrary", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full, oneLibraryProgress, cancel);
+            oneLibraryProgress.settle();
         }
 
         collectPlaylistSummary(rekordboxTracks, engineTracks, oneLibraryTracks, result);
         {
             // For the next scan scoped to one of them, by any page. Keyed
-            // by the stamps the reads themselves used, taken as each read
-            // returned, so a write landing after a read does not pair the
-            // old counts with the new times.
+            // by the stamps taken before each read, so a write landing
+            // during or after a read does not pair the old counts with the
+            // new stamps.
             std::vector<CatalogStamp> stamps;
             if (!rekordboxPath.isEmpty()) {
                 stamps.push_back(rekordboxStamp);
