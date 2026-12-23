@@ -79,6 +79,11 @@ Page {
     readonly property var selectedDisk: (root.selectedIndex >= 0 && root.selectedIndex < root.disks.length)
         ? root.disks[root.selectedIndex] : null
     property bool exact: false
+    // Why an exact restore from this backup removes nothing (a backup that
+    // did not read the whole stick); empty when it removes what the backup
+    // does not hold.
+    readonly property string extrasStay: root.preview.extrasStay || ""
+    readonly property bool removesExtras: root.exact && root.extrasStay.length === 0
     // Read and compare even the files whose size and time match the backup
     // (#407). The restore does this by itself after read errors on the stick.
     property bool checkEveryFile: false
@@ -598,14 +603,16 @@ Page {
         driveName: confirmDialog.confirmTarget
         acceptText: "Restore Drive"
         acceptObjectName: "restoreAcceptButton"
-        warningTitle: root.exact ? "This overwrites files and removes everything the backup doesn't contain."
+        warningTitle: root.removesExtras ? "This overwrites files and removes everything the backup doesn't contain."
                                  : (root.selectedDisk !== null && root.selectedDisk.hasDjLibrary === true
                                     ? "This overwrites files on a drive that already holds a DJ library."
                                     : "This overwrites files on the drive.")
         warningText: root.plural(root.preview.filesToWrite || 0, "file on ", "files on ") + confirmDialog.confirmTarget
             + " will be written from the backup"
-            + (root.exact ? " and " + root.plural(root.preview.extras || 0, "file or folder", "files or folders")
-                + " not in the backup removed." : ".")
+            + (root.removesExtras
+               ? " and " + root.plural(root.preview.extras || 0, "file or folder", "files or folders")
+                 + " not in the backup removed."
+               : (root.exact ? ". Nothing is removed." : "."))
             + " Audio files on the drive are not backed up first."
         onAccepted: {
             // Counted from the press, not from the controller's restoring
@@ -1079,7 +1086,7 @@ Page {
                         Label {
                             font.family: Theme.dataFamily
                             text: root.plural(root.preview.extras || 0, "file or folder", "files or folders") + " not in the backup"
-                                + (root.exact ? ", will be removed" : ", kept")
+                                + (root.removesExtras ? ", will be removed" : ", kept")
                         }
                         Label {
                             visible: freeSpaceLabel.visible
@@ -1138,6 +1145,17 @@ Page {
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
                         text: "Asks you to type the drive's name before starting."
+                    }
+                    IconLabel {
+                        objectName: "extrasStayNote"
+                        visible: root.extrasStay.length > 0
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 28
+                        wrapMode: Text.WordWrap
+                        color: Theme.warnIcon
+                        iconName: "dialog-warning"
+                        text: "An exact restore from this backup removes nothing, because " + root.extrasStay
+                            + ", so Seabass cannot tell which files are extra."
                     }
                     SeabassCheckBox {
                         objectName: "checkEveryFileCheckBox"

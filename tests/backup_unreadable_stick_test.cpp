@@ -668,6 +668,68 @@ void anExactCloneRemovesNothingItCouldNotCompare()
     }
 }
 
+// A backup that could not read a folder holds none of its files, and an
+// exact restore then cannot tell them from extras: it removes nothing, in a
+// Carry On as well, and says so before the start and in the report.
+void anExactRestoreFromAPartialBackup()
+{
+    Fixture f;
+    failAt(WalkStep::Open, "Contents/Album");
+    BackupStick::execute(f.options);
+    walkErrorForTesting = nullptr;  // the restore walks the target with it too
+    assert(manifestOf(f.archive).status == BackupStatus::PartialSkipped);
+    assert(f.paths().count("Contents/Album/a.mp3") == 0);
+
+    const fs::path target = f.root / "target";
+    const fs::path album = target / "Contents" / "Album" / "a.mp3";
+    for (const bool carryOn : {false, true}) {
+        const std::string what = carryOn ? "a Carry On of an exact restore from a partial backup: "
+                                         : "an exact restore from a partial backup: ";
+        fs::remove_all(target);
+        fs::copy(f.stick, target, fs::copy_options::recursive);
+        writeFile(target / "Contents" / "Other" / "extra.mp3", "extra");
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = target;
+        restore.exact = true;
+        if (carryOn) {
+            restore.removableExtras = std::set<std::string>{"Contents/Album/a.mp3", "Contents/Album/b.mp3",
+                                                            "Contents/Album", "Contents/Other/extra.mp3"};
+        }
+        const RestorePreview preview = RestoreStickBackup::preview(restore);
+        expect(preview.extrasStay == "the backup could not read the whole stick",
+               what + "the page says so before the start");
+        const RestoreSummary restored = RestoreStickBackup::execute(restore);
+        // Not exact as asked: restored, with the reason as a problem.
+        expect(restored.status == RestoreSummary::Status::RestoredWithProblems, what + "restored, and not exact");
+        expect(fs::exists(album) && fs::exists(target / "Contents" / "Album" / "b.mp3")
+                   && fs::exists(target / "Contents" / "Other" / "extra.mp3"),
+               what + "nothing is removed");
+        bool said = false;
+        for (const std::string &warning : restored.warnings) {
+            said = said
+                || warning.find("Nothing was removed from the drive, because the backup could not read the whole stick")
+                       != std::string::npos;
+        }
+        expect(said && restored.extrasFound && restored.extrasFound->empty(), what + "the report says why");
+    }
+
+    // Read in full, the same backup is the whole stick: an extra goes.
+    BackupStick::execute(f.options);
+    assert(manifestOf(f.archive).status == BackupStatus::Complete);
+    fs::remove_all(target);
+    fs::copy(f.stick, target, fs::copy_options::recursive);
+    writeFile(target / "Contents" / "Other" / "extra.mp3", "extra");
+    RestoreOptions restore;
+    restore.archivePath = f.archive;
+    restore.targetRoot = target;
+    restore.exact = true;
+    expect(RestoreStickBackup::preview(restore).extrasStay.empty(), "a complete backup: exact removes extras");
+    RestoreStickBackup::execute(restore);
+    expect(!fs::exists(target / "Contents" / "Other" / "extra.mp3") && fs::exists(album),
+           "a complete backup: the extra is removed, the rest stays");
+}
+
 }  // namespace
 
 int main()
@@ -692,6 +754,7 @@ int main()
     aCloneSaysSo();
     whatWasNotReadIsNotComplete();
     anExactCloneRemovesNothingItCouldNotCompare();
+    anExactRestoreFromAPartialBackup();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

@@ -196,6 +196,9 @@ struct RestorePreview
     // writes, rolling the update back first where it can write the backup,
     // and reading past it where it cannot.
     bool rollsBackUnfinishedUpdate = false;
+    // Non-empty: what the backup could not do (extrasStayReason()), so an
+    // exact restore removes nothing; `extras` still counts what it keeps.
+    std::string extrasStay;
 };
 
 // What a backup file is, without planning a restore from it: enough to
@@ -363,6 +366,12 @@ struct RestoreSummary
 // "1361 covers copied into the Engine library, 0 renamed to WS_NEW.",
 // or empty when the restore had no player links to deal with.
 std::string coverLinksSentence(const RestoreSummary &summary);
+
+// Why an exact restore from this backup removes nothing, as the end of a
+// sentence ("the backup could not read the whole stick"); empty when it may
+// remove what the backup does not hold. Only a backup that read the whole
+// stick says, by leaving a file out, that the stick did not have it.
+std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest &manifest);
 
 // "2 files already on the drive did not match the backup and were
 // replaced.", and for filesUnreadable that the drive may be failing; empty
