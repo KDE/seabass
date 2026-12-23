@@ -597,6 +597,39 @@ int main()
         std::cout << "case 19 (rekordbox's own cues: a plan that lands on them, or takes the two apart) OK\n";
     }
 
+    // 20. Whether a grid may go in under cues that stay, and which of the
+    //     cues a save leaves on Engine are not rekordbox's (#414).
+    {
+        using application::cuesRekordboxHasNot;
+        using domain::CuePoint;
+        using application::cuesStayOnNewGrid;
+        const std::vector<double> old = grid(1100.0, 500.0, 40);
+        std::vector<double> tail = old;
+        for (std::size_t i = 20; i < tail.size(); ++i) {
+            tail[i] += 200.0;  // beats 20 on, from 11100
+        }
+        tail.resize(24);  // most beats as they were
+        assert(cuesStayOnNewGrid({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, tail));
+        assert(!cuesStayOnNewGrid({hot(1, 11100.0)}, old, tail));
+        assert(!cuesStayOnNewGrid({loop(5100.0, 11100.0)}, old, tail));  // its end alone
+        assert(cuesStayOnNewGrid({}, old, grid(1300.0, 500.0, 40)));
+        assert(cuesStayOnNewGrid({hot(1, 300.0)}, old, grid(1300.0, 500.0, 40)));  // a stray press
+        assert(!cuesStayOnNewGrid({hot(1, 2100.0)}, old, grid(1300.0, 500.0, 40)));
+        assert(!cuesStayOnNewGrid({hot(1, 2100.0)}, {}, old));
+
+        const auto left = [](const std::vector<CuePoint> &after, const std::vector<CuePoint> &rekordbox) {
+            return cuesRekordboxHasNot(after, rekordbox).size();
+        };
+        assert(left({hot(1, 2100.0), hot(2, 3100.4)}, {hot(1, 2100.0), memory(3100.0)}) == 0);  // on a pad in Engine
+        assert(left({hot(1, 2100.0), hot(2, 3103.0)}, {hot(1, 2100.0), memory(3100.0)}) == 1);
+        assert(left({loop(5100.0, 7100.0)}, {loop(5100.0, 7100.0)}) == 0);
+        assert(left({loop(5100.0, 7100.0)}, {loop(5100.0, 7600.0)}) == 1);
+        assert(left({loop(5100.0, 7100.0)}, {hot(1, 5100.0)}) == 1);
+        assert(left({hot(1, 5100.0)}, {loop(5100.0, 7100.0)}) == 1);
+        assert(left({memory(300.0)}, {}) == 0);
+        std::cout << "case 20 (a grid under cues that stay, and those that are not rekordbox's) OK\n";
+    }
+
     std::cout << "carry_cues_to_new_grid_test: all cases passed\n";
     return 0;
 }

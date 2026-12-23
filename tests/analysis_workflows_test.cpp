@@ -11,6 +11,8 @@
 //                one cue and nothing else.
 //   plain-sync   A sync without a question onto rekordbox and OneLibrary
 //                keeps a pad's lack of colour.
+//   grids        Sync Cue Points leaves rekordbox's beat grid out where
+//                Engine's cues would stay off its beats, and says so (#414).
 
 #undef NDEBUG
 #include <cassert>
@@ -44,7 +46,12 @@
 #include "gui/qt_path.hpp"
 #include "gui/sync_controller.hpp"
 #include "gui/track_import_controller.hpp"
+#include "application/path_key.hpp"
+#include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/local/beat_grid_ledger_file.hpp"
+#include "infrastructure/local/rekordbox_analysis_source.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -744,6 +751,286 @@ void plainSyncCase(const fs::path &fixture)
     std::cout << "plain sync OK\n";
 }
 
+// Every beat of rekordbox's grid from beat `from` on `shiftMs` later, as an
+// export after an edit in rekordbox writes it.
+void shiftRekordboxGrid(const Stick &stick, const std::string &file, int shiftMs, std::uint32_t from)
+{
+    const fs::path dat = stick.root / pathFromUtf8(rowsOf(stick, file)[0].analysisFile.substr(1));
+    auto anlz = infrastructure::rekordbox::AnlzFile::readRaw(pathToUtf8(dat));
+    const auto readBE = [](const std::string &bytes, std::size_t at) {
+        std::uint32_t v = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            v = (v << 8) | static_cast<std::uint8_t>(bytes[at + i]);
+        }
+        return v;
+    };
+    bool found = false;
+    for (auto &section : anlz.sections) {
+        if (section.fourcc != 0x5051545au) {  // PQTZ
+            continue;
+        }
+        found = true;
+        const std::uint32_t header = readBE(section.rawBytes, 4);
+        const std::uint32_t count = readBE(section.rawBytes, 20);
+        assert(count > from);
+        for (std::uint32_t beat = from; beat < count; ++beat) {
+            const std::size_t at = header + beat * 8 + 4;
+            const std::uint32_t moved = readBE(section.rawBytes, at) + static_cast<std::uint32_t>(shiftMs);
+            for (std::size_t i = 0; i < 4; ++i) {
+                section.rawBytes[at + i] = static_cast<char>((moved >> (24 - 8 * i)) & 0xff);
+            }
+        }
+    }
+    assert(found);
+    anlz.writeRaw(pathToUtf8(dat));
+    invalidate(stick);
+}
+
+// #414. Six tracks whose grid on Engine is one Seabass copied before, and
+// another in rekordbox since.
+void gridsCase(const fs::path &fixture)
+{
+    const std::string Off = "beats-A-notag-44100.mp3";         // moved under a cue only Engine has so: left out, no row
+    const std::string Behind = "beats-B-noencoder-44100.mp3";  // moved, but only where its cues are rekordbox's too: goes in
+    const std::string Rides = "beats-B-lavc-44100.mp3";        // moved under rekordbox's cues, which go along
+    const std::string RidesOff = "beats-C-badcrc-44100.mp3";   // the same, and Engine keeps a cue of its own
+    const std::string Bare = "beats-D-lame-44100.mp3";         // none but a stray one
+    const std::string Changed = "beats-D-lame-48000.mp3";      // moved under rekordbox's cues, one more set after the page was read
+    const std::vector<std::string> all{Off, Behind, Rides, RidesOff, Bare, Changed};
+    seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(true);
+    seabass::application::SyncAnalysisPolicy::set(true, false);
+
+    const Stick stick = freshStick(fixture, "analysis_workflows_grids", {});
+    const auto engineGrid = [&](const std::string &file) {
+        return infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+            .gridFingerprintOf(rowsOf(stick, file)[2].sourceId);
+    };
+    const auto writeEngineCues = [&](const std::string &file, const std::vector<CuePoint> &cues) {
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+            .writeHotCues(rowsOf(stick, file)[2].sourceId, cues);
+        invalidate(stick);
+    };
+    local::BeatGridLedger ledger;
+    for (const std::string &file : all) {
+        std::vector<testing::DressedCue> late;
+        if (file == Behind) {
+            const auto beats = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()), rowsOf(stick, file)[0].sourceId);
+            late = {{3, static_cast<std::uint32_t>(std::lround(beats[94].timeMs)), 0, "Late", 0, 0, 0, 0x000000}};
+        }
+        dress(stick, file, late);
+        const std::string key = seabass::application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + file);
+        infrastructure::engine::BeatGridWriteOptions copy;
+        copy.overwriteEngineEdits = true;
+        copy.keepKey = key;
+        const auto result = infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+                                .writeBeatGrid(rowsOf(stick, file)[2].sourceId,
+                                               infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()),
+                                                                                       rowsOf(stick, file)[0].sourceId),
+                                               copy);
+        if (result.outcome != infrastructure::engine::BeatGridWriteResult::Outcome::Written) {
+            std::cerr << file << ": grid not copied, outcome " << static_cast<int>(result.outcome) << "\n";
+            assert(false);
+        }
+        ledger[key] = engineGrid(file);
+        if (file == Off) {
+            // Its waveform is rekordbox's too, all but the overview file.
+            const Track row = rowsOf(stick, file)[0];
+            seabass::application::BeatGridCopyItem item;
+            item.rekordboxTrackId = row.sourceId;
+            item.engineTrackId = rowsOf(stick, file)[2].sourceId;
+            item.stickRelativePath = key;
+            const auto analysis = local::rekordboxAnalysisOf(pathToUtf8(stick.pioneer()), item, nullptr, false, true);
+            seabass::application::AnalysisImportOptions waveform;
+            waveform.grids = false;
+            waveform.overwritePlayerWaveforms = true;
+            waveform.keepKey = key;
+            const auto wrote = infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+                                   .importAnalysis(item.engineTrackId, analysis, waveform);
+            assert(wrote.waveform == seabass::application::AnalysisImportResult::Waveform::Written);
+            const bool gone = fs::remove(stick.engine() / pathFromUtf8(wrote.overviewFileRelativePath));
+            assert(gone);
+        }
+    }
+    // Engine has the cues of these as Sync Cue Points brings them; the two
+    // others lack a memory cue still, so they have a row for their cues.
+    seabass::application::SyncAnalysisPolicy::set(false, false);
+    {
+        SyncController first;
+        first.analyze(stick.pioneerPath(), stick.enginePath());
+        waitFor(&first, &SyncController::busyChanged, [&] { return !first.busy(); });
+        assert(first.errorMessage().isEmpty());
+        first.plansModel()->setAllIncluded(false);
+        const auto &plans = first.plansModel()->plans();
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            const std::string name = pathToUtf8(pathFromUtf8(plans[i].match.trackA.filePath).filename());
+            first.plansModel()->setIncluded(static_cast<int>(i), name == Off || name == Behind || name == Changed);
+        }
+        first.stageSelected();
+        assert(first.stagedCount() == 3);
+        save(sessionOf(stick));
+        invalidate(stick);
+    }
+    seabass::application::SyncAnalysisPolicy::set(true, false);
+    std::string error;
+    const bool recorded = local::writeBeatGridLedger(stick.root, ledger, &error);
+    assert(recorded);
+    // In step still, but not where rekordbox has it.
+    for (const std::string &file : {Off, Behind}) {
+        std::vector<CuePoint> cues = rowsOf(stick, file)[2].cues;
+        for (CuePoint &cue : cues) {
+            cue.positionMs += cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1 ? 20.0 : 0.0;
+        }
+        writeEngineCues(file, cues);
+    }
+    for (const std::string &file : {Rides, RidesOff}) {
+        std::vector<CuePoint> cues = rowsOf(stick, file)[2].cues;
+        if (file == RidesOff) {
+            for (CuePoint &cue : cues) {
+                if (cue.kind == CuePoint::Kind::Memory) {
+                    cue.positionMs = 2700.0;  // Engine's own, on no pad: it stays
+                }
+            }
+        }
+        writeEngineCues(file, cues);
+    }
+    {
+        const std::vector<Track> rows = rowsOf(stick, Bare);
+        const auto anlz = [&](const char *extension) {
+            return pathToUtf8(stick.root
+                              / pathFromUtf8(rows[0].analysisFile.substr(1, rows[0].analysisFile.size() - 4) + extension));
+        };
+        testing::dressAnalysisFiles(anlz("EXT"), anlz("DAT"), {});
+        infrastructure::onelibrary::OneLibraryCueWriter one(pathToUtf8(stick.pioneer()));
+        one.writeCuesForContents(one.contentIdsForFile(pathToUtf8(stick.audio(Bare))), {});
+        // A press in the first second is no cue anyone set to a beat.
+        writeEngineCues(Bare, {CuePoint{CuePoint::Kind::Hot, 1, 300.0, "", ""}});
+        const std::vector<Track> now = rowsOf(stick, Bare);
+        assert(now[0].cues.empty() && now[1].cues.empty() && now[2].cues.size() == 1);
+    }
+    for (const std::string &file : all) {
+        shiftRekordboxGrid(stick, file, 200, file == Behind ? 90 : 0);
+    }
+    std::map<std::string, std::string> gridWas;
+    for (const std::string &file : all) {
+        gridWas[file] = engineGrid(file);
+    }
+
+    const QString leftOut = QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. "
+                                           "Sync after rekordbox Export can move them with it, when it writes to the track");
+    SyncController controller;
+    const auto analyze = [&] {
+        controller.analyze(stick.pioneerPath(), stick.enginePath());
+        waitFor(&controller, &SyncController::busyChanged, [&] { return !controller.busy(); });
+        if (!controller.errorMessage().isEmpty()) {
+            std::cerr << controller.errorMessage().toStdString() << "\n";
+        }
+        assert(controller.errorMessage().isEmpty());
+        std::cout << "page: " << controller.analysisUncheckedText().toStdString() << "\n";
+        const auto &plans = controller.plansModel()->plans();
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            const int at = static_cast<int>(i);
+            std::cout << "row: " << plans[i].match.trackA.filePath << " " << plans[i].match.trackA.format << ">"
+                      << plans[i].match.trackB.format << " dir " << static_cast<int>(plans[i].direction) << " only "
+                      << controller.plansModel()->isAnalysisOnly(at) << " '"
+                      << seabass::gui::SyncPlanListModel::analysisText(controller.plansModel()->analysis(at)).toStdString()
+                      << "'\n";
+        }
+        for (const auto &conflict : controller.plansModel()->conflicts()) {
+            std::cout << "conflict: " << conflict.sourceA.filePath << "\n";
+        }
+    };
+    // The row that writes `file`'s Engine copy; -1 for none.
+    const auto rowTo = [&](const std::string &file) {
+        const auto &plans = controller.plansModel()->plans();
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            const bool toB = plans[i].direction == domain::SyncPlan::Direction::ToB;
+            const Track &target = toB ? plans[i].match.trackB : plans[i].match.trackA;
+            if (target.format == "engine" && plans[i].direction != domain::SyncPlan::Direction::None
+                && pathToUtf8(pathFromUtf8(target.filePath).filename()) == file) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto textOf = [&](const std::string &file) {
+        const int row = rowTo(file);
+        return row < 0 ? QStringLiteral("no row")
+                       : seabass::gui::SyncPlanListModel::analysisText(controller.plansModel()->analysis(row));
+    };
+    const auto expectText = [&](const std::string &file, const QString &text) {
+        if (textOf(file) != text) {
+            std::cerr << file << ": '" << textOf(file).toStdString() << "', expected '" << text.toStdString() << "'\n";
+            assert(false);
+        }
+    };
+    analyze();
+    const QString gridOnly = QStringLiteral("Beat grid from rekordbox");
+    expectText(Off, QStringLiteral("no row"));
+    expectText(Behind, gridOnly);
+    expectText(Rides, gridOnly);
+    expectText(RidesOff, leftOut);
+    expectText(Bare, gridOnly);
+    expectText(Changed, gridOnly);
+    assert(controller.analysisUncheckedText()
+           == QStringLiteral("rekordbox's beat grid is left out for 1 track: Engine's cue points would be off its beats. "
+                             "Sync after rekordbox Export can move them with it, when it writes to the track."));
+
+    controller.plansModel()->setAllIncluded(true);
+    controller.stageSelected();
+    const double lateAt = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()),
+                                                                 rowsOf(stick, Changed)[0].sourceId)[94].timeMs - 200.0;
+    std::vector<CuePoint> changed = rowsOf(stick, Changed)[2].cues;
+    changed.push_back(CuePoint{CuePoint::Kind::Hot, 7, lateAt, "", ""});
+    writeEngineCues(Changed, changed);
+    std::map<std::string, Track> cuesWere;
+    for (const std::string &file : all) {
+        cuesWere[file] = rowsOf(stick, file)[2];
+    }
+    const auto note = [&] {
+        QString text;
+        const QVariantMap summary = sessionOf(stick)->lastSummary();
+        for (auto it = summary.begin(); it != summary.end(); ++it) {
+            text += it.key() + QLatin1Char('=') + it.value().toString() + it.value().toStringList().join(QLatin1Char('|'))
+                + QLatin1Char('\n');
+        }
+        return text;
+    };
+    save(sessionOf(stick));
+    invalidate(stick);
+    std::cout << note().toStdString();
+    const auto expectGrid = [&](const std::string &file, bool rekordboxs) {
+        if ((engineGrid(file) != gridWas[file]) != rekordboxs) {
+            std::cerr << file << ": Engine " << (rekordboxs ? "still has its grid\n" : "has rekordbox's grid\n");
+            assert(false);
+        }
+    };
+    for (const std::string &file : all) {
+        expectGrid(file, file != Off && file != RidesOff && file != Changed);
+    }
+    for (const std::string &file : {Off, Behind, Bare, Changed}) {
+        sameCues(cuesWere[file], rowsOf(stick, file)[2], 0.0, file + ", its cues untouched");
+    }
+    assert(note().contains(QStringLiteral("2 beat grids that Engine's cue points would be off")));
+
+    // The waveform goes without the grid, and the row and the save say so.
+    seabass::application::SyncAnalysisPolicy::set(true, true);
+    analyze();
+    expectText(Off, QStringLiteral("Waveform from rekordbox. ") + leftOut);
+    controller.plansModel()->setAllIncluded(false);
+    controller.plansModel()->setIncluded(rowTo(Off), true);
+    controller.stageSelected();
+    assert(controller.stagedCount() == 1);
+    save(sessionOf(stick));
+    invalidate(stick);
+    std::cout << note().toStdString();
+    expectGrid(Off, false);
+    assert(note().contains(QStringLiteral("one waveform")));
+    assert(note().contains(QStringLiteral("one beat grid that Engine's cue points would be off")));
+    analyze();
+    expectText(Off, QStringLiteral("no row"));
+    std::cout << "grids OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -751,7 +1038,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync\n";
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids\n";
         return 2;
     }
     const bool die = std::string(argv[1]) == "--die";
@@ -781,6 +1068,8 @@ int main(int argc, char **argv)
         syncCase(fixture);
     } else if (scope == "plain-sync") {
         plainSyncCase(fixture);
+    } else if (scope == "grids") {
+        gridsCase(fixture);
     } else {
         std::cerr << "unknown case " << scope << "\n";
         return 2;

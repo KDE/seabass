@@ -251,15 +251,42 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
     return result;
 }
 
+namespace
+{
+
+// One place in both, as rekordbox stores places, a loop's end too.
+bool sameStoredPlace(const domain::CuePoint &a, const domain::CuePoint &b)
+{
+    const auto near = [](double x, double y) { return std::abs(domain::storedCueMs(x) - domain::storedCueMs(y)) <= 1.0; };
+    return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
+}
+
+}  // namespace
+
+bool cuesStayOnNewGrid(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
+                       const std::vector<double> &newBeats)
+{
+    const std::vector<domain::CuePoint> real = domain::withoutJunkCues(cues);
+    return real.empty() || gridAtCues(real, oldBeats, newBeats) == GridAtCues::Same;
+}
+
+std::vector<domain::CuePoint> cuesRekordboxHasNot(const std::vector<domain::CuePoint> &after,
+                                                  const std::vector<domain::CuePoint> &rekordboxCues)
+{
+    std::vector<domain::CuePoint> left;
+    std::copy_if(after.begin(), after.end(), std::back_inserter(left), [&](const domain::CuePoint &cue) {
+        return !domain::isJunkCue(cue)
+            && std::none_of(rekordboxCues.begin(), rekordboxCues.end(),
+                            [&](const domain::CuePoint &theirs) { return sameStoredPlace(theirs, cue); });
+    });
+    return left;
+}
+
 CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
                                   double writeShiftMs, const std::vector<domain::CuePoint> &rekordboxCues,
                                   double toleranceMs)
 {
     const std::vector<domain::CuePoint> written = cuesWrittenWithGrid(engineCues, plan, writeShiftMs);
-    const auto near = [](double a, double b) { return std::abs(domain::storedCueMs(a) - domain::storedCueMs(b)) <= 1.0; };
-    const auto agree = [&](const domain::CuePoint &a, const domain::CuePoint &b) {
-        return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
-    };
     CounterpartsLeft left;
     for (std::size_t i = 0; i < engineCues.size(); ++i) {
         const domain::CuePoint &now = engineCues[i];
@@ -282,7 +309,7 @@ CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCue
         }
         const auto any = [&](const domain::CuePoint &cue) {
             return std::any_of(counterparts.begin(), counterparts.end(),
-                               [&](const domain::CuePoint &other) { return agree(cue, other); });
+                               [&](const domain::CuePoint &other) { return sameStoredPlace(cue, other); });
         };
         if (counterparts.empty() || any(after)) {
             continue;

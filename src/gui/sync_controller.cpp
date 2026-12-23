@@ -29,6 +29,7 @@
 #include "application/use_cases/onelibrary_sync_rows.hpp"
 #include "application/path_key.hpp"
 #include "application/ports/backup_store.hpp"
+#include "application/use_cases/carry_cues_to_new_grid.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "application/use_cases/sync_libraries.hpp"
 #include "domain/cross_source_sync_conflict.hpp"
@@ -42,6 +43,7 @@
 #include "application/phased_progress.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -154,6 +156,8 @@ struct AnalysisPreview
     std::vector<SyncAnalysisOnlyTrack> only;
     std::map<std::string, SyncRiderAnalysis> riders;
     int unchecked = 0;
+    // Of the tracks without a row: the grid left out for the cues (#414).
+    int gridsLeftOut = 0;
 };
 
 AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTracks,
@@ -189,6 +193,17 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         }
         leave(plan.match.trackA);
         leave(plan.match.trackB);
+    }
+    // #414: the cues Engine has once a cue row is written. Only those that are
+    // not rekordbox's can come off the beat with rekordbox's grid: the others
+    // are where rekordbox has them on it.
+    std::map<std::string, std::vector<domain::CuePoint>> leftByRow;
+    for (const SyncPlan &plan : plans) {
+        const bool toB = plan.direction == SyncPlan::Direction::ToB;
+        const domain::Track &target = toB ? plan.match.trackB : plan.match.trackA;
+        if (target.format == "engine" && riderEngineIds.count(target.sourceId)) {
+            leftByRow[target.sourceId] = plan.cuesToApply;
+        }
     }
     for (const auto &conflict : conflicts) {
         for (const domain::Track *track : {&conflict.sourceA, &conflict.sourceB, &conflict.target}) {
@@ -258,6 +273,30 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         infrastructure::local::CachedSampleRates &rates;
         ~SaveRates() { rates.save(); }
     } saveRates{rates};
+    const auto gridKeepsCues = [&](const domain::Track &engineRow, const domain::Track &rekordboxRow,
+                                   const application::RekordboxAnalysis &analysis) {
+        if (writer.gridFingerprintOf(engineRow.sourceId).empty()) {
+            return true;
+        }
+        if (domain::unreadAmong({&engineRow}) != nullptr || engineRow.cueRateUnverified) {
+            return false;
+        }
+        const auto row = leftByRow.find(engineRow.sourceId);
+        const std::vector<domain::CuePoint> cues =
+            application::cuesRekordboxHasNot(row == leftByRow.end() ? engineRow.cues : row->second, rekordboxRow.cues);
+        if (cues.empty()) {
+            return true;
+        }
+        std::vector<double> engineBeats;
+        for (const domain::Beat &beat : infrastructure::engine::readTrackAnalysis(read.rootUtf8(), engineRow.sourceId).beats) {
+            engineBeats.push_back(beat.timeMs + engineRow.engineCueWriteShiftMs);
+        }
+        std::vector<double> newBeats;
+        for (const domain::Beat &beat : analysis.beats) {
+            newBeats.push_back(beat.timeMs);
+        }
+        return application::cuesStayOnNewGrid(cues, engineBeats, newBeats);
+    };
     for (size_t i = 0; i < plan.items.size(); ++i) {
         if (cancel.cancelled()) {
             throw application::OperationCancelled();
@@ -271,11 +310,18 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
             try {
                 const application::RekordboxAnalysis analysis = infrastructure::local::rekordboxAnalysisOf(
                     pioneer, item, index.get(), options.grids, options.waveforms);
-                const application::AnalysisItemOutcome outcome =
+                application::AnalysisItemOutcome outcome =
                     application::importAnalysisItem(item, analysis, writer, ledger, options, facts);
+                const bool leftOut = outcome.result.grid.outcome == Outcome::Written && !gridKeepsCues(*engine->second, *rekordbox->second, analysis);
+                if (leftOut) {
+                    // The waveform alone, as it goes without the grid.
+                    application::AnalysisCopyOptions rest = options;
+                    rest.grids = false;
+                    outcome = application::importAnalysisItem(item, analysis, writer, ledger, rest, facts);
+                }
                 const bool grid = outcome.result.grid.outcome == Outcome::Written;
                 const bool waveform = outcome.result.waveform == Waveform::Written;
-                const SyncRowAnalysis parts{grid, waveform, outcome.result.completedRow};
+                const SyncRowAnalysis parts{grid, waveform, outcome.result.completedRow, leftOut};
                 // The digest of what the save reads: the parts it gets.
                 application::RekordboxAnalysis staged = analysis;
                 if (!grid) {
@@ -287,8 +333,11 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
                     staged.scrollEntries.reset();
                 }
                 const std::string digest = infrastructure::local::rekordboxAnalysisDigest(staged);
-                if (!parts.any()) {
-                    // Nothing it would write: no row, nothing said.
+                const bool rides = riderEngineIds.count(item.engineTrackId) > 0;
+                if (!parts.any() && !(leftOut && rides)) {
+                    // Nothing it would write: no row. Only a grid left out
+                    // is said, on the page.
+                    out.gridsLeftOut += leftOut ? 1 : 0;
                 } else if (riderEngineIds.count(item.engineTrackId)) {
                     out.riders[item.engineTrackId] = SyncRiderAnalysis{parts, digest};
                 } else {
@@ -774,6 +823,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                 result.analysisOnly = std::move(preview.only);
                 result.riders = std::move(preview.riders);
                 result.analysisUnchecked = preview.unchecked;
+                result.gridsLeftOut = preview.gridsLeftOut;
             } catch (const application::OperationCancelled &) {
                 throw;
             } catch (const std::exception &e) {
@@ -927,6 +977,7 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     m_analysedGrids = result.analysedGrids;
     m_analysedWaveforms = result.analysedWaveforms;
     m_analysisUnchecked = result.analysisUnchecked;
+    m_gridsLeftOut = result.gridsLeftOut;
     m_analysisCheckFailed = result.analysisCheckFailed;
     m_unreadCuesText = gui::unreadCuesText(result.unreadCues);
     m_model.setAnalysis(std::move(result.plans), std::move(result.conflicts), result.analysisOnly, result.riders);
@@ -1086,6 +1137,7 @@ bool SyncController::stageAnalysisOnly(int index, const SyncAnalysisStaging &sta
     track.engineFilePath = plan.match.trackB.filePath;
     track.analysisDigest = m_model.analysisDigest(index);
     track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
+    track.gridLeftOut = parts.gridLeftOut;
     // Exactly the parts the row said: a switch on since that it did not
     // preview, or a part already the same, is not written.
     auto change = std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), m_rekordboxPath, m_enginePath,
@@ -1128,12 +1180,19 @@ QString SyncController::analysisUncheckedText() const
     if (m_analysisCheckFailed) {
         return QStringLiteral("Beat grids and waveforms could not be checked.");
     }
+    QStringList text;
     if (m_analysisUnchecked > 0) {
-        return m_analysisUnchecked == 1
-            ? QStringLiteral("Beat grids and waveforms could not be checked for 1 track.")
-            : QStringLiteral("Beat grids and waveforms could not be checked for %1 tracks.").arg(m_analysisUnchecked);
+        text << (m_analysisUnchecked == 1
+                     ? QStringLiteral("Beat grids and waveforms could not be checked for 1 track.")
+                     : QStringLiteral("Beat grids and waveforms could not be checked for %1 tracks.").arg(m_analysisUnchecked));
     }
-    return {};
+    if (m_gridsLeftOut > 0) {
+        text << (m_gridsLeftOut == 1 ? QStringLiteral("rekordbox's beat grid is left out for 1 track")
+                                     : QStringLiteral("rekordbox's beat grid is left out for %1 tracks").arg(m_gridsLeftOut))
+                + QStringLiteral(": Engine's cue points would be off its beats. Sync after rekordbox Export can move them "
+                                 "with it, when it writes to the track.");
+    }
+    return text.join(QLatin1Char(' '));
 }
 
 // The count the page's inline note above the list shows: the ready
@@ -1153,6 +1212,7 @@ int SyncController::startCueOverEngineCount() const
 void SyncController::setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed)
 {
     m_analysisUnchecked = tracks;
+    m_gridsLeftOut = 0;
     m_analysisCheckFailed = wholeCheckFailed;
     emit analysisChanged();
 }
@@ -1717,7 +1777,7 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
     // none, and a row says all it writes.
     const SyncRowAnalysis parts = m_model.analysis(index);
     if (target.format == "engine" && (source.format == "rekordbox" || source.format == "onelibrary")
-        && !m_rekordboxPath.isEmpty() && parts.any()) {
+        && !m_rekordboxPath.isEmpty() && (parts.any() || parts.gridLeftOut)) {
         std::optional<SyncAnalysisStaging> own;
         if (!staging) {
             own = SyncAnalysisStaging::fromPreferences(m_rekordboxPath);
@@ -1732,6 +1792,7 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
             track.engineFilePath = target.filePath;
             track.analysisDigest = m_model.analysisDigest(index);
             track.gridPermission = SyncAnalysisChange::Track::GridPermission::Chosen;
+            track.gridLeftOut = parts.gridLeftOut;
             if (source.format == "onelibrary") {
                 // Its id is not export.pdb's: its analysis is read from the
                 // file its row names, and a row naming none is left alone.
@@ -1748,7 +1809,7 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
             change->setAnalysisRider(std::move(rider));
         }
     }
-    const bool withAnalysis = change->hasAnalysisRider();
+    const bool withAnalysis = change->hasAnalysisRider() && parts.any();
     const domain::CueChange gained = SyncPlanListModel::cueChangeOf(plan);
     m_gainedByChangeId[change->id()] = gained.gainedHot + gained.gainedMemory;
     // Written only onto the cues it read (H1 of #121's review): a save

@@ -65,6 +65,9 @@ public:
         // A part both sides hold, differently, left alone: a conflict for
         // the user (AnalysisImportOptions::differingIsConflict).
         bool differs = false;
+        // rekordbox's grid was not written for Engine's cue points, which
+        // would be off its beats (#414).
+        bool gridLeftOut = false;
         // Engine's cues that moved with rekordbox's grid (#236).
         int cuesMoved = 0;
         QString otherReason;
@@ -108,6 +111,7 @@ struct AnalysisNoteCounts
     int same = 0;
     int cannotKeep = 0;
     int differs = 0;
+    int gridsLeftOut = 0;
     int cuesMoved = 0;
     int tracksWithCuesMoved = 0;
     // Left for the player, by what kept the row from being completed.
@@ -323,26 +327,25 @@ public:
         // filled in any case.
         enum class GridPermission {
             None,
-            // This save settles the track's cues with it (overSeabassGrid).
+            // This save settles the track's cues with it (overEngineGrid).
             Settled,
             // The user answered the grid's conflict with rekordbox's.
             Answered,
-            // The user ticked the grid's own row (Sync Cue Points). Not
-            // settled: nothing is said of the cues, which stay where they
-            // are (#414).
+            // The user ticked the grid's own row (Sync Cue Points). The cues
+            // stay where they are, so the save looks again whether they are
+            // on the new grid's beats, and leaves the grid out if not (#414).
             Chosen,
-            // Not Seabass's analysis: the grid ledger decides, as it did
-            // before #236. A grid it knows, which Seabass copied from
-            // rekordbox, is replaced without a look at the cues. Not
-            // settled either (#414).
-            CopiedBefore,
         };
         GridPermission gridPermission = GridPermission::None;
-        // With GridPermission::Settled: the grid on Engine is the one
-        // Seabass left there, and what the page read of the track. It is
+        // The preview left the grid out for the cues (#414): counted in the
+        // summary, with whatever else the change writes.
+        bool gridLeftOut = false;
+        // With GridPermission::Settled: the grid on Engine is one Seabass
+        // left there, its own (#236) or one it copied from rekordbox before
+        // (#414), and what the page read of the track. It is
         // left alone, nothing of it written, when a grid or Engine's cues
         // are no longer that.
-        struct OverSeabassGrid
+        struct OverEngineGrid
         {
             // The row as the page read it: its cues on rekordbox's timeline.
             domain::Track engine;
@@ -353,6 +356,8 @@ public:
             // rekordbox's own cues go to the row in this save, so Engine's
             // are not what the page read by the time the grid is written.
             bool cuesFromRekordbox = false;
+            // Settled by those alone: without the cue row, no grid (#414).
+            bool onlyWithCueRow = false;
             // A ticked move: each cue on a beat of `engineBeats` (Engine's
             // grid on rekordbox's timeline) moves to the same beat of
             // rekordbox's grid before the grid is written, where each one
@@ -368,7 +373,7 @@ public:
             };
             std::optional<CueMove> move;
         };
-        std::optional<OverSeabassGrid> overSeabassGrid;
+        std::optional<OverEngineGrid> overEngineGrid;
     };
 
     SyncAnalysisChange(QString owner, QString rekordboxPath, QString enginePath, std::string stickRoot, Track track,
@@ -418,9 +423,14 @@ public:
 
 private:
     // #236: why the track is left alone, a grid or Engine's cues no longer
-    // being what the page read (Track::overSeabassGrid); empty when they are.
+    // being what the page read (Track::overEngineGrid); empty when they are.
     QString changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineId) const;
-    // Engine's cues onto rekordbox's grid (OverSeabassGrid::move), recorded
+    // #414: whether Engine's cues, as this save has them by now, stay on the
+    // beats of rekordbox's grid. Those that are rekordbox's too are where it
+    // has them on that grid.
+    bool cuesStayOnGrid(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
+                        const std::string &engineId, const application::RekordboxAnalysis &analysis) const;
+    // Engine's cues onto rekordbox's grid (OverEngineGrid::move), recorded
     // first; empty when done, `movedCount` then how many, else why the track is
     // left alone, nothing of it written.
     QString moveEngineCues(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
@@ -601,7 +611,7 @@ private:
 //   analysis file's is in no record of Seabass's (a rekordbox Export wrote
 //   it). Engine's grid is Seabass's, not the player's: rekordbox's goes over
 //   it without a question, but only when the same save settles the track's
-//   cues (Track::overSeabassGrid).
+//   cues (Track::overEngineGrid).
 // - Unknown: a file or record that would tell cannot be read, or the record
 //   has only Engine's half. The grid is the user's to settle.
 // - NotSeabass: no record of the track, or a grid on Engine that is not the
@@ -622,6 +632,10 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
                                      const domain::Track &rekordbox, const std::string &ledgerKey,
                                      const std::string &engineTrackId,
                                      infrastructure::engine::LibdjinteropEngineCueWriter &writer);
+// The track's two grids as they are now, for a grid Seabass copied from
+// rekordbox before (#414): `engineGrid` empty when Engine has none.
+void readGridsNow(SeabassGridCheck &check, const std::string &stickRoot, const domain::Track &rekordbox,
+                  const std::string &engineTrackId, infrastructure::engine::LibdjinteropEngineCueWriter &writer);
 // What the preview of a track's copy is given for that state: Unchanged
 // asks for no grid; Replaced names Engine's grid as the track's own (the
 // beat grid ledger's place, for this track alone), to see whether the grid

@@ -124,6 +124,20 @@ enum class GridAtCues {
 GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                       const std::vector<double> &newBeats);
 
+// Whether that grid may go in while these cues stay: there are none
+// but junk, or none is at a beat it moves. False too where the old grid cannot be
+// compared: unsure is left alone (#414).
+bool cuesStayOnNewGrid(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
+                       const std::vector<double> &newBeats);
+
+// Those of `after`, Engine's cues as a save leaves them, that rekordbox has
+// not: none within a millisecond as rekordbox stores places, a loop's end
+// too, whatever its pad (a memory cue is on one in Engine). rekordbox's own
+// belong to its grid; these were set against Engine's (#414). Junk
+// (domain::isJunkCue) is no cue to the planners and is not among them.
+std::vector<domain::CuePoint> cuesRekordboxHasNot(const std::vector<domain::CuePoint> &after,
+                                                  const std::vector<domain::CuePoint> &rekordboxCues);
+
 // Where rekordbox has Engine's cues, against where `plan` writes them
 // (cuesWrittenWithGrid(), #236). rekordbox's were set against its own
 // grid, so they say where a cue belongs. A counterpart is a cue of the same

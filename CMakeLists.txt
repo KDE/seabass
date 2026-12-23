@@ -5614,7 +5614,7 @@ if(TARGET seabass_edit)
         if(TARGET seabass_audio_qt)
             target_link_libraries(analysis_workflows_test PRIVATE seabass_audio_qt)
         endif()
-        foreach(_analysis_case restore interrupted sync plain-sync)
+        foreach(_analysis_case restore interrupted sync plain-sync grids)
             add_test(NAME analysis_workflows_${_analysis_case}_test COMMAND analysis_workflows_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_analysis_case})
             set_tests_properties(analysis_workflows_${_analysis_case}_test PROPERTIES LABELS "integration"
@@ -5658,6 +5658,11 @@ if(TARGET seabass_edit)
         add_test(NAME export_sync_seabass_analysis_again_test COMMAND export_sync_seabass_analysis_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library analyse-again)
         set_tests_properties(export_sync_seabass_analysis_again_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        # The same over grids Seabass copied from rekordbox before (#414).
+        add_test(NAME export_sync_copied_grid_test COMMAND export_sync_seabass_analysis_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library copied)
+        set_tests_properties(export_sync_copied_grid_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
         # Restore original analysis of one track, from its row's menu, and

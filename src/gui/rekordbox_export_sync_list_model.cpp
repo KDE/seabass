@@ -26,7 +26,7 @@ namespace
 {
 
 // #236: "with rekordbox's beat grid, 3 cue points move, the largest by
-// 12 ms; 1 is on no beat of Seabass's grid and stays".
+// 12 ms; 1 is on no beat of Engine's grid and stays".
 QString cueMoveSummary(const domain::CueGridMoveEdit &e)
 {
     const long ms = std::lround(e.largestMoveMs);
@@ -37,8 +37,8 @@ QString cueMoveSummary(const domain::CueGridMoveEdit &e)
         return moves;
     }
     return moves
-        + (e.cuesStaying == 1 ? QStringLiteral("; 1 is on no beat of Seabass's grid and stays")
-                              : QStringLiteral("; %1 are on no beat of Seabass's grid and stay").arg(e.cuesStaying));
+        + (e.cuesStaying == 1 ? QStringLiteral("; 1 is on no beat of Engine's grid and stays")
+                              : QStringLiteral("; %1 are on no beat of Engine's grid and stay").arg(e.cuesStaying));
 }
 
 using domain::AnalysisEdit;

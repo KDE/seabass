@@ -431,14 +431,21 @@ int SyncPlanListModel::analysisOnlyCount() const
 
 QString SyncPlanListModel::analysisText(const SyncRowAnalysis &analysis)
 {
+    const QString leftOut = analysis.gridLeftOut
+        ? QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. Sync after rekordbox Export "
+                         "can move them with it, when it writes to the track")
+        : QString();
     if (!analysis.any()) {
-        return {};
+        return leftOut;
     }
     QString text = analysis.grid && analysis.waveform ? QStringLiteral("Beat grid and waveform from rekordbox")
         : analysis.grid                               ? QStringLiteral("Beat grid from rekordbox")
                                                       : QStringLiteral("Waveform from rekordbox");
     if (analysis.completes) {
         text += QStringLiteral(", then loads without analysis on the player");
+    }
+    if (!leftOut.isEmpty()) {
+        text += QStringLiteral(". ") + leftOut;
     }
     return text;
 }

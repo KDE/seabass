@@ -33,6 +33,9 @@ struct SyncRowAnalysis
     // A row the player has not analysed, completed by the copy: it then
     // loads without analysis on the player.
     bool completes = false;
+    // rekordbox's beat grid would be written and is not: Engine's cue
+    // points would be off its beats (#414). The row says so.
+    bool gridLeftOut = false;
     bool any() const { return grid || waveform; }
 };
 

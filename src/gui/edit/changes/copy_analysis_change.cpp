@@ -24,6 +24,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/analysis_file_facts.hpp"
@@ -427,6 +428,13 @@ std::string analysisFileGridOf(const std::string &stickRoot, const domain::Track
 }
 }  // namespace
 
+void readGridsNow(SeabassGridCheck &check, const std::string &stickRoot, const domain::Track &rekordbox,
+                  const std::string &engineTrackId, infrastructure::engine::LibdjinteropEngineCueWriter &writer)
+{
+    check.engineGrid = writer.gridFingerprintOf(engineTrackId);
+    check.datGrid = rekordbox.analysisFile.size() < 2 ? std::string() : analysisFileGridOf(stickRoot, rekordbox);
+}
+
 SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const std::string &stickRoot,
                                      const domain::Track &rekordbox, const std::string &ledgerKey,
                                      const std::string &engineTrackId,
@@ -603,6 +611,7 @@ void AnalysisNoteCounts::add(const AnalysisSaveTally::Row &row)
     same += row.alreadySame ? 1 : 0;
     cannotKeep += row.cannotKeep && !row.grid && !row.waveform ? 1 : 0;
     differs += row.differs ? 1 : 0;
+    gridsLeftOut += row.gridLeftOut ? 1 : 0;
     cuesMoved += row.cuesMoved;
     tracksWithCuesMoved += row.cuesMoved > 0 ? 1 : 0;
     if (!row.otherReason.isEmpty()) {
@@ -910,7 +919,7 @@ std::vector<BackupTarget> SyncAnalysisChange::filesToBackup(SaveContext &) const
     if (const std::string kept = keptFileOf(m_stickRoot, item); !kept.empty()) {
         targets.push_back({kept, Label, true});
     }
-    const bool movesCues = m_track.overSeabassGrid && m_track.overSeabassGrid->move;
+    const bool movesCues = m_track.overEngineGrid && m_track.overEngineGrid->move;
     if (m_declaresFiles || movesCues) {
         targets.push_back({FormatWriteSession::databaseFileFor(Format, m_enginePath.toStdString()), Label});
     }
@@ -919,7 +928,7 @@ std::vector<BackupTarget> SyncAnalysisChange::filesToBackup(SaveContext &) const
     }
     // Where Engine's cues were first (#192), written before they move.
     if (movesCues) {
-        if (auto origins = cueOriginsBackupTarget(m_enginePath.toStdString(), m_track.overSeabassGrid->engine, Label)) {
+        if (auto origins = cueOriginsBackupTarget(m_enginePath.toStdString(), m_track.overEngineGrid->engine, Label)) {
             targets.push_back(*origins);
         }
     }
@@ -959,6 +968,18 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     };
     if (!m_track.leaveAloneBecause.isEmpty()) {
         return leftAlone(m_track.leaveAloneBecause);
+    }
+    const auto gridLeftOut = [&]() {
+        AnalysisSaveTally &tally = saveTallyOf(ctx, m_owner);
+        AnalysisSaveTally::Row row = tally.rowFor(id()).value_or(AnalysisSaveTally::Row{});
+        row.gridLeftOut = true;
+        tally.record(id(), row);
+        ctx.log().record("beat grids: left rekordbox's beat grid of " + subject().toStdString()
+                         + " out: Engine's cue points would be off its beats");
+    };
+    if (m_track.gridLeftOut && !m_options.grids && !m_options.waveforms) {
+        gridLeftOut();
+        return ChangeOutcome::skip();
     }
     // Staged while Preferences asked for these parts: a part whose switch,
     // or Experimental, was turned off since is not written, and neither is
@@ -1016,7 +1037,7 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
     Writer &writer = analysisWriterFor(ctx, session, m_stickRoot);
     // #236: the grid on Engine is Seabass's own, and the page settled the
     // track's cues with rekordbox's: that grid is no player's.
-    const auto &over = m_track.overSeabassGrid;
+    const auto &over = m_track.overEngineGrid;
     if (over.has_value() != (m_track.gridPermission == Track::GridPermission::Settled)) {
         throw std::logic_error("the grid's permission and what it was given on do not go together");
     }
@@ -1032,8 +1053,17 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
             return leftAlone(why);
         }
     }
+    application::AnalysisCopyOptions options = m_options;
+    if (m_track.gridPermission == Track::GridPermission::Chosen && options.grids
+        && !cuesStayOnGrid(writer, session.writeRoot(), engineId, analysis)) {
+        options.grids = false;
+        if (!options.waveforms) {
+            gridLeftOut();
+            return ChangeOutcome::skip();
+        }
+    }
     const application::AnalysisItemOutcome outcome =
-        application::importAnalysisItem(item, analysis, writer, over ? own : sources.ledger, m_options, facts);
+        application::importAnalysisItem(item, analysis, writer, over ? own : sources.ledger, options, facts);
     // The cues moved for this grid: without it they are on no grid of the
     // track's, so the whole save goes back.
     if (cuesMoved > 0 && outcome.result.grid.outcome != application::BeatGridWriteResult::Outcome::Written) {
@@ -1048,13 +1078,51 @@ ChangeOutcome SyncAnalysisChange::apply(SaveContext &ctx)
         row.cuesMoved = cuesMoved;
         tally.record(id(), row);
     }
+    if (m_track.gridLeftOut || (m_options.grids && !options.grids)) {
+        gridLeftOut();
+    }
     return landed;
+}
+
+bool SyncAnalysisChange::cuesStayOnGrid(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                                        const std::string &engineRoot, const std::string &engineId,
+                                        const application::RekordboxAnalysis &analysis) const
+{
+    try {
+        if (writer.gridFingerprintOf(engineId).empty()) {
+            return true;  // no grid there: no cue was set against it
+        }
+        auto cues = writer.storedCues(engineId);
+        if (!cues) {
+            return false;
+        }
+        const double readShiftMs = writer.storedCuesShiftMs(engineId);
+        for (domain::CuePoint &cue : *cues) {
+            cue.positionMs += readShiftMs;
+            if (cue.isLoop) {
+                cue.loopEndMs += readShiftMs;
+            }
+        }
+        *cues = application::cuesRekordboxHasNot(*cues, m_track.rekordbox.cues);
+        const double shiftMs = writer.cueTimelineShiftMs(engineId);
+        std::vector<double> engineBeats;
+        for (const domain::Beat &beat : infrastructure::engine::readTrackAnalysis(engineRoot, engineId).beats) {
+            engineBeats.push_back(beat.timeMs + shiftMs);
+        }
+        std::vector<double> newBeats;
+        for (const domain::Beat &beat : analysis.beats) {
+            newBeats.push_back(beat.timeMs);
+        }
+        return application::cuesStayOnNewGrid(*cues, engineBeats, newBeats);
+    } catch (const std::exception &) {
+        return false;  // unsure: Engine keeps its grid
+    }
 }
 
 QString SyncAnalysisChange::changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                                              const std::string &engineId) const
 {
-    const Track::OverSeabassGrid &order = *m_track.overSeabassGrid;
+    const Track::OverEngineGrid &order = *m_track.overEngineGrid;
     const QString stay = order.move
         ? QStringLiteral(", so its cue points were not moved and rekordbox's analysis was not written")
         : QStringLiteral(", so rekordbox's analysis was not written");
@@ -1109,7 +1177,7 @@ QString SyncAnalysisChange::moveEngineCues(SaveContext &ctx, infrastructure::eng
                                            const std::map<std::string, std::string> &ledger,
                                            const application::AnalysisFileFactsSource &facts, int &movedCount)
 {
-    const Track::OverSeabassGrid &order = *m_track.overSeabassGrid;
+    const Track::OverEngineGrid &order = *m_track.overEngineGrid;
     const double writeShiftMs = order.engine.engineCueWriteShiftMs;
     const QString stay = QStringLiteral(", so its cue points were not moved and rekordbox's analysis was not written");
     std::vector<double> newBeats;
@@ -1251,6 +1319,10 @@ QString analysisSummaryNote(const AnalysisNoteCounts &c)
                                         "a conflict for you to answer"),
                          QStringLiteral("tracks whose beat grid or waveform on Engine differs from rekordbox's, "
                                         "conflicts for you to answer"));
+    }
+    if (c.gridsLeftOut > 0) {
+        alone << counted(c.gridsLeftOut, QStringLiteral("one beat grid that Engine's cue points would be off"),
+                         QStringLiteral("beat grids that Engine's cue points would be off"));
     }
     if (c.noAnalysis > 0) {
         alone << counted(c.noAnalysis, QStringLiteral("one track rekordbox has no analysis of"),
