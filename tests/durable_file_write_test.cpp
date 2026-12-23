@@ -430,6 +430,36 @@ int main()
         std::cout << "case 11 (long names: the prefix only at the system calls) OK\n";
     }
 
+    // A rename that failed, then a later round refused before its try: the
+    // failed try's error is not why the write ended (#416). A full stick's
+    // ENOSPC kept there would say "the stick is full" for a changed file.
+    // The rename fails here because the target is a directory with a file.
+    {
+        const fs::path target = root / "is-a-directory";
+        fs::create_directories(target);
+        writeFile(target / "inside", "x");
+        const fs::path source = root / "source-12";
+        writeFile(source, "new");
+        const std::string from = seabass::pathToUtf8(source);
+        const std::string to = seabass::pathToUtf8(target);
+
+        int asked = 0;
+        const bool refusedWrite = copyFileDurablyAtomic(from, to, WhenOpen::Wait, [&asked] {
+            return ++asked == 1 ? MayReplace::Yes : MayReplace::Changed;
+        });
+        assert(!refusedWrite);
+        assert(asked == 2 && "the second round was refused before its try");
+        assert(!lastDurableWriteFailure() && "a refusal keeps no earlier try's error");
+
+        // The control: the same failed rename as the last thing tried keeps
+        // its error, so the check above is not empty for another reason.
+        const bool failedWrite = copyFileDurablyAtomic(from, to, WhenOpen::Wait, [] { return MayReplace::Yes; });
+        assert(!failedWrite);
+        assert(lastDurableWriteFailure() && "the failed rename's error is kept");
+        assert(fs::is_directory(target) && readFile(target / "inside") == "x");
+        std::cout << "case 12 (a refusal after a failed rename keeps no old error) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all cases passed\n";
     return 0;
