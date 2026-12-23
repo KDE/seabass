@@ -477,6 +477,11 @@ int main(int argc, char **argv)
         write(db, "before");
     }
 
+    // Whether an undo ended on its question.
+    const auto asks = [](const QSignalSpy &undone) {
+        return !undone.first().at(0).toMap().value("undoQuestion").toString().isEmpty();
+    };
+
     // Going back.
     writeThenFail();
     check(noticeSays("as it was") && session->waitingToPutBack(), "open while it goes back: it says so");
@@ -513,7 +518,13 @@ int main(int argc, char **argv)
         if (again != nullptr) {
             QSignalSpy undone(again, &LibraryEditSession::saveFinished);
             again->undoLastSave();
-            check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before", "which puts m.db back");
+            // Nothing proves after a restart that m.db is as the cut-off
+            // save left it: one question first (#413).
+            check(waitUntil([&] { return undone.count() == 1; }) && asks(undone) && read(db) == "after",
+                  "which asks first, with nothing put back yet");
+            undone.clear();
+            again->undoLastSaveOverAsked();
+            check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before", "and after a yes puts m.db back");
         }
     }
     // The session that made the save went with the quit in Seabass. Here
@@ -585,8 +596,12 @@ int main(int argc, char **argv)
         check(again->canUndo() && again->interruptedSave(), "the undo is offered next time");
         QSignalSpy undone(again, &LibraryEditSession::saveFinished);
         again->undoLastSave();
+        check(waitUntil([&] { return undone.count() == 1; }) && asks(undone) && read(db) != read(pdb),
+              "which asks first, with the stick as it was");
+        undone.clear();
+        again->undoLastSaveOverAsked();
         check(waitUntil([&] { return undone.count() == 1; }) && read(db) == "before" && read(pdb) == "before",
-              "which puts both libraries back");
+              "and after a yes puts both libraries back");
         EditSessionRegistry last(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks4"));
         check(!openedAgain(last)->canUndo(), "and is then no longer offered");
     }
