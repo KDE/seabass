@@ -11,7 +11,8 @@
 #
 # It does every check before the push, in a fixed order, so that none
 # depends on someone remembering it:
-#   1. the worktree is clean;
+#   1. the worktree is clean, and `reuse lint` accepts it (CI's licence
+#      check, which turns the whole pipeline red);
 #   2. HEAD contains origin/<branch> after a fetch (no merge, no force);
 #   3. under 100 new commits (Invent's limit for one push);
 #   4. each new commit: author and committer Sebastian Kügler
@@ -38,6 +39,8 @@ esac
 
 # 1
 [ -z "$(git status --porcelain --untracked-files=no)" ] || fail "the worktree has uncommitted changes"
+command -v reuse >/dev/null || fail "reuse is not installed: CI's licence check cannot be run here"
+reuse lint >/dev/null 2>&1 || fail "reuse lint fails, as it would in CI: run it to see which file"
 
 # 2
 base=""
