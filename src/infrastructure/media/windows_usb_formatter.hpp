@@ -33,7 +33,7 @@ public:
     std::optional<std::uint64_t> maxSizeFor(domain::UsbFilesystem fs) const override;
 
     bool format(const std::string &wholeDiskPath, domain::UsbFilesystem fs, const std::string &volumeLabel,
-                std::string &errorMessage, application::ProgressReporter &progress) override;
+                std::string &errorMessage, bool &startedWriting, application::ProgressReporter &progress) override;
 };
 
 }  // namespace seabass::infrastructure::media

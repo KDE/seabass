@@ -116,10 +116,10 @@ public:
             }
         }
 
-        // From here on a failure may leave the drive half formatted (#232):
-        // the caller says so and makes the drive be picked again.
-        m_startedWriting = true;
-        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, progress)) {
+        // The formatter says when it reaches a step that changes the disk;
+        // a failure after that may leave the drive half formatted (#232),
+        // and the caller says so and makes the drive be picked again.
+        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, m_startedWriting, progress)) {
             // Known gone only when the system no longer lists the disk at
             // all; a disk still listed may have failed for any reason.
             m_driveGone = true;
@@ -131,6 +131,9 @@ public:
             }
             return false;
         }
+        // The format worked: whatever goes wrong while mounting below, the
+        // drive is not half formatted.
+        m_startedWriting = false;
 
         // Mount what we just made. Until now this returned as soon as the
         // formatter did and left the mounting to the desktop, which is
@@ -169,8 +172,8 @@ public:
         return true;
     }
 
-    // The last execute() got as far as the formatter: a failure after that
-    // may have left the drive half formatted.
+    // The last execute() failed after the formatter had begun to change the
+    // disk: the drive may be left half formatted.
     bool startedWriting() const { return m_startedWriting; }
     // The last execute() failed in the formatter and the disk was no longer
     // listed afterwards: it was pulled out or lost its connection.

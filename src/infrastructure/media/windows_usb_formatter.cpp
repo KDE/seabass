@@ -99,7 +99,7 @@ std::optional<std::uint64_t> WindowsUsbFormatter::maxSizeFor(domain::UsbFilesyst
 }
 
 bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
-                                  const std::string &volumeLabel, std::string &errorMessage,
+                                  const std::string &volumeLabel, std::string &errorMessage, bool &startedWriting,
                                   application::ProgressReporter &progress)
 {
     auto diskNumber = parseDiskNumber(wholeDiskPath);
@@ -183,6 +183,9 @@ bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFi
         return false;
     }
 
+    // The elevated script is running: its first step, Clear-Disk, wipes
+    // the disk, so a failure from here on counts as begun.
+    startedWriting = true;
     ::WaitForSingleObject(execInfo.hProcess, INFINITE);
     ::CloseHandle(execInfo.hProcess);
     progress.finish();

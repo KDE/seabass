@@ -65,15 +65,21 @@ public:
     std::string lastLabel;
     bool formatShouldSucceed = true;
     std::function<void()> duringFormat;  // runs inside format(), e.g. to pull the stick
+    bool failBeforeWriting = false;     // fails like a refused permission prompt
 
     std::optional<std::uint64_t> maxSizeFor(UsbFilesystem fs) const override
     {
         return fs == UsbFilesystem::Fat32 ? fat32Limit : std::nullopt;
     }
     bool format(const std::string &wholeDiskPath, UsbFilesystem fs, const std::string &volumeLabel,
-                std::string &errorMessage, ProgressReporter &progress) override
+                std::string &errorMessage, bool &startedWriting, ProgressReporter &progress) override
     {
         formatCalled = true;
+        if (failBeforeWriting) {
+            errorMessage = "fake refusal before writing";
+            return false;
+        }
+        startedWriting = true;
         lastWholeDiskPath = wholeDiskPath;
         lastFs = fs;
         lastLabel = volumeLabel;
@@ -419,6 +425,26 @@ int main()
         assert(useCase.driveGone() == pull && "gone only when the disk is no longer listed");
     }
     std::cout << "case half formatted (started and gone reported) OK\n";
+
+    // #232: a formatter that fails before it changes the disk (a refused
+    // permission prompt) has not begun, and a format that worked has not
+    // left the drive half formatted either.
+    for (const bool refuse : {true, false}) {
+        FakeLocator locator;
+        locator.disks = {makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "STICK", "AAAA-1111")};
+        FakeMounter mounter;
+        FakeFormatter formatter;
+        formatter.failBeforeWriting = refuse;
+        FormatUsbStick useCase(locator, mounter, formatter);
+        std::string error;
+        const bool ok = useCase.execute("/dev/sdb", locator.disks.front().identity, UsbFilesystem::Fat32, "LABEL",
+                                        error, NullProgressReporter::instance());
+        assert(ok == !refuse);
+        assert(formatter.formatCalled);
+        assert(!useCase.startedWriting() && "nothing was written, or the format finished");
+        assert(!useCase.driveGone());
+    }
+    std::cout << "case refused before writing (not half formatted) OK\n";
     std::cout << "All format_usb_stick tests passed.\n";
 
     return 0;

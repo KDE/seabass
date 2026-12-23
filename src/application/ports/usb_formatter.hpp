@@ -39,8 +39,13 @@ public:
     // everything on the disk. On success, the disk has one MBR primary
     // partition spanning the whole disk, formatted as `fs` with
     // `volumeLabel`. On failure, returns false and fills errorMessage.
+    //
+    // startedWriting is set to true just before the first step that may
+    // change the disk, and left alone by a failure that comes before it
+    // (a refused permission prompt, a check of the drive): only then may
+    // the caller say the drive was left half formatted (#232).
     virtual bool format(const std::string &wholeDiskPath, domain::UsbFilesystem fs, const std::string &volumeLabel,
-                         std::string &errorMessage, ProgressReporter &progress) = 0;
+                         std::string &errorMessage, bool &startedWriting, ProgressReporter &progress) = 0;
 };
 
 }  // namespace seabass::application

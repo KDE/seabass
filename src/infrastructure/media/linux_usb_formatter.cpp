@@ -85,7 +85,7 @@ std::optional<std::uint64_t> LinuxUsbFormatter::maxSizeFor(domain::UsbFilesystem
 }
 
 bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
-                                const std::string &volumeLabel, std::string &errorMessage,
+                                const std::string &volumeLabel, std::string &errorMessage, bool &startedWriting,
                                 application::ProgressReporter &progress)
 {
     progress.start("Formatting " + wholeDiskPath, 0);
@@ -97,6 +97,7 @@ bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFile
     // options), verified against this D-Bus method's real signature via
     // `gdbus introspect` (see the plan). Every DJ hardware target this
     // project cares about requires MBR, never GPT.
+    startedWriting = true;
     auto tableResult = runCommand({
         "gdbus",
         "call",
@@ -111,6 +112,14 @@ bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFile
         "{}",
     });
     if (tableResult.exitCode != 0) {
+        // udisks refuses before it touches the disk when polkit says no
+        // (NotAuthorized, NotAuthorizedCanObtain, NotAuthorizedDismissed)
+        // or the device is busy. Any other failure may have come after the
+        // old table was wiped, so it still counts as begun.
+        if (tableResult.output.find("org.freedesktop.UDisks2.Error.NotAuthorized") != std::string::npos
+            || tableResult.output.find("org.freedesktop.UDisks2.Error.DeviceBusy") != std::string::npos) {
+            startedWriting = false;
+        }
         errorMessage = tableResult.output.empty() ? "Failed to create a partition table" : tableResult.output;
         progress.finish();
         return false;
