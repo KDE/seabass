@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QSignalSpy>
 #include <QString>
+#include <QThread>
 #include <QStringList>
 #include <QVariantMap>
 
@@ -765,9 +766,105 @@ int main(int argc, char **argv)
                                 .value(QStringLiteral("text")).toString();
         require(bar == QStringLiteral("1 of 2 tracks imported on USB Stick B. 1 was skipped. Show details says why."),
                 "and on the bar: " + bar.toStdString());
+
+        // 12. The stick asked for again on the save's own thread, and one
+        //     that was known for certain and is not now refused: nothing on
+        //     B, the export staged. A stick never known goes on (#114).
+        const auto stagedAgain = [&](PlaylistExportController &c) {
+            loseOnB(onB);
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+            const auto ends = [&] {
+                require(waitUntil([&] { return !c.busy(); }), "the run lands");
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+            };
+            require(c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
+                    "the export is prepared: " + c.errorMessage().toStdString());
+            ends();
+            if (!c.overview().value(QStringLiteral("staged")).toBool()) {
+                c.setUnsureChoice(QString::fromStdString(file), QStringLiteral("copy"));
+                ends();
+                c.setUnsureChoice(QString::fromStdString(otherFile), QStringLiteral("copy"));
+                ends();
+            }
+            require(c.overview().value(QStringLiteral("staged")).toBool()
+                        && c.overview().value(QStringLiteral("toCopy")).toInt() == 2,
+                    "both tracks are staged again");
+        };
+        // What the stick list says of A: before the save has begun, and to
+        // its n-th question while it writes.
+        QString atStart = QStringLiteral("STICK-A");
+        std::vector<QString> whileWriting;
+        std::size_t asked = 0;
+        bool onlyHere = true;
+        EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
+            onlyHere = onlyHere && QThread::currentThread() == QCoreApplication::instance()->thread();
+            if (root != rootA) {
+                return EditSessionRegistry::ProbedIdentity{QStringLiteral("STICK-B"), true};
+            }
+            QString id = atStart;
+            if (ofB->writing() && !whileWriting.empty()) {
+                id = whileWriting[std::min(asked++, whileWriting.size() - 1)];
+            }
+            return EditSessionRegistry::ProbedIdentity{id.isEmpty() ? QStringLiteral("a guess") : id, !id.isEmpty()};
+        });
+        const auto saved = [&] {
+            asked = 0;
+            ofB->save();
+            require(waitUntil([&] { return !ofB->writing(); }), "the save ends");
+            return ofB->lastSummary().value(QStringLiteral("error")).toString();
+        };
+        PlaylistExportController three;
+        stagedAgain(three);
+        const std::string wasB = pdbOfB();
+        const int stillWaiting = ofB->pendingCount();
+        const auto refusedWith = [&](const QString &said, const QString &words, const std::string &when) {
+            require(said.contains(words), when + ": refused, saying so: \"" + said.toStdString() + "\"");
+            require(pdbOfB() == wasB && !fs::exists(pathFromUtf8(onB)) && ofB->pendingCount() == stillWaiting,
+                    when + ": nothing on B, the export still staged");
+        };
+        const QString another = QStringLiteral("another stick is in its place");
+        const QString cannotTell = QStringLiteral("Seabass can no longer tell whether the stick these tracks are copied from "
+                                                  "is the one the export was prepared from");
+        atStart.clear();
+        refusedWith(saved(), cannotTell, "12a, not known for certain at Save");
+        atStart = QStringLiteral("STICK-A");
+        whileWriting = {QStringLiteral("STICK-C")};
+        refusedWith(saved(), another, "12b, another stick once the save runs");
+        whileWriting = {QString()};
+        refusedWith(saved(), cannotTell, "12c, not known for certain once the save runs");
+        // The first track written, then a second read, of another stick.
+        const auto otherRow = rowOn(a, otherFile);
+        require(otherRow && !otherRow->analysisFile.empty(), "A's second track has an analysis file");
+        fs::path more = a.root / pathFromUtf8(otherRow->analysisFile).relative_path();
+        const fs::path ext = more.replace_extension(".EXT");
+        more.replace_extension(".2EX");
+        const fs::path moreAway = more.parent_path() / "away";
+        const bool had = fs::exists(more);
+        if (had) {
+            fs::rename(more, moreAway);
+        } else {
+            fs::copy_file(ext, more);
+        }
+        whileWriting = {QStringLiteral("STICK-A"), QStringLiteral("STICK-C")};
+        refusedWith(saved(), another, "12d, another stick before the second read halfway");
+        fs::remove(more);
+        if (had) {
+            fs::rename(moreAway, more);
+        }
+        require(onlyHere, "the stick list is asked on its own thread");
+        whileWriting = {QStringLiteral("STICK-A")};
+        require(saved().isEmpty() && rowOn(b, onB) && rowOn(b, otherOnB), "12: the same stick, it saves");
+        loseOnB(otherOnB);
+        whileWriting.clear();
+        atStart.clear();
+        PlaylistExportController unknown;
+        stagedAgain(unknown);
+        require(saved().isEmpty() && rowOn(b, onB), "12e: a stick never known for certain goes on");
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "case 10 (Save All with an edit of A and an export from it: one moment of A) OK\n";
     std::cout << "case 11 (another stick where A was: refused; a track left out: counted and named) OK\n";
+    std::cout << "case 12 (the stick asked for again while the save runs) OK\n";
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
 }

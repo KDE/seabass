@@ -12,6 +12,7 @@
 #include "gui/main_thread_shared.hpp"
 
 #include <QPointer>
+#include <QRegularExpression>
 #include <QTimer>
 #include <QUrl>
 #include <QtConcurrent>
@@ -22,7 +23,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -1069,14 +1072,17 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
         }
     }
     // Nor from another stick in the place of the one these changes copy
-    // from. Two strong ids that differ, as for the session's own stick; the
-    // same stick pulled and put back goes on.
+    // from; the same stick pulled and put back goes on. Asked again as the
+    // save reads there (StickSourceMoment).
     if (refusal.isEmpty()) {
         for (const auto &change : changes) {
             const PendingChange::SourceStick from = change->sourceStick();
-            const QString now = from.strongId.isEmpty() ? QString() : m_registry->strongStickIdentityAt(from.root);
-            if (!now.isEmpty() && now != from.strongId) {
-                return stickSourceUnreadable("another stick is in its place");
+            if (from.strongId.isEmpty()) {
+                continue;
+            }
+            refusal = stickSourceReplaced(from.strongId, m_registry->strongStickIdentityAt(from.root));
+            if (!refusal.isEmpty()) {
+                return refusal;
             }
         }
     }
@@ -1241,6 +1247,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            NothingChanged,
                                            wroteNothing,
                                            checkFirst,
+                                           registry = m_registry,
                                            held = m_heldStickLocks]() {
         qCInfo(lcSave) << "worker: started";
         // What this save is doing, and a watchdog that says so when it stops (#144).
@@ -1541,6 +1548,25 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // A pull from here on: the changes that may skip stop and say
             // so (#232).
             ctx->setStickWentAway([&reads] { return reads.interrupted(); });
+            // Asked on the registry's thread, which never waits for a save.
+            ctx->setStickIdentityLookup([registry, &reads](const QString &root) -> std::optional<QString> {
+                auto asked = std::make_shared<std::promise<QString>>();
+                std::future<QString> answer = asked->get_future();
+                QMetaObject::invokeMethod(
+                    registry, [registry, root, asked] { asked->set_value(registry->strongStickIdentityAt(root)); },
+                    Qt::QueuedConnection);
+                asked.reset();
+                while (answer.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
+                    if (reads.interrupted()) {
+                        return std::nullopt;
+                    }
+                }
+                try {
+                    return answer.get();
+                } catch (const std::future_error &) {
+                    return std::nullopt;  // the registry went first
+                }
+            });
             SaveStickWatch stickWatch(speedRoot, writeKey);
             try {
                 save_activity::stage(QStringLiteral("worker: running the changes"));
@@ -2480,7 +2506,10 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
         while (said.endsWith(QLatin1Char('.'))) {
             said.chop(1);
         }
-        said += QStringLiteral(". Your changes were not saved and are still staged.");
+        // Once: a refusal may have said so itself.
+        static const QRegularExpression SaysStaged(QStringLiteral("stays? staged|still staged"));
+        said += said.contains(SaysStaged) ? QStringLiteral(".")
+                                          : QStringLiteral(". Your changes were not saved and are still staged.");
     }
     QVariantMap summary = {{"written", 0},
                            {"total", pendingUnits()},

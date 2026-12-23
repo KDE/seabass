@@ -434,10 +434,8 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
 // ("/Contents/..."), read and tested as the save reads and tests them
 // (ImportTrackChange, anlzNamesPlace): empty when they can, or when there
 // are none to take. The save would refuse the track, and with it the
-// whole batch, so the row says so now. `stamp`: what was read, for the
-// save to compare (StickTrackSource::analysisStamp).
-std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes,
-                            std::string &stamp)
+// whole batch, so the row says so now.
+std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes)
 {
     if (source.analysisFile.empty()) {
         return {};
@@ -449,7 +447,6 @@ std::string analysisRefusal(const StickTrackSource &source, const std::string &s
     if (!error.empty()) {
         return "its analysis file on this stick cannot be read (" + error + ")";
     }
-    stamp = read ? analysisFilesStamp(read->anlzFiles) : std::string();
     if (!read || !read->anlzFiles.contains("DAT")) {
         return {};
     }
@@ -583,14 +580,67 @@ std::map<std::string, infrastructure::UndoFingerprint> databasesNow(const std::s
     return prints;
 }
 
-// The stick's tracks as they are now, past every cache: an edit may keep a
-// file's size and time. `libraries`: those it had, each to be there still.
+// So that the next read of that stick is of its files: an edit may keep a
+// file's size and time, or be in a database's log alone. A page reading
+// there now finishes its own read, which is not kept.
+void forgetWhatWasRead(const std::string &libraryPath)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(pathFromUtf8(libraryPath).parent_path()));
+    infrastructure::StickReadSnapshots::instance().forget();
+}
+
+// StickTrackSource::analysisStamp of files that could not be read: never
+// what a save finds.
+constexpr const char *NotStamped = "not read";
+
+std::string analysisStampNow(const std::string &libraryPath, const std::string &analysisFile)
+{
+    std::string error;
+    const auto read = infrastructure::local::readAnlzAnalysisForBackup(
+        pathFromUtf8(catalogPathForFormat(libraryPath, "rekordbox")), infrastructure::local::AnalysisLibraryRekordbox,
+        analysisFile, 0, &error, true);
+    return !error.empty() ? NotStamped : analysisFilesStamp(read ? read->anlzFiles : std::map<std::string, std::string>());
+}
+
+// The stick's databases and the analysis files of the playlist's tracks as
+// they are, before a cue or a field is read from them: a write since then
+// is one the save sees, whether the rows have it or not, and at worst it
+// reads the tracks a second time. Which files those are is asked of the
+// libraries as last read, cached or not: a file missing here is NotStamped.
+void stampBeforeReading(StickSourceMoment &moment, const std::string &libraryPath, const std::string &playlist,
+                        const application::CancellationToken &cancel)
+{
+    moment.databases = databasesNow(libraryPath);
+    const StickCatalogRead guess = readAllStickCatalogTracks(libraryPath, cancel);
+    cancel.throwIfCancelled();
+    for (const domain::Track &track : allRows(guess.catalogs)) {
+        if (!track.analysisFile.empty()
+            && std::any_of(track.playlists.begin(), track.playlists.end(),
+                           [&](const domain::PlaylistMembership &in) { return in.name == playlist; })  // path-ok: with the titles, once read
+            && !moment.analysisFiles.contains(track.analysisFile)) {
+            cancel.throwIfCancelled();
+            moment.analysisFiles.emplace(track.analysisFile, analysisStampNow(libraryPath, track.analysisFile));
+        }
+    }
+}
+
+// Whether the stick is still as `earlier` found it before reading.
+bool stillAsRead(const StickSourceMoment &earlier, const std::string &libraryPath, const application::CancellationToken &cancel)
+{
+    return !earlier.changed()
+        && std::all_of(earlier.analysisFiles.begin(), earlier.analysisFiles.end(), [&](const auto &one) {
+               cancel.throwIfCancelled();
+               return one.second != NotStamped && one.second == analysisStampNow(libraryPath, one.first);
+           });
+}
+
+// The stick's tracks as they are now. `libraries`: those it had, each to be
+// there still.
 StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::vector<std::string> &libraries,
                                     const QString &pioneerRoot, const QString &enginePath,
                                     const application::CancellationToken &cancel)
 {
-    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(pathFromUtf8(libraryPath).parent_path()));
-    infrastructure::StickReadSnapshots::instance().forget();
+    forgetWhatWasRead(libraryPath);
     application::NullProgressReporter quiet;
     const StickCatalogRead read = readAllStickCatalogs(libraryPath, quiet, cancel);
     cancel.throwIfCancelled();
@@ -604,6 +654,9 @@ StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::v
     }
     StickSourceMoment::Tracks tracks;
     if (!missing.empty()) {
+        for (std::string &format : missing) {
+            format = domain::catalogDisplayName(format);
+        }
         tracks.error = "its library in " + joined(missing);
         return tracks;
     }
@@ -640,10 +693,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // setStickSource), or a restore of A, or another program, wrote them
     // in between and the fields read may not belong to the files noted
     // (#342).
-    // And by content, for the save, which may come much later (#371).
+    // And by content, for the save, which may come much later (#371): first
+    // the stamps, then the caches let go, then the read, so that no row is
+    // older than its stamp.
     const auto moment = std::make_shared<StickSourceMoment>();
-    moment->databases = databasesNow(sourceLibrary);
+    prepared.moment = moment;
     const std::string sourceCatalogsBefore = catalogFilesStamp(sourceLibrary);
+    if (request.earlier && stillAsRead(*request.earlier, sourceLibrary, cancel)) {
+        moment->databases = request.earlier->databases;
+        moment->analysisFiles = request.earlier->analysisFiles;
+    } else {
+        stampBeforeReading(*moment, sourceLibrary, request.playlist, cancel);
+        forgetWhatWasRead(sourceLibrary);
+    }
     application::NullProgressReporter quiet;
     const StickCatalogRead source = readAllStickCatalogs(sourceLibrary, quiet, cancel);
     cancel.throwIfCancelled();
@@ -1113,7 +1175,6 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                          sourceEngine](const application::CancellationToken &now) {
         return tracksNow(sourceLibrary, libraries, sourcePioneer, sourceEngine, now);
     };
-    std::map<std::string, std::string> analysisStamps;
     std::vector<domain::ImportFile> files;
     for (const std::string &file : toCopy) {
         cancel.throwIfCancelled();
@@ -1203,7 +1264,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         cancel.throwIfCancelled();
         if (const std::string refusal = analysisRefusal(stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine),
-                                                        "/" + place, entry.offered.file.fileSizeBytes, analysisStamps[file]);
+                                                        "/" + place, entry.offered.file.fileSizeBytes);
             !refusal.empty()) {
             notCopied[file] = refusal;
             continue;
@@ -1330,7 +1391,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine);
         from.moment = moment;
-        from.analysisStamp = analysisStamps[file];
+        const auto stamp = moment->analysisFiles.find(from.analysisFile);
+        from.analysisStamp = from.analysisFile.empty()              ? std::string()
+                             : stamp == moment->analysisFiles.end() ? NotStamped
+                                                                    : stamp->second;
         return from;
     };
 

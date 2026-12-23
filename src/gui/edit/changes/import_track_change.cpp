@@ -630,6 +630,20 @@ QString stickSourceUnreadable(const std::string &why)
         .arg(QString::fromStdString(why));
 }
 
+QString stickSourceReplaced(const QString &staged, const QString &now)
+{
+    if (staged.isEmpty() || now == staged) {
+        return {};
+    }
+    if (!now.isEmpty()) {
+        return stickSourceUnreadable("another stick is in its place");
+    }
+    return QStringLiteral("Seabass can no longer tell whether the stick these tracks are copied from is the one the "
+                          "export was prepared from, so nothing was written and the export stays staged. Plug that "
+                          "stick in again, or open it again if it is a folder, then press Save again. If Seabass "
+                          "still cannot tell, discard these changes and export the playlist again.");
+}
+
 std::string analysisFilesStamp(const std::map<std::string, std::string> &files)
 {
     std::string stamp;
@@ -827,14 +841,28 @@ struct SourceNow
 {
     // Read again, as something there changed: every track is taken from it.
     std::optional<StickSourceMoment::Tracks> tracks;
+    // Why nothing can be taken from it at all, in words for the person.
+    QString refusal;
     // The imports of this save from there, and those left out so far.
     int imports = 0;
     int leftOut = 0;
-    void readAgain(const StickSourceMoment &moment, SaveContext &ctx)
+    void askWhichStick(const StickSourceMoment &moment, const SaveContext &ctx)
+    {
+        if (moment.stick.strongId.isEmpty()) {
+            return;
+        }
+        if (const std::optional<QString> now = ctx.stickIdentityAt(moment.stick.root)) {
+            refusal = stickSourceReplaced(moment.stick.strongId, *now);
+        }
+    }
+    void readAgain(const StickSourceMoment &moment, SaveContext &ctx, const application::CancellationToken &cancel)
     {
         ctx.log().record(std::string(Label) + ": the stick the tracks are copied from changed since the export was "
                          "prepared; its cue points and details are read again");
-        tracks = moment.readAgain(ctx.cancel());
+        tracks = moment.readAgain(cancel);
+        if (!tracks->error.empty()) {
+            refusal = stickSourceUnreadable(tracks->error);
+        }
     }
 };
 
@@ -845,12 +873,23 @@ SourceNow &sourceNow(SaveContext &ctx, const StickSourceMoment &moment)
         auto now = std::make_unique<SourceNow>();
         // Compared once, at the start: nothing else writes to a stick while
         // Seabass does, and holdLibraryReads() keeps Seabass's own saves
-        // of that stick out until this one is over.
-        if (moment.changed()) {
-            now->readAgain(moment, ctx);
+        // of that stick out until this one is over. The stick itself is
+        // asked for here and not only as Save is pressed: the save may
+        // have waited for its own stick since.
+        now->askWhichStick(moment, ctx);
+        if (now->refusal.isEmpty() && moment.changed()) {
+            now->readAgain(moment, ctx, ctx.cancel());
         }
         return now;
     });
+}
+
+// Said once, by the read a cancel ended.
+void noteCancelledRead(SaveContext &ctx)
+{
+    ctx.addSummaryNote(QStringLiteral("You pressed Cancel while Seabass read the stick the tracks come from once more, "
+                                      "as it had changed. The tracks not copied yet are still staged: press Save to go "
+                                      "on with them, or discard them."));
 }
 
 constexpr const char *LeftOutKey = "track-import-left-out";
@@ -931,9 +970,10 @@ QString ImportTrackChange::refusalBeforeSave(SaveContext &ctx)
     try {
         SourceNow &now = sourceNow(ctx, *m_stickSource->moment);
         ++now.imports;
-        return now.tracks && !now.tracks->error.empty() ? stickSourceUnreadable(now.tracks->error) : QString();
+        return now.refusal;
     } catch (const application::OperationCancelled &) {
-        return {};  // the save's own cancel check ends it, before the first change
+        noteCancelledRead(ctx);
+        return {};  // the loop asks for a cancel next
     } catch (const std::exception &e) {
         return stickSourceUnreadable(e.what());
     }
@@ -1033,8 +1073,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     const QString goneThere = QStringLiteral("it is no longer in a library of the stick it comes from");
     if (moment) {
         const SourceNow &now = sourceNow(ctx, *moment);
-        if (now.tracks && !now.tracks->error.empty()) {
-            return ChangeOutcome::failure(stickSourceUnreadable(now.tracks->error));
+        if (!now.refusal.isEmpty()) {
+            return ChangeOutcome::failure(now.refusal);
         }
         if (now.tracks && !takeFromSecondRead(*now.tracks)) {
             return leaveOut(goneThere);
@@ -1258,9 +1298,20 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 || analysisFilesStamp(stickAnlz ? stickAnlz->anlzFiles : std::map<std::string, std::string>())
                        != stickSource->analysisStamp)) {
             SourceNow &now = sourceNow(ctx, *moment);
-            now.readAgain(*moment, ctx);
-            if (!now.tracks->error.empty()) {
-                return ChangeOutcome::failure(stickSourceUnreadable(now.tracks->error));
+            now.askWhichStick(*moment, ctx);
+            if (now.refusal.isEmpty()) {
+                // Nothing of the track is written yet, so a cancel stops
+                // here; not where the playlist made for it is, which would
+                // stay empty.
+                try {
+                    now.readAgain(*moment, ctx, ctx.unitBegun() ? application::CancellationToken::none() : ctx.cancel());
+                } catch (const application::OperationCancelled &) {
+                    noteCancelledRead(ctx);
+                    return ChangeOutcome::cancel();
+                }
+            }
+            if (!now.refusal.isEmpty()) {
+                return ChangeOutcome::failure(now.refusal);
             }
             if (!takeFromSecondRead(*now.tracks)) {
                 return leaveOut(goneThere);

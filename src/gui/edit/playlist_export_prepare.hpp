@@ -64,6 +64,10 @@ struct PlaylistExportRequest
     // A's mount point and strong id, for the save to tell it from another
     // stick put in its place.
     PendingChange::SourceStick sourceStick;
+    // What the last run for this playlist read
+    // (PreparedPlaylistExport::moment): while that stick is as it was, an
+    // answer given on the page reads nothing there again.
+    std::shared_ptr<const StickSourceMoment> earlier;
     // The playlist on A, by the name Browse lists it under (the one its
     // menu was opened on). Only looked up whole in A's libraries, never
     // cut at a "/": preparing finds the one node of that name and goes on
@@ -138,6 +142,8 @@ struct PlaylistExportRow
 
 struct PreparedPlaylistExport
 {
+    // Set once the source stick was read.
+    std::shared_ptr<const StickSourceMoment> moment;
     // Why nothing can be exported at all, in words for the person. Empty
     // otherwise.
     std::string refusal;

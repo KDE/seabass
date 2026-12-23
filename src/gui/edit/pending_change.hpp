@@ -75,11 +75,16 @@ struct ChangeOutcome
     // save did keeps it as not done (SaveLoopResult::leftAloneIds,
     // RecordRekordboxBaselineChange), so it is offered again.
     bool leftAlone = false;
+    // The save's Cancel stopped it before it wrote anything: it stays
+    // staged, and the save ends as one cancelled just before it. Only for a
+    // change no part of whose unit has landed (SaveContext::unitBegun()).
+    bool cancelled = false;
 
-    static ChangeOutcome success() { return {true, {}, false, false}; }
-    static ChangeOutcome skip() { return {true, {}, true, false}; }
-    static ChangeOutcome leaveAlone() { return {true, {}, true, true}; }
-    static ChangeOutcome failure(QString error) { return {false, std::move(error), false, false}; }
+    static ChangeOutcome success() { return {true, {}, false, false, false}; }
+    static ChangeOutcome skip() { return {true, {}, true, false, false}; }
+    static ChangeOutcome leaveAlone() { return {true, {}, true, true, false}; }
+    static ChangeOutcome failure(QString error) { return {false, std::move(error), false, false, false}; }
+    static ChangeOutcome cancel() { return {true, {}, false, false, true}; }
 };
 
 // One staged edit to a library: exactly what one Save step writes. The

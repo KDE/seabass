@@ -374,6 +374,9 @@ bool PlaylistExportController::start()
 
 void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
 {
+    if (prepared.moment) {
+        m_request.earlier = prepared.moment;
+    }
     // The sticks may have changed places while the run read them.
     if (!targetIsThere()) {
         dropStaged();

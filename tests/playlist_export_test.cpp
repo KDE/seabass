@@ -68,6 +68,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -79,8 +80,10 @@
 
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
 #include "domain/imported_track.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
+#include "domain/sync_planning.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -1416,7 +1419,8 @@ int main(int argc, char **argv)
     // The export of `playlist` to B, which has none of its tracks, as a new
     // playlist `name`, or into the one B has: prepared and staged, to be
     // saved after A has changed (#371).
-    const auto staged = [&](bool intoTheOneThere = false) {
+    // `afterRead`: called in the last run, once A's libraries are read.
+    const auto staged = [&](bool intoTheOneThere = false, const std::function<void()> &afterRead = nullptr) {
         PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
         request.choices.existing = intoTheOneThere ? PlaylistExportChoices::Existing::AddMissing
                                                    : PlaylistExportChoices::Existing::Ask;
@@ -1426,6 +1430,7 @@ int main(int argc, char **argv)
                 request.choices.unsure[row.sourceFile] = "copy";
             }
         }
+        request.afterSourceReadForTesting = afterRead;
         ready = prepare(request, b);
         require(ready.refusal.empty() && ready.staged, "the export is staged: " + ready.refusal);
         return ready;
@@ -1450,6 +1455,21 @@ int main(int argc, char **argv)
                                             QStringLiteral("T"))},
             a.pioneerPath(), a.enginePath());
         require(done.error.isEmpty() && done.skippedIds.isEmpty(), "A's track gets a cue: " + done.error.toStdString());
+    };
+    const auto putBack = [](const fs::path &file, const std::string &bytes) {
+        const fs::path beside = file.parent_path() / "put-back";
+        std::ofstream(beside, std::ios::binary) << bytes;
+        fs::rename(beside, file);
+    };
+    // A cue in the track's analysis file alone, as a player writes one: the
+    // databases stay byte for byte as they were.
+    const auto cueInAnalysisOnA = [&](const std::string &place, double at, int slot) {
+        const auto was = databaseBytes(a);
+        cueOnA(place, at, slot);
+        putBack(a.pioneer / "rekordbox" / "export.pdb", was.at("export.pdb"));
+        putBack(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer))),
+                was.at("exportLibrary.db"));
+        require(databaseBytes(a) == was, "A's databases are as they were");
     };
     // B's three rows of the track against A's export.pdb row now.
     const auto expectAsOnA = [&](const std::string &place, const std::string &when) {
@@ -1571,17 +1591,7 @@ int main(int argc, char **argv)
     {
         bareAgain();
         const PreparedPlaylistExport ready = staged();
-        const auto was = databaseBytes(a);
-        cueOnA(second, 8765.0, 6);
-        const auto putBack = [](const fs::path &file, const std::string &bytes) {
-            const fs::path beside = file.parent_path() / "put-back";
-            std::ofstream(beside, std::ios::binary) << bytes;
-            fs::rename(beside, file);
-        };
-        putBack(a.pioneer / "rekordbox" / "export.pdb", was.at("export.pdb"));
-        putBack(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer))),
-                was.at("exportLibrary.db"));
-        require(databaseBytes(a) == was, "22: A's databases are as they were");
+        cueInAnalysisOnA(second, 8765.0, 6);
         const auto done = saveOnB(ready);
         expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "22: it saves: " + done.error.toStdString());
         expectAsOnA(second, "22");
@@ -1779,14 +1789,214 @@ int main(int argc, char **argv)
         fs::rename(pdbAway, pdb);
         refused(damaged, "26 a folder in export.pdb's place");
         refused(garbage, "26 a damaged export.pdb");
+        const fs::path db = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer)));
+        const std::string dbWas = testing::fileBytes(db);
+        std::ofstream(db, std::ios::binary) << std::string(100, 'x');
+        const auto otherOne = saveOnB(ready);
+        std::ofstream(db, std::ios::binary) << dbWas;
+        refused(otherOne, "26 a damaged exportLibrary.db");
+        expect(otherOne.error.contains("its library in " + QString::fromStdString(domain::catalogDisplayName("onelibrary"))),
+               "26: the library by the name the person knows: " + otherOne.error.toStdString());
         const auto later = saveOnB(ready);
         expect(later.error.isEmpty() && later.skippedIds.isEmpty(), "26: A back, it saves: " + later.error.toStdString());
         expectPlaylistOnB(playlist, inOrder, "26");
     }
     std::cout << "case 26 (A unreadable as a whole: nothing written, saved once A is back) done\n";
 
+    // 27. A page has A's libraries cached, then another program commits to
+    //     exportLibrary.db's log, the file itself as it was: the export
+    //     takes what is there now, not the cached rows.
+    {
+        bareAgain();
+        const std::string third = inOrder[2];
+        const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer));
+        const infrastructure::onelibrary::SqlCipherLibrary lib;
+        infrastructure::onelibrary::SqlCipherDb log(lib, db, /*readOnly=*/false);
+        log.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+        log.exec("PRAGMA journal_mode=WAL;");
+        log.exec("PRAGMA wal_autocheckpoint=0;");
+        const auto comments = [&](const std::string &comment) {
+            log.exec("UPDATE content SET djComment = '" + comment + "' WHERE path = '/" + third + "';");
+        };
+        comments("");
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        const StickCatalogRead warm = readAllStickCatalogs(pathToUtf8(a.pioneer), application::NullProgressReporter::instance(),
+                                                           application::CancellationToken::none());
+        require(warm.failed.empty(), "27: A is cached");
+        const std::string bytes = testing::fileBytes(pathFromUtf8(db));
+        const auto time = fs::last_write_time(pathFromUtf8(db));
+        comments("in the log alone");
+        require(testing::fileBytes(pathFromUtf8(db)) == bytes && fs::last_write_time(pathFromUtf8(db)) == time,
+                "27: only the log of exportLibrary.db changed");
+        const PreparedPlaylistExport ready = staged();
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "27: it saves: " + done.error.toStdString());
+        const Libraries now = readBack(b);
+        for (const auto &[tracks, library] : {std::pair{&now.rekordbox, "export.pdb"}, std::pair{&now.oneLibrary, "OneLibrary"},
+                                              std::pair{&now.engine, "Engine DJ"}}) {
+            const auto rows = byPlace(*tracks, b.root);
+            const auto row = rows.find(key(third));
+            expect(row != rows.end() && row->second.front()->comment == "in the log alone",
+                   std::string("27: ") + library + " has the comment A has now, not \""
+                       + (row == rows.end() ? std::string("no row") : row->second.front()->comment) + "\"");
+        }
+        comments("");
+        log.exec("PRAGMA journal_mode=DELETE;");
+    }
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+    std::cout << "case 27 (A cached, then changed in a database's log alone: seen as the export is staged) done\n";
+
+    // 28. An analysis file of A rewritten while the export is prepared,
+    //     after its cues were read: B gets the cues that go with it.
+    {
+        bareAgain();
+        const domain::Track row = *byPlace(readBack(a).rekordbox, a.root).at(key(second)).front();
+        const fs::path folder = (a.root / pathFromUtf8(row.analysisFile).relative_path()).parent_path();
+        const auto filesNow = [&] {
+            std::map<fs::path, std::string> files;
+            for (const auto &entry : fs::directory_iterator(folder)) {
+                files[entry.path()] = testing::fileBytes(entry.path());
+            }
+            return files;
+        };
+        const auto before = filesNow();
+        cueInAnalysisOnA(second, 5678.0, 5);
+        const auto after = filesNow();
+        require(before != after, "28: the cue is in the analysis files");
+        const auto write = [&](const std::map<fs::path, std::string> &files) {
+            for (const auto &[file, bytes] : files) {
+                putBack(file, bytes);
+            }
+        };
+        write(before);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        const PreparedPlaylistExport ready = staged(false, [&] { write(after); });
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "28: it saves: " + done.error.toStdString());
+        expectAsOnA(second, "28");
+    }
+    std::cout << "case 28 (an analysis file rewritten between its cues and its stamp: seen) done\n";
+
+    // Saves to B, Cancel pressed as A is read a second time.
+    const auto saveCancelled = [&](const std::vector<std::shared_ptr<PendingChange>> &changes) {
+        application::CancellationToken token;
+        int pressed = 0;
+        LibraryCatalogCache cache(
+            [&, real = LibraryCatalogCache::realStageForTesting()](
+                LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+                std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                application::ProgressReporter &progress, application::CancellationToken cancel) {
+                if (application::pathIsAtOrUnder(path, pathToUtf8(a.root))) {
+                    ++pressed;
+                    token.cancel();
+                }
+                real(stage, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(&cache);
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, b.pioneerPath(), b.enginePath());
+        const SaveLoopResult done = runSaveLoop(changes, ctx);
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        require(pressed > 0, "Cancel was pressed during a second read of A");
+        return done;
+    };
+    const auto saysItIsStaged = [](const SaveLoopResult &done) {
+        return done.notes.size() == 1 && done.notes.front().contains(QStringLiteral("still staged"));
+    };
+    const auto rest = [](const PreparedPlaylistExport &ready, const SaveLoopResult &done) {
+        std::vector<std::shared_ptr<PendingChange>> left;
+        for (const auto &change : ready.staging.changes) {
+            if (!done.appliedIds.contains(change->id())) {
+                left.push_back(change);
+            }
+        }
+        return left;
+    };
+
+    // 29. Cancel during a second read: a cancel, with words of its own, and
+    //     never a failure. Before the first write nothing is written;
+    //     between tracks the ones before it stay, as with any cancel;
+    //     once the playlist is made, the track it was made for still lands.
+    {
+        bareAgain();
+        PreparedPlaylistExport ready = staged();
+        const auto bWas = databaseBytes(b);
+        commentOnA(first, "before a cancel");
+        const auto atStart = saveCancelled(ready.staging.changes);
+        expect(atStart.cancelled && atStart.error.isEmpty() && atStart.appliedIds.isEmpty() && atStart.backups.empty(),
+               "29a: cancelled, nothing applied: " + atStart.error.toStdString());
+        expect(saysItIsStaged(atStart), "29a: and says what happened: " + atStart.notes.join(QStringLiteral(" | ")).toStdString());
+        expect(databaseBytes(b) == bWas && !fs::exists(b.root / pathFromUtf8(first)), "29a: B is as it was");
+        const auto later = saveOnB(ready);
+        expect(later.error.isEmpty(), "29a: saved later: " + later.error.toStdString());
+        expectPlaylistOnB(playlist, inOrder, "29a");
+        expectAsOnA(first, "29a");
+
+        bareAgain();
+        ready = staged();
+        cueInAnalysisOnA(second, 1357.0, 4);
+        const auto between = saveCancelled(ready.staging.changes);
+        expect(between.cancelled && between.error.isEmpty() && !between.rolledBack,
+               "29b: a cancel, not a failure: " + between.error.toStdString());
+        expect(saysItIsStaged(between), "29b: and says what happened: " + between.notes.join(QStringLiteral(" | ")).toStdString());
+        expectPlaylistOnB(playlist, {first}, "29b");
+        expect(!fs::exists(b.root / pathFromUtf8(second)), "29b: no file of the track it stopped at");
+        const auto others = testing::saveChanges(rest(ready, between), b.pioneerPath(), b.enginePath());
+        expect(others.error.isEmpty() && others.skippedIds.isEmpty(), "29b: the rest saved: " + others.error.toStdString());
+        expectPlaylistOnB(playlist, inOrder, "29b, the rest");
+        expectAsOnA(second, "29b, the rest");
+
+        bareAgain();
+        ready = staged();
+        cueInAnalysisOnA(first, 2468.0, 3);
+        const auto made = saveCancelled(ready.staging.changes);
+        expect(made.cancelled && made.error.isEmpty() && !made.rolledBack,
+               "29c: after the playlist was made, a cancel: " + made.error.toStdString());
+        expectPlaylistOnB(playlist, {first}, "29c");
+        expectAsOnA(first, "29c");
+        const auto last = testing::saveChanges(rest(ready, made), b.pioneerPath(), b.enginePath());
+        expect(last.error.isEmpty() && last.skippedIds.isEmpty(), "29c: the rest saved: " + last.error.toStdString());
+        expectPlaylistOnB(playlist, inOrder, "29c, the rest");
+    }
+    std::cout << "case 29 (Cancel during a second read of A: a cancel, the rest still staged) done\n";
+
+    // 30. An answer given on the page: with A as the last run found it, its
+    //     libraries are not read again; an analysis file rewritten since,
+    //     and they are.
+    {
+        bareAgain();
+        PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+        PreparedPlaylistExport ready = prepare(request, b);
+        require(ready.moment != nullptr, "30: the run says what it read");
+        int cueReads = 0;
+        LibraryCatalogCache cache(
+            [&, real = LibraryCatalogCache::realStageForTesting()](
+                LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+                std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                application::ProgressReporter &progress, application::CancellationToken cancel) {
+                cueReads += application::pathIsAtOrUnder(path, pathToUtf8(a.root)) && stage != LibraryCatalogCache::Detail::Tracks;
+                real(stage, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(&cache);
+        const auto readsInARun = [&] {
+            cueReads = 0;
+            request.earlier = ready.moment;
+            ready = prepare(request, b);
+            return cueReads;
+        };
+        readsInARun();  // this cache is new: it holds nothing yet
+        expect(readsInARun() == 0, "30: A as it was is not read again");
+        cueInAnalysisOnA(second, 4321.0, 2);
+        expect(readsInARun() > 0, "30: A with an analysis file rewritten is");
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
+    }
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+    std::cout << "case 30 (an answer on the page: A read again only where it changed) done\n";
+
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 26 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 30 failed\n";
         return 1;
     }
     return 0;

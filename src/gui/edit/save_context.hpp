@@ -259,6 +259,23 @@ public:
     // what the filesystem answered.
     void setStickWentAway(std::function<bool()> check) { m_stickWentAway = std::move(check); }
     bool stickWentAway() const { return m_stickWentAway && m_stickWentAway(); }
+    // The strong id of the stick at that place now, "" for one not known
+    // for certain; nullopt where nobody can say (no lookup set, or the save
+    // is being ended). Asked from the save's thread; the stick list lives
+    // on the GUI thread, so the session's lookup asks it there.
+    void setStickIdentityLookup(std::function<std::optional<QString>(const QString &root)> lookup)
+    {
+        m_stickIdentityLookup = std::move(lookup);
+    }
+    std::optional<QString> stickIdentityAt(const QString &root) const
+    {
+        return m_stickIdentityLookup ? m_stickIdentityLookup(root) : std::nullopt;
+    }
+    // Whether another part of the unit of the change running has landed
+    // (PendingChange::unitKeys()), so that this one lands as well, a cancel
+    // or not. Set by runSaveLoop().
+    void setUnitBegun(std::function<bool()> begun) { m_unitBegun = std::move(begun); }
+    bool unitBegun() const { return m_unitBegun && m_unitBegun(); }
     // Test seam: the version that measures reads `space` instead. A test
     // whose saves must keep their records (save_backup_discard_under_lock_test's
     // setup) would otherwise see them released whenever the disk its
@@ -967,6 +984,8 @@ private:
     bool m_wentOverAYes = false;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
+    std::function<std::optional<QString>(const QString &)> m_stickIdentityLookup;
+    std::function<bool()> m_unitBegun;
     // Engine databases this save may write in place. Noted when the save
     // is gone (declared before m_wholeSaveShared and m_shared, so after
     // every writer closed and any roll back), whether it succeeded or not.

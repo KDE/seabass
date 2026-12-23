@@ -623,6 +623,23 @@ struct Stick
     }
 };
 
+// Copies from another stick, which is not there any more once Carry On
+// has put this one back.
+class CopiesFromChange : public LineChange
+{
+public:
+    explicit CopiesFromChange(const Stick &stick) : LineChange(stick.files(), true), m_stick(stick) {}
+    SourceStick sourceStick() const override
+    {
+        const bool putBack = pulledOnce && m_stick.lines() == std::vector<int>{0, 0, 0};
+        return putBack ? SourceStick{QStringLiteral("/the other one"), QStringLiteral("uuid-other")} : SourceStick{};
+    }
+    static inline bool pulledOnce = false;
+
+private:
+    const Stick &m_stick;
+};
+
 std::string said(const std::vector<int> &counts)
 {
     std::string out;
@@ -1622,6 +1639,30 @@ int main(int argc, char **argv)
             check(saved.value("error").toString().isEmpty() && session->pendingCount() == 0,
                   "case 18h: Save again saves over it: " + saved.value("error").toString().toStdString());
             std::cout << "case 18h (Carry On with a record gone: one way on, and it works) done\n";
+        }
+        // 18k. Carry On puts back, then the save is refused as the stick it
+        // copies from is another one: "still staged" is said once.
+        {
+            Stick stick(scratch / "eighteen-k");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-18k"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            CopiesFromChange::pulledOnce = false;
+            session->stage(std::make_unique<CopiesFromChange>(stick));
+            session->save();
+            finishOne(finished);
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            CopiesFromChange::pulledOnce = true;
+            const QString error = carryOn(session).value("error").toString();
+            check(error == QStringLiteral("The stick these tracks are copied from could not be read (another stick is in "
+                                          "its place), so nothing was written and the export stays staged. Put that stick "
+                                          "back or check it, then press Save again."),
+                  "case 18k: said once that it stays staged: " + error.toStdString());
+            check(stick.asBefore() && session->pendingCount() == 1, "case 18k: put back, the change still staged");
+            session->discard();
+            std::cout << "case 18k (Carry On, the stick copied from another one: said once) done\n";
         }
         // 18i. As 15h, then Discard and Undo Last Save: the cut-off save is
         // still half on the stick (its tree line in one stand-in only), and

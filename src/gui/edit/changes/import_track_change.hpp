@@ -355,17 +355,23 @@ struct StickTrackSource
     // What the save compares the above with (StickSourceMoment); without
     // it the save takes the above as it is.
     std::shared_ptr<const StickSourceMoment> moment;
-    // analysisFilesStamp() of the analysis files when the above was read.
+    // analysisFilesStamp() of the analysis files, taken before the above
+    // was read.
     std::string analysisStamp;
 
     // `track` with the fields above put over its own.
     domain::ImportedTrack fieldsOver(domain::ImportedTrack track) const;
 };
 
-// The other stick as an export read it, one for all tracks of the export
+// The other stick as an export read it, shared by all tracks of the export
 // (#371). The save reads a track's analysis files and Engine analysis there
 // itself, so its cues and fields have to be of that same moment: the save
 // compares, and where something changed takes them from a second read.
+//
+// One moment is per track, not per export: a second read made halfway
+// through a save, for a track whose analysis files changed, serves that
+// track and those after it. The tracks written before it keep the first
+// read, each still whole in itself.
 //
 // Between that comparison and the save's last read Seabass writes nothing
 // there: a save is refused by EditSessionRegistry::holdLibraryReads(), held
@@ -378,6 +384,9 @@ struct StickSourceMoment
     std::map<std::string, infrastructure::UndoFingerprint> databases;
     // Whether one of them is not as it was, or cannot be read to tell.
     bool changed() const;
+    // analysisFilesStamp() of the playlist's analysis files, by the name
+    // the libraries give them, taken before the first read too.
+    std::map<std::string, std::string> analysisFiles;
     // The tracks there now, by application::normalizedPathKey() of their
     // file; or why the stick's libraries cannot be read. Never cached.
     struct Tracks
@@ -387,7 +396,8 @@ struct StickSourceMoment
     };
     std::function<Tracks(const application::CancellationToken &)> readAgain;
     // Which stick it was: another one in its place is not read
-    // (LibraryEditSession::saveRefusal).
+    // (stickSourceReplaced(); LibraryEditSession::saveRefusal() asks as Save
+    // is pressed, the save itself before each read of the libraries there).
     PendingChange::SourceStick stick;
     // The playlist gets tracks the target has already too: it is not left
     // empty when every import is left out.
@@ -398,6 +408,11 @@ struct StickSourceMoment
 };
 // What a save says when that stick cannot be read as a whole.
 QString stickSourceUnreadable(const std::string &why);
+// Why the stick there now (`now`, its strong id) is not taken for the one
+// the tracks were read from (`staged`); empty when it may be. One never
+// known for certain is not asked about (#114); one that was, and is not
+// now, may be any stick.
+QString stickSourceReplaced(const QString &staged, const QString &now);
 // The analysis files as read (BackedUpAnalysis::anlzFiles), as one hash.
 std::string analysisFilesStamp(const std::map<std::string, std::string> &files);
 

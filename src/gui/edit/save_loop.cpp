@@ -216,6 +216,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (result.error = change->refusalBeforeSave(ctx); !result.error.isEmpty()) {
             return result;
         }
+        // Cancelled while they were asked: nothing is written, and the undo
+        // copy is not begun.
+        if (ctx.cancel().cancelled()) {
+            result.cancelled = true;
+            result.notes = ctx.summaryNotes();
+            return result;
+        }
     }
 
     // Everything that can say what it will overwrite is backed up before
@@ -493,7 +500,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             QElapsedTimer applyTimer;
             applyTimer.start();
             ctx.beginChange(declaredByChange[index]);
+            ctx.setUnitBegun([&] { return sharesAKey(change->unitKeys(), landedKeys); });
             outcome = change->apply(ctx);
+            ctx.setUnitBegun({});
             if (outcome.ok) {
                 ctx.noteChangeMeasured(static_cast<double>(applyTimer.nsecsElapsed()) / 1e9);
             }
@@ -597,6 +606,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // finish hooks have closed what they hold).
             ctx.markSaveFailed();
             break;
+        }
+        if (outcome.cancelled) {
+            ctx.endChange(false);
+            result.cancelled = true;
+            finishesAUnit = changesACancelLetsLand(landedKeys, changes, index + 1);
+            continue;
         }
         // A change skipped over a damaged row was rolled back already, which
         // ended it.
