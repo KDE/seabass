@@ -5961,6 +5961,11 @@ if(TARGET seabass_edit)
     target_link_libraries(game_store_test PRIVATE Qt6::Core Qt6::Qml)
     add_test(NAME game_store_test COMMAND game_store_test)
 
+    add_executable(game_waiting_job_test tests/game_waiting_job_test.cpp src/gui/waiting_job.cpp)
+    target_include_directories(game_waiting_job_test PRIVATE src)
+    target_link_libraries(game_waiting_job_test PRIVATE Qt6::Core Qt6::Qml)
+    add_test(NAME game_waiting_job_test COMMAND game_waiting_job_test)
+
 # Joystick / gamepad: driven through SDL3's virtual devices, headless.
 if(SEABASS_HAVE_SDL3 AND TARGET Qt6::Test)
     add_executable(game_controller_test tests/game_controller_test.cpp src/gui/game_controller.cpp)

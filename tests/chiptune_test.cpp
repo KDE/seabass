@@ -75,7 +75,7 @@ int main()
         check(t.size() > static_cast<size_t>(kSampleRate), "level tune is longer than a second");
         check(!allZero(t), "level tune is not silent");
     }
-    for (const Effect e : {Effect::Pop, Effect::Pearl, Effect::Powerup, Effect::Hit, Effect::LevelEnd, Effect::Shoot, Effect::Select, Effect::GameOver, Effect::Blub}) {
+    for (const Effect e : {Effect::Pop, Effect::Pearl, Effect::Powerup, Effect::Hit, Effect::LevelEnd, Effect::Shoot, Effect::Select, Effect::GameOver, Effect::Blub, Effect::Tink, Effect::Done}) {
         check(!allZero(renderEffect(e)), "effect is not silent");
     }
 

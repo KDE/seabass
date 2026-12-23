@@ -69,7 +69,7 @@ int tuneCount();
 Tune titleTune();
 Tune levelTune(int level);
 
-enum class Effect { Pop, Pearl, Powerup, Hit, LevelEnd, Shoot, Select, GameOver, Blub, Tink };
+enum class Effect { Pop, Pearl, Powerup, Hit, LevelEnd, Shoot, Select, GameOver, Blub, Tink, Done };
 std::vector<int16_t> renderEffect(Effect effect, int sampleRate = kSampleRate);
 
 // The balance between the tune and the effects, applied in the mixer so a

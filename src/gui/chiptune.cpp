@@ -261,6 +261,13 @@ std::vector<int16_t> renderEffect(Effect effect, int sampleRate)
         }
         break;
     }
+    case Effect::Done:
+        // The job is finished: a bright rising arpeggio with a held top note.
+        for (const int midi : {G4, C5, E5}) {
+            append(renderNote(Wave::Square, noteFrequency(midi), 0.09, 0.4, 0.5, sampleRate));
+        }
+        append(renderNote(Wave::Square, noteFrequency(G5), 0.3, 0.4, 0.25, sampleRate));
+        break;
     case Effect::Tink:
         // A bubble bouncing off a shell: two short high pings.
         sweep(Wave::Square, 1900, 1700, 0.03, 0.35);
@@ -405,7 +412,7 @@ void GameAudio::playEffect(const QString &name)
         const char *name;
         Effect effect;
     } kEffects[] = {{"pop", Effect::Pop},       {"pearl", Effect::Pearl},       {"powerup", Effect::Powerup}, {"hit", Effect::Hit},
-                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}, {"blub", Effect::Blub}, {"tink", Effect::Tink}};
+                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}, {"blub", Effect::Blub}, {"tink", Effect::Tink}, {"jobdone", Effect::Done}};
     ensureSink();
     if (m_mixer.muted()) {
         return;

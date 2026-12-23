@@ -291,6 +291,8 @@ set(SEABASS_GUI_SOURCES
     game_arguments.cpp
     game_store.hpp
     game_store.cpp
+    waiting_job.hpp
+    waiting_job.cpp
     chiptune.hpp
     chiptune.cpp
     game_controller.hpp
