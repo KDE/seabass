@@ -1321,6 +1321,23 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         }
         fs::remove_all(stick.root);
     }
+    // w. #412: Engine's database cannot be read. A move that does not write
+    //    it goes through all the same, and no pairing is followed.
+    {
+        const std::string tag = "w: ";
+        CrateStick stick(pdbFixtures, olFixture, "lands-unread", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        stick.makeBoth("", "A", true);
+        (void)stick.save(stick.follow(crate));
+        check(stick.pairs().size() == 2, tag + "paired");
+        std::ofstream(stick.engine / "Database2" / "m.db", std::ios::binary | std::ios::trunc) << "not a database";
+        const auto result = stick.save(std::make_shared<MovePlaylistChange>(
+            pathToQString(stick.pioneer), pathToQString(stick.engine), crate, std::vector<std::string>{"A"}, std::string(),
+            stick.pioneerFormats()));
+        check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "moved: " + result.error.toStdString());
+        check(stick.pairs().empty(), tag + "no longer paired");
+        fs::remove_all(stick.root);
+    }
     // u. #411: Engine has a playlist at the child's own path. Its
     //    difference has no row, so the conflict names it, and says so when
     //    its tracks are not the child's.

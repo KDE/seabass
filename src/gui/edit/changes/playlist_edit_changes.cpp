@@ -5180,7 +5180,22 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession *session = existingFormatWriteSession(ctx, "engine", engine);
-            const auto engineLists = infrastructure::engine::listEnginePlaylists(session ? session->writeRoot() : engine);
+            // Read only for a pairing in what moves, and Engine is not written:
+            // one that cannot be read does not stop the move, nothing landed.
+            std::optional<std::vector<domain::EnginePlaylistInfo>> engineRead;
+            const auto engineLists = [&]() -> const std::vector<domain::EnginePlaylistInfo> & {
+                if (!engineRead) {
+                    try {
+                        engineRead =
+                            infrastructure::engine::listEnginePlaylists(session ? session->writeRoot() : engine);
+                    } catch (const std::exception &e) {
+                        engineRead.emplace();
+                        ctx.log().record("playlist-tree-move: Engine's playlists cannot be read, \"" + name
+                                         + "\" keeps no pairing: " + e.what());
+                    }
+                }
+                return *engineRead;
+            };
             const auto land = [&](const char *format, const MovePlan &plan, const std::vector<PioneerPlaylistNode> &tree) {
                 const auto paths = spelledPaths(tree);
                 for (const auto &pair : children->pairs) {
@@ -5193,7 +5208,8 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                         continue;
                     }
                     const std::string at = newPath + folder->second.substr(oldPath.size());
-                    if (std::any_of(engineLists.begin(), engineLists.end(), [&](const auto &list) {
+                    const auto &lists = engineLists();
+                    if (std::any_of(lists.begin(), lists.end(), [&](const auto &list) {
                             return list.path == at && (list.id == pair.engineId || pair.enginePath == at);
                         })) {
                         landed.emplace(std::pair{pair.format, pair.folderId}, at);
