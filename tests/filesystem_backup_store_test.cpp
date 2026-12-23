@@ -19,6 +19,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
@@ -919,7 +920,14 @@ int main()
         gone.target = db;
         gone.stickGone = [] { return true; };
         std::string failure;
-        seabass::infrastructure::settleForPutBack(gone, failure);
+        std::function<seabass::infrastructure::MayReplace()> stillSame;
+        // One that stops before it writes says nothing of an earlier file.
+        writeFile(root / "wal" / "exportLibrary.db-wal", "frames");
+        seabass::infrastructure::noteCouldNotLook();
+        assert(seabass::infrastructure::settleForPutBack(gone, failure, stillSame)
+               == seabass::infrastructure::PutBackPrepared::Failed);
+        assert(seabass::infrastructure::whyNotWritten() == "it could not be written");
+        fs::remove(root / "wal" / "exportLibrary.db-wal");
         assert(fs::exists(leftWhole) && fs::exists(leftHalf) && "a stick that is gone is not touched");
         writeFile(db, "generation 3");
         assert(store.restore(record.id) && readFile(db) == "generation 1");

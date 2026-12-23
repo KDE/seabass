@@ -237,6 +237,9 @@ std::string lastReplaceNote();
 std::string whyNotWritten();
 // Nothing was put over a file because it could not be looked at first.
 void noteCouldNotLook();
+// For a step that may fail before it writes anything: whyNotWritten() and
+// lastReplaceNote() say nothing of an earlier file then.
+void forgetWhyNotWritten();
 
 // For tests: whether somebody has the file open. It is then refused as
 // Windows refuses it.

@@ -155,6 +155,7 @@ void setSettleForPutBackHooksForTesting(std::function<void(const std::string &db
 PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &failure,
                                  std::function<MayReplace()> &stillSame)
 {
+    forgetWhyNotWritten();
     const fs::path &target = putBack.target;
     const fs::path restored = beside(target, RestoredBesideSuffix);
     // What an earlier put-back a pull stopped left beside it goes now: a log

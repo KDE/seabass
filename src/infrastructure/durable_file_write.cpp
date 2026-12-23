@@ -1128,6 +1128,13 @@ void noteCouldNotLook()
     couldNotLook = true;
 }
 
+void forgetWhyNotWritten()
+{
+    refused = Refused::No;
+    couldNotLook = false;
+    lastWriteFailure = {};
+}
+
 std::string whyNotWritten()
 {
     if (couldNotLook) {
