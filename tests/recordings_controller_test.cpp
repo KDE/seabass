@@ -9,10 +9,8 @@
 // checked against the filesystem here.
 
 #include <QCoreApplication>
-#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QStringList>
-#include <QThreadPool>
 
 #include <atomic>
 #include <cassert>
@@ -36,12 +34,15 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::KeepRecordingController;
 using seabass::gui::KeepRecordingParts;
 using seabass::gui::RecordingsController;
 using seabass::gui::pathToQString;
+using seabass::tests::holdUntil;
+using seabass::tests::waitUntil;
 namespace fs = std::filesystem;
 
 namespace
@@ -88,10 +89,7 @@ std::string read(const fs::path &path)
 
 bool waitFor(QSignalSpy &spy, int count)
 {
-    for (int i = 0; i < 300 && spy.count() < count; ++i) {
-        spy.wait(100);
-    }
-    return spy.count() >= count;
+    return waitUntil([&] { return spy.count() >= count; });
 }
 
 // An encoder held until the test lets it go (or the job is cancelled),
@@ -105,12 +103,10 @@ public:
                                                        const seabass::application::RecordingEncodeOptions &options) override
     {
         seabass::application::RecordingEncodeResult result;
-        for (int i = 0; i < 30000 && !m_release->load(); ++i) {
-            if (options.cancel.cancelled()) {
-                result.cancelled = true;
-                return result;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        holdUntil("a keep's encoder", [&] { return m_release->load() || options.cancel.cancelled(); });
+        if (!m_release->load()) {
+            result.cancelled = true;
+            return result;
         }
         // Left unplaced, as the keep job asks: under a temporary name.
         const std::string temp = flacPath + ".0000000000000000.seabass-encode-tmp";
@@ -150,18 +146,6 @@ public:
         return {true, {}, file};
     }
 };
-
-
-bool waitUntil(const std::function<bool()> &done, int ms = 5000)
-{
-    QElapsedTimer clock;
-    clock.start();
-    while (!done() && clock.elapsed() < ms) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    return done();
-}
 
 void processFor(int ms)
 {
@@ -261,7 +245,7 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
             pulled = false;
             const int attemptsBefore = attempts;
             seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), way.back);
-            waitUntil([&] { return controller.canCarryOn() || !controller.errorMessage().isEmpty(); }, 3000);
+            waitUntil([&] { return controller.canCarryOn() || !controller.errorMessage().isEmpty(); });
             processFor(100);
             assert(attempts == attemptsBefore && toasts.isEmpty() && fs::exists(stick / "Sessions" / "R2.wav"));
             assert(!controller.rerunForTesting().waiting());
@@ -294,7 +278,10 @@ void pulledDeleteRunsAgain(const fs::path &scratch)
         pulled = false;
         const int attemptsBefore = attempts;
         seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), way.back);
-        waitUntil([&] { return attempts > attemptsBefore && !controller.busy(); }, 3000);
+        // Where nothing may run again the time runs out, so it is short there.
+        const bool runsAgain = way.back == QStringLiteral("one") && !way.bothGone && !way.problems;
+        waitUntil([&] { return attempts > attemptsBefore && !controller.busy(); },
+                  runsAgain ? seabass::tests::HangLimitMs : 3000);
         processFor(100);
         if (way.problems) {
             assert(attempts == attemptsBefore && toasts.isEmpty() && fs::exists(stick / "Sessions" / "R1.wav"));
@@ -443,9 +430,7 @@ int main(int argc, char **argv)
         std::atomic<bool> release{false};
         seabass::application::RecordingDeleteHooks hooks;
         hooks.beforeDelete = [&release](const fs::path &) {
-            for (int i = 0; i < 5000 && !release.load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            holdUntil("the delete of a recording", [&] { return release.load(); });
         };
         RecordingsController::setDeleteHooksForTesting(hooks);
         const int listedBefore = listed.count();
@@ -486,9 +471,7 @@ int main(int argc, char **argv)
     // What could not be deleted is named: a recording taken off the stick
     // after it was listed.
     {
-        for (int i = 0; i < 300 && controller.busy(); ++i) {
-            listed.wait(100);
-        }
+        assert(waitUntil([&] { return !controller.busy(); }) && "the list is read and nothing runs");
         const int listedBefore = listed.count();
         controller.load(QStringLiteral("STICK"), QString(), pathToQString(engine));
         assert(waitFor(listed, listedBefore + 1));
@@ -509,9 +492,7 @@ int main(int argc, char **argv)
     // controller learns the stick, nothing is deleted while it has work,
     // and nothing is kept while a delete runs.
     {
-        for (int i = 0; i < 300 && controller.busy(); ++i) {
-            listed.wait(100);
-        }
+        assert(waitUntil([&] { return !controller.busy(); }) && "the list is read and nothing runs");
         write(stick / "Sessions" / "K1.wav", wav(1000, 'k'));
         write(stick / "Sessions" / "K2.wav", wav(1000, 'l'));
         std::atomic<bool> release{false};
@@ -568,9 +549,7 @@ int main(int argc, char **argv)
         std::atomic<bool> letDelete{false};
         seabass::application::RecordingDeleteHooks hooks;
         hooks.beforeDelete = [&letDelete](const fs::path &) {
-            for (int i = 0; i < 5000 && !letDelete.load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            holdUntil("the delete of a recording", [&] { return letDelete.load(); });
         };
         RecordingsController::setDeleteHooksForTesting(hooks);
         wired.deleteSelected();
@@ -600,9 +579,7 @@ int main(int argc, char **argv)
         assert(!fs::exists(stick / "Sessions" / "K1.wav"));
         assert(fs::exists(keptFolder / "K1.flac"));
         std::cout << "ok: nothing is kept while recordings are being deleted; once the keep has ended, Delete runs\n";
-        for (int i = 0; i < 300 && wired.busy(); ++i) {
-            wiredListed.wait(100);
-        }
+        assert(waitUntil([&] { return !wired.busy(); }) && "the list is read and nothing runs");
         wired.setKeepController(nullptr);
 
         // The keep controller outlives the page (it lives with the window):
@@ -630,16 +607,13 @@ int main(int argc, char **argv)
             assert(keep.errorMessage().contains(QStringLiteral("deleted")));
             std::cout << "ok: a page left while its delete runs: nothing is kept until the delete has ended\n";
             letDelete = true;
-            bool refusedForTheDelete = true;
-            for (int i = 0; i < 300 && refusedForTheDelete; ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-                QThreadPool::globalInstance()->waitForDone(50);
-                QVariantMap noFolder = third;
-                noFolder.insert("folder", QString());
-                keep.keep(noFolder);
-                refusedForTheDelete = keep.errorMessage().contains(QStringLiteral("deleted"));
-            }
-            assert(!refusedForTheDelete);
+            assert(waitUntil([&] {
+                       QVariantMap noFolder = third;
+                       noFolder.insert("folder", QString());
+                       keep.keep(noFolder);
+                       return !keep.errorMessage().contains(QStringLiteral("deleted"));
+                   })
+                   && "the keep controller hears that the delete has ended");
             std::cout << "ok: and once it has ended, the keep controller is told and keeps again\n";
         }
         RecordingsController::setDeleteHooksForTesting({});
@@ -650,9 +624,7 @@ int main(int argc, char **argv)
     // of stick A leaves stick B's page free to delete, B's page does not
     // take A's records away, and a delete on B holds off keeps of B only.
     {
-        for (int i = 0; i < 300 && controller.busy(); ++i) {
-            listed.wait(100);
-        }
+        assert(waitUntil([&] { return !controller.busy(); }) && "the list is read and nothing runs");
         const fs::path stickB = scratch / "STICK B";
         const fs::path engineB = stickB / "Engine Library";
         fs::create_directories(engineB / "Database2");
@@ -731,9 +703,7 @@ int main(int argc, char **argv)
         std::cout << "ok: and still holds off a delete on stick A\n";
 
         // A delete on B that runs: keeps of B wait for it, keeps of A not.
-        for (int i = 0; i < 300 && pageB.busy(); ++i) {
-            listedB.wait(100);
-        }
+        assert(waitUntil([&] { return !pageB.busy(); }) && "the list is read and nothing runs");
         write(stickB / "Sessions" / "B1.wav", wav(1000, 's'));
         write(stickB / "Sessions" / "B2.wav", wav(1000, 't'));
         const int listedBefore = listedB.count();
@@ -742,9 +712,7 @@ int main(int argc, char **argv)
         std::atomic<bool> letDelete{false};
         seabass::application::RecordingDeleteHooks hooks;
         hooks.beforeDelete = [&letDelete](const fs::path &) {
-            for (int i = 0; i < 5000 && !letDelete.load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            holdUntil("the delete of a recording", [&] { return letDelete.load(); });
         };
         RecordingsController::setDeleteHooksForTesting(hooks);
         int row = -1;
@@ -767,9 +735,7 @@ int main(int argc, char **argv)
         letDelete = true;
         assert(waitFor(deletedB, 2));
         RecordingsController::setDeleteHooksForTesting({});
-        for (int i = 0; i < 300 && pageB.busy(); ++i) {
-            listedB.wait(100);
-        }
+        assert(waitUntil([&] { return !pageB.busy(); }) && "the list is read and nothing runs");
         keep.setStickRoot(rootB);
         assert(keep.keep(formFor(stickB / "Sessions" / "B1.wav")));
         std::cout << "ok: and once it has ended, B keeps again\n";
@@ -778,10 +744,7 @@ int main(int argc, char **argv)
         keep.cancelFor(rootA);
         assert(keep.hasWorkFor(rootB) && !keep.queuedFor(rootB).isEmpty());
         release = true;
-        for (int i = 0; i < 300 && (keep.busy() || !keep.queued().isEmpty()); ++i) {
-            kept.wait(100);
-        }
-        assert(!keep.busy() && keep.queued().isEmpty());
+        assert(waitUntil([&] { return !keep.busy() && keep.queued().isEmpty(); }) && "stick B's keep ends");
         assert(keep.outcomeFor(rootB, pathToQString(stickB / "Sessions" / "B1.wav")).value("state").toString()
                == QStringLiteral("kept"));
         assert(keep.outcomeFor(rootA, pathToQString(stick / "Sessions" / "A3.wav")).value("state").toString()
@@ -796,9 +759,7 @@ int main(int argc, char **argv)
     // declares where it declares any (cut short). One without a whole
     // frame holds no audio.
     {
-        for (int i = 0; i < 300 && controller.busy(); ++i) {
-            listed.wait(100);
-        }
+        assert(waitUntil([&] { return !controller.busy(); }) && "the list is read and nothing runs");
         std::string unfinished = wav(44100 * 2, 'u');
         unfinished.replace(40, 4, std::string(4, '\xff'));
         write(stick / "Sessions" / "U1.wav", unfinished);
