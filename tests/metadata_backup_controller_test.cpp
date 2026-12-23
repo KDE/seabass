@@ -1127,6 +1127,30 @@ int main(int argc, char **argv)
         fs::rename(away, root, pullEc);
         check(!pullEc, "9h: the stick put back");
 
+        // 9k. The same when the Save waits for its second read: the save it
+        //     waited for is over, the stick is read again, a second save of
+        //     it starts, and then it is pulled. The picks went with the
+        //     read that was under way, so the page does not say they stay.
+        check(stageOne(controller), "9k: a row to back up");
+        check(holdASave(false), "9k: the stick is being saved");
+        controller.save();
+        settle();
+        check(controller.busy(), "9k: the Save waits");
+        letTheSaveGo();
+        check(controller.busy() && !controller.hasScanned(), "9k: the stick is read again for the Save");
+        check(holdASave(false), "9k: a second save of the stick starts meanwhile");
+        settle();
+        check(controller.busy() && !controller.hasScanned(), "9k: the read waits, and the Save with it");
+        fs::rename(root, away, pullEc);
+        letTheSaveGo();
+        waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
+        check(controller.errorMessage()
+                  == QStringLiteral("Nothing was backed up: USB Stick FIX149 was taken out while the Save waited for a "
+                                    "save of it to finish. Put the stick back, pick it again and press Save."),
+              "9k: the page says the Save did not run: \"" + controller.errorMessage().toStdString() + "\"");
+        fs::rename(away, root, pullEc);
+        check(!pullEc, "9k: the stick put back");
+
         // 9i. A Save waiting while another stick is picked says so; and
         //     while the backups on this computer are opened (9j).
         const fs::path second = scratch / "stick2";

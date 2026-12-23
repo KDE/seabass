@@ -621,14 +621,19 @@ void MetadataBackupController::onStickWritesChanged()
     std::error_code ec;
     if (!std::filesystem::exists(pathFromQString(m_sourceLibraryPath), ec)) {
         setCurrentPhase({});
+        // A Save waiting for its second read (rescanThenSave()) is dropped
+        // too, and what was picked with the list that read replaced.
+        const bool saveDropped = scan && m_saveAfterRescan;
         if (scan) {
             endScanWithoutAPlan({});
         }
-        if (save) {
+        if (save || saveDropped) {
             setErrorMessage(QStringLiteral("Nothing was backed up: %1 was taken out while the Save waited for a "
-                                           "save of it to finish. What you picked stays picked: put the stick back "
-                                           "and press Save again.")
-                                .arg(sourceStickName()));
+                                           "save of it to finish. %2")
+                                .arg(sourceStickName(),
+                                     save ? QStringLiteral("What you picked stays picked: put the stick back and "
+                                                           "press Save again.")
+                                          : QStringLiteral("Put the stick back, pick it again and press Save.")));
         }
         return;
     }
