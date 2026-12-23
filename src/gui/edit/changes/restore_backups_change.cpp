@@ -119,9 +119,15 @@ UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, Save
 
 namespace
 {
+// What whatTheFileIs() calls every file in Seabass's own folder on the
+// stick: their names (a hash, mostly) say nothing to a person. named()
+// leaves out the place, which its sentences add.
+const QString OwnNotesOnThisStick = QStringLiteral("Seabass's own notes on this stick");
+const QString OwnNotes = QStringLiteral("Seabass's own notes");
+
 // What a file of the stick belongs to, for a refusal: "the rekordbox
-// library", "the Engine library", or the file itself by its place on the
-// stick.
+// library", "the Engine library", Seabass's own notes, or the file itself
+// by its place on the stick.
 QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
 {
     const std::string generic = pathToGenericUtf8(pathFromUtf8(file));
@@ -135,6 +141,10 @@ QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
     if (library && generic.find("/Engine Library/") != std::string::npos) {
         return QStringLiteral("the Engine library");
     }
+    if (!song && !stickRoot.empty()
+        && application::pathIsAtOrUnder(file, pathToUtf8(infrastructure::paths::stickDir(pathFromUtf8(stickRoot))))) {
+        return OwnNotesOnThisStick;
+    }
     std::string shown = generic;
     const std::string root = stickRoot.empty() ? std::string() : pathToGenericUtf8(pathFromUtf8(stickRoot));
     if (!root.empty() && shown.rfind(root, 0) == 0) {
@@ -147,12 +157,17 @@ QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
 }
 
 // "the rekordbox library", "the rekordbox and Engine libraries", "the
-// Engine library and the file X", "the files X and Y", in that order.
+// Engine library and the file X", "the file X and 1 other file", in that
+// order; Seabass's own notes last, once and in the plural.
 QString named(const QStringList &things, bool *plural = nullptr)
 {
     QStringList libraries;
     QStringList files;
+    const bool ownNotes = things.contains(OwnNotesOnThisStick);
     for (const QString &thing : things) {
+        if (thing == OwnNotesOnThisStick) {
+            continue;
+        }
         if (thing.endsWith(QStringLiteral(" library"))) {
             if (!libraries.contains(thing)) {
                 libraries << thing;
@@ -165,7 +180,7 @@ QString named(const QStringList &things, bool *plural = nullptr)
         return a.contains(QStringLiteral("rekordbox")) && !b.contains(QStringLiteral("rekordbox"));
     });
     if (plural) {
-        *plural = libraries.size() + files.size() > 1;
+        *plural = ownNotes || libraries.size() + files.size() > 1;
     }
     QStringList parts;
     if (libraries.size() == 2) {
@@ -179,7 +194,11 @@ QString named(const QStringList &things, bool *plural = nullptr)
         parts << (files.size() == 2 ? QStringLiteral("%1 and 1 other file").arg(files.first())
                                     : QStringLiteral("%1 and %2 other files").arg(files.first()).arg(files.size() - 1));
     }
-    return parts.join(QStringLiteral(" and "));
+    if (ownNotes) {
+        parts << OwnNotes;
+    }
+    return parts.size() == 3 ? QStringLiteral("%1, %2 and %3").arg(parts[0], parts[1], parts[2])
+                             : parts.join(QStringLiteral(" and "));
 }
 }  // namespace
 
@@ -426,12 +445,14 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         ctx.log().record("undo: refused after a cut-off run, a file could not be read: " + joined);
         // The offer stays: nothing tells the stick changed.
         ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        bool plural = false;
+        const QString what = named(unreadable, &plural);
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2. Close any "
-                           "program that may have it open, then press Undo Last Save again. A file the stick's "
+                           "program that may have %3 open, then press Undo Last Save again. A file the stick's "
                            "removal damaged may stay unreadable: if you have a full backup of this stick from "
                            "before the save, you can restore it in Manage Backups.")
-                .arg(named(unreadable), on));
+                .arg(what, on, plural ? QStringLiteral("them") : QStringLiteral("it")));
     }
     // The yes counts for the content it was given to, and only if nothing
     // else came up since: asked again otherwise.
@@ -453,7 +474,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     ctx.log().record("undo: asks after a cut-off run: " + joined);
     // What is shown: a library once, however many of its files; songs and
     // other files by their name alone, with their folder only where two
-    // shown would read the same.
+    // shown would read the same. What the person knows comes first,
+    // Seabass's own notes last.
     struct Shown {
         QString thing;
         QString name;  // file name, "" for a library
@@ -477,6 +499,16 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         shown.push_back({thing, library ? QString() : QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename())),
                          library ? QString() : thing.mid(9), changed});
     }
+    const auto rank = [](const Shown &s) {
+        if (s.thing == OwnNotesOnThisStick) {
+            return 3;
+        }
+        if (!s.name.isEmpty()) {
+            return 2;
+        }
+        return s.thing.contains(QStringLiteral("rekordbox")) ? 0 : 1;
+    };
+    std::stable_sort(shown.begin(), shown.end(), [&](const Shown &a, const Shown &b) { return rank(a) < rank(b); });
     const auto label = [&](const Shown &s) {
         if (s.name.isEmpty()) {
             return s.thing;
@@ -489,14 +521,22 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     for (const Shown &s : shown) {
         (s.changed ? changedThings : unknownThings) << label(s);
     }
-    const auto list = [](const QStringList &things) {
-        if (things.size() == 1) {
-            return things.first();
+    // Three by name, then how many more; Seabass's own notes, always the
+    // last, are said beside them and not counted.
+    const auto list = [](QStringList things) {
+        const bool ownNotes = things.last() == OwnNotesOnThisStick;
+        const int named = things.size() - (ownNotes ? 1 : 0);
+        if (named > 3) {
+            things = things.mid(0, 3) << QStringLiteral("%1 more").arg(named - 3);
+            if (ownNotes) {
+                things << OwnNotesOnThisStick;
+            }
         }
-        if (things.size() <= 3) {
-            return QStringLiteral("%1 and %2").arg(things.mid(0, things.size() - 1).join(QStringLiteral(", ")), things.last());
-        }
-        return QStringLiteral("%1, %2, %3 and %4 more").arg(things[0], things[1], things[2]).arg(things.size() - 3);
+        const QString last = things.takeLast();
+        return things.isEmpty() ? last : QStringLiteral("%1 and %2").arg(things.join(QStringLiteral(", ")), last);
+    };
+    const auto areMany = [](const QStringList &things) {
+        return things.size() > 1 || things.contains(OwnNotesOnThisStick);
     };
     const QString after = m_undoCutOff ? QStringLiteral("after Undo Last Save stopped halfway")
                                        : QStringLiteral("after the interrupted save");
@@ -504,13 +544,13 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     if (!changedThings.isEmpty()) {
         QString first = QStringLiteral("%1 %2 changed %3, by a player or another program.")
                             .arg(list(changedThings),
-                                 changedThings.size() == 1 ? QStringLiteral("was") : QStringLiteral("were"), after);
+                                 areMany(changedThings) ? QStringLiteral("were") : QStringLiteral("was"), after);
         first[0] = first[0].toUpper();
         paragraphs << first;
     }
     if (!unknownThings.isEmpty()) {
         paragraphs << QStringLiteral("Seabass can't tell whether %1 changed%2: %3.")
-                          .arg(unknownThings.size() == 1 ? QStringLiteral("this was") : QStringLiteral("these were"),
+                          .arg(areMany(unknownThings) ? QStringLiteral("these were") : QStringLiteral("this was"),
                                changedThings.isEmpty() ? QString() : QStringLiteral(" too"), list(unknownThings));
     }
     paragraphs << QStringLiteral("Put back: everything goes back to how it was before that save, and such changes are lost.");
@@ -626,17 +666,20 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
                 .arg(what, on, plural ? QStringLiteral("have") : QStringLiteral("has"), backupHelp));
     }
     ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    bool plural = false;
+    const QString what = named(unreadable.isEmpty() ? cannotTell : unreadable, &plural);
+    const QString it = plural ? QStringLiteral("them") : QStringLiteral("it");
     if (!unreadable.isEmpty()) {
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
-                           "nothing was written to it since that save. Close any program that may have it open, then "
+                           "nothing was written to %3 since that save. Close any program that may have %3 open, then "
                            "press Undo Last Save again.")
-                .arg(named(unreadable), on));
+                .arg(what, on, it));
     }
     return ChangeOutcome::failure(
         QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether %1 on %2 changed since "
-                       "that save, so it puts nothing back over it. %3")
-            .arg(named(cannotTell), on, backupHelp));
+                       "that save, so it puts nothing back over %3. %4")
+            .arg(what, on, it, backupHelp));
 }
 
 void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<std::string> &restoredFiles,

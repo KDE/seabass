@@ -2029,11 +2029,78 @@ int main(int argc, char **argv)
             session->save();
             const QString error = finishOne(finished).value("error").toString();
             check(error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether "))
-                      && error.contains(QStringLiteral("so it puts nothing back over it")),
+                      && error.contains(QStringLiteral("so it puts nothing back over them")),
                   "case 19g: no fingerprint: cannot tell: " + error.toStdString());
             check(stick->lines() == std::vector<int>{1, 1, 1}, "case 19g: nothing restored");
             std::cout << "case 19g (no fingerprint on a finished save: refused) done\n";
         }
+        // 19p. Seabass's own notes changed too: one thing, said last,
+        //      never by their file names.
+        for (const std::string part : {"notes", "all", "song", "unreadable", "cannot tell"}) {
+            const std::string what = "case 19p, " + part;
+            Stick stick(scratch / "nineteen-p");
+            const fs::path own = stick.root / "Seabass";
+            const std::vector<fs::path> notes{own / "analysis.tsv.gz",
+                                              own / "cue-origins" / "f218280f9f29984432d8933494a734c8.seabass.tsv"};
+            const fs::path song = stick.root / "Contents" / "song.mp3";
+            std::vector<std::string> names;
+            for (const fs::path &file : {notes[0], notes[1], song}) {
+                write(file, Before);
+                names.push_back(pathToUtf8(file));
+            }
+            for (const std::string &file : stick.files()) {
+                names.push_back(file);
+            }
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-nineteen-p-") + QString::fromStdString(part), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(names, false));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty(), what + ": saved");
+            QString said;
+            const QString hint = QStringLiteral("If you have a full backup of this stick from before the save, you can "
+                                                "restore it in Manage Backups.");
+            const QString start = QStringLiteral("Undo Last Save did not restore anything: ");
+            QString expected;
+            if (part == "cannot tell") {
+                session->stage(std::make_unique<RestoreBackupsChange>(session->lastSaveBackups(), UndoFingerprints{},
+                                                                      QStringLiteral("USB Stick S5")));
+                session->save();
+                said = finishOne(finished).value("error").toString();
+                expected = start + QStringLiteral("Seabass cannot tell whether the rekordbox and Engine libraries, the file "
+                                                  "Contents/song.mp3 and Seabass's own notes on USB Stick S5 changed since "
+                                                  "that save, so it puts nothing back over them. ") + hint;
+            } else if (part == "unreadable") {
+                infrastructure::fileIsUnreadableForTesting() = [own = pathToUtf8(own)](const std::string &path) {
+                    return path.rfind(own, 0) == 0 && path.find("backups") == std::string::npos;
+                };
+                said = undo(session).value("error").toString();
+                infrastructure::fileIsUnreadableForTesting() = nullptr;
+                expected = start + QStringLiteral("Seabass could not read Seabass's own notes on USB Stick S5 to check that "
+                                                  "nothing was written to them since that save. Close any program that may "
+                                                  "have them open, then press Undo Last Save again.");
+            } else {
+                std::vector<fs::path> changed = notes;
+                QString things = QStringLiteral("Seabass's own notes");
+                if (part == "all") {
+                    changed.insert(changed.end(), stick.standIns.begin(), stick.standIns.end());
+                    things = QStringLiteral("the rekordbox and Engine libraries and Seabass's own notes");
+                } else if (part == "song") {
+                    changed.push_back(song);
+                    things = QStringLiteral("the file Contents/song.mp3 and Seabass's own notes");
+                }
+                for (const fs::path &file : changed) {
+                    write(file, read(file) + "changed since\n");
+                }
+                said = undo(session).value("error").toString();
+                expected = start + things
+                    + QStringLiteral(" on USB Stick S5 have changed since that save, and undoing would throw that away. "
+                                     "Playing from the stick in a player changes its library too. ") + hint;
+            }
+            check(said == expected, what + ": the words: " + said.toStdString());
+            check(stick.lines() == std::vector<int>{1, 1, 1}, what + ": nothing restored");
+        }
+        std::cout << "case 19p (Seabass's own notes in a refusal: one thing, said last) done\n";
         // 19k. A file the system will not answer for (a link to itself in
         //      its place: ELOOP, not "not found"): refused as unreadable,
         //      nothing written, the offer stays; put right, Undo goes.
@@ -3272,6 +3339,60 @@ int main(int argc, char **argv)
             session->declineUndoQuestion();
             std::cout << "case 31h (names without folders unless two read the same) done\n";
         }
+        // 31j. Seabass's own notes among them: said once and last, never by
+        //      their file names; what the person knows comes first.
+        for (const std::string part : {"notes", "all", "songs", "unreadable"}) {
+            const std::string what = "case 31j, " + part;
+            Stick stick(scratch / "twenty-five-j");
+            const fs::path own = stick.root / "Seabass";
+            const fs::path contents = stick.root / "Contents";
+            std::vector<fs::path> files{own / "f218280f9f29984432d8933494a734c8.tsv.gz",
+                                        own / "cue-origins" / "f218280f9f29984432d8933494a734c8.seabass.tsv",
+                                        own / "analysis.tsv.gz"};
+            QString things;
+            if (part == "all") {
+                files.insert(files.end(), {contents / "a.mp3", stick.standIns[2], stick.standIns[0]});
+                things = QStringLiteral("the rekordbox library, the Engine library, a.mp3 and ");
+            } else if (part == "songs") {
+                files.insert(files.end(), {contents / "a.mp3", contents / "b.mp3", contents / "c.mp3", contents / "d.mp3",
+                                           contents / "e.mp3"});
+                things = QStringLiteral("a.mp3, b.mp3, c.mp3, 2 more and ");
+            }
+            files.push_back(contents / "last.txt");
+            std::vector<std::string> names;
+            for (const fs::path &file : files) {
+                write(file, Before);
+                names.push_back(pathToUtf8(file));
+            }
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-five-j-") + QString::fromStdString(part), stick);
+            cutOffAt(session, stick, std::make_unique<LineChange>(names, false), "last.txt", what);
+            files.pop_back();
+            for (const fs::path &file : files) {
+                write(file, read(file) + "written since\n");
+            }
+            if (part == "unreadable") {
+                infrastructure::fileIsUnreadableForTesting() = [own = pathToUtf8(own)](const std::string &path) {
+                    return path.rfind(own, 0) == 0 && path.find("backups") == std::string::npos;
+                };
+            }
+            const QVariantMap answer = undo(session);
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            const QString asked = answer.value("undoQuestion").toString();
+            const QString error = answer.value("error").toString();
+            if (part == "unreadable") {
+                check(asked.isEmpty()
+                          && error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass could not read "
+                                                             "Seabass's own notes on USB Stick S5. Close any program that "
+                                                             "may have them open, then press Undo Last Save again. ")),
+                      what + ": the words: " + error.toStdString());
+                continue;
+            }
+            check(asked == CannotTell + QStringLiteral("these were changed: ") + things
+                          + QStringLiteral("Seabass's own notes on this stick.") + PutBack,
+                  what + ": the words: " + asked.toStdString() + " / " + error.toStdString());
+            session->declineUndoQuestion();
+        }
+        std::cout << "case 31j (Seabass's own notes in the question: once, and last) done\n";
         // 31i. A -journal that cannot be read (a folder in its place) is not
         //      taken as empty: refused as unreadable, the offer kept.
         {
