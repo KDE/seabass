@@ -1129,6 +1129,43 @@ void commitInTheLogCases(const std::filesystem::path &fixture)
     std::cout << "case 422 (a commit in a database's -wal alone is read) OK\n";
 }
 
+// A file beside a database whose look fails (#422, S3): not taken for one
+// that is not there, and a stamp with it equals none, not even one taken
+// the same way, so nothing read is kept on it. A -wal that is a link to
+// itself fails every look with ELOOP, with no permission changed.
+void lookFailedCase()
+{
+    namespace fs = std::filesystem;
+    const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_look";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const fs::path db = root / "m.db";
+    {
+        std::ofstream out(db, std::ios::binary);
+        out << std::string(4096, 'x');
+    }
+    fs::path wal = db;
+    wal += "-wal";
+    std::error_code ec;
+    fs::create_symlink(wal.filename(), wal, ec);
+    if (ec) {
+        std::cout << "SKIP case 422 S3: no symbolic link here (" << ec.message() << ")\n";
+        fs::remove_all(root);
+        return;
+    }
+    using seabass::infrastructure::StickDatabaseStamp;
+    const StickDatabaseStamp one = StickDatabaseStamp::of(db);
+    const StickDatabaseStamp two = StickDatabaseStamp::of(db);
+    std::cout << "case 422 S3: equal " << (one == two) << ", same as far as read " << one.sameAsFarAsRead(two)
+              << "\n";
+    if (one == two || one.sameAsFarAsRead(two)) {
+        std::cerr << "FAIL case 422 S3: a -wal whose look fails counts as unchanged\n";
+    }
+    assert(!(one == two) && !one.sameAsFarAsRead(two) && "a stamp that could not be taken equals none");
+    fs::remove_all(root);
+    std::cout << "case 422 S3 (a file whose look fails is not unchanged) OK\n";
+}
+
 // A player that stores a pad writes the track's analysis file and
 // neither catalog file (XDJ-RX2, OMNIS-DUO, CDJ-3000X; see
 // docs/onelibrary-format.md). An entry holding cues read from those
@@ -1954,6 +1991,7 @@ int main(int argc, char **argv)
     browsedBackupSampleRateCase();
     if (argc > 1) {
         commitInTheLogCases(seabass::pathFromUtf8(argv[1]));
+        lookFailedCase();
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
         plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));
 #ifdef SEABASS_TEST_HAVE_PROBE

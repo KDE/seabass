@@ -20,6 +20,13 @@
 //   stale      the same, but a catalog rewritten keeping its modification
 //              time (only its size changed): the remembered size is not
 //              trusted, the passes are planned for the whole library.
+//   wal        the same, but a commit left in m.db's -wal alone, the
+//              database file as it was to the byte and the time (a
+//              stick pulled from a player, #422): the remembered size
+//              is not trusted.
+//   during     the same, but export.pdb rewritten while the scan before
+//              read it: that scan's counts are of the catalog before the
+//              write, so the next one does not trust them.
 //   partial    the same, but the catalog cache holding only one of the
 //              catalogs the scan compares: the held count does not pace
 //              the bar, the remembered size does.
@@ -50,10 +57,12 @@
 #include <QSignalSpy>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -69,6 +78,9 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wal_left_behind.hpp"
+
+#include <sqlite3.h>
 
 namespace fs = std::filesystem;
 using seabass::application::StretchWeights;
@@ -476,6 +488,117 @@ void staleCase(const fs::path &fixture, const fs::path &stick)
               + ")");
 }
 
+// After the scan of the whole library, the fresh page's scan scoped to its
+// smallest playlist of a few tracks, every catalog to be read again: are
+// its comparisons planned for the whole library, the remembered size not
+// trusted? `change` runs between the two scans.
+template<typename Change>
+void notTrustedCase(const std::string &name, const fs::path &fixture, const fs::path &stick, Change change,
+                    const std::function<Scan(const QString &, const QString &)> &wholeScan = {})
+{
+    const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+    const QString engine = seabass::gui::pathToQString(stick / "Engine Library");
+    const Scan whole = wholeScan ? wholeScan(pioneer, engine) : scan(pioneer, engine);
+    const size_t libraryComparing = comparingUnits(whole);
+    const auto [small, smallest] = smallestPlaylist(whole.playlistTrackCounts, 3);
+    check(!small.isEmpty(), name + ": the fixture has a playlist of a few tracks");
+    if (small.isEmpty()) {
+        return;
+    }
+    change();
+    auto &cache = LibraryCatalogCache::instance();
+    cache.invalidate("rekordbox", seabass::pathToUtf8(stick / "PIONEER"));
+    cache.invalidate("onelibrary", seabass::pathToUtf8(stick / "PIONEER"));
+    cache.invalidate("engine", seabass::pathToUtf8(stick / "Engine Library"));
+    (void)fixture;
+    SyncController fresh;
+    const Scan scoped = scan(fresh, pioneer, engine, small);
+    print(scoped);
+    checkOneBar(scoped, name, false);
+    const size_t comparing = comparingUnits(scoped);
+    check(comparing == libraryComparing,
+          name + ": the old counts are not trusted, the comparisons are planned for the whole library ("
+              + std::to_string(comparing) + " units, the scan before's " + std::to_string(libraryComparing) + ")");
+}
+
+void copyLibrary(const fs::path &fixture, const fs::path &stick)
+{
+    fs::create_directories(stick);
+    fs::copy(fixture / "rekordbox", stick / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+}
+
+bool sql(sqlite3 *db, const char *statement)
+{
+    char *error = nullptr;
+    const bool ok = sqlite3_exec(db, statement, nullptr, nullptr, &error) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << "sql: " << (error ? error : "?") << " in " << statement << "\n";
+    }
+    sqlite3_free(error);
+    return ok;
+}
+
+// A commit left in m.db's -wal alone (#422): a player stored something and
+// the stick was pulled, the database file as it was to the byte and to the
+// time. The scan before's stamp did not see a -wal; this one does.
+void walCase(const fs::path &fixture, const fs::path &stick)
+{
+    copyLibrary(fixture, stick);
+    const fs::path mdb = stick / "Engine Library" / "Database2" / "m.db";
+    {
+        sqlite3 *db = nullptr;
+        const bool opened = sqlite3_open(seabass::pathToUtf8(mdb).c_str(), &db) == SQLITE_OK;
+        check(opened && sql(db, "PRAGMA journal_mode=WAL;"), "wal: m.db is put in WAL mode, as Engine keeps it");
+        sqlite3_close(db);
+    }
+    notTrustedCase("wal", fixture, stick, [&] {
+        seabass::testing::WalLeftBehind left(mdb);
+        sqlite3 *holder = nullptr;
+        const bool opened = sqlite3_open(seabass::pathToUtf8(mdb).c_str(), &holder) == SQLITE_OK;
+        check(opened
+                  && sql(holder, "UPDATE Track SET rating = coalesce(rating, 0) + 1 "
+                                 "WHERE id = (SELECT min(id) FROM Track);"),
+              "wal: a player's commit");
+        left.takeLog();
+        sqlite3_close(holder);
+        left.leaveAsPulled();
+        check(left.databaseUnchanged(), "wal: m.db is as it was, the commit is in its -wal alone");
+        std::cout << "  a commit left in m.db's -wal alone\n";
+    });
+}
+
+// export.pdb rewritten while the scan before read it, after its rows were
+// read: those counts are of the catalog before the write. A stamp taken
+// after the read is of the catalog after it and would vouch for them.
+void duringCase(const fs::path &fixture, const fs::path &stick)
+{
+    copyLibrary(fixture, stick);
+    const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+    const LibraryCatalogCache::StageFn real = LibraryCatalogCache::realStageForTesting();
+    std::atomic<bool> written = false;
+    LibraryCatalogCache writing(
+        [&](LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+            std::vector<seabass::domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+            seabass::application::ProgressReporter &progress, seabass::application::CancellationToken cancel) {
+            real(stage, format, path, tracks, notes, progress, cancel);
+            if (format == "rekordbox" && !written) {
+                written = true;
+                std::ofstream extra(pdb, std::ios::binary | std::ios::app);
+                extra << ' ';
+            }
+        },
+        LibraryCatalogCache::realMtimeForTesting());
+    notTrustedCase(
+        "during", fixture, stick, [&] { check(written, "during: export.pdb was written during the read"); },
+        [&](const QString &pioneer, const QString &engine) {
+            LibraryCatalogCache::setInstanceForTesting(&writing);
+            const Scan whole = scan(pioneer, engine);
+            LibraryCatalogCache::setInstanceForTesting(nullptr);
+            return whole;
+        });
+}
+
 // The catalog cache holds only the Engine catalog of the three the scan
 // compares (Engine holds fewer of the playlist than the scan before
 // counted, not one of them at all ideally): the held count does not pace
@@ -608,6 +731,10 @@ int main(int argc, char **argv)
         playlistCase(fixture, stick);
     } else if (which == "stale") {
         staleCase(fixture, stick);
+    } else if (which == "wal") {
+        walCase(fixture, stick);
+    } else if (which == "during") {
+        duringCase(fixture, stick);
     } else if (which == "partial") {
         partialCase(fixture, stick);
     } else if (which == "empty") {

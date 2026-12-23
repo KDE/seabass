@@ -5817,11 +5817,11 @@ if(TARGET seabass_edit)
     )
     target_include_directories(sync_scan_progress_test PRIVATE src tests)
     target_link_libraries(sync_scan_progress_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
-        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     if(TARGET seabass_taglib)
         target_link_libraries(sync_scan_progress_test PRIVATE seabass_taglib)
     endif()
-    foreach(_sync_scan_case full playlist stale partial empty rekordbox engine noanalysis)
+    foreach(_sync_scan_case full playlist stale wal during partial empty rekordbox engine noanalysis)
         add_test(NAME sync_scan_progress_${_sync_scan_case}_test COMMAND sync_scan_progress_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${_sync_scan_case})
         set_tests_properties(sync_scan_progress_${_sync_scan_case}_test PROPERTIES LABELS "integration"
