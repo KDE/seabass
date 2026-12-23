@@ -1725,6 +1725,11 @@ void FilesystemBackupStore::setDescription(const std::string &id, const std::str
     out << description;
 }
 
+std::string FilesystemBackupStore::archiveFileOf(const std::string &id) const
+{
+    return pathToUtf8(recordDirFor(m_baseDirectory, id) / ArchiveFileName);
+}
+
 std::string FilesystemBackupStore::identityOf(const std::string &id) const
 {
     std::string text = infrastructure::readWholeFile(recordDirFor(m_baseDirectory, id) / IdentityFileName).value_or(std::string());

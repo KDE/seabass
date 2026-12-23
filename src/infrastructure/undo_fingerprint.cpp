@@ -20,6 +20,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure
 {
@@ -393,6 +394,11 @@ std::optional<std::string> undoWholeHashOfFile(const fs::path &file)
     const std::uintmax_t size = fs::file_size(safe, ec);
     if (ec || unreadableForTesting(pathToUtf8(file))) {
         return std::nullopt;
+    }
+    if (const auto &hook = readStopsAtForTesting()) {
+        if (const auto stop = hook(pathToUtf8(file)); stop && *stop < size) {
+            return std::nullopt;
+        }
     }
     return hashOf(safe, 0, size);
 }

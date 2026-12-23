@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -19,6 +20,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 
 namespace seabass::gui
 {
@@ -181,6 +183,35 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
         }
     }
     return found;
+}
+
+bool restOfStickReads(const std::string &archive, const std::string &rekordboxPath, const std::string &enginePath,
+                      const std::set<std::string> &damaged)
+{
+    if (!infrastructure::undoWholeHashOfFile(pathFromUtf8(archive))) {
+        return false;
+    }
+    std::vector<fs::path> libraries;
+    if (!rekordboxPath.empty()) {
+        libraries.push_back(pathFromUtf8(rekordboxPath) / "rekordbox" / "export.pdb");
+        libraries.push_back(pathFromUtf8(rekordboxPath) / "rekordbox" / "exportLibrary.db");
+    }
+    if (!enginePath.empty()) {
+        libraries.push_back(pathFromUtf8(enginePath) / "Database2" / "m.db");
+    }
+    bool noneLeft = true;
+    for (const fs::path &library : libraries) {
+        // One that cannot be looked at is there, and does not read.
+        if (damaged.contains(application::normalizedPathKey(pathToUtf8(library)))
+            || infrastructure::lookAt(library).presence == infrastructure::Presence::NotThere) {
+            continue;
+        }
+        if (infrastructure::undoWholeHashOfFile(library)) {
+            return true;
+        }
+        noneLeft = false;
+    }
+    return noneLeft;
 }
 
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath)

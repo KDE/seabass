@@ -281,6 +281,8 @@ public:
     // (BackupRecord::identity); empty when it has none (made before 1.1)
     // or is not there.
     std::string identityOf(const std::string &id) const;
+    // The file that holds the copies of record `id`.
+    std::string archiveFileOf(const std::string &id) const;
     bool remove(const std::string &id) override;
 
 private:

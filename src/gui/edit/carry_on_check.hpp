@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,14 @@ struct AfterUnfinishedSave
     std::string notChecked;  // "m.db could not be checked (database is locked)"
 };
 AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath);
+
+// One file of a stick does not read: is it the file, or a stick that is failing
+// or half pulled out, on which nothing may be replaced (#428)? True, the file,
+// when `archive`, a backup of the save in question, reads whole, and so does
+// one of export.pdb, exportLibrary.db and m.db that is not among `damaged`
+// (path keys), if there is one.
+bool restOfStickReads(const std::string &archive, const std::string &rekordboxPath, const std::string &enginePath,
+                      const std::set<std::string> &damaged);
 
 // SQLite's quick_check, or another check, of a plain (not encrypted) database
 // file, opened read-only: its first complaint, or empty when it says "ok".
