@@ -2531,6 +2531,8 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
     // the second runs, but the summary says the click, not one half.
     both[QStringLiteral("cancelled")] =
         first.value(QStringLiteral("cancelled")).toBool() || second.value(QStringLiteral("cancelled")).toBool();
+    both[QStringLiteral("cancelRequested")] = first.value(QStringLiteral("cancelRequested")).toBool()
+        || second.value(QStringLiteral("cancelRequested")).toBool();
     both[QStringLiteral("failedId")] = second.value(QStringLiteral("failedId"));
     // Never "nothing was changed": the first half is on the stick.
     both[QStringLiteral("rolledBack")] = false;

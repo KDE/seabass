@@ -662,6 +662,7 @@ private:
 
 // A change staged for Save on quit: "ok" saves, "fail" fails as a write
 // that could not be made, "held" waits for quitChangesGo and then saves.
+// A mode ending in "tree" is a playlist tree edit: saved after the others.
 std::atomic<bool> quitChangesGo{false};
 // A "held" change is inside apply(): the save has taken it.
 std::atomic<bool> quitChangeHeld{false};
@@ -670,6 +671,7 @@ class QuitChange : public seabass::gui::PendingChange
 public:
     explicit QuitChange(QString mode, QStringList reads = {}) : m_mode(std::move(mode)), m_reads(std::move(reads)) {}
     QStringList libraryReadPaths() const override { return m_reads; }
+    bool reshapesPlaylistTree() const override { return m_mode.endsWith(QLatin1String("tree")); }
     // One per mode: a session can hold a change that skips beside one
     // that fails.
     QString id() const override { return QStringLiteral("test:quit-change-") + m_mode; }

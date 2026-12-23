@@ -234,6 +234,9 @@ ApplicationWindow {
     // A message or result of Save on quit is up: its end (OK, Escape, a
     // clean result said as a toast) shows the next, once.
     property bool quitResultUp: false
+    // Said once, after the last result, when Cancel on Save on quit came
+    // too late: one line for all sticks, as a toast replaces the one before.
+    property string quitStaysOpenLine: ""
     function quitResultEnded() {
         if (!window.quitResultUp) {
             return;
@@ -269,6 +272,7 @@ ApplicationWindow {
         }
         const results = window.quitResults;
         window.quitResults = ({});
+        window.quitStaysOpenLine = "";
         const unsaved = EditSessionRegistry.dirtySessions();
         const unsavedIds = unsaved.map(one => one.libraryId);
         let last = null;
@@ -326,8 +330,16 @@ ApplicationWindow {
         window.quitAfterSummaries = false;
         window.quitSummaryQueue = toRead;
         if (unsaved.length === 0 && discarded.length === 0) {
-            // Cancelled, and nothing left to save: its result says what
-            // landed, and the window stays.
+            // Cancelled, and nothing left to save: the window stays. A
+            // Cancel that came too late stopped nothing: only results with
+            // something to read are shown, then the one line.
+            const all = Object.values(results);
+            if (all.every(s => s.cancelled !== true)) {
+                window.quitSummaryQueue = toRead.filter(s => !quitSummaryDialog.isClean(s));
+                window.quitStaysOpenLine = all.every(s => (s.skipped ?? 0) === 0 && (s.error ?? "").length === 0)
+                    ? "Everything was already saved when you pressed Cancel. Seabass stays open."
+                    : "Seabass stays open.";
+            }
             window.showNextQuitSummary();
             return;
         }
@@ -386,6 +398,10 @@ ApplicationWindow {
             window.quitResultUp = true;
             quitSummaryDialog.show(next);
             return;
+        }
+        if (window.quitStaysOpenLine.length > 0) {
+            window.sayDone(window.quitStaysOpenLine);
+            window.quitStaysOpenLine = "";
         }
         if (window.quitAfterSummaries) {
             window.quitAfterSummaries = false;

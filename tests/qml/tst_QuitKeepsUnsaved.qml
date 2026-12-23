@@ -372,24 +372,45 @@ TestCase {
     }
 
     // Cancel during the last change is too late to stop anything: the save
-    // completes, but whoever pressed it wants to stay.
-    function test_cancelTooLateStaysOpen() {
-        const a = stick("STICKA", "held");
+    // completes, but whoever pressed it wants to stay. One line for all
+    // sticks says so: a toast per stick would replace the one before.
+    function test_cancelTooLateStaysOpen_data() {
+        return [{tag: "one stick", modes: ["held"]},
+                {tag: "two sticks", modes: ["held", "held"]},
+                {tag: "cancelled on one of two", modes: ["held", "ok"]},
+                // The playlist tree is saved after the other changes (#384).
+                {tag: "during the tree edit", modes: ["ok"], tree: true}];
+    }
+    function test_cancelTooLateStaysOpen(data) {
+        const roots = data.modes.map((mode, i) => stick("STICK" + "AB"[i], mode));
+        if (data.tree) {
+            verify(stickFixture.stageForQuit(roots[0], "STICKA", "heldtree"), "and a folder move");
+        }
         const w = openWindow();
         const said = [];
         findChild(w, "quitSummaryDialog").toastSink = {sayDone: text => said.push(text)};
         findChild(w, "quitDialog").saveRequested();
-        tryVerify(() => stickFixture.quitChangeIsHeld(), 30000, "the only change is being written");
-        sessionOf(a).cancelWrite();
-        stickFixture.letQuitChangesGo(true);
-        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the save ends");
+        tryVerify(() => stickFixture.quitChangeIsHeld(), 30000, "the last change is being written");
         wait(100);
-        verify(!sessionOf(a).dirty, "everything was saved");
+        for (let i = 0; i < roots.length; ++i) {
+            if (data.modes[i] === "held" || data.tree) {
+                sessionOf(roots[i]).cancelWrite();
+            }
+        }
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the saves end");
+        wait(100);
+        for (const root of roots) {
+            verify(!sessionOf(root).dirty, "everything was saved");
+        }
         verify(!w.quitting && !EditSessionRegistry.quitting, "Seabass stays open");
         compare(EditSessionRegistry.quitAfterSave, false, "no later save closes the window");
-        tryVerify(() => said.length === 1, 5000, "it says what was saved: " + said);
-        verify(said[0].indexOf("USB Stick STICKA: ") === 0, said[0]);
-        laterSaveStaysOpen(w, a);
+        const toast = findChild(w, "windowToast");
+        tryVerify(() => toast.showing, 5000, "it is said");
+        compare(toast.text, "Everything was already saved when you pressed Cancel. Seabass stays open.");
+        compare(said.length, 0, "not a count per stick as well: " + said);
+        verify(!findChild(w, "quitNotSavedDialog").opened && !findChild(w, "quitSummaryDialog").opened);
+        laterSaveStaysOpen(w, roots[0]);
     }
 
     function test_allSavedQuitsByItself_data() {
