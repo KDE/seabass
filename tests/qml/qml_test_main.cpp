@@ -73,6 +73,7 @@
 #include "../fixture_copy.hpp"
 #include "../onelibrary_rows_fixture.hpp"
 #include "../analysis_read_hold.hpp"
+#include "../wait_until.hpp"
 #include "../nothing_else_running.hpp"
 #include "../scratch_path.hpp"
 #include "gui/seabass_settings.hpp"
@@ -172,6 +173,12 @@
 // Last: on Windows it brings in windows.h's macros, which the headers
 // above need not meet.
 #include "../folder_link.hpp"
+
+// The fixtures' waits and holds, shorter than a test's own (hang_limit.hpp):
+// ctest gives a QML file ten minutes, and these have to end before that to
+// say which it was. The hold outlasts the wait, so the case fails first.
+constexpr int QmlWaitMs = 4 * 60 * 1000;
+constexpr std::chrono::milliseconds QmlHold = std::chrono::minutes(5);
 
 // Runs every tst_*.qml file found under the directory passed via -input
 // (see the add_test() call in CMakeLists.txt) against a real QQmlEngine --
@@ -990,10 +997,7 @@ public:
         }
         Held &held = it->second;
         held.release->store(true);
-        for (int i = 0; i < 2000 && held.session->writing(); ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        seabass::tests::waitUntil([&] { return !held.session->writing(); }, QmlWaitMs);
         held.session->setBackgroundTag({});
         seabass::gui::EditSessionRegistry::instance()->closeSession(held.id);
         m_held.erase(it);
@@ -1021,10 +1025,7 @@ public:
         seabass::infrastructure::setDurableStepFailureForTests(
             [](const std::string &, seabass::infrastructure::DurableStep) { return cutOffPulled ? EIO : 0; });
         session->save();
-        for (int i = 0; i < 2000 && session->writing(); ++i) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        seabass::tests::waitUntil([&] { return !session->writing(); }, QmlWaitMs);
         session->setStickPresent(false, QStringLiteral("hardware"));
         seabass::infrastructure::setDurableStepFailureForTests(nullptr);
         cutOffPulled = false;
@@ -3848,7 +3849,7 @@ public:
     }
 
     // Every delete of a recording (RecordingsController) waits right
-    // before its first file until releaseRecordingDeletes(), or 10 s.
+    // before its first file until releaseRecordingDeletes().
     Q_INVOKABLE void holdRecordingDeletes()
     {
         auto released = std::make_shared<std::atomic<bool>>(false);
@@ -3858,9 +3859,7 @@ public:
         seabass::application::RecordingDeleteHooks hooks;
         hooks.beforeDelete = [released, waiting](const std::filesystem::path &) {
             ++*waiting;
-            for (int i = 0; i < 10000 && !released->load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            seabass::tests::holdUntil("a delete of a recording, at its first file", [&] { return released->load(); }, QmlHold);
             --*waiting;
         };
         seabass::gui::RecordingsController::setDeleteHooksForTesting(hooks);
@@ -3900,9 +3899,8 @@ public:
         m_keepsWaiting = waiting;
         seabass::gui::KeepRecordingController::setPartsForTesting([released, waiting]() {
             ++*waiting;
-            for (int i = 0; i < 60000 && !released->load(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            seabass::tests::holdUntil("the save of a recording as FLAC, before its first step",
+                                      [&] { return released->load(); }, QmlHold);
             --*waiting;
             seabass::gui::KeepRecordingParts parts;
             parts.files = std::make_unique<seabass::infrastructure::LocalKeepRecordingFiles>();
@@ -3959,8 +3957,8 @@ public:
     {
         // A page's read runs on a thread of its own (AsyncWorkers), the
         // rest on the global pool.
-        const bool global = QThreadPool::globalInstance()->waitForDone(10000);
-        return seabass::gui::AsyncWorkers::instance().waitForAll(std::chrono::seconds(10)) && global;
+        const bool global = QThreadPool::globalInstance()->waitForDone(QmlWaitMs);
+        return seabass::gui::AsyncWorkers::instance().waitForAll(std::chrono::milliseconds(QmlWaitMs)) && global;
     }
 
     Q_INVOKABLE void restore()
@@ -4426,8 +4424,7 @@ public:
     // called: a test starts a scan while it runs and ends it when that
     // scan is where the test wants it. A fixed delay raced the scan's own
     // count of the stick (#58), which on a slow machine outlasted it.
-    // Gives up after 30 s so a test that never finishes it cannot hang
-    // the suite, and then reports a failed repair, so the omission shows.
+    // A test that never finishes it is ended, with the hold's words.
     Q_INVOKABLE void makeFilesystemRepairSucceedWhenFinished()
     {
         finishFilesystemRepair();
@@ -4435,13 +4432,11 @@ public:
         m_repairMayFinish = mayFinish;
         seabass::gui::LibraryConsistencyController::setFilesystemRepairForTesting(
             [mayFinish](const std::string &) -> seabass::infrastructure::media::FilesystemRepairResult {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                while (!mayFinish->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                seabass::tests::holdUntil("the repair of the filesystem, until finishFilesystemRepair()",
+                                          [&] { return mayFinish->load(); }, QmlHold);
                 seabass::infrastructure::media::FilesystemRepairResult result;
-                result.repaired = mayFinish->load();
-                result.message = result.repaired ? "Repaired." : "The test never finished the repair.";
+                result.repaired = true;
+                result.message = "Repaired.";
                 return result;
             });
     }
@@ -5139,13 +5134,17 @@ public:
     // wait for each other (#271: Windows; switched on here). {waiting}
     // reads wait for the save; {afterChange} of them still do once the
     // page has gone to another stick; leaving the page during such a wait
-    // takes {leaveMs}. The save writes until all that is done, or 10 s.
+    // takes {leaveMs}. The save writes until all that is done. The one hold
+    // that counts on the clock: leaving a page that waits for the save (the
+    // bug) stands still in this very thread, so the save ends 10 s after
+    // the page began to go, and {leaveMs} tells.
     Q_INVOKABLE QVariantMap leaveHealthDuringASave(const QString &stickRoot)
     {
         using seabass::application::CancellationToken;
         using seabass::application::PrefetchRegistry;
         std::atomic<int> waiting{0};
         std::atomic<bool> writing{false};
+        std::atomic<bool> leaving{false};
         std::atomic<bool> over{false};
         const bool before = PrefetchRegistry::readsHoldUpWrites();
         PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
@@ -5163,38 +5162,34 @@ public:
         std::thread save([&] {
             const auto scope = PrefetchRegistry::instance().beginWrite(stickRoot.toStdString());
             writing = true;
+            seabass::tests::holdUntil("the save Library Health waits for", [&] { return leaving || over; }, QmlHold);
             for (int i = 0; i < 1000 && !over; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
         });
-        const auto until = [](int ms, const std::function<bool()> &there) {
-            QElapsedTimer clock;
-            clock.start();
-            while (!there() && clock.elapsed() < ms) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-                QThread::msleep(2);
-            }
-        };
-        until(5000, [&] { return writing.load(); });
+        seabass::tests::waitUntil([&] { return writing.load(); }, QmlWaitMs);
         const QString rekordbox = stickRoot + QStringLiteral("/PIONEER");
         const QString engine = stickRoot + QStringLiteral("/Engine Library");
         auto controller = std::make_unique<seabass::gui::LibraryConsistencyController>();
         QVariantMap result;
         controller->scan(rekordbox, engine);
-        until(3000, [&] { return waiting > 0; });
+        seabass::tests::waitUntil([&] { return waiting > 0; }, QmlWaitMs);
         result[QStringLiteral("waiting")] = waiting.load();
         controller->scan(QString(), QString());
-        until(2000, [&] { return waiting == 0; });
+        seabass::tests::waitUntil([&] { return waiting == 0; }, QmlWaitMs);
         result[QStringLiteral("afterChange")] = waiting.load();
         controller->scan(rekordbox, engine);
-        until(3000, [&] { return waiting > 0; });
+        seabass::tests::waitUntil([&] { return waiting > 0; }, QmlWaitMs);
         QElapsedTimer clock;
         clock.start();
+        leaving = true;
         controller.reset();
         result[QStringLiteral("leaveMs")] = clock.elapsed();
         over = true;
         save.join();
-        until(20000, [&] { return waiting == 0 && seabass::gui::LibraryConsistencyController::runningScanTasksForTesting() == 0; });
+        seabass::tests::waitUntil(
+            [&] { return waiting == 0 && seabass::gui::LibraryConsistencyController::runningScanTasksForTesting() == 0; },
+            QmlWaitMs);
         seabass::infrastructure::stickReadHold() = nullptr;
         PrefetchRegistry::setReadsHoldUpWritesForTesting(before);
         return result;
@@ -5267,10 +5262,8 @@ public:
             }
             if (first && held->holdFirst) {
                 held->inFirst = true;
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                while (!held->release && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                }
+                seabass::tests::holdUntil("the first count of a catalog, until the stop", [&] { return held->release.load(); },
+                                          QmlHold);
             }
             return plain->countTracks(format, path);
         });
@@ -5295,7 +5288,7 @@ public:
             QElapsedTimer clock;
             clock.start();
             if (stopDuringFirstCount) {
-                while (!held->inFirst && clock.elapsed() < 30000) {
+                while (!held->inFirst && clock.elapsed() < QmlWaitMs) {
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
                 }
                 stop();
@@ -5392,7 +5385,7 @@ public:
             controller->scan(QStringLiteral("/nonexistent/seabass-repair-test/PIONEER"), QString());
             QElapsedTimer clock;
             clock.start();
-            while (controller->busy() && clock.elapsed() < 30000) {
+            while (controller->busy() && clock.elapsed() < QmlWaitMs) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
             }
             controller->repairStickFilesystem();
@@ -5439,7 +5432,7 @@ public:
         // The drives are asked on a thread of their own (#285): the list is there when they have answered.
         QElapsedTimer waited;
         waited.start();
-        while (controller.disks().isEmpty() && waited.elapsed() < 5000) {
+        while (controller.disks().isEmpty() && waited.elapsed() < QmlWaitMs) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
         }
         seabass::infrastructure::media::setStandInSticksForTesting(nullptr);

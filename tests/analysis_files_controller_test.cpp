@@ -29,6 +29,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "analysis_read_hold.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -53,7 +54,7 @@ void waitUntilDone(const AnalysisFilesController &controller, const std::functio
 {
     QElapsedTimer timer;
     timer.start();
-    while (controller.busy() && timer.elapsed() < 60000) {
+    while (controller.busy() && timer.elapsed() < seabass::tests::HangLimitMs) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         if (meanwhile) {
             meanwhile();
@@ -154,9 +155,7 @@ int main(int argc, char **argv)
         }
         session->setLibraryPaths(pioneer, QString());
         session->save();
-        for (int i = 0; finished.isEmpty() && i < 600; ++i) {
-            finished.wait(50);
-        }
+        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
         const QString error = session->lastSummary().value(QStringLiteral("error")).toString();
         if (!error.isEmpty()) {
             std::cerr << "the save: " << error.toStdString() << std::endl;

@@ -4,12 +4,11 @@
 
 #pragma once
 
+#include "hang_limit.hpp"
 #include "infrastructure/whole_file.hpp"
 
-#include <chrono>
-#include <condition_variable>
+#include <atomic>
 #include <cstddef>
-#include <mutex>
 #include <optional>
 #include <string>
 
@@ -30,11 +29,7 @@ public:
     }
     void set(bool held)
     {
-        {
-            const std::lock_guard<std::mutex> lock(m_mutex);
-            m_held = held;
-        }
-        m_changed.notify_all();
+        m_held = held;
     }
 
 private:
@@ -42,17 +37,13 @@ private:
     {
         infrastructure::readStopsAtForTesting() = [this](const std::string &path) -> std::optional<std::size_t> {
             if (path.find("USBANLZ") != std::string::npos) {
-                std::unique_lock<std::mutex> lock(m_mutex);
-                // The limit is for a test that fails, not for one that passes.
-                m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return !m_held; });
+                holdUntil("a check of analysis files, at the first one it reads", [this] { return !m_held; });
             }
             return std::nullopt;
         };
     }
 
-    std::mutex m_mutex;
-    std::condition_variable m_changed;
-    bool m_held = false;
+    std::atomic<bool> m_held{false};
 };
 
 }  // namespace seabass::tests
