@@ -11,6 +11,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
@@ -785,6 +786,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     result.undoRecordsGone = ctx.undoRefusal() == SaveContext::UndoRefusal::RecordsGone;
     result.undoStickGone = ctx.undoRefusal() == SaveContext::UndoRefusal::StickGone;
+    result.undoNewerWork = ctx.undoRefusal() == SaveContext::UndoRefusal::NewerWork;
+    result.undoCannotCheck = ctx.undoRefusal() == SaveContext::UndoRefusal::CannotCheck;
 
     if (!ctx.saveFailed() && !finish.error) {
         result.notes = ctx.summaryNotes();
@@ -796,6 +799,21 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     result.unfinished = !result.error.isEmpty() && ctx.noteStands();
     result.backups = ctx.takeBackups();
     result.carryOnStamps = ctx.carryOnStamps();
+    // Still under the save's lock: what the files its undo would replace
+    // hold now, so the undo can tell work written on the stick since
+    // (#413). Only for a save that went through, or was cancelled between
+    // whole changes: one that failed leaves its files as nobody can vouch
+    // for.
+    result.recordFiles = recordFilesOf(result.backups);
+    if (result.error.isEmpty()) {
+        QElapsedTimer fingerprinting;
+        fingerprinting.start();
+        result.afterFingerprints = afterFingerprintsOf(result.backups);
+        // What it cost, in the stick's log: read whole, a WAL database
+        // or a large file can be seconds on a slow stick.
+        ctx.log().record("undo: " + std::to_string(result.afterFingerprints.size()) + " file(s) fingerprinted in "
+                         + std::to_string(fingerprinting.elapsed()) + " ms");
+    }
     return result;
 }
 

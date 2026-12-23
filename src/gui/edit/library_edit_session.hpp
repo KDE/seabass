@@ -201,6 +201,8 @@ public:
     // What Undo Last Save would restore: the registry keeps it when it
     // drops this session (EditSessionRegistry::closeSession).
     const std::vector<UndoableBackup> &lastSaveBackups() const { return m_lastBackups; }
+    // See m_undoFingerprints.
+    const UndoFingerprints &lastSaveFingerprints() const { return m_undoFingerprints; }
     bool interruptedSave() const { return m_interruptedSave; }
     bool saveFinishesInterruptedFirst() const;
     QStringList carryOnUnknownFiles() const;
@@ -474,6 +476,11 @@ private:
     QStringList m_lastFoundDoneIds;
     QStringList m_lastReorderedIds;
     std::vector<UndoableBackup> m_lastBackups;
+    // What each file the undo of m_lastBackups would put back looked like
+    // when the save that made them ended (#413). A file without one (from
+    // a save that did not finish, or one adopted from the stick's note)
+    // is not compared.
+    UndoFingerprints m_undoFingerprints;
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -27,10 +28,24 @@ namespace seabass::gui
 // a restore fails part-way, what was already restored is put back by the
 // save's rollback, since every file about to be overwritten is protected
 // first.
+// Every file the records of `backups` name (backed up, created by the
+// save, moved by it), fingerprinted as it is now (#413). Called at the
+// end of a finished save, under its lock.
+UndoFingerprints afterFingerprintsOf(const std::vector<UndoableBackup> &backups);
+// The files themselves, without looking at them.
+std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
+
 class RestoreBackupsChange : public PendingChange
 {
 public:
-    explicit RestoreBackupsChange(std::vector<UndoableBackup> backups);
+    // `after`: what the files looked like when the save ended
+    // (afterFingerprintsOf()). Before writing anything, under the undo's
+    // lock, each is compared with what is on the stick now: one that
+    // differs refuses the undo, as a player or another program wrote it
+    // since (#413). Files without one are not checked. `stickName`, for
+    // the refusal: "USB Stick X", or empty.
+    explicit RestoreBackupsChange(std::vector<UndoableBackup> backups, UndoFingerprints after = {},
+                                  QString stickName = {});
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
     static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
@@ -67,7 +82,13 @@ private:
     static void leaveOutWhatIsGone(SaveContext &ctx, const std::set<std::string> &restoredFiles,
                                    const std::string &pendingPath, const std::string &stickRoot);
 
+    // Refuses (and says why) when a file differs from `m_after`; nullopt
+    // when the undo may go on.
+    std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
+
     std::vector<UndoableBackup> m_backups;
+    UndoFingerprints m_after;
+    QString m_stickName;
 };
 
 }  // namespace seabass::gui

@@ -1171,7 +1171,8 @@ void EditSessionRegistry::closeSession(const QString &libraryId)
         // Except its undo, which the next session on this library offers.
         if (session->canUndo()) {
             m_keptSaves[libraryId] = KeptSave{session->lastSaveBackups(), session->interruptedSave(),
-                                              QString::fromStdString(session->stickBackupDir())};
+                                              QString::fromStdString(session->stickBackupDir()),
+                                              session->lastSaveFingerprints()};
         }
         m_sessions.erase(libraryId);
         session->deleteLater();

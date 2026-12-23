@@ -300,6 +300,8 @@ public:
         // The stick's backups folder of the session that saved, as
         // LibraryEditSession::stickBackupDir() names it.
         QString stickBackupDir;
+        // LibraryEditSession::lastSaveFingerprints() (#413).
+        UndoFingerprints fingerprints;
     };
     // Handed to the library's next session, once, when that session is on
     // the same stick folder; nullopt otherwise.

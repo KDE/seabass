@@ -520,7 +520,10 @@ public:
     bool saveFailed() const { return m_saveFailed; }
     // Why an undo refused before writing (RestoreBackupsChange::apply()),
     // carried into SaveLoopResult.
-    enum class UndoRefusal { None, RecordsGone, StickGone };
+    // NewerWork: a file the undo would put back holds what was written
+    // since the save (#413). CannotCheck: one could not be read, or could
+    // not be told apart from a changed one; the offer stays.
+    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
     UndoRefusal undoRefusal() const { return m_undoRefusal; }
     // Closes every writer, then puts every file this save wrote back as it

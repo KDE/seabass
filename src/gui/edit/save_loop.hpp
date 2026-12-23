@@ -15,6 +15,7 @@
 
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
 {
@@ -26,6 +27,16 @@ struct SaveLoopResult
     // because the stick was not there to read them (SaveContext::undoRefusal).
     bool undoRecordsGone = false;
     bool undoStickGone = false;
+    // Undo Last Save refused over work written on the stick since its save
+    // (the offer goes), or because it could not check (it stays). #413.
+    bool undoNewerWork = false;
+    bool undoCannotCheck = false;
+    // A finished save: every file its records name (backed up, created,
+    // moved), as the save left it (#413).
+    gui::UndoFingerprints afterFingerprints;
+    // Every file the records of this save name, finished or not: a save
+    // that did not finish leaves them as nothing vouches for.
+    std::vector<std::string> recordFiles;
     // In order; a change here is settled: fully on the stick, or skipped.
     // Either way it leaves the pending list, since there is nothing left of
     // it to retry.

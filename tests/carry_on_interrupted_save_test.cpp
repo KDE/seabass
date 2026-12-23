@@ -89,6 +89,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -1496,6 +1497,115 @@ int main(int argc, char **argv)
                   c + ": with the note readable Carry On saves (lines " + said(stick.lines()) + ") "
                       + after.value("error").toString().toStdString());
             std::cout << c << " (the note cannot be read) done\n";
+        }
+    }
+
+    // ---- 19. Undo Last Save over work done on the stick since (#413) ---------------------------------
+    // The stick was used after the save (a player, rekordbox): one of the
+    // files the undo would put back no longer holds what the save left.
+    // The undo refuses and writes nothing. A time alone that moved, the
+    // content as the save left it, is no reason to refuse.
+    {
+        Stick stick(scratch / "nineteen");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-nineteen"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        check(session->stage(std::make_unique<LineChange>(stick.files(), false)), "case 19: a change staged");
+        session->save();
+        check(finishOne(finished).value("error").toString().isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+              "case 19: saved");
+        const std::string player = "a play written by a player\n";
+        write(stick.standIns[2], read(stick.standIns[2]) + player);
+        const QString error = undo(session).value("error").toString();
+        check(error == QStringLiteral("Undo Last Save did not restore anything: the Engine library on USB Stick S5 has "
+                                      "changed since that save, and undoing would throw that away. Playing from the "
+                                      "stick in a player changes its library too. If you have a full backup of this "
+                                      "stick from before the save, you can restore it in Manage Backups."),
+              "case 19: Undo refuses over the newer work on the stick: " + error.toStdString());
+        check(!session->canUndo(), "case 19: and is no longer offered");
+        check(stick.lines(player) == std::vector<int>{0, 0, 1} && stick.lines() == std::vector<int>{1, 1, 1},
+              "case 19: and restores nothing (lines " + said(stick.lines()) + "/ " + said(stick.lines(player)) + ")");
+        std::cout << "case 19 (Undo over newer work on the stick: refused, nothing restored) done\n";
+    }
+    {
+        Stick stick(scratch / "nineteen-b");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-nineteen-b"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        check(session->stage(std::make_unique<LineChange>(stick.files(), false)), "case 19b: a change staged");
+        session->save();
+        check(finishOne(finished).value("error").toString().isEmpty(), "case 19b: saved");
+        fs::last_write_time(stick.standIns[0], fs::file_time_type::clock::now() - std::chrono::hours(24 * 365 * 9));
+        const QString error = undo(session).value("error").toString();
+        check(error.isEmpty() && stick.asBefore(),
+              "case 19b: only a time moved: Undo goes through " + error.toStdString());
+        std::cout << "case 19b (only a file time moved: Undo goes through) done\n";
+    }
+    // 19c-f: what else the check sees, and what it leaves alone.
+    {
+        const auto savedOn = [&](const char *name, std::vector<std::string> creates = {}) {
+            auto stick = std::make_unique<Stick>(scratch / name);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), *stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick->files(), false, Line, QStringLiteral("test:line"), false,
+                                                        std::move(creates)));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty(), std::string(name) + ": saved");
+            return std::make_pair(std::move(stick), session);
+        };
+        // 19c. A file the undo does not touch (the player's history beside
+        // the library) changed: undone all the same.
+        {
+            auto [stick, session] = savedOn("nineteen-c");
+            write(stick->engine / "Database2" / "stand-in-history", "a play written by a player\n");
+            const QString error = undo(session).value("error").toString();
+            check(error.isEmpty() && stick->asBefore(), "case 19c: a file the undo does not touch: undone " + error.toStdString());
+            std::cout << "case 19c (a file the undo does not touch changed: undone) done\n";
+        }
+        // 19d. A -wal with content appeared beside a file the undo puts
+        // back: refused, nothing restored.
+        {
+            auto [stick, session] = savedOn("nineteen-d");
+            fs::path wal = stick->standIns[2];
+            wal += "-wal";
+            write(wal, "frames a player committed\n");
+            const QString error = undo(session).value("error").toString();
+            check(error.contains(QStringLiteral("the Engine library on USB Stick S5 has changed since that save")),
+                  "case 19d: a -wal with content: refused: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 1, 1} && !session->canUndo(),
+                  "case 19d: nothing restored, the offer goes");
+            std::cout << "case 19d (a -wal with content appeared: refused) done\n";
+        }
+        // 19e. A file the save created, which the undo would remove,
+        // changed since: refused.
+        {
+            const fs::path made = scratch / "nineteen-e" / "PIONEER" / "rekordbox" / "made-by-save";
+            auto [stick, session] = savedOn("nineteen-e", {pathToUtf8(made)});
+            write(made, "rewritten by rekordbox\n");
+            const QString error = undo(session).value("error").toString();
+            check(error.contains(QStringLiteral("the rekordbox library on USB Stick S5 has changed since that save")),
+                  "case 19e: a file the undo would remove changed: refused: " + error.toStdString());
+            check(fs::exists(made) && stick->lines() == std::vector<int>{1, 1, 1}, "case 19e: nothing restored or removed");
+            std::cout << "case 19e (a file the undo would remove changed: refused) done\n";
+        }
+        // 19f. A file that cannot be read: refused with its own words,
+        // nothing written, the offer stays; readable again, Undo goes.
+        {
+            auto [stick, session] = savedOn("nineteen-f");
+            const std::string held = pathToUtf8(stick->standIns[1]);
+            infrastructure::fileIsUnreadableForTesting() = [held](const std::string &path) { return path == held; };
+            const QString error = undo(session).value("error").toString();
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            check(error == QStringLiteral("Undo Last Save did not restore anything: Seabass could not read the rekordbox "
+                                          "library on USB Stick S5 to check that nothing was written to it since that "
+                                          "save. Close any program that may have it open, then press Undo Last Save "
+                                          "again."),
+                  "case 19f: the words: " + error.toStdString());
+            check(stick->lines() == std::vector<int>{1, 1, 1} && session->canUndo(), "case 19f: nothing written, the offer stays");
+            const QString again = undo(session).value("error").toString();
+            check(again.isEmpty() && stick->asBefore(), "case 19f: readable again, undone " + again.toStdString());
+            std::cout << "case 19f (a file that cannot be read: refused, offer kept) done\n";
         }
     }
 

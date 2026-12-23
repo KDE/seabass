@@ -619,7 +619,8 @@ Page {
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
                 text: "Lists every track whose cues differ between this stick's catalogs. Tick, stage, Save. "
-                    + "Every catalog is backed up first; \"Undo Last Save\" puts every file back."
+                    + "Every catalog is backed up first; \"Undo Last Save\" puts every file back, as long as "
+                    + "nothing else has written to the stick since."
             }
             InfoButton {
                 Layout.alignment: Qt.AlignTop
@@ -658,7 +659,8 @@ Page {
                     + "mirrored into the other.\n\n"
                     + "## Saving\n"
                     + "Nothing is written until Save. Every catalog is backed up first; *Undo Last Save* "
-                    + "restores every file the last save touched.\n"
+                    + "restores every file the last save touched. If a player or another program has written "
+                    + "to the stick since, it restores nothing and says so, so that their changes stay.\n"
             }
         }
 

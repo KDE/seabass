@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <set>
 
@@ -31,7 +32,193 @@
 namespace seabass::gui
 {
 
-RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups) : m_backups(std::move(backups)) {}
+RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups, UndoFingerprints after,
+                                           QString stickName)
+    : m_backups(std::move(backups)), m_after(std::move(after)), m_stickName(std::move(stickName))
+{
+}
+
+std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups)
+{
+    std::vector<std::string> files;
+    std::set<std::string> seen;
+    const auto take = [&](const std::string &file) {
+        if (!file.empty() && seen.insert(file).second) {
+            files.push_back(file);
+        }
+    };
+    for (const UndoableBackup &backup : backups) {
+        infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
+        for (const application::BackupRecord &record : store.list()) {
+            if (record.id != backup.id.toStdString()) {
+                continue;
+            }
+            for (const std::string &file : record.filePaths) {
+                take(file);
+            }
+            for (const std::string &file : record.absentPaths) {
+                take(file);
+            }
+            for (const auto &[from, to] : record.movedPaths) {
+                take(from);
+                take(to);
+            }
+        }
+    }
+    return files;
+}
+
+UndoFingerprints afterFingerprintsOf(const std::vector<UndoableBackup> &backups)
+{
+    UndoFingerprints prints;
+    for (const std::string &file : recordFilesOf(backups)) {
+        // A WAL database's -shm is no data: any reader writes to it.
+        if (file.ends_with("-shm")) {
+            continue;
+        }
+        prints.emplace(file, infrastructure::undoFingerprintOf(pathFromUtf8(file)));
+    }
+    return prints;
+}
+
+namespace
+{
+// What a file of the stick belongs to, for a refusal: "the rekordbox
+// library", "the Engine library", or the file itself by its place on the
+// stick.
+QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
+{
+    const std::string generic = pathToGenericUtf8(pathFromUtf8(file));
+    if (generic.find("/PIONEER/") != std::string::npos) {
+        return QStringLiteral("the rekordbox library");
+    }
+    if (generic.find("/Engine Library/") != std::string::npos) {
+        return QStringLiteral("the Engine library");
+    }
+    std::string shown = generic;
+    const std::string root = stickRoot.empty() ? std::string() : pathToGenericUtf8(pathFromUtf8(stickRoot));
+    if (!root.empty() && shown.rfind(root, 0) == 0) {
+        shown = shown.substr(root.size());
+        while (!shown.empty() && shown.front() == '/') {
+            shown.erase(shown.begin());
+        }
+    }
+    return QStringLiteral("the file %1").arg(QString::fromStdString(shown));
+}
+
+// "the rekordbox library", "the rekordbox and Engine libraries", "the
+// Engine library and the file X", "the files X and Y", in that order.
+QString named(const QStringList &things)
+{
+    QStringList libraries;
+    QStringList files;
+    for (const QString &thing : things) {
+        if (thing.endsWith(QStringLiteral(" library"))) {
+            if (!libraries.contains(thing)) {
+                libraries << thing;
+            }
+        } else if (!files.contains(thing)) {
+            files << thing;
+        }
+    }
+    std::sort(libraries.begin(), libraries.end(), [](const QString &a, const QString &b) {
+        return a.contains(QStringLiteral("rekordbox")) && !b.contains(QStringLiteral("rekordbox"));
+    });
+    QStringList parts;
+    if (libraries.size() == 2) {
+        parts << QStringLiteral("the rekordbox and Engine libraries");
+    } else if (!libraries.isEmpty()) {
+        parts << libraries.first();
+    }
+    if (files.size() == 1) {
+        parts << files.first();
+    } else if (files.size() > 1) {
+        parts << QStringLiteral("%1 and %2 other files").arg(files.first()).arg(files.size() - 1);
+    }
+    return parts.join(QStringLiteral(" and "));
+}
+}  // namespace
+
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const
+{
+    if (m_after.empty()) {
+        return std::nullopt;
+    }
+    std::string stickRoot;
+    for (const UndoableBackup &backup : m_backups) {
+        stickRoot = backup.stickRoot.isEmpty()
+            ? infrastructure::backup::stickRootForBackupDir(backup.backupDir.toStdString())
+            : backup.stickRoot.toStdString();
+        if (!stickRoot.empty()) {
+            break;
+        }
+    }
+    QStringList changed;
+    QStringList cannotTell;
+    QStringList unreadable;
+    std::vector<std::string> log;
+    for (const auto &[file, after] : m_after) {
+        const auto verdict = infrastructure::compareUndoFingerprints(after, infrastructure::undoFingerprintOf(pathFromUtf8(file)));
+        switch (verdict) {
+        case infrastructure::UndoFingerprintVerdict::Same:
+            continue;
+        case infrastructure::UndoFingerprintVerdict::Changed:
+            changed << whatTheFileIs(file, stickRoot);
+            log.push_back("changed " + file);
+            break;
+        case infrastructure::UndoFingerprintVerdict::CannotTell:
+            cannotTell << whatTheFileIs(file, stickRoot);
+            log.push_back("cannot tell " + file);
+            break;
+        case infrastructure::UndoFingerprintVerdict::Unreadable:
+            unreadable << whatTheFileIs(file, stickRoot);
+            log.push_back("unreadable " + file);
+            break;
+        }
+    }
+    if (changed.isEmpty() && cannotTell.isEmpty() && unreadable.isEmpty()) {
+        return std::nullopt;
+    }
+    // A stick that went is a pull, whatever its files read as.
+    std::error_code ec;
+    if (!stickRoot.empty() && !std::filesystem::is_directory(pathFromUtf8(stickRoot), ec)) {
+        ctx.log().record("undo: refused, the stick is not there to compare its files");
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::StickGone);
+        return ChangeOutcome::failure(QStringLiteral(
+            "The stick is not there, so Undo Last Save could not read its backups. Nothing was restored: plug the "
+            "stick back in and press Undo Last Save again."));
+    }
+    std::string joined;
+    for (const std::string &line : log) {
+        joined += (joined.empty() ? "" : "; ") + line;
+    }
+    ctx.log().record("undo: refused, the stick is not as the save left it: " + joined);
+    const QString on = m_stickName.isEmpty() ? QStringLiteral("the stick") : m_stickName;
+    const QString backupHelp = QStringLiteral(
+        "If you have a full backup of this stick from before the save, you can restore it in Manage Backups.");
+    if (!changed.isEmpty()) {
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::NewerWork);
+        const bool plural = named(changed).contains(QStringLiteral("libraries"))
+            || named(changed).contains(QStringLiteral(" and "));
+        return ChangeOutcome::failure(
+            QStringLiteral("Undo Last Save did not restore anything: %1 on %2 %3 changed since that save, and undoing "
+                           "would throw that away. Playing from the stick in a player changes its library too. %4")
+                .arg(named(changed), on, plural ? QStringLiteral("have") : QStringLiteral("has"), backupHelp));
+    }
+    ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    if (!unreadable.isEmpty()) {
+        return ChangeOutcome::failure(
+            QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
+                           "nothing was written to it since that save. Close any program that may have it open, then "
+                           "press Undo Last Save again.")
+                .arg(named(unreadable), on));
+    }
+    return ChangeOutcome::failure(
+        QStringLiteral("Undo Last Save did not restore anything: Seabass cannot tell whether %1 on %2 changed since "
+                       "that save. It reads the same, but its time moved by more than a time zone or summer time "
+                       "change explains. %3")
+            .arg(named(cannotTell), on, backupHelp));
+}
 
 void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<std::string> &restoredFiles,
                                               const std::string &pendingPath, const std::string &stickRoot)
@@ -257,6 +444,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 .arg(m_backups.size())
                 .arg(gone.join(QStringLiteral(", ")))
                 .arg(reasons.isEmpty() ? QString() : QStringLiteral(": ") + reasons.join(QStringLiteral(", and "))));
+    }
+
+    // Nothing put back over work written on the stick since the save
+    // (#413): compared here, under this save's lock, and restored right
+    // after without letting go of it.
+    if (auto refusal = refusalOverNewerWork(ctx)) {
+        return std::move(*refusal);
     }
 
     // Everything the restores are about to overwrite, so a failure part-way

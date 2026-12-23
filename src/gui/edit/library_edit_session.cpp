@@ -202,6 +202,7 @@ void LibraryEditSession::adoptInterruptedSave()
         return;
     }
     m_lastBackups = std::move(found);
+    m_undoFingerprints.clear();
     m_interruptedSave = true;
     emit canUndoChanged();
 }
@@ -224,6 +225,7 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
         return false;
     }
     m_lastBackups = std::move(kept->backups);
+    m_undoFingerprints = std::move(kept->fingerprints);
     m_interruptedSave = kept->interrupted;
     emit canUndoChanged();
     return true;
@@ -1704,8 +1706,30 @@ void LibraryEditSession::onSaveFinished()
             cutOffSave->ids.insert(backup.id.toStdString());
         }
     }
+    // What the files the undo would put back looked like at the end of
+    // the save, for the undo to compare with (#413): the files of this
+    // save's records as it left them when it finished; as nobody can
+    // vouch for when it did not. Files of earlier records it did not
+    // touch keep theirs.
+    const auto takeFingerprints = [&] {
+        for (const std::string &file : result.recordFiles) {
+            const auto it = result.afterFingerprints.find(file);
+            if (finished && it != result.afterFingerprints.end()) {
+                m_undoFingerprints.insert_or_assign(file, it->second);
+            } else {
+                m_undoFingerprints.erase(file);
+            }
+        }
+    };
     if (undoRan && finished) {
         m_lastBackups.clear();
+        m_undoFingerprints.clear();
+    } else if (result.undoNewerWork) {
+        // The stick holds work written since that save: the undo can
+        // never go through now, so it is no longer offered.
+        m_lastBackups.clear();
+        m_undoFingerprints.clear();
+        m_interruptedSave = false;
     } else if (!undoRan && !m_savingUndo && !nothingRun
                && (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Saving) && (finished || madeBackups)) {
         // The second half of one click, in, or failed with its own way
@@ -1718,6 +1742,7 @@ void LibraryEditSession::onSaveFinished()
         // put back into m_lastBackups by its restore) stay first.
         m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
                              std::make_move_iterator(result.backups.end()));
+        takeFingerprints();
     } else if (!undoRan && !m_savingUndo && !nothingRun && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
@@ -1725,6 +1750,8 @@ void LibraryEditSession::onSaveFinished()
         // second half that failed and went back whole: the first half's
         // backups stay the way back.
         m_lastBackups = std::move(result.backups);
+        m_undoFingerprints.clear();
+        takeFingerprints();
     }
     // An undo that itself failed keeps the backups it was restoring from,
     // so it can be tried again. A save that failed with nothing left on
@@ -2202,6 +2229,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_cutOff.reset();
         m_carryOnKept.clear();
         m_lastBackups.clear();
+        m_undoFingerprints.clear();
         m_interruptedSave = false;
         emit canUndoChanged();
         m_carryOnNote = QStringLiteral("The save that did not finish had already been dealt with elsewhere, so "
@@ -2222,6 +2250,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_cutOff.reset();
         m_carryOnKept.clear();
         m_lastBackups.clear();
+        m_undoFingerprints.clear();
         m_interruptedSave = false;
         emit canUndoChanged();
         endCarryOn(changedSinceText(), false, false);
@@ -2550,7 +2579,11 @@ void LibraryEditSession::undoLastSave()
     if (dirty()) {
         return;
     }
-    if (stage(std::make_unique<RestoreBackupsChange>(m_lastBackups))) {
+    // The undo of a save that did not finish is not compared: nothing
+    // vouches for how it left the stick.
+    if (stage(std::make_unique<RestoreBackupsChange>(
+            m_lastBackups, m_interruptedSave ? UndoFingerprints{} : m_undoFingerprints,
+            m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel))) {
         save();
     }
 }

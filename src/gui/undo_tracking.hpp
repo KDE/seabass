@@ -6,10 +6,18 @@
 
 #include <QString>
 
+#include <map>
+#include <string>
 #include <vector>
+
+#include "infrastructure/undo_fingerprint.hpp"
 
 namespace seabass::gui
 {
+
+// What each file the last save wrote looked like at its end (#413), by
+// path: Undo Last Save restores nothing while one of them differs.
+using UndoFingerprints = std::map<std::string, infrastructure::UndoFingerprint>;
 
 // One backup made as part of a just-completed write operation, kept just
 // long enough to support "Undo Last Operation": restoring every tracked

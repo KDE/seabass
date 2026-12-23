@@ -71,6 +71,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -336,6 +337,25 @@ int main(int argc, char **argv)
     MetadataBackupController controller;
     Run run{controller, libraryPath};
 
+    // What Undo Last Save would compare of the stick's libraries (#413):
+    // a metadata backup only reads them, so it must leave every one as
+    // it was, time and all, with nothing beside them. Compared after 2.
+    std::map<fs::path, infrastructure::UndoFingerprint> undoPrints;
+    std::map<fs::path, fs::file_time_type> undoTimes;
+    std::map<fs::path, bool> shmBefore;  // the fixture's exportLibrary.db comes with one
+    for (const fs::path &dir : {root / "PIONEER" / "rekordbox", root / "Engine Library" / "Database2"}) {
+        for (const auto &entry : fs::directory_iterator(dir)) {
+            if (entry.is_regular_file()) {
+                undoPrints.emplace(entry.path(), infrastructure::undoFingerprintOf(entry.path()));
+                undoTimes.emplace(entry.path(), entry.last_write_time());
+                fs::path shm = entry.path();
+                shm += "-shm";
+                shmBefore.emplace(entry.path(), fs::exists(shm));
+            }
+        }
+    }
+    check(undoPrints.size() >= 4, "the libraries' files are fingerprinted");
+
     // 1. A store as an older Seabass fills it: the rows, no analysis.
     setAnalyses(false);
     run.scan();
@@ -370,6 +390,15 @@ int main(int argc, char **argv)
     const qint64 rescan = run.scan();
     check(controller.analysesToKeep() == 0 && !controller.dirty(),
           "2: read again, nothing is left to keep (" + std::to_string(controller.analysesToKeep()) + ")");
+    // Three reads and two Saves later: Undo Last Save would see nothing.
+    for (const auto &[file, before] : undoPrints) {
+        const auto verdict = infrastructure::compareUndoFingerprints(before, infrastructure::undoFingerprintOf(file));
+        check(verdict == infrastructure::UndoFingerprintVerdict::Same && fs::last_write_time(file) == undoTimes[file],
+              "2: the metadata backup left " + pathToUtf8(file.filename()) + " as it was, time and all");
+        fs::path shm = file;
+        shm += "-shm";
+        check(fs::exists(shm) == shmBefore[file], "2: no -shm made beside " + pathToUtf8(file.filename()));
+    }
 
     // 3. One grid changed on the stick, nothing else: a .DAT a stored
     //    rekordbox row names (one no stored row names is not the store's).
