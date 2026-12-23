@@ -367,6 +367,38 @@ TestCase {
         return null;
     }
 
+    // The confirmation speaks for every row of the entry, not the first.
+    function test_theDeleteHeadlineSpeaksForEveryRow_data() {
+        return [
+            {tag: "none", paths: ["/a.mp3", "/b.mp3"], says: "It's really gone.", never: "names no file"},
+            {tag: "all", paths: ["", ""], says: "names no file", never: "really gone"},
+            {tag: "pathless first", paths: ["", "/b.mp3"], says: "anywhere else in this catalog.",
+             never: "names no file"},
+            {tag: "pathless last", paths: ["/a.mp3", ""], says: "anywhere else in this catalog.",
+             never: "names no file"},
+        ];
+    }
+    function test_theDeleteHeadlineSpeaksForEveryRow(data) {
+        const tracks = data.paths.map((path, i) => ({title: "A track", artist: "An artist", filePath: path, cues: [],
+            playlists: [], durationMs: 0, sourceId: String(i + 1), artworkPath: "", format: "onelibrary"}));
+        var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
+            {kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: tracks, cueMergeNeeded: false,
+             cuesCannotBeLinedUp: false, staged: false, stagedDescription: ""}]});
+        var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        waitForRendering(page);
+        const button = findButton(page, "Delete Orphaned Entry");
+        verify(button !== null);
+        button.clicked();
+        const dialog = findChild(page, "confirmDeleteOrphanDialog");
+        verify(dialog !== null && dialog.opened, "the dialog is open");
+        verify(dialog.headline.indexOf(data.says) >= 0, dialog.headline);
+        verify(dialog.headline.indexOf(data.never) < 0, dialog.headline);
+        dialog.close();
+        page.destroy();
+        wait(0);
+    }
+
     // A missing row Seabass has no button for says what to do about it.
     function test_aMissingRowSeabassCannotRemoveSaysHow() {
         const track = {title: "A track", artist: "An artist", filePath: "", cues: [], playlists: [],

@@ -426,16 +426,25 @@ public:
     // doomed row was also in, that membership is just dropped (not
     // duplicated) rather than inserting a second row for the same
     // (playlist, survivor) pair.
-    void removeTrackByPathReplacingWith(const std::string &doomedFilePath, const std::string &survivorFilePath);
+    // Whether rows found only under another spelling of the doomed path
+    // (contentIdsMatching) are taken while the file they name is there.
+    enum class OtherSpelling { Take, OnlyIfNoFile };
+    void removeTrackByPathReplacingWith(const std::string &doomedFilePath, const std::string &survivorFilePath,
+                                        OtherSpelling otherSpelling = OtherSpelling::Take);
+    // The row `doomedContentId` alone, its playlists moved to a row of
+    // survivorFilePath.
+    void removeTrackByIdReplacingWithFile(int64_t doomedContentId, const std::string &survivorFilePath);
 
     // True if a content row lists this (absolute) file path. For a caller
     // whose row may already have gone earlier in the same save -- a
     // rekordbox repair mirrors its row removal here -- and that must tell
     // "already done" from "never there" before removing it.
     bool hasTrackAtPath(const std::string &filePath);
-    // True if this row is there and its path is empty: a row no path can
-    // name, so a caller removing it has to do so by id.
-    bool hasRowWithoutPath(int64_t contentId);
+    // What row `contentId` names now, against the file path a scan read
+    // from it (empty for a row with no path). For a removal by id: by path
+    // it can reach another file's row, spelled almost the same.
+    enum class ScannedRow { AsScanned, Changed, Gone };
+    ScannedRow scannedRow(int64_t contentId, const std::string &scannedFilePath);
     // Every content row's id and path, as exportLibrary.db spells it
     // ("/Contents/..."), read through this writer's connection: for a
     // caller matching paths by its own rule. See oneLibraryContentPaths()

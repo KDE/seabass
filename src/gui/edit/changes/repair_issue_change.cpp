@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "gui/edit/changes/change_helpers.hpp"
@@ -209,18 +210,22 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
                 }
             }
         }
+        std::set<std::string> mirrored;
         for (const auto &broken : m_issue.brokenGroup) {
             w.rekordboxCleanup->removeTrackReplacingWith(broken.sourceId, survivor.sourceId);
             w.session.noteItemApplied();
             ctx.log().record("consistency: removed broken row id=" + broken.sourceId + " (\"" + broken.title
                              + "\"), replaced by survivor id=" + survivor.sourceId);
-            if (w.hasOneLibrary && !broken.filePath.empty() && !survivor.filePath.empty()) {
+            // Once a path: the first removal takes every row of the file.
+            if (w.hasOneLibrary && !broken.filePath.empty() && !survivor.filePath.empty()
+                && mirrored.insert(broken.filePath).second) {
                 try {
                     // Reassigns playlist membership onto the survivor
                     // instead of dropping it -- see OneLibraryCueWriter::
                     // removeTrackByPathReplacingWith()'s own comment.
-                    sharedOneLibraryWriter(ctx, root).removeTrackByPathReplacingWith(broken.filePath,
-                                                                                     survivor.filePath);
+                    sharedOneLibraryWriter(ctx, root).removeTrackByPathReplacingWith(
+                        broken.filePath, survivor.filePath,
+                        infrastructure::onelibrary::OneLibraryCueWriter::OtherSpelling::OnlyIfNoFile);
                 } catch (const infrastructure::onelibrary::OneLibraryRowMissing &e) {
                     // The broken row is not in Device Library Plus at
                     // all, so there is no second copy of it to remove and
@@ -278,30 +283,29 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             ctx.log().record("consistency: merged cues onto survivor \"" + survivor.title + "\"");
         }
         bool didAnything = !m_issue.survivorCues.empty();
+        using Row = infrastructure::onelibrary::OneLibraryCueWriter::ScannedRow;
         for (const auto &broken : m_issue.brokenGroup) {
-            if (broken.filePath.empty()) {
-                const std::int64_t contentId = std::stoll(broken.sourceId);
-                if (!w.oneLibrary->hasRowWithoutPath(contentId)) {
-                    ctx.log().record("consistency: no row without a path left to remove for \"" + broken.title + "\"");
-                    continue;
-                }
-                w.oneLibrary->removeTrackByIdReplacingWith(contentId, std::stoll(survivor.sourceId));
-                didAnything = true;
-                w.session.noteItemApplied();
-                ctx.log().record("consistency: removed broken row \"" + broken.title + "\"");
-                continue;
-            }
-            didAnything = true;
+            // By id, as delete_orphan_change does (#417).
+            const std::int64_t contentId = std::stoll(broken.sourceId);
+            const Row row = w.oneLibrary->scannedRow(contentId, broken.filePath);
             // A rekordbox stick with OneLibrary lists a broken file in both
             // catalogs, so Repair All stages both repairs, and the rekordbox
             // one mirrors its row removal here first. The row being gone is
             // this repair already done, not a failure of the whole save.
-            if (!w.oneLibrary->hasTrackAtPath(broken.filePath)) {
+            // Not for a row with no path, which that mirror leaves.
+            if (row == Row::Gone && !broken.filePath.empty()) {
+                didAnything = true;
                 w.session.noteItemApplied();
                 ctx.log().record("consistency: broken row \"" + broken.title + "\" already removed");
                 continue;
             }
-            w.oneLibrary->removeTrackByPathReplacingWith(broken.filePath, survivor.filePath);
+            if (row != Row::AsScanned) {
+                ctx.log().record("consistency: broken row \"" + broken.title
+                                 + "\" gone or changed since the scan, left as it is");
+                continue;
+            }
+            w.oneLibrary->removeTrackByIdReplacingWithFile(contentId, survivor.filePath);
+            didAnything = true;
             w.session.noteItemApplied();
             ctx.log().record("consistency: removed broken row \"" + broken.title + "\"");
         }

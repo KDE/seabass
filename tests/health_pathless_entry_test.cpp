@@ -83,8 +83,8 @@ int main(int argc, char **argv)
         "SELECT content_id FROM content c WHERE path <> '' AND title <> ''"
         " AND (SELECT count(*) FROM content o WHERE o.title = c.title) = 1"
         " AND (SELECT count(*) FROM content o WHERE o.fileName = c.fileName) = 1"
-        " AND (SELECT count(*) FROM content o WHERE o.path = c.path) = 1 ORDER BY content_id LIMIT 4");
-    require(own.size() == 4, "the fixture has four rows to work with");
+        " AND (SELECT count(*) FROM content o WHERE o.path = c.path) = 1 ORDER BY content_id LIMIT 13");
+    require(own.size() == 13, "the fixture has thirteen rows to work with");
     const std::int64_t pathless = own[0], survivor = own[1], broken = own[2], twice = own[3];
     const auto id = [](std::int64_t n) { return std::to_string(n); };
 
@@ -109,6 +109,67 @@ int main(int argc, char **argv)
     sql("DELETE FROM cue WHERE content_id = " + id(broken));
     // One missing file under two rows.
     const std::int64_t twin = std::stoll(seabass::testing::copyOneLibraryRow(root, id(twice)));
+
+    const auto contentPath = [&](std::int64_t row, const std::string &path) {
+        sql("UPDATE content SET path = '" + path + "' WHERE content_id = " + id(row));
+    };
+    const auto title = [&](std::int64_t row, const std::string &to) {
+        sql("UPDATE content SET title = '" + to + "' WHERE content_id = " + id(row));
+    };
+    const auto addToPlaylist = [&](std::int64_t row, std::int64_t instead) {
+        sql("DELETE FROM playlist_content WHERE content_id IN (" + id(row) + ", " + id(instead) + ")");
+        sql("INSERT INTO playlist_content (playlist_id, content_id, sequenceNo)"
+            " SELECT playlist_id, " + id(row) + ", 9000 FROM playlist ORDER BY playlist_id LIMIT 1");
+    };
+    const auto inPlaylist = [&](std::int64_t row) {
+        return !numbers("SELECT playlist_id FROM playlist_content WHERE content_id = " + id(row)).empty();
+    };
+    // One accent, stored as one code point and as two: two files on exFAT.
+    const std::string nfc = "\xC3\x89", nfd = "E\xCC\x81";
+
+    // A missing file under two rows, and another track's row whose file
+    // name differs from it only in how the accent is stored.
+    const std::int64_t first = own[4], third = own[5];
+    contentPath(first, "/Contents/" + nfc + "-417.mp3");
+    sql("DELETE FROM cue WHERE content_id = " + id(first));
+    const std::int64_t second = std::stoll(seabass::testing::copyOneLibraryRow(root, id(first)));
+    contentPath(third, "/Contents/" + nfd + "-417.mp3");
+    title(third, "Third417");
+
+    // The same, to be repaired: two rows of a missing file beside a copy
+    // of the track that is there, and the row spelled almost like them.
+    const std::int64_t kept = own[6], gone = own[7], almost = own[8];
+    std::string keptPath;
+    {
+        ol::SqlCipherLibrary lib;
+        ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+        conn.exec(ol::oneLibraryKeyPragma(db));
+        ol::SqlCipherStatement statement(conn, "SELECT path FROM content WHERE content_id = " + id(kept));
+        require(statement.step(), "the kept row");
+        keptPath = statement.columnText(0);
+    }
+    seabass::testing::writeSilentWav(seabass::pathFromUtf8(root + keptPath), 44100, 1);
+    for (const char *column : {"title", "artist_id_artist", "length", "fileName"}) {
+        sql("UPDATE content SET " + std::string(column) + " = (SELECT " + column + " FROM content WHERE content_id = "
+            + id(kept) + ") WHERE content_id = " + id(gone));
+    }
+    sql("DELETE FROM cue WHERE content_id = " + id(gone));
+    contentPath(gone, "/Contents/" + nfc + "-repair-417.mp3");
+    const std::int64_t goneToo = std::stoll(seabass::testing::copyOneLibraryRow(root, id(gone)));
+    contentPath(almost, "/Contents/" + nfd + "-repair-417.mp3");
+    title(almost, "Almost417");
+
+    // Paths that name nothing a removal by path could find.
+    const std::int64_t slash = own[9], spaces = own[10];
+    contentPath(slash, "/");
+    contentPath(spaces, "   ");
+    // Rows the library changes between the scan and the save.
+    const std::int64_t named = own[11], renamed = own[12];
+    contentPath(named, "");
+    contentPath(renamed, "/Contents/renamed-417.mp3");
+
+    addToPlaylist(broken, survivor);
+    addToPlaylist(gone, kept);
 
     LibraryConsistencyController health;
     health.scan(stick.pioneerPath(), stick.enginePath(), {});
@@ -156,9 +217,84 @@ int main(int argc, char **argv)
     const auto copy = issueOf("onelibrary", id(broken));
     require(copy && copy->kind == LibraryConsistencyIssue::Kind::Repairable,
             "the row with no path beside a good copy is repairable");
-    result = save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *copy, 1));
+    const auto repairCopy = [&] {
+        return save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *copy, 1));
+    };
+    contentPath(broken, "/Contents/came-back-417.mp3");
+    result = repairCopy();
+    check(result.error.isEmpty() && result.skippedIds.size() == 1 && rowThere(broken),
+          "a row given a path after the scan is not repaired away: " + result.error.toStdString());
+    contentPath(broken, "");
+    result = repairCopy();
     check(result.error.isEmpty() && !rowThere(broken) && rowThere(survivor),
           "the repair removes it and keeps the copy: " + result.error.toStdString());
+    check(inPlaylist(survivor), "the copy takes the removed row's place in the playlist");
+
+    const auto removeIssue = [&](std::int64_t row) {
+        const auto issue = issueOf("onelibrary", id(row));
+        require(issue && issue->kind == LibraryConsistencyIssue::Kind::Missing, "row " + id(row) + " is missing");
+        return save(std::make_shared<seabass::gui::DeleteOrphanChange>(stick.pioneerPath(), *issue));
+    };
+    result = removeIssue(first);
+    check(result.error.isEmpty() && !rowThere(first) && !rowThere(second),
+          "both rows of the accented file are removed: " + result.error.toStdString());
+    check(rowThere(third), "and the other track's row, one accent apart, is left");
+
+    const auto repairable = issueOf("onelibrary", id(gone));
+    require(repairable && repairable->kind == LibraryConsistencyIssue::Kind::Repairable
+                && repairable->brokenGroup.size() == 2,
+            "the two rows beside a good copy are one repair");
+    result = save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *repairable, 1));
+    check(result.error.isEmpty() && !rowThere(gone) && !rowThere(goneToo),
+          "the repair removes both rows: " + result.error.toStdString());
+    check(rowThere(almost), "and leaves the row one accent apart");
+    check(inPlaylist(kept), "the kept copy takes the playlist place");
+
+    result = removeIssue(slash);
+    check(result.error.isEmpty() && result.skippedIds.isEmpty() && !rowThere(slash),
+          "a row whose path is \"/\" is removed: " + result.error.toStdString());
+    result = removeIssue(spaces);
+    check(result.error.isEmpty() && result.skippedIds.isEmpty() && !rowThere(spaces),
+          "a row whose path is spaces is removed: " + result.error.toStdString());
+
+    contentPath(named, "/Contents/given-417.mp3");
+    result = removeIssue(named);
+    check(result.error.isEmpty() && result.skippedIds.size() == 1 && rowThere(named),
+          "a row given a path after the scan is left: " + result.error.toStdString());
+    contentPath(renamed, "/Contents/renamed-again-417.mp3");
+    result = removeIssue(renamed);
+    check(result.error.isEmpty() && result.skippedIds.size() == 1 && rowThere(renamed),
+          "a row given another path after the scan is left: " + result.error.toStdString());
+
+    contentPath(named, "");
+    result = removeIssue(named);
+    check(result.error.isEmpty() && !rowThere(named), "removed once it reads as scanned: " + result.error.toStdString());
+    const auto undone = seabass::testing::undoSave(result, stick.pioneerPath(), {});
+    check(undone.error.isEmpty() && rowThere(named), "Undo brings the row back: " + undone.error.toStdString());
+
+    // The rekordbox repair's mirror has no row id, only the path: another
+    // spelling is taken only while the file it names is not there.
+    {
+        using Writer = ol::OneLibraryCueWriter;
+        const std::int64_t other = third;
+        const std::string scanned = root + "/Contents/" + nfc + "-417.mp3";
+        const auto mirror = [&] {
+            Writer writer(seabass::pathToUtf8(stick.pioneer));
+            writer.removeTrackByPathReplacingWith(scanned, root + keptPath, Writer::OtherSpelling::OnlyIfNoFile);
+        };
+        const auto there = seabass::pathFromUtf8(root + "/Contents/" + nfd + "-417.mp3");
+        seabass::testing::writeSilentWav(there, 44100, 1);
+        bool refused = false;
+        try {
+            mirror();
+        } catch (const ol::OneLibraryRowMissing &) {
+            refused = true;
+        }
+        check(refused && rowThere(other), "a row naming a file that is there is not taken for another spelling");
+        std::filesystem::remove(there);
+        mirror();
+        check(!rowThere(other), "one naming no file is, as before");
+    }
 
     if (failed != 0) {
         return EXIT_FAILURE;

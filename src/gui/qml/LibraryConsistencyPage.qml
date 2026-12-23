@@ -142,14 +142,18 @@ HealthCheckPage {
 
     MessageDialog {
         id: confirmDeleteOrphanDialog
+        objectName: "confirmDeleteOrphanDialog"
         property int pendingIndex: -1
-        property bool namesNoFile: false
+        // How many of the entry's rows name no file: "none", "some" or "all".
+        property string namesNoFile: "none"
         severity: SeabassDialog.Warning
         destructive: true
         title: "Stage deleting this orphaned entry?"
-        headline: namesNoFile
+        headline: namesNoFile === "all"
             ? qsTr("This entry names no file, and no other copy of this track was found in this catalog.")
-            : "No copy of this track was found anywhere else in this catalog. It's really gone."
+            : namesNoFile === "some"
+                ? qsTr("No copy of this track was found anywhere else in this catalog.")
+                : "No copy of this track was found anywhere else in this catalog. It's really gone."
         detailText: qsTr("Backed up first, but there's nothing to restore it from besides re-adding the track "
             + "via %1 or %2 and re-exporting.").arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjDesktop)
         acceptText: "Stage Deletion"
@@ -551,7 +555,14 @@ HealthCheckPage {
                         enabled: !consistencyController?.busy && !consistencyController?.writing
                         onClicked: {
                             confirmDeleteOrphanDialog.pendingIndex = issueDelegate.index;
-                            confirmDeleteOrphanDialog.namesNoFile = !issueDelegate.brokenTracks[0].filePath;
+                            let noFile = 0;
+                            for (let i = 0; i < issueDelegate.brokenTracks.length; ++i) {
+                                if (!issueDelegate.brokenTracks[i].filePath) {
+                                    ++noFile;
+                                }
+                            }
+                            confirmDeleteOrphanDialog.namesNoFile = noFile === 0 ? "none"
+                                : noFile === issueDelegate.brokenTracks.length ? "all" : "some";
                             confirmDeleteOrphanDialog.open();
                         }
                     }

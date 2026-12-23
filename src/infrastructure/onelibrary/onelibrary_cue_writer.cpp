@@ -1582,17 +1582,26 @@ bool OneLibraryCueWriter::hasTrackAtPath(const std::string &filePath)
     return !contentIdsMatching(writeConnection(), toContentPath(m_stickRoot, filePath)).empty();
 }
 
-bool OneLibraryCueWriter::hasRowWithoutPath(int64_t contentId)
+OneLibraryCueWriter::ScannedRow OneLibraryCueWriter::scannedRow(int64_t contentId,
+                                                               const std::string &scannedFilePath)
 {
     checkNotStale();
-    SqlCipherStatement find(writeConnection(),
-                            "SELECT 1 FROM content WHERE content_id = ? AND (path IS NULL OR path = '')");
+    SqlCipherStatement find(writeConnection(), "SELECT path FROM content WHERE content_id = ?");
     find.bindInt64(1, contentId);
-    return find.step();
+    if (!find.step()) {
+        return ScannedRow::Gone;
+    }
+    // Joined as the reader joins it, so an unchanged row is byte for byte.
+    const std::string stored = find.columnText(0);
+    const std::string now = stored.empty()
+        ? stored
+        : rekordbox::trackFilePathOnStick(paths::normalStickRootForCatalogPath(m_pioneerRoot), stored);
+    return now == scannedFilePath ? ScannedRow::AsScanned : ScannedRow::Changed;
 }
 
 void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doomedFilePath,
-                                                           const std::string &survivorFilePath)
+                                                           const std::string &survivorFilePath,
+                                                           OtherSpelling otherSpelling)
 {
     // Same staleness guard as writeCuesForPath(), see its own comment
     // for the reasoning.
@@ -1621,6 +1630,14 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
     } catch (const OneLibraryRowMissing &) {
         throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
                                    + doomedContentPath);
+    }
+    if (otherSpelling == OtherSpelling::OnlyIfNoFile) {
+        const std::string stored = storedPathOf(doomedIds.front()).value_or(std::string());
+        if (stored != doomedContentPath
+            && !lookAt(pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored))).notThere()) {
+            throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
+                                       + doomedContentPath + "; " + stored + " is another file");
+        }
     }
     // Any one of the survivor's rows will do to repoint playlists at.
     int64_t survivorId = 0;
@@ -1668,6 +1685,21 @@ bool rowExists(SqlCipherDb &db, int64_t contentId)
 }
 
 }  // namespace
+
+void OneLibraryCueWriter::removeTrackByIdReplacingWithFile(int64_t doomedContentId,
+                                                           const std::string &survivorFilePath)
+{
+    checkNotStale();
+    const std::string survivorContentPath = toContentPath(m_stickRoot, survivorFilePath);
+    int64_t survivorId = 0;
+    try {
+        survivorId = contentIdsAt(writeConnection(), survivorContentPath).front();
+    } catch (const OneLibraryRowMissing &) {
+        throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path "
+                                        + survivorContentPath);
+    }
+    removeTrackByIdReplacingWith(doomedContentId, survivorId);
+}
 
 void OneLibraryCueWriter::removeTrackByIdReplacingWith(int64_t doomedContentId, int64_t survivorContentId)
 {

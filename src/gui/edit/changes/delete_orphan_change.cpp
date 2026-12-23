@@ -75,28 +75,20 @@ ChangeOutcome DeleteOrphanChange::apply(SaveContext &ctx)
     // said "Done", with no measurement and no warning if that fold failed.
     ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), "consistency-delete-orphan");
     auto &writer = sharedOneLibraryWriter(ctx, root);
+    using Row = infrastructure::onelibrary::OneLibraryCueWriter::ScannedRow;
     bool removedAny = false;
     for (const auto &broken : m_issue.brokenGroup) {
-        bool removed = false;
-        if (broken.filePath.empty()) {
-            const std::int64_t contentId = std::stoll(broken.sourceId);
-            if (writer.hasRowWithoutPath(contentId)) {
-                writer.removeTracksByContentIds({contentId});
-                removed = true;
-            }
-        } else {
-            try {
-                writer.removeTrackByPath(broken.filePath);
-                removed = true;
-            } catch (const infrastructure::onelibrary::OneLibraryRowInTwoSpellings &) {
-                throw;
-            } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
-                // Gone, or removed just now with another row of its file.
-            }
+        // By id, and only while the row still names what the scan saw: by
+        // path, a second pass over one file fell back to another spelling
+        // and took a different file's row (#417).
+        const std::int64_t contentId = std::stoll(broken.sourceId);
+        const bool removed = writer.scannedRow(contentId, broken.filePath) == Row::AsScanned;
+        if (removed) {
+            writer.removeTracksByContentIds({contentId});
+            removedAny = true;
         }
-        removedAny = removedAny || removed;
         ctx.log().record(std::string(removed ? "consistency: deleted orphaned OneLibrary row \""
-                                             : "consistency: no orphaned OneLibrary row left to delete for \"")
+                                             : "consistency: orphaned OneLibrary row gone or changed since the scan \"")
                          + broken.title + "\"");
     }
     return removedAny ? ChangeOutcome::success() : ChangeOutcome::skip();
