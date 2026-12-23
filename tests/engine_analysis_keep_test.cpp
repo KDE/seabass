@@ -44,6 +44,8 @@
 //    row's key, where rekordbox has none), cues left as they are; left as
 //    it is for grids alone or with no length; a row holding a record, an
 //    overview file or beat data that does not decode is still unreadable.
+// 14. An overview file that cannot be looked at is not taken for absent:
+//    a copy and a restore fail naming it, the row and the entry left alone.
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
@@ -67,6 +69,7 @@
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -1268,6 +1271,46 @@ int main(int argc, char **argv)
                   && store.find("k13").entry.original.bpmAnalyzed == original.bpmAnalyzed,
               "14. what was kept is still the player's own analysis");
         check(writer.importAnalysis("13", loose, again).grid.outcome == Outcome::AlreadySame, "14. and then it is the same");
+    }
+
+    // 14. An overview file that cannot be looked at.
+    for (const bool atRestore : {false, true}) {
+        const std::string what = std::string("14. at the ") + (atRestore ? "restore" : "copy") + ": ";
+        const Stick stick = freshStick(atRestore ? "unlookable-restore" : "unlookable-copy");
+        StickKeptEngineAnalysisStore store(stick.root);
+        auto writer = writerFor(stick, store);
+        if (atRestore) {
+            check(writer.importAnalysis("13", first, keyed("k13")).keptEngineAnalysis, what + "kept first");
+        }
+        const auto columns = [&] {
+            std::string error;
+            const auto row = readEngineAnalysisRow(stick.mdb, 13, &error);
+            if (!row) {
+                throw std::runtime_error(error);
+            }
+            return row->columns;
+        };
+        const EngineAnalysisColumns columnsBefore = columns();
+        const fs::path file = stick.library / pathFromUtf8(overviewPath(13));
+        fs::create_directories(file.parent_path());
+        if (!testing::makeUnlookable(file)) {
+            continue;
+        }
+        std::string said;
+        try {
+            if (atRestore) {
+                writer.restoreEngineAnalysis("13", "k13", {});
+            } else {
+                writer.importAnalysis("13", first, keyed("k13"));
+            }
+        } catch (const std::runtime_error &e) {
+            said = e.what();
+        }
+        check(said.find(overviewPath(13).substr(overviewPath(13).rfind('/') + 1)) != std::string::npos,
+              what + "fails, naming the file: " + said);
+        check(fs::is_symlink(file), what + "the file is left as it is");
+        check(store.find("k13").status == (atRestore ? Status::Found : Status::None), what + "the entry as it was");
+        check(columns() == columnsBefore, what + "the row as it was");
     }
 
     if (failures > 0) {

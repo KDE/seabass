@@ -36,6 +36,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "domain/engine_pad_colours.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -1067,8 +1068,13 @@ namespace
 
 std::optional<std::string> readFileBytes(const std::filesystem::path &path)
 {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
+    // A file that cannot be looked at is not an absent one: what is taken
+    // for absent here is kept as such, and a restore then removes it.
+    const Looked looked = lookAt(path);
+    if (looked.cannotTell()) {
+        throw std::runtime_error("cannot tell whether " + pathToUtf8(path) + " is there: " + looked.error.message());
+    }
+    if (!looked.isFile()) {
         return std::nullopt;
     }
     // Part of the file never passes for it (#296): what is read here is
