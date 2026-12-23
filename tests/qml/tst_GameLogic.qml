@@ -1119,6 +1119,56 @@ TestCase {
         verify(ys.size > 1, "it should bob");
     }
 
+    function test_progressStyleFollowsTheLevel() {
+        const s = fresh();
+        compare(Logic.progressStyleOf(s), "boat");
+        s.level = Levels.levels[2];
+        compare(Logic.progressStyleOf(s), "lantern");
+        s.level = Levels.levels[3];
+        compare(Logic.progressStyleOf(s), "minisub");
+    }
+
+    function test_progressPosIsNullWithoutJob() {
+        const s = fresh();
+        compare(Logic.progressPos(s, "lantern"), null);
+    }
+
+    function test_progressPosRunsLeftToRight() {
+        for (const style of ["lantern", "minisub"]) {
+            const s = fresh();
+            Logic.setJob(s, 0, "running", "", true);
+            const p0 = Logic.progressPos(s, style);
+            Logic.setJob(s, 0.5, "running", "", true);
+            const p5 = Logic.progressPos(s, style);
+            Logic.setJob(s, 1, "running", "", true);
+            const p1 = Logic.progressPos(s, style);
+            compare(p0.x, 0, style);
+            verify(p5.x > p0.x && p5.x < p1.x, style);
+            compare(p1.x + p1.width, Levels.width, style);
+            verify(!p1.unknown && p1.dir === 1);
+        }
+    }
+
+    function test_progressPosWandersOnScreenWhenUnknown() {
+        for (const style of ["lantern", "minisub"]) {
+            const s = fresh();
+            Logic.setJob(s, -1, "running", "", true);
+            const dirs = new Set();
+            let lo = 1e9, hi = -1e9;
+            for (let i = 0; i < 600; ++i) {
+                s.t = i;
+                const p = Logic.progressPos(s, style);
+                verify(p.unknown);
+                verify(p.x >= 0 && p.x + p.width <= Levels.width, style + " stays on screen");
+                dirs.add(p.dir);
+                lo = Math.min(lo, p.x);
+                hi = Math.max(hi, p.x);
+            }
+            compare(dirs.size, 2, "it turns around");
+            verify(hi - lo > 100, "it really wanders");
+        }
+    }
+
     function test_ringOpensOnlyWhenDone() {
         const s = fresh();
         clearField(s);

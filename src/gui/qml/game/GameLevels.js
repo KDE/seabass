@@ -29,9 +29,13 @@
 //             kelp (two colours) and kelpCount, floor, floorSpeckles (two colours),
 //             rock (rocks on the floor, cave walls) and floorDecor
 //             (sand | moss | silt | steel: what lies on the floor) and scenery
-//             (reef | kelp | rocky | steel: which backdrop is painted: coral and
+//             (reef | kelp | rocky | steel | naval: which backdrop is painted: coral and
 //             schools of small fish, a dense kelp forest, rock spires and a far
-//             wreck, or the plain steel look; "steel" is also the default)
+//             wreck, the plain steel look, or the U-boat battleground with a pen,
+//             a net and sonar buoys; "steel" is also the default)
+//   progressStyle  what shows the progress of a job (a backup) while the fish plays:
+//             boat (a boat on the surface) | lantern (a lantern fish and lit
+//             plankton, for the deep) | minisub (a mini-sub laying a cable)
 //
 // Add a level by adding an entry here: nothing else needs to change. The
 // tune of a level is picked by its number (chiptune.cpp).
@@ -74,6 +78,7 @@ function row(from, to, step, y, wobble) {
 const levels = [
     {
         id: "shallows",
+        progressStyle: "boat",
         title: "The Coral Reef",
         length: 2400,
         current: -0.012,
@@ -113,6 +118,7 @@ const levels = [
     },
     {
         id: "kelp",
+        progressStyle: "boat",
         title: "The Kelp Forest",
         length: 3000,
         current: -0.02,
@@ -154,6 +160,7 @@ const levels = [
     },
     {
         id: "deep",
+        progressStyle: "lantern",
         title: "The Deep",
         length: 3600,
         current: -0.03,
@@ -200,6 +207,7 @@ const levels = [
     },
     {
         id: "uboat",
+        progressStyle: "minisub",
         title: "The U-boat",
         length: 3800,
         current: -0.034,
@@ -231,7 +239,7 @@ const levels = [
             floorSpeckles: ["#8e989f", "#6c757b"],
             rock: "#4a5860",
             floorDecor: "steel",
-            scenery: "steel"
+            scenery: "naval"
         },
         cave: { x: 1900, style: "rock" },
         sonar: true,
@@ -312,6 +320,9 @@ function validate(level) {
     }
     if (!level.theme || level.theme.bands.length !== 6) {
         return "no theme, or not six water bands"
+    }
+    if (["boat", "lantern", "minisub"].indexOf(level.progressStyle) < 0) {
+        return "no progress style"
     }
     return ""
 }

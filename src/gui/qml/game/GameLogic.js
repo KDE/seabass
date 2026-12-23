@@ -379,6 +379,34 @@ function boatPos(state) {
     return { x: Math.round(job.progress * room), y: Math.round(Math.sin(state.t / 25)) }
 }
 
+// The progress indicator of a level is one of these (level.progressStyle):
+// the boat on the surface, a lantern fish in the deep, a mini-sub with a cable.
+const lanternWidth = 14
+const minisubWidth = 20
+
+function progressStyleOf(state) {
+    const style = state.level ? state.level.progressStyle : ""
+    return style === "lantern" || style === "minisub" ? style : "boat"
+}
+
+// Where the lantern or the mini-sub is for the job of this state: x is the left
+// edge, y a small bob, dir 1 going right and -1 going left, and unknown is set
+// while the progress is not known: then it wanders to and fro in the middle
+// part of the screen instead of advancing.
+function progressPos(state, style) {
+    const job = state.job
+    if (!job) { return null }
+    const width = style === "minisub" ? minisubWidth : lanternWidth
+    const room = Levels.width - width
+    if (job.progress < 0) {
+        const phase = state.t / 70
+        return { x: Math.round(room / 2 + Math.sin(phase) * room * 0.38), y: Math.round(Math.sin(state.t / 12)),
+                 dir: Math.cos(phase) >= 0 ? 1 : -1, unknown: true, width: width }
+    }
+    return { x: Math.round(job.progress * room), y: Math.round(Math.sin(state.t / 25)), dir: 1, unknown: false,
+             width: width }
+}
+
 function ringBox(ring) {
     return { x: ring.x + 3, y: ring.y + 3, w: ringSize - 6, h: ringSize - 6 }
 }

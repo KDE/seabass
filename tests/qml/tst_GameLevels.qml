@@ -104,12 +104,22 @@ TestCase {
             compare(th.floorSpeckles.length, 2)
             verify(th.kelpCount > 0)
             verify(decor.indexOf(th.floorDecor) >= 0)
-            verify(["reef", "kelp", "rocky", "steel"].indexOf(th.scenery) >= 0, "scenery " + th.scenery)
+            verify(["reef", "kelp", "rocky", "steel", "naval"].indexOf(th.scenery) >= 0, "scenery " + th.scenery)
         }
         compare(Levels.levels[0].theme.scenery, "reef")
         compare(Levels.levels[1].theme.scenery, "kelp")
         compare(Levels.levels[2].theme.scenery, "rocky")
-        compare(Levels.levels[3].theme.scenery, "steel")
+        compare(Levels.levels[3].theme.scenery, "naval")
+        for (const l of Levels.levels) {
+            verify(["boat", "lantern", "minisub"].indexOf(l.progressStyle) >= 0, l.id + " progress style")
+        }
+        compare(Levels.levels[0].progressStyle, "boat")
+        compare(Levels.levels[1].progressStyle, "boat")
+        compare(Levels.levels[2].progressStyle, "lantern")
+        compare(Levels.levels[3].progressStyle, "minisub")
+        const bad = JSON.parse(JSON.stringify(Levels.levels[0]))
+        bad.progressStyle = "zeppelin"
+        verify(Levels.validate(bad) !== "", "an unknown progress style must be refused")
         compare(Levels.levels[0].theme.floorDecor, "sand")
         for (const l of Levels.levels) {
             const key = l.theme.bands.join()

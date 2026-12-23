@@ -663,3 +663,370 @@ function steamWreck(ctx, t, top) {
         ctx.fillRect(W - 4, y, 1, 1)
     }
 }
+
+// ------------------------------------------------------------ the U-boat level
+//
+// Cold grey-blue water over a battleground: a broken destroyer and the walls
+// of a submarine pen far behind, searchlights sweeping down from patrol boats,
+// an anti-submarine net with floats and sonar buoys, and steel on the floor.
+// All of it stays darker and duller than the mines, torpedoes and depth
+// charges, which are the brightest things on this level.
+
+// Far layer: a destroyer broken in two, the pen with its arches, searchlights.
+function navalFar(ctx, cam, t, top) {
+    // Searchlight beams from the surface, slowly sweeping. Faint on purpose.
+    for (let k = 0; k < 2; k++) {
+        const sx = 70 + k * 170 + Math.round(Math.sin(t / 140 + k * 2.1) * 22)
+        const reach = 70 + Math.sin(t / 90 + k) * 24
+        ctx.fillStyle = "rgba(200,225,235,0.06)"
+        ctx.beginPath()
+        ctx.moveTo(sx - 2, 6)
+        ctx.lineTo(sx + 2, 6)
+        ctx.lineTo(sx + 2 + reach * 0.55 * (k ? -1 : 1) + 14, top - 10)
+        ctx.lineTo(sx - 2 + reach * 0.55 * (k ? -1 : 1) - 14, top - 10)
+        ctx.closePath()
+        ctx.fill()
+        ctx.fillStyle = "rgba(200,225,235,0.05)"
+        ctx.fillRect(sx - 3, 4, 6, 2)
+    }
+    // The submarine pen: a long concrete wall with three arched bays.
+    const px = Math.round(wrap(cam * -0.18 + 120, 1100)) - 330
+    if (px > -300 && px < W + 10) {
+        ctx.fillStyle = "#1f3342"
+        ctx.fillRect(px, top - 44, 230, 44)
+        ctx.fillRect(px - 6, top - 50, 242, 6)
+        ctx.fillStyle = "#162733"
+        for (let b = 0; b < 3; b++) {
+            const bx = px + 14 + b * 72
+            ctx.fillRect(bx, top - 26, 52, 26)
+            ctx.fillRect(bx + 4, top - 31, 44, 5)
+            ctx.fillRect(bx + 10, top - 34, 32, 3)
+        }
+        // A cracked corner and a gap where the roof fell in.
+        ctx.fillStyle = "#1a2d3b"
+        ctx.fillRect(px + 150, top - 50, 26, 6)
+        ctx.fillRect(px + 216, top - 40, 14, 8)
+        ctx.fillRect(px + 90, top - 49, 1, 5)
+    }
+    // A destroyer snapped in two, bow up, stern low, far behind.
+    const dx = Math.round(wrap(cam * -0.1 + 600, 1500)) - 380
+    if (dx > -240 && dx < W + 10) {
+        const y = top - 4
+        ctx.fillStyle = "#223a4a"
+        ctx.beginPath()
+        ctx.moveTo(dx, y)
+        ctx.lineTo(dx + 6, y - 14)
+        ctx.lineTo(dx + 70, y - 22)
+        ctx.lineTo(dx + 76, y - 12)
+        ctx.lineTo(dx + 90, y)
+        ctx.closePath()
+        ctx.fill()
+        // Bridge, funnel and a gun barrel.
+        ctx.fillRect(dx + 26, y - 32, 18, 12)
+        ctx.fillRect(dx + 30, y - 38, 6, 6)
+        ctx.fillRect(dx + 50, y - 36, 5, 15)
+        ctx.fillRect(dx + 10, y - 22, 12, 2)
+        ctx.fillRect(dx + 2, y - 26, 12, 1)
+        // Stern half, lying on its side further right.
+        ctx.beginPath()
+        ctx.moveTo(dx + 110, y)
+        ctx.lineTo(dx + 116, y - 10)
+        ctx.lineTo(dx + 170, y - 6)
+        ctx.lineTo(dx + 188, y - 16)
+        ctx.lineTo(dx + 196, y)
+        ctx.closePath()
+        ctx.fill()
+        ctx.fillRect(dx + 140, y - 18, 8, 12)
+        ctx.fillStyle = "#2c4757"
+        ctx.fillRect(dx + 30, y - 28, 10, 1)
+        ctx.fillRect(dx + 20, y - 16, 40, 1)
+    }
+}
+
+// Middle layer: the anti-submarine net hanging from floats, mooring chains
+// down to the floor, and sonar buoys with a slow blinking light.
+function navalNet(ctx, cam, t, top) {
+    const step = 36
+    const base = Math.floor(cam * 0.55 / step)
+    const netY = 15
+    for (let i = base - 1; i < base + Math.ceil(W / step) + 2; i++) {
+        const x = Math.round(i * step - cam * 0.55)
+        const h = hash(i * 7 + 5)
+        // Float on the surface line, a cord down to the net.
+        ctx.fillStyle = "#3e5d6e"
+        ctx.fillRect(x, netY - 3, 3, 3)
+        ctx.fillStyle = "#566f7c"
+        ctx.fillRect(x, netY - 3, 3, 1)
+        ctx.fillStyle = "#2c4757"
+        ctx.fillRect(x + 1, netY, 1, 8 + h % 8)
+        // Sonar buoy every few floats: a small can on a tether and a blink.
+        if (h % 5 === 0) {
+            const by = netY + 22 + (h >>> 5) % 14
+            ctx.fillStyle = "#2a4150"
+            ctx.fillRect(x - 1, netY + 8, 1, by - netY - 8)
+            ctx.fillStyle = "#3e5d6e"
+            ctx.fillRect(x - 3, by, 6, 5)
+            ctx.fillStyle = "#2a4150"
+            ctx.fillRect(x - 3, by + 4, 6, 1)
+            if ((Math.floor(t / 30) + i) % 4 === 0) {
+                ctx.fillStyle = "#7fa890"
+                ctx.fillRect(x - 1, by - 1, 2, 2)
+            }
+        }
+    }
+    // The net itself: a sagging mesh in two shades, rows of diamonds.
+    const x0 = -Math.round(wrap(cam * 0.55, 6))
+    ctx.fillStyle = "#27404f"
+    for (let row = 0; row < 4; row++) {
+        const y = netY + 4 + row * 6
+        for (let x = x0; x < W; x += 6) {
+            ctx.fillRect(x + (row % 2) * 3, y, 1, 1)
+            ctx.fillRect(x + (row % 2) * 3 + 1, y + 1, 1, 1)
+            ctx.fillRect(x + (row % 2) * 3 - 1, y + 1, 1, 1)
+            ctx.fillRect(x + (row % 2) * 3, y + 2, 1, 1)
+        }
+    }
+    // Mooring chains from the pen floor up into the dark.
+    const cstep = 190
+    const cbase = Math.floor(cam * 0.7 / cstep)
+    for (let i = cbase - 1; i < cbase + 3; i++) {
+        const x = Math.round(i * cstep + 40 + (hash(i + 3) % 60) - cam * 0.7)
+        const len = 40 + hash(i + 11) % 40
+        ctx.fillStyle = "#2c4352"
+        for (let s = 0; s < len; s += 3) {
+            const sway = Math.round(Math.sin(t / 60 + s / 9 + i) * 1.2)
+            ctx.fillRect(x + sway, top - s, 1, 2)
+            ctx.fillRect(x + sway + 1, top - s - 1, 1, 1)
+        }
+        ctx.fillRect(x - 2, top - 2, 6, 3)
+    }
+}
+
+// Near layer, drawn over the floor: oil drums, torpedo casings, hull plates,
+// a rusty anchor and loose cable. Placed from world x so they stay put.
+function navalFloor(ctx, cam, top) {
+    const step = 26
+    const first = Math.floor((cam - 40) / step)
+    for (let i = first; i < first + Math.ceil((W + 80) / step); i++) {
+        const h = hash(i * 13 + 1)
+        const x = Math.round(i * step + (h % 12) - cam)
+        const kind = (h >>> 4) % 9
+        if (kind === 0) {
+            // Oil drum, ribbed, one lying over.
+            ctx.fillStyle = "#4b5f6b"
+            ctx.fillRect(x, top - 7, 6, 8)
+            ctx.fillStyle = "#6a7f8b"
+            ctx.fillRect(x, top - 7, 6, 1)
+            ctx.fillRect(x, top - 4, 6, 1)
+            ctx.fillStyle = "#33454f"
+            ctx.fillRect(x + 5, top - 7, 1, 8)
+        } else if (kind === 1) {
+            // Torpedo casing lying on the floor, empty, with a broken tail.
+            ctx.fillStyle = "#3b4f5a"
+            ctx.fillRect(x, top - 4, 22, 4)
+            ctx.fillRect(x + 22, top - 3, 2, 2)
+            ctx.fillStyle = "#566d7a"
+            ctx.fillRect(x + 1, top - 4, 20, 1)
+            ctx.fillStyle = "#2a3a43"
+            ctx.fillRect(x + 8, top - 4, 1, 4)
+            ctx.fillRect(x + 15, top - 4, 1, 4)
+            ctx.fillRect(x - 3, top - 7, 3, 1)
+            ctx.fillRect(x - 3, top - 2, 3, 1)
+        } else if (kind === 2) {
+            // Hull plate leaning on a rock, with rivet rows.
+            const ph = 12 + (h >>> 9) % 8
+            ctx.fillStyle = "#3b4f5a"
+            for (let s = 0; s < ph; s += 2) {
+                ctx.fillRect(x + (s >> 2), top - s - 2, 11, 2)
+            }
+            ctx.fillStyle = "#566d7a"
+            for (let s = 3; s < ph - 2; s += 4) {
+                ctx.fillRect(x + (s >> 2) + 2, top - s - 2, 1, 1)
+                ctx.fillRect(x + (s >> 2) + 5, top - s - 2, 1, 1)
+                ctx.fillRect(x + (s >> 2) + 8, top - s - 2, 1, 1)
+            }
+        } else if (kind === 3) {
+            // A coil of cable and a bit running off.
+            ctx.fillStyle = "#22323c"
+            ctx.fillRect(x, top - 2, 8, 3)
+            ctx.fillRect(x + 1, top - 3, 6, 1)
+            ctx.fillStyle = "#33454f"
+            ctx.fillRect(x + 2, top - 1, 4, 1)
+            ctx.fillStyle = "#22323c"
+            ctx.fillRect(x + 8, top, 9, 1)
+            ctx.fillRect(x + 16, top + 1, 6, 1)
+        } else if (kind === 4) {
+            // Rusty anchor, the one warm colour on the floor, still dull.
+            ctx.fillStyle = "#6b4a36"
+            ctx.fillRect(x + 4, top - 10, 2, 11)
+            ctx.fillRect(x + 1, top - 9, 8, 1)
+            ctx.fillRect(x, top - 2, 3, 2)
+            ctx.fillRect(x + 7, top - 2, 3, 2)
+            ctx.fillRect(x + 1, top, 8, 1)
+            ctx.fillStyle = "#4d3426"
+            ctx.fillRect(x + 4, top - 12, 2, 2)
+        } else if (kind === 5) {
+            // Pen rubble: broken concrete blocks with rebar.
+            ctx.fillStyle = "#3a4a54"
+            ctx.fillRect(x, top - 5, 9, 6)
+            ctx.fillRect(x + 7, top - 8, 6, 9)
+            ctx.fillStyle = "#4e606b"
+            ctx.fillRect(x, top - 5, 9, 1)
+            ctx.fillRect(x + 7, top - 8, 6, 1)
+            ctx.fillStyle = "#6b4a36"
+            ctx.fillRect(x + 11, top - 13, 1, 5)
+            ctx.fillRect(x + 4, top - 8, 1, 3)
+        }
+    }
+}
+
+// ------------------------------------------------------------ progress indicators
+//
+// For the levels where a boat on the surface makes no sense. Both run along the
+// top of the screen from left to right, like the boat, and are given the
+// position worked out by Logic.progressPos: pos.x (left edge), pos.y (a small
+// bob), pos.dir (1 right, -1 left), pos.unknown, pos.width.
+
+// The deep: a small anglerfish with a glowing lure, leaving a trail of lit
+// plankton. The lit trail is what is done; dim specks ahead show what is left.
+// While the length is not known it wanders to and fro, the trail fading behind.
+function lanternProgress(ctx, t, pos) {
+    const cx = pos.x + (pos.width >> 1)
+    const cy = 7 + pos.y
+    for (let x = 3; x < W - 3; x += 5) {
+        const h = hash(x * 3 + 1)
+        const y = 6 + (h % 5) - 2
+        if (pos.unknown) {
+            const behind = (cx - x) * pos.dir
+            if (behind < 6 || behind > 56) {
+                continue
+            }
+            ctx.globalAlpha = Math.max(0.1, 1 - behind / 56) * (0.55 + 0.45 * Math.sin(t / 7 + h))
+            ctx.fillStyle = (h >>> 3) % 3 ? "#7fe8ff" : "#d8fff4"
+            ctx.fillRect(x, y, 1, 1)
+        } else if (x < cx - 4) {
+            const tw = 0.55 + 0.45 * Math.sin(t / (6 + h % 7) + h)
+            ctx.globalAlpha = tw
+            ctx.fillStyle = (h >>> 3) % 3 ? "#7fe8ff" : "#d8fff4"
+            ctx.fillRect(x, y, 1, 1)
+            if (h % 4 === 0) {
+                ctx.globalAlpha = tw * 0.4
+                ctx.fillRect(x - 1, y, 3, 1)
+                ctx.fillRect(x, y - 1, 1, 3)
+            }
+        } else if (x > cx + 8) {
+            ctx.globalAlpha = 0.28
+            ctx.fillStyle = "#3f6c82"
+            ctx.fillRect(x, y, 1, 1)
+        }
+    }
+    ctx.globalAlpha = 1
+    // The fish: a dark body, a fin, an eye, and the lure on its stalk.
+    const d = pos.dir
+    const px = (dx, w) => d > 0 ? cx + dx : cx - dx - w + 1
+    ctx.fillStyle = "#4f7aa8"
+    ctx.fillRect(px(-4, 8), cy - 1, 8, 4)
+    ctx.fillRect(px(-3, 6), cy - 2, 6, 6)
+    ctx.fillStyle = "#3a5c86"
+    ctx.fillRect(px(-7, 3), cy - (Math.floor(t / 8) % 2), 3, 3)
+    ctx.fillStyle = "#7fa6cc"
+    ctx.fillRect(px(-3, 6), cy - 2, 6, 1)
+    ctx.fillStyle = "#e8fbff"
+    ctx.fillRect(px(2, 1), cy, 1, 1)
+    ctx.fillStyle = "#c9f0ff"
+    ctx.fillRect(px(2, 3), cy + 2, 3, 1)
+    // Stalk and lure with a soft halo.
+    const lx = px(5, 1)
+    ctx.fillStyle = "#4f7aa8"
+    ctx.fillRect(px(1, 3), cy - 3, 3, 1)
+    ctx.fillRect(px(4, 1), cy - 4, 1, 1)
+    const pulse = 0.5 + 0.5 * Math.sin(t / 10)
+    ctx.globalAlpha = 0.18 + 0.12 * pulse
+    disc(ctx, lx, cy - 4, 5, "#fff2a0")
+    ctx.globalAlpha = 0.25 + 0.2 * pulse
+    disc(ctx, lx, cy - 4, 3, "#fff2a0")
+    ctx.globalAlpha = 1
+    ctx.fillStyle = "#fffbe0"
+    ctx.fillRect(lx - 1, cy - 5, 2, 2)
+}
+
+// The U-boat: a small yellow rescue bathyscaphe with a searchlight. The cable
+// it lays behind it is what is done; a dotted line ahead is what is left. While
+// the length is not known it patrols to and fro and pings with sonar rings.
+function minisubProgress(ctx, t, pos) {
+    const d = pos.dir
+    const x0 = pos.x
+    const cy = 6 + pos.y
+    const cx = x0 + (pos.width >> 1)
+    const px = (dx, w) => d > 0 ? x0 + dx : x0 + pos.width - dx - w
+    const tail = px(0, 1)
+    // Cable and the dots of what is left.
+    if (!pos.unknown) {
+        ctx.fillStyle = "#dfe9ee"
+        for (let x = 0; x < tail; x += 1) {
+            ctx.fillRect(x, cy + 3, 1, 1)
+        }
+        ctx.fillStyle = "#ffd24a"
+        for (let x = 6; x < tail; x += 16) {
+            ctx.fillRect(x, cy + 2, 1, 3)
+        }
+        ctx.fillStyle = "rgba(190,215,230,0.35)"
+        for (let x = x0 + pos.width + 6; x < W; x += 4) {
+            ctx.fillRect(x, cy + 3, 1, 1)
+        }
+    } else {
+        // Patrol: the cable lies as a faint line behind, fading.
+        for (let k = 3; k < 50; k += 2) {
+            const x = Math.round(d > 0 ? tail - k : tail + k)
+            ctx.globalAlpha = Math.max(0.08, 0.7 - k / 60)
+            ctx.fillStyle = "#dfe9ee"
+            ctx.fillRect(x, cy + 3, 1, 1)
+        }
+        ctx.globalAlpha = 1
+    }
+    // Sonar ping rings from the belly, slow and thin.
+    const cycle = pos.unknown ? 36 : 90
+    const age = t % cycle
+    const ping = Math.min(cycle, 36)
+    if (age < ping) {
+        const r = 3 + age * 0.4
+        ctx.strokeStyle = "rgba(160,235,255," + (0.5 * (1 - age / ping)).toFixed(2) + ")"
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.arc(cx + 0.5, cy + 3.5, r, 0.15 * Math.PI, 0.85 * Math.PI)
+        ctx.stroke()
+    }
+    // Searchlight cone ahead and down.
+    ctx.fillStyle = "rgba(255,240,170,0.16)"
+    ctx.beginPath()
+    const nose = px(pos.width, 1)
+    ctx.moveTo(nose, cy + 1)
+    ctx.lineTo(nose + d * 24, cy - 2)
+    ctx.lineTo(nose + d * 24, cy + 9)
+    ctx.closePath()
+    ctx.fill()
+    // Propeller, hull, tower, window, lamp.
+    const spin = Math.floor(t / 3) % 2
+    ctx.fillStyle = "#8a6a14"
+    ctx.fillRect(px(0, 2), cy + 1 - spin, 2, 2 + spin * 2)
+    ctx.fillStyle = "#a07a10"
+    ctx.fillRect(px(2, 16), cy + 1, 16, 5)
+    ctx.fillStyle = "#f2c230"
+    ctx.fillRect(px(3, 14), cy, 14, 5)
+    ctx.fillRect(px(2, 16), cy + 1, 16, 3)
+    ctx.fillStyle = "#ffe27a"
+    ctx.fillRect(px(4, 11), cy, 11, 1)
+    ctx.fillStyle = "#f2c230"
+    ctx.fillRect(px(7, 6), cy - 2, 6, 3)
+    ctx.fillStyle = "#a07a10"
+    ctx.fillRect(px(9, 1), cy - 4, 1, 2)
+    ctx.fillRect(px(9, 3), cy - 4, 3, 1)
+    ctx.fillStyle = "#bfeaff"
+    ctx.fillRect(px(8, 2), cy - 1, 2, 2)
+    ctx.fillRect(px(13, 2), cy + 1, 2, 2)
+    ctx.fillStyle = "#fff6c0"
+    ctx.fillRect(px(17, 2), cy + 1, 2, 2)
+    const blink = Math.floor(t / 20) % 2
+    ctx.fillStyle = blink ? "#ff6a5a" : "#7a2a24"
+    ctx.fillRect(px(10, 1), cy - 5, 1, 1)
+}

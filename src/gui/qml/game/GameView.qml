@@ -954,8 +954,10 @@ FocusScope {
                 Scenery.deepRocks(ctx, cam, Levels.floorTop)
             } else if (th.scenery === "reef") {
                 Scenery.reefFar(ctx, cam, Levels.floorTop)
+            } else if (th.scenery === "naval") {
+                Scenery.navalFar(ctx, cam, t, Levels.floorTop)
             }
-            for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" ? 0 : 6); i++) {
+            for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" || th.scenery === "naval" ? 0 : 6); i++) {
                 const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
                 const rh = 30 + (i * 37) % 28
                 for (let s = 0; s < rh; s += 2) {
@@ -972,6 +974,9 @@ FocusScope {
             // Kelp.
             if (th.scenery === "kelp") {
                 Scenery.kelpBack(ctx, cam, t, Levels.floorTop, th)
+            }
+            if (th.scenery === "naval") {
+                Scenery.navalNet(ctx, cam, t, Levels.floorTop)
             }
             for (let i = 0; i < (th.scenery === "steel" ? th.kelpCount : 0); i++) {
                 const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
@@ -995,6 +1000,8 @@ FocusScope {
                 Scenery.reefFront(ctx, cam, t, Levels.floorTop)
             } else if (th.scenery === "rocky") {
                 Scenery.deepFloor(ctx, cam, Levels.floorTop)
+            } else if (th.scenery === "naval") {
+                Scenery.navalFloor(ctx, cam, Levels.floorTop)
             }
 
             if (!playing) {
@@ -1026,8 +1033,15 @@ FocusScope {
                 canvas.paintTrawler(ctx, g, cam, t)
             }
             if (g.job) {
-                const boat = Logic.boatPos(g)
-                canvas.rects(ctx, Sprites.boat, boat.x, 1 + boat.y, 0)
+                const style = Logic.progressStyleOf(g)
+                if (style === "lantern") {
+                    Scenery.lanternProgress(ctx, t, Logic.progressPos(g, style))
+                } else if (style === "minisub") {
+                    Scenery.minisubProgress(ctx, t, Logic.progressPos(g, style))
+                } else {
+                    const boat = Logic.boatPos(g)
+                    canvas.rects(ctx, Sprites.boat, boat.x, 1 + boat.y, 0)
+                }
                 if (g.job.ring) {
                     canvas.rects(ctx, Sprites.ring[(t >> 3) & 1], Math.round(g.job.ring.x - cam), g.job.ring.y, 0)
                 }
