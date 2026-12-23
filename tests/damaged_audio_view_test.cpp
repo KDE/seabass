@@ -42,7 +42,6 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
-#include <QSignalSpy>
 
 #include <cmath>
 #include <filesystem>
@@ -171,9 +170,8 @@ int main(int argc, char **argv)
         ledger.at(application::normalizedPathKey("Contents/a.flac")).damagedAudio = "d61000";
         write(root, ledger);
         gui::DamagedAudioView view;
-        QSignalSpy changed(&view, &gui::DamagedAudioView::changed);
         view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("a.flac")));
-        check(changed.wait(seabass::tests::HangLimitMs) || !view.remark().isEmpty(), "the view answers");
+        check(waitUntil([&] { return !view.remark().isEmpty(); }), "the view answers");
         check(view.remark() == QStringLiteral("Audio damaged at 1:01: the beat grid after it may be off."),
               "the view's sentence: \"" + view.remark().toStdString() + "\"");
         view.request(QStringLiteral("rekordbox"), QString::fromStdString(pioneer), QString::fromStdString(file("c.flac")));
@@ -236,14 +234,13 @@ int main(int argc, char **argv)
         write(other, marked);
 
         gui::DamagedAudioMarks marks;
-        QSignalSpy revised(&marks, &gui::DamagedAudioMarks::revisionChanged);
         const int reads = gui::damagedAudioLedgerReadsForTesting();
         const int revision = marks.revision();
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac")).isEmpty(),
               "marks: nothing before the stick's ledger is in");
         (void)marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"));
         (void)marks.remarkFor(QStringLiteral("engine"), otherEngine, onOther("damaged.flac"));
-        check(revised.wait(seabass::tests::HangLimitMs) || marks.revision() != revision, "marks: the revision moves when the ledger is in");
+        check(waitUntil([&] { return marks.revision() != revision; }), "marks: the revision moves when the ledger is in");
         check(gui::damagedAudioLedgerReadsForTesting() == reads + 1, "marks: one read for the stick, not one per row");
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
                   == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
@@ -308,7 +305,7 @@ int main(int argc, char **argv)
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("damaged.flac"))
                   == QStringLiteral("Audio damaged at 1:42: the beat grid after it may be off."),
               "refresh: what was known stays shown while the ledger is checked");
-        check(revised.wait(seabass::tests::HangLimitMs) || marks.revision() != refreshed, "refresh: the new ledger comes in");
+        check(waitUntil([&] { return marks.revision() != refreshed; }), "refresh: the new ledger comes in");
         check(marks.remarkFor(QStringLiteral("rekordbox"), otherPioneer, onOther("clean.flac"))
                   == QStringLiteral("Audio unreadable from 3:20: analysed up to there."),
               "refresh: the rewritten ledger answers: \""

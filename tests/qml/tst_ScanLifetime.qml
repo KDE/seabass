@@ -123,6 +123,7 @@ TestCase {
         const sample = controllerFixture.leaveHealthDuringASave(stick);
         verify(sample.waiting > 0, "a read waits for the save: " + JSON.stringify(sample));
         compare(sample.afterChange, 0, "another stick ends the wait: " + JSON.stringify(sample));
+        verify(sample.waitingAtLeave > 0, "a read waits again as the page is left: " + JSON.stringify(sample));
         verify(sample.leaveMs < 1500, "leaving does not wait for the save: " + JSON.stringify(sample));
     }
 

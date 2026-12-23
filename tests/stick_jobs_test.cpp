@@ -81,7 +81,8 @@ void writeFile(const fs::path &path, const std::string &content)
 }
 
 // Events, deferred deletes included, until `done`. The limit only ends a
-// hang; the caller's check says what did not come.
+// hang, which is a failure whether or not the caller looks at the answer:
+// the last line said before it tells where.
 template <typename Done>
 bool spinUntil(Done done)
 {
@@ -95,6 +96,7 @@ bool spinUntil(Done done)
         }
         QThread::msleep(10);
     }
+    expect(false, "a wait ends before its limit");
     return false;
 }
 
@@ -771,14 +773,10 @@ void aRunningRestoreOutlivesItsPage()
     StickBackupController *backup = f.open(f.stickA, "STICKA");
     backup->backUp();
     expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }), "a backup to restore from");
+    // It ended with its page open: nothing is left unseen that would keep it.
+    jobs->takeUnseen(backup);
     jobs->close(backup);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    if (jobs->countForTesting() != 0) {
-        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
-        jobs->takeUnseen(seeing);
-        jobs->close(seeing);
-        spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    }
     const fs::path archive = f.backups / "STICKA.zip";
     expect(fs::exists(archive), "the backup is there");
 
@@ -993,14 +991,10 @@ fs::path backUpToTheComputer(Fixture &f, const fs::path &stick, const char *labe
     StickBackupController *backup = f.open(stick, label);
     backup->backUp();
     spinUntil([&] { return !backup->busy() && !jobs->running(); });
+    // It ended with its page open: nothing is left unseen that would keep it.
+    jobs->takeUnseen(backup);
     jobs->close(backup);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    if (jobs->countForTesting() != 0) {
-        auto *seeing = jobs->openBackup(f.pioneer(stick), {});
-        jobs->takeUnseen(seeing);
-        jobs->close(seeing);
-        spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    }
     letGo = false;
     return f.backups / (std::string(label) + ".zip");
 }
@@ -1480,6 +1474,7 @@ void letTheRestoreGo(QPointer<RestoreStickBackupController> controller)
     }
     StickJobs *jobs = StickJobs::instance();
     if (controller) {
+        jobs->takeUnseen(controller.data());
         jobs->close(controller.data());
     }
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
@@ -3487,14 +3482,10 @@ void aRestoreChecksTheLibraryItWrote()
     StickBackupController *backup = f.open(f.stickA, "STICKA");
     backup->backUp();
     expect(spinUntil([&] { return !backup->busy() && !jobs->running(); }), "a backup to restore from");
+    // It ended with its page open: nothing is left unseen that would keep it.
+    jobs->takeUnseen(backup);
     jobs->close(backup);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    if (jobs->countForTesting() != 0) {
-        auto *seeing = jobs->openBackup(f.pioneer(f.stickA), {});
-        jobs->takeUnseen(seeing);
-        jobs->close(seeing);
-        spinUntil([jobs] { return jobs->countForTesting() == 0; });
-    }
     const fs::path archive = f.backups / "STICKA.zip";
     expect(fs::exists(archive), "the backup is there");
 

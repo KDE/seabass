@@ -5134,10 +5134,11 @@ public:
     // wait for each other (#271: Windows; switched on here). {waiting}
     // reads wait for the save; {afterChange} of them still do once the
     // page has gone to another stick; leaving the page during such a wait
-    // takes {leaveMs}. The save writes until all that is done. The one hold
-    // that counts on the clock: leaving a page that waits for the save (the
-    // bug) stands still in this very thread, so the save ends 10 s after
-    // the page began to go, and {leaveMs} tells.
+    // takes {leaveMs}, with {waitingAtLeave} reads waiting. The save writes
+    // until all that is done. The one hold that counts on the clock:
+    // leaving a page that waits for the save (the bug) stands still in this
+    // very thread, so the save ends 10 s after the page began to go, and
+    // {leaveMs} tells.
     Q_INVOKABLE QVariantMap leaveHealthDuringASave(const QString &stickRoot)
     {
         using seabass::application::CancellationToken;
@@ -5179,7 +5180,9 @@ public:
         seabass::tests::waitUntil([&] { return waiting == 0; }, QmlWaitMs);
         result[QStringLiteral("afterChange")] = waiting.load();
         controller->scan(rekordbox, engine);
+        // Without a read waiting, leaving at once would prove nothing.
         seabass::tests::waitUntil([&] { return waiting > 0; }, QmlWaitMs);
+        result[QStringLiteral("waitingAtLeave")] = waiting.load();
         QElapsedTimer clock;
         clock.start();
         leaving = true;
@@ -5293,6 +5296,7 @@ public:
                 }
                 stop();
                 held->release = true;
+                clock.restart();
             }
             while (controller.busy() && clock.elapsed() < 180000) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
