@@ -795,19 +795,41 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (rollbackError) {
             // The one case a failed save leaves something written: the
             // backup records are the way back, so they stay, and the note
-            // on the stick keeps Undo Last Save on offer.
+            // on the stick keeps Undo Last Save on offer. After a failed save
+            // its changes are still staged, and Undo Last Save does nothing
+            // while they are: the button is then Discard and Undo Last Save
+            // (EditSessionHost). After a failed undo nothing is staged, and it
+            // is the save before that is taken back. Where Carry On put a save
+            // back, the session says what to press.
+            const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
                 result.error += QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left "
                                                "that as it is now. The other library files are back as they were "
-                                               "before this save, so the libraries on the stick may not match each "
-                                               "other. To put them all back as they were before this save, close the "
-                                               "other program, then press Undo Last Save. It restores this save's "
-                                               "backup, which can replace what the other program wrote")
-                                    .arg(left);
+                                               "before %2, so the libraries on the stick may not match each other. ")
+                                    .arg(left, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                if (!undo) {
+                    result.error += QStringLiteral("To put them all back as they were before this save, close the other "
+                                                   "program, then press Discard and Undo Last Save. It discards your "
+                                                   "changes and restores this save's backup, which can replace what the "
+                                                   "other program wrote");
+                } else if (undo->isCarryOnsPutBack()) {
+                    result.error += QStringLiteral("Close the other program first");
+                } else {
+                    result.error += QStringLiteral("To take back the last save after all, close the other program, then "
+                                                   "press Undo Last Save again. It restores the backup made before that "
+                                                   "save, which can replace what the other program wrote");
+                }
             } else {
-                result.error += QStringLiteral("; putting the stick back as it was before this save failed (%1), so "
-                                               "Undo Last Save restores this save's backup")
-                                    .arg(*rollbackError);
+                result.error += QStringLiteral("; putting the stick back as it was before %2 failed (%1)")
+                                    .arg(*rollbackError, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                if (!undo) {
+                    result.error += QStringLiteral(". To put it back, make sure that the stick is plugged in, then press "
+                                                   "Discard and Undo Last Save. It discards your changes and restores "
+                                                   "this save's backup");
+                } else if (!undo->isCarryOnsPutBack()) {
+                    result.error += QStringLiteral(". Make sure that the stick is plugged in, then press Undo Last Save "
+                                                   "again. It restores the backup made before that save");
+                }
             }
         } else {
             // Everything went back, so the records this save took are

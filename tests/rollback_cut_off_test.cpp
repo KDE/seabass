@@ -729,7 +729,7 @@ int main(int argc, char **argv)
             cuts.judge("case 7 " + kind(encrypted));
             check(infrastructure::sidecarHasContent(beside(library.db, "-wal")), "case 7: the database keeps its own log");
             check(stateNow(library) == "after change 2", "case 7 " + kind(encrypted) + ": ends " + stateNow(library));
-            check(!ran.result.rolledBack && ran.result.error.contains(QStringLiteral("so Undo Last Save restores this save's backup"))
+            check(!ran.result.rolledBack && ran.result.error.contains(QStringLiteral("press Discard and Undo Last Save. It discards your changes"))
                       && !ran.result.backups.empty(),
                   "case 7: said so, and the backup is there to undo: " + ran.result.error.toStdString());
             for (const UndoableBackup &backup : ran.result.backups) {

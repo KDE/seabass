@@ -45,6 +45,7 @@ public:
     // Carry On's put-back: the end of the save asks the times of what it
     // wrote, for the first half's fingerprints (SaveContext::keepWrittenTimes()).
     void keepWrittenTimes() { m_keepWrittenTimes = true; }
+    bool isCarryOnsPutBack() const { return m_keepWrittenTimes; }
     // `after`: what the files looked like when the save ended
     // (afterFingerprintsOf()). Before writing anything, under the undo's
     // lock, every file the records would restore, remove or move back is

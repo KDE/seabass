@@ -313,8 +313,8 @@ int main()
     //    Not on Windows: the reader this case holds open across the save
     //    keeps the database and its -wal from being replaced there, so the
     //    rollback cannot run and the save says so ("could not put back
-    //    ...exportLibrary.db-wal, so Undo Last Save restores this save's
-    //    backup"). A second program with the catalog open during a save is
+    //    ...exportLibrary.db-wal", and to press Discard and Undo Last Save).
+    //    A second program with the catalog open during a save is
     //    not something Windows lets us support (Sebastian, 2026-11-07).
 #if !defined(_WIN32)
     {

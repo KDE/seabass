@@ -16,6 +16,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -758,7 +759,7 @@ int main()
         const QString error = result.error;
         check(!result.rolledBack && error.contains("another program changed " + QString::fromStdString(name) + " while Seabass waited")
                   && error.contains("The other library files are back")
-                  && error.contains("close the other program, then press Undo Last Save"),
+                  && error.contains("close the other program, then press Discard and Undo Last Save"),
               what + ", it is named: " + error.toStdString());
         check(read(stick.pdb) == "pdb before", "and export.pdb is back");
         check(recordsOn(stick) > 0, "and the undo records stay");
@@ -767,6 +768,55 @@ int main()
         const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups)});
         check(undone.error.isEmpty() && stick.before(), "and Undo puts both libraries back: " + undone.error.toStdString());
     };
+    // What a failed undo says: nothing is staged then, and it was no save.
+    // And the put-back Carry On does first, where the session says what to
+    // press. Another program writes m.db while the undo does, or the second
+    // file the undo writes, and all after it, cannot be written.
+    for (const bool carryOn : {false, true}) {
+        for (const bool theyWrite : {true, false}) {
+            const std::string what = std::string(carryOn ? "Carry On's put-back" : "Undo")
+                                     + (theyWrite ? " beside another program: " : " that cannot write: ");
+            const Stick stick("undo_says");
+            bool ran = false;
+            const SaveLoopResult saved = stick.save(writesBoth(stick, ran));
+            check(saved.error.isEmpty() && ran, what + "saved first: " + saved.error.toStdString());
+            const auto undo = std::make_shared<RestoreBackupsChange>(saved.backups);
+            if (carryOn) {
+                undo->keepWrittenTimes();
+            }
+            bool wrote = false;
+            std::string first;
+            bool fails = false;
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep step) {
+                const bool theDb = pathFromUtf8(path) == pathFromUtf8(pathToUtf8(stick.db) + ".tmp-seabass-write");
+                const bool thePdb = pathFromUtf8(path) == pathFromUtf8(pathToUtf8(stick.pdb) + ".tmp-seabass-write");
+                if (step != infrastructure::DurableStep::Flush || !(theDb || thePdb)) {
+                    return 0;
+                }
+                if (theyWrite) {
+                    if (theDb && !wrote) {
+                        wrote = true;
+                        write(stick.db, "theirs");
+                    }
+                    return 0;
+                }
+                first = first.empty() ? path : first;
+                fails = fails || path != first;
+                return fails ? EIO : 0;
+            });
+            const SaveLoopResult undone = stick.save({undo});
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            const std::string said = undone.error.toStdString();
+            check(theyWrite ? wrote && read(stick.db) == "theirs" : fails, what + "it went wrong as meant");
+            check(undone.error.contains(theyWrite ? "another program changed m.db while Seabass waited"
+                                                  : "putting the stick back as it was before this undo failed"),
+                  what + said);
+            check(said.find("this save") == std::string::npos && said.find("Discard") == std::string::npos,
+                  what + "nothing of a save or of changes to discard: " + said);
+            check((said.find("press Undo Last Save again") != std::string::npos) == !carryOn,
+                  what + "what to press: " + said);
+        }
+    }
 #if !defined(_WIN32)  // Windows reads again only while the file is held
     {
         // m.db's first read stops partway (a sector that read on the second
@@ -1245,7 +1295,7 @@ int main()
         case Pull::ForGood:
             moveStick(away, stick.root);
             check(!result.rolledBack && result.error.contains("putting the stick back as it was before this save failed")
-                      && result.error.contains("Undo Last Save"),
+                      && result.error.contains("press Discard and Undo Last Save"),
                   "it says that putting back failed: " + error);
             check(!result.error.contains("another program") && !result.error.contains("are back"),
                   "and blames nobody: " + error);
