@@ -1064,7 +1064,7 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
         why = QStringLiteral("it holds no tracks that would show it.");
         break;
     case domain::TracksChildUnsure::EngineGone:
-        why = QStringLiteral("\"%1\" is gone from %2, so there is nothing to compare it with.").arg(list, engine);
+        why = QStringLiteral("\"%1\" is not in %2, so there is nothing to compare it with.").arg(list, engine);
         break;
     case domain::TracksChildUnsure::Moved:
         why = !engineMoved ? QStringLiteral("the folder was \"%1\" then.").arg(list)
@@ -1076,7 +1076,7 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
     const QString own = QStringLiteral("If it is a playlist of your own, move it out of the folder in Browse.");
     QString next;
     if (child.why == domain::TracksChildUnsure::EngineGone) {
-        next = QStringLiteral("If you want \"%1\" back in %2, rename \"%3\" to \"%4\" in Browse. %5 If you want neither, "
+        next = QStringLiteral("If you want \"%1\" in %2, rename \"%3\" to \"%4\" in Browse. %5 If you want neither, "
                               "delete it in Browse.")
                    .arg(list, engine, name, given, own);
     } else if (child.why == domain::TracksChildUnsure::Moved && engineList != folder) {
@@ -1177,6 +1177,9 @@ struct JudgedTracksChild
 {
     domain::TracksChildVerdict verdict;
     domain::UnsureTracksChild child;
+    // Where Engine's playlist with the paired id is, the paired one or not;
+    // empty when none has it.
+    std::string pairedIdAt;
 };
 
 // A playlist of Engine's this save gives other titles, what it holds along.
@@ -1268,6 +1271,9 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     judged.verdict = domain::judgeRenamedTracksChild(renamed);
     judged.child = {pair.format, folderPath, folder->name, childPath, child->name, pair.enginePath, judged.verdict.why,
                     renamed.engineNow, renamed.anotherAtFolder, renamed.engineAtChild, renamed.engineAtChildDiffers};
+    for (const auto &list : lists) {
+        judged.pairedIdAt = list.id == pair.engineId ? list.path : judged.pairedIdAt;
+    }
     return judged;
 }
 
@@ -1289,7 +1295,10 @@ struct FolderEdit
 // playlist of its own. A child is judged where its folder will be, with the
 // path the pairing has: not to be told there either, it keeps that path.
 // Where nothing would speak for it any more, it would pass for a playlist
-// of the user's, so the path is the folder's new one.
+// of the user's, so the path is the folder's new one. Not where Engine has
+// another playlist there with all of its tracks, which would then pass for
+// the paired one while that is elsewhere: the old path stays, and with it
+// the question once the folder is moved on.
 std::map<std::pair<std::string, std::int64_t>, std::string>
 unclearTracksChildren(SaveContext &ctx, const std::string &engine, const domain::PlaylistTracksChildren &pairs,
                       const std::vector<FolderEdit> &edits, const EngineTitlesChange *engineEdit = nullptr)
@@ -1316,15 +1325,27 @@ unclearTracksChildren(SaveContext &ctx, const std::string &engine, const domain:
         if (!edit) {
             continue;
         }
+        // Whether the folder's path in `tree` would name another playlist
+        // of Engine's than the paired one.
+        const auto namesAnother = [&](const std::vector<PioneerPlaylistNode> &tree, const EngineTitlesChange *titles) {
+            domain::PlaylistTracksChild along = pair;
+            along.enginePath = pathIn(tree, pair.folderId);
+            const auto judged = judgeTracksChildOf(ctx, engine, along, tree, edit->filesOf, titles);
+            return judged && judged->verdict.is == domain::TracksChildIs::Own && !judged->pairedIdAt.empty()
+                   && judged->pairedIdAt != along.enginePath;
+        };
         const auto now = judgeTracksChildOf(ctx, engine, pair, edit->before, edit->filesOf);
-        if (now && now->verdict.is == domain::TracksChildIs::NotOurs) {
+        // Not the user's own for that: its pairing kept the path.
+        const bool keptPath = now && now->verdict.is == domain::TracksChildIs::NotOurs && namesAnother(edit->before, nullptr);
+        if (now && now->verdict.is == domain::TracksChildIs::NotOurs && !keptPath) {
             continue;
         }
         // Own by its name now, it may be left with the folder's old one.
         const auto there = judgeTracksChildOf(ctx, engine, pair, edit->after, edit->filesOf, engineEdit);
         const bool nothingSaysSo = there && there->verdict.is == domain::TracksChildIs::NotOurs;
-        if (nothingSaysSo || (now && now->verdict.is == domain::TracksChildIs::Unsure)) {
-            const std::string to = nothingSaysSo ? pathIn(edit->after, pair.folderId) : std::string();
+        if (nothingSaysSo || keptPath || (now && now->verdict.is == domain::TracksChildIs::Unsure)) {
+            const bool goesAlong = nothingSaysSo && !namesAnother(edit->after, engineEdit);
+            const std::string to = goesAlong ? pathIn(edit->after, pair.folderId) : std::string();
             found.emplace_back(&pair, to);
             unclear.emplace(std::pair{pair.format, pair.folderId}, to.empty() ? pair.enginePath : to);
         }
