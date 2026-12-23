@@ -8,6 +8,7 @@ import SeabassGui
 import "GameLevels.js" as Levels
 import "GameLogic.js" as Logic
 import "GameSprites.js" as Sprites
+import "GameScenery.js" as Scenery
 
 // The game: a small fish swims through three levels against the current,
 // pops enemies with bubbles, and collects pearls. Self-contained, so any
@@ -128,7 +129,7 @@ FocusScope {
     }
 
     function levelTitle(i) {
-        const titles = [qsTr("The Shallows"), qsTr("The Kelp Forest"), qsTr("The Deep"), qsTr("The U-boat")]
+        const titles = [qsTr("The Coral Reef"), qsTr("The Kelp Forest"), qsTr("The Deep"), qsTr("The U-boat")]
         return i < titles.length ? titles[i] : Levels.levels[i].title
     }
 
@@ -819,45 +820,9 @@ FocusScope {
             ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
         }
 
-        // The hold of a sunken ship: planks, ribs of the hull, a lantern, barrels.
+        // The hold of a sunken ship, steampunk style (see GameScenery.js).
         function paintWreckWalls(ctx, t) {
-            ctx.fillStyle = "#0a0805"
-            ctx.fillRect(0, 0, Levels.width, Levels.height)
-            for (let y = 8; y < Levels.floorTop; y += 9) {
-                ctx.fillStyle = (y / 9) % 2 ? "#21160c" : "#1a1109"
-                ctx.fillRect(0, y, Levels.width, 8)
-            }
-            ctx.fillStyle = "#3a2714"
-            for (let x = 30; x < Levels.width; x += 52) {
-                ctx.fillRect(x, 8, 5, Levels.floorTop - 8)
-            }
-            ctx.fillStyle = "#3a2714"
-            ctx.fillRect(0, 0, Levels.width, 8)
-            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
-            ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
-            ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
-            // A porthole and a swaying lantern with its glow.
-            ctx.fillStyle = "#5a4a2a"
-            ctx.fillRect(150, 40, 16, 16)
-            ctx.fillStyle = "#1c4a62"
-            ctx.fillRect(152, 42, 12, 12)
-            ctx.fillStyle = "rgba(111,211,255,0.25)"
-            ctx.fillRect(152, 42, 12, 3)
-            const lx = 96 + Math.round(Math.sin(t / 30) * 2)
-            ctx.fillStyle = "rgba(255,200,90," + (0.10 + 0.04 * Math.sin(t / 5)) + ")"
-            ctx.fillRect(lx - 20, 24, 44, 44)
-            ctx.fillStyle = "#6b5a30"
-            ctx.fillRect(lx, 10, 2, 14)
-            ctx.fillStyle = "#ffd070"
-            ctx.fillRect(lx - 2, 24, 6, 7)
-            // Barrels on the floor.
-            for (const bx of [200, 226, 60]) {
-                ctx.fillStyle = "#5a3a1a"
-                ctx.fillRect(bx, Levels.floorTop - 14, 14, 14)
-                ctx.fillStyle = "#2a1a0a"
-                ctx.fillRect(bx, Levels.floorTop - 10, 14, 1)
-                ctx.fillRect(bx, Levels.floorTop - 4, 14, 1)
-            }
+            Scenery.steamWreck(ctx, t, Levels.floorTop)
         }
 
         function paintCave(ctx, g, t) {
@@ -982,9 +947,15 @@ FocusScope {
             for (let x = 0; x < Levels.width; x += 4) {
                 ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
             }
-            // Far rocks.
+            // Far rocks, or the jagged cliffs and the old wreck of the deep.
             ctx.fillStyle = th.farRock
-            for (let i = 0; i < 6; i++) {
+            if (th.scenery === "rocky") {
+                Scenery.deepWreck(ctx, cam, Levels.floorTop)
+                Scenery.deepRocks(ctx, cam, Levels.floorTop)
+            } else if (th.scenery === "reef") {
+                Scenery.reefFar(ctx, cam, Levels.floorTop)
+            }
+            for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" ? 0 : 6); i++) {
                 const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
                 const rh = 30 + (i * 37) % 28
                 for (let s = 0; s < rh; s += 2) {
@@ -999,7 +970,10 @@ FocusScope {
                 ctx.fillRect(Math.round(px), Math.round((a.y + Math.sin((t + a.x) / 40) * 3 + 180) % 164), 1, 1)
             }
             // Kelp.
-            for (let i = 0; i < th.kelpCount; i++) {
+            if (th.scenery === "kelp") {
+                Scenery.kelpBack(ctx, cam, t, Levels.floorTop, th)
+            }
+            for (let i = 0; i < (th.scenery === "steel" ? th.kelpCount : 0); i++) {
                 const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
                 const kh = 5 + (i * 3) % (th.kelpCount > 12 ? 9 : 6)
                 for (let s = 0; s < kh; s++) {
@@ -1017,6 +991,11 @@ FocusScope {
                 ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
             }
             canvas.paintFloorDecor(ctx, th, cam)
+            if (th.scenery === "reef") {
+                Scenery.reefFront(ctx, cam, t, Levels.floorTop)
+            } else if (th.scenery === "rocky") {
+                Scenery.deepFloor(ctx, cam, Levels.floorTop)
+            }
 
             if (!playing) {
                 ctx.fillStyle = th.rock
@@ -1028,6 +1007,9 @@ FocusScope {
             if (g.cave && g.cave.active) {
                 canvas.paintCave(ctx, g, t)
                 return
+            }
+            if (th.scenery === "reef") {
+                Scenery.npcFish(ctx, cam, t)
             }
             // Rocks of this level, and the gate at the end.
             ctx.fillStyle = th.rock
@@ -1187,6 +1169,9 @@ FocusScope {
             }
             ctx.globalAlpha = 1
             ctx.textAlign = "left"
+            if (th.scenery === "kelp") {
+                Scenery.kelpFront(ctx, cam, t, Levels.floorTop)
+            }
             canvas.paintHud(ctx, g)
             // Bubbles from the fish.
             if (t % 14 === 0 && g.status === "playing") {
@@ -1493,12 +1478,12 @@ FocusScope {
                     model: root.mode === "help" ? [
                         { head: qsTr("The goal"),
                           body: qsTr("A little seabass swims through four seas. Collect pearls, keep your air up and avoid the enemies. Bubbles and harpoons are your weapons.") },
-                        { head: qsTr("1 Shallows"),
-                          body: qsTr("Sunlit sand, crabs and the first sharks. Boss: the orca.") },
+                        { head: qsTr("1 The Coral Reef"),
+                          body: qsTr("A sunlit coral reef full of small fish, with crabs and the first sharks. Boss: the orca.") },
                         { head: qsTr("2 Kelp Forest"),
-                          body: qsTr("Tall kelp, anglers, squid and a sunken wreck. Boss: the haunted pirate ship.") },
+                          body: qsTr("A tall kelp forest with sunbeams, anglers and squid, and a steam-powered wreck to explore. Boss: the haunted pirate ship.") },
                         { head: qsTr("3 The Deep"),
-                          body: qsTr("Dark water and the nautilus. Boss: the kraken.") },
+                          body: qsTr("Dark rocky water with an old wreck in the distance, and the nautilus. Boss: the kraken.") },
                         { head: qsTr("4 The U-boat"),
                           body: qsTr("Sonar, torpedoes, mines and depth charges. Boss: the U-boat. Hit it on top, at its hatch.") },
                         { head: qsTr("Hidden treasure"),

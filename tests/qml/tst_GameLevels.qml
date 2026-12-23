@@ -104,7 +104,12 @@ TestCase {
             compare(th.floorSpeckles.length, 2)
             verify(th.kelpCount > 0)
             verify(decor.indexOf(th.floorDecor) >= 0)
+            verify(["reef", "kelp", "rocky", "steel"].indexOf(th.scenery) >= 0, "scenery " + th.scenery)
         }
+        compare(Levels.levels[0].theme.scenery, "reef")
+        compare(Levels.levels[1].theme.scenery, "kelp")
+        compare(Levels.levels[2].theme.scenery, "rocky")
+        compare(Levels.levels[3].theme.scenery, "steel")
         compare(Levels.levels[0].theme.floorDecor, "sand")
         for (const l of Levels.levels) {
             const key = l.theme.bands.join()

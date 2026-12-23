@@ -28,7 +28,10 @@
 //             rays, may be transparent), shimmer (the surface), farRock, plankton,
 //             kelp (two colours) and kelpCount, floor, floorSpeckles (two colours),
 //             rock (rocks on the floor, cave walls) and floorDecor
-//             (sand | moss | silt | steel: what lies on the floor)
+//             (sand | moss | silt | steel: what lies on the floor) and scenery
+//             (reef | kelp | rocky | steel: which backdrop is painted: coral and
+//             schools of small fish, a dense kelp forest, rock spires and a far
+//             wreck, or the plain steel look; "steel" is also the default)
 //
 // Add a level by adding an entry here: nothing else needs to change. The
 // tune of a level is picked by its number (chiptune.cpp).
@@ -51,11 +54,12 @@ const defaultTheme = {
     floor: "#16303f",
     floorSpeckles: ["#21485b", "#1a3a4b"],
     rock: "#0f2531",
-    floorDecor: "silt"
+    floorDecor: "silt",
+    scenery: "steel"
 }
 
 const themeFields = ["bands", "ray", "shimmer", "farRock", "plankton", "kelp", "kelpCount",
-                     "floor", "floorSpeckles", "rock", "floorDecor"]
+                     "floor", "floorSpeckles", "rock", "floorDecor", "scenery"]
 
 function row(from, to, step, y, wobble) {
     const out = []
@@ -70,7 +74,7 @@ function row(from, to, step, y, wobble) {
 const levels = [
     {
         id: "shallows",
-        title: "The Shallows",
+        title: "The Coral Reef",
         length: 2400,
         current: -0.012,
         pearls: [].concat(row(180, 420, 24, 70, 14), row(560, 800, 24, 110, 18), row(980, 1220, 24, 60, 20),
@@ -101,7 +105,8 @@ const levels = [
             floor: "#e8cf8f",
             floorSpeckles: ["#cdb070", "#f4e2ae"],
             rock: "#b08a5a",
-            floorDecor: "sand"
+            floorDecor: "sand",
+            scenery: "reef"
         },
         cave: { x: 1068, style: "rock" },
         rocks: [[120, 30, 14], [380, 44, 20], [700, 36, 16], [1000, 50, 24], [1280, 30, 14], [1650, 46, 20], [2000, 38, 18]]
@@ -141,7 +146,8 @@ const levels = [
             floor: "#3c4a2c",
             floorSpeckles: ["#566640", "#2c3a20"],
             rock: "#2a3a26",
-            floorDecor: "moss"
+            floorDecor: "moss",
+            scenery: "kelp"
         },
         cave: { x: 1452, style: "wreck" },
         rocks: [[300, 40, 22], [400, 30, 28], [800, 50, 20], [1060, 36, 30], [1400, 44, 18], [1800, 40, 32], [2300, 50, 20], [2630, 40, 34]]
@@ -186,7 +192,8 @@ const levels = [
             floor: "#14102a",
             floorSpeckles: ["#c37be0", "#241c44"],
             rock: "#1a1434",
-            floorDecor: "silt"
+            floorDecor: "silt",
+            scenery: "rocky"
         },
         cave: { x: 1768, style: "rock" },
         rocks: [[500, 44, 26], [900, 50, 22], [1150, 40, 30], [1700, 56, 24], [1900, 40, 32], [2680, 44, 30], [3230, 50, 34]]
@@ -223,7 +230,8 @@ const levels = [
             floor: "#2b3a40",
             floorSpeckles: ["#8e989f", "#6c757b"],
             rock: "#4a5860",
-            floorDecor: "steel"
+            floorDecor: "steel",
+            scenery: "steel"
         },
         cave: { x: 1900, style: "rock" },
         sonar: true,
