@@ -5395,15 +5395,16 @@ if(TARGET seabass_edit)
         # are minutes of real saves): 1, the import, its ledger and its
         # rows; 2, Analyse again and its first cue cases (to 16k); 3, the rest of
         # the cue cases; 4, a FLAC with damaged audio imported and analysed
-        # again; 5, the copy ahead ("Import now"). 900 s each: each part takes under 200 s alone on
-        # a fast Linux Debug build, and under load several times that.
+        # again; 5, the copy ahead ("Import now"). 1800 s each: each part takes under 200 s alone on
+        # a fast Linux Debug build, and under load several times that, and
+        # a wait that hangs says so after ten minutes (tests/hang_limit.hpp).
         # A Windows Debug build (MSVC) is slower still: alone, on the
         # Windows test laptop, parts 1 to 4 took 1218, 1769, 1638 and 92 s
         # (#208), so 3600 s there, about twice the slowest.
         if(WIN32)
             set(_seabass_import_test_timeout 3600)
         else()
-            set(_seabass_import_test_timeout 900)
+            set(_seabass_import_test_timeout 1800)
         endif()
         foreach(part 1 2 3 4 5 6)
             add_test(NAME track_import_controller_test_${part} COMMAND track_import_controller_test

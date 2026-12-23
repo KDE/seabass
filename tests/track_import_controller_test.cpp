@@ -127,6 +127,7 @@
 
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 
 using namespace seabass;
@@ -182,17 +183,10 @@ public:
     ChangeOutcome apply(SaveContext &) override
     {
         m_entered->store(true);
-        // Held until the case lets go. The limit only ends a hang, and says
-        // so: 30 s that let go by itself was less than an analysis took on a
-        // busy machine, and the case then met a save that was already over.
-        const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(10);
-        while (!m_release->load()) {
-            if (std::chrono::steady_clock::now() >= until) {
-                std::cerr << "HoldingChange: the case never let go of the save it held" << std::endl;
-                std::abort();
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        // Held until the case lets go: 30 s that let go by itself was less
+        // than an analysis took on a busy machine, and the case then met a
+        // save that was already over.
+        seabass::tests::holdUntil("HoldingChange's save", [this] { return m_release->load(); });
         return m_fails ? ChangeOutcome::failure(QStringLiteral("fails (test)")) : ChangeOutcome::success();
     }
 
@@ -408,23 +402,9 @@ std::vector<std::string> playlistOf(Reader &&reader, const std::string &name)
     return ordered;
 }
 
-template <typename Object, typename Signal>
-bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
-{
-    QSignalSpy spy(object, signal);
-#if defined(_WIN32)
-    // A Windows Debug build imports and analyses several times slower
-    // than Linux: twenty tracks analysed again (case 16m) took longer than
-    // two minutes there (#208).
-    constexpr int fiveSecondWaits = 120;
-#else
-    constexpr int fiveSecondWaits = 24;
-#endif
-    for (int i = 0; i < fiveSecondWaits && !done(); ++i) {
-        spy.wait(5000);
-    }
-    return done();
-}
+using seabass::tests::holdUntil;
+using seabass::tests::waitFor;
+using seabass::tests::waitUntil;
 
 }  // namespace
 
@@ -3666,14 +3646,6 @@ int main(int argc, char **argv)
         };
         // Until `done`, with the events going: the worker's progress and
         // its end reach the controller through them.
-        const auto waitUntil = [](const std::function<bool()> &done) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            while (!done() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            return done();
-        };
 
         // 19. The import's CreatePlaylist and AddToPlaylist changes have
         //     ids of their own: the playlist editor's for the same playlist
@@ -3767,10 +3739,7 @@ int main(int argc, char **argv)
         auto entered = std::make_shared<std::atomic<bool>>(false);
         fixes.setAnalyserForTesting([held, entered](const std::string &, const application::CancellationToken &, std::string *) {
             entered->store(true);
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-            while (held->load() && std::chrono::steady_clock::now() < until) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            holdUntil("case 21's analysis", [&] { return !held->load(); });
             return std::shared_ptr<const ImportAnalysis>();
         });
         assert(fixes.importFiles(freshPioneer, freshEngine, four, QStringLiteral("Fresh"), false));
@@ -3805,11 +3774,10 @@ int main(int argc, char **argv)
                                                                        const application::CancellationToken &, std::string *) {
                 started->store(true);
                 // Never asks the token: a decoder waiting for a file that
-                // stopped answering.
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-                while (!release->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                // stopped answering. Held by the case, not for some seconds:
+                // a controller that waits for it fails the case here, at the
+                // hold's limit, and never by meeting it already over.
+                holdUntil("case 22's analysis, which its controller must not wait for", [&] { return release->load(); });
                 finished->store(true);
                 return std::shared_ptr<const ImportAnalysis>();
             });
@@ -3825,7 +3793,7 @@ int main(int argc, char **argv)
             assert(!finished->load() && "the worker was let go, not waited for");
             release->store(true);
             assert(waitUntil([&] { return finished->load(); }));
-            assert(AsyncWorkers::instance().waitForAll(std::chrono::seconds(10)) && "and it ended alone");
+            assert(AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit) && "and it ended alone");
             QCoreApplication::processEvents();
             assert(freshSession->pendingCount() == 0 && "nothing of it was staged");
         }
@@ -4383,21 +4351,12 @@ int main(int argc, char **argv)
                     return;
                 }
                 entered.store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!releaseSave.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 29b's copy", [&] { return releaseSave.load(); });
             };
             finished.clear();
             session->saveInBackground();
             assert(controller.copying());
-            {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!entered.load() && std::chrono::steady_clock::now() < until) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                }
-            }
-            assert(entered.load() && "the save opened a format session");
+            assert(waitUntil([&] { return entered.load(); }) && "the save opened a format session");
             controller.cancelCopy();
             releaseSave.store(true);
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
@@ -4484,18 +4443,11 @@ int main(int argc, char **argv)
                         return;
                     }
                     entered.store(true);
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                    while (!release.load() && std::chrono::steady_clock::now() < until) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
+                    holdUntil("case 29c's copy", [&] { return release.load(); });
                 };
             };
             const auto waitEntered = [&](std::atomic<bool> &entered) {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!entered.load() && std::chrono::steady_clock::now() < until) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                }
-                return entered.load();
+                return waitUntil([&] { return entered.load(); });
             };
             const auto folder = [&](const char *name, std::int16_t mark) {
                 const fs::path at = computer / name;
@@ -4697,20 +4649,11 @@ int main(int argc, char **argv)
                     return;
                 }
                 copying.store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!copyGoesOn.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 29e's copy", [&] { return copyGoesOn.load(); });
             };
             finished.clear();
             session->saveInBackground();
-            {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!copying.load() && std::chrono::steady_clock::now() < until) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                }
-            }
-            assert(copying.load());
+            assert(waitUntil([&] { return copying.load(); }) && "the copy to the stick started");
             assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(met)}, QStringLiteral("Met"), false));
             assert(queueNames() == QLatin1String("Met reading"));
             // The head's read of the stick is held, before any analysis.
@@ -4720,23 +4663,22 @@ int main(int argc, char **argv)
             infrastructure::StickReadSnapshots::instance().forget();
             infrastructure::StickReadSnapshots::copyHookForTesting() = [&reading, &readGoesOn]() {
                 reading.store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!readGoesOn.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 29e's read of the stick", [&] { return readGoesOn.load(); });
             };
             copyGoesOn.store(true);
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
             formatWriteSessionObserverForTesting() = {};
             assert(session->lastSummary().value("error").toString().isEmpty());
-            {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!reading.load() && std::chrono::steady_clock::now() < until) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                }
-            }
-            assert(reading.load() && controller.busy() && controller.queue().isEmpty() && "the head reads the stick");
+            assert(waitUntil([&] { return reading.load(); }) && "the head reads the stick");
+            assert(controller.busy() && controller.queue().isEmpty() && "the head reads the stick");
             assert(controller.progressStep() != QLatin1String("analysis"));
+            // On Windows a save waits for a read the user asked for (#271,
+            // readsHoldUpWrites()), and this read is held until the save is
+            // under way: the two would wait for each other. The case is about
+            // what the queue does when they meet, so that is set as it is
+            // elsewhere (29i and 29j do the same).
+            const bool readsHeldUpWrites = seabass::application::PrefetchRegistry::readsHoldUpWrites();
+            seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(false);
             // Everything said from here on.
             QStringList said;
             const auto listening = QObject::connect(&controller, &TrackImportController::errorMessageChanged, [&] {
@@ -4767,6 +4709,7 @@ int main(int argc, char **argv)
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
             assert(session->lastSummary().value("error").toString().isEmpty());
             assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
+            seabass::application::PrefetchRegistry::setReadsHoldUpWritesForTesting(readsHeldUpWrites);
             QObject::disconnect(listening);
             assert(controller.queue().isEmpty() && controller.stagedCount() == 2 && controller.errorMessage().isEmpty());
             session->discard();
@@ -4886,20 +4829,11 @@ int main(int argc, char **argv)
                     return;
                 }
                 copying.store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!copyGoesOn.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 29h's copy", [&] { return copyGoesOn.load(); });
             };
             finished.clear();
             session->saveInBackground();
-            {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!copying.load() && std::chrono::steady_clock::now() < until) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                }
-            }
-            assert(copying.load());
+            assert(waitUntil([&] { return copying.load(); }) && "the copy to the stick started");
             assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(waits)}, QStringLiteral("Quit"),
                                           false));
             assert(queueNames() == QLatin1String("Quit waits"));
@@ -4955,20 +4889,14 @@ int main(int argc, char **argv)
             auto reading = std::make_shared<std::atomic<bool>>(false);
             infrastructure::StickReadSnapshots::copyHookForTesting() = [reading, &readGoesOn, readFails]() {
                 reading->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!readGoesOn.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("the read of the queue's head", [&] { return readGoesOn.load(); });
                 if (readFails) {
                     throw std::runtime_error("the stick is gone");
                 }
             };
             controller.resultClosed();
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-            while (!reading->load() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-            }
-            assert(reading->load() && controller.busy() && controller.progressStep() != QLatin1String("analysis"));
+            assert(waitUntil([&] { return reading->load(); }) && "the queue's head reads the stick");
+            assert(controller.busy() && controller.progressStep() != QLatin1String("analysis"));
         };
 
         // On Windows a save waits for a read the user asked for (#271,
@@ -5596,10 +5524,7 @@ int main(int argc, char **argv)
             }
             if (stalls && hold->load()) {
                 held->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                while (hold->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("Analyse again, in case 31", [&] { return !hold->load(); });
             }
             auto made = analyseForImport(file, cancel, {}, whyNot);
             if (name == "n changes.wav" && call == 1 && made) {
@@ -5743,13 +5668,8 @@ int main(int argc, char **argv)
         assert(session->stageAll({std::make_shared<HoldingChange>(saveEntered, saveRelease)}));
         finished.clear();
         session->save();
-        {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            while (!saveEntered->load() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-            }
-        }
-        assert(saveEntered->load() && session->writing());
+        assert(waitUntil([&] { return saveEntered->load(); }) && "the save writes");
+        assert(session->writing());
         hold->store(false);
         assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
         std::cerr << "  still writing: " << controller.errorMessage().toStdString() << std::endl;
@@ -5781,10 +5701,7 @@ int main(int argc, char **argv)
             infrastructure::StickReadSnapshots::instance().forget();
             infrastructure::StickReadSnapshots::copyHookForTesting() = [&reading, &goOn, readFails]() {
                 reading.store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-                while (!goOn.load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("a run's read, until a save has met it", [&] { return goOn.load(); });
                 if (readFails) {
                     throw std::runtime_error("the copy failed (test)");
                 }
@@ -6004,10 +5921,7 @@ int main(int argc, char **argv)
             grids.setAnalyserForTesting([hold, held](const std::string &file, const application::CancellationToken &cancel,
                                                      std::string *whyNot) {
                 held->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                while (hold->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 32a's analysis", [&] { return !hold->load(); });
                 return analyseForImport(file, cancel, {}, whyNot);
             });
             writeBeatChordWav(dir / "o cued.wav", 30, 120.0, aMinor);
@@ -6834,14 +6748,6 @@ int main(int argc, char **argv)
 
         // 33c-33f. Import now: the files copied while the analysis runs,
         //          held back by an analyser that waits to be let go.
-        const auto waitUntil = [](const std::function<bool()> &done) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            while (!done() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            return done();
-        };
         const auto lockFree = [&] {
             try {
                 return !infrastructure::backup::acquireStickLocks({lockDir}).empty();
@@ -6874,10 +6780,7 @@ int main(int argc, char **argv)
         controller.setAnalyserForTesting(
             [hold, analysed](const std::string &, const application::CancellationToken &, std::string *) {
                 ++*analysed;
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (hold->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("the analysis, in case 33", [&] { return !hold->load(); });
                 return std::shared_ptr<const ImportAnalysis>();
             });
         // Offers `folder` and presses Import now once it can be.
@@ -7013,10 +6916,7 @@ int main(int argc, char **argv)
                 [midCopy, letCopyGo](infrastructure::track_import::CopyAhead::Options &options) {
                     options.progress = [midCopy, letCopyGo](std::size_t, std::uint64_t) {
                         midCopy->store(true);
-                        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                        while (!letCopyGo->load() && std::chrono::steady_clock::now() < until) {
-                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                        }
+                        holdUntil("case 33t's copy ahead", [&] { return letCopyGo->load(); });
                     };
                 });
             writeWav(computer / "Busy" / "busy one.wav", 44100, 63);
@@ -7138,10 +7038,7 @@ int main(int argc, char **argv)
                 [midCopy, letCopyGo](infrastructure::track_import::CopyAhead::Options &options) {
                     options.progress = [midCopy, letCopyGo](std::size_t, std::uint64_t) {
                         midCopy->store(true);
-                        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                        while (!letCopyGo->load() && std::chrono::steady_clock::now() < until) {
-                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                        }
+                        holdUntil("case 33u's copy ahead", [&] { return letCopyGo->load(); });
                     };
                 });
             assert(controller.importNow());
@@ -7336,10 +7233,7 @@ int main(int argc, char **argv)
         auto flushFails = std::make_shared<std::string>();
         controller.setAheadFlushForTesting([flushHeld, inFlush, flushFails]() {
             inFlush->store(true);
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-            while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            holdUntil("the flush, in case 33", [&] { return !flushHeld->load(); });
             return *flushFails;
         });
         const auto holdTheFlush = [&]() {
@@ -7408,7 +7302,7 @@ int main(int argc, char **argv)
                             && !controller.copyingAhead() && !controller.busy() && !session->writing() && lockFree();
                     });
                 if (!ended) {
-                    std::cerr << "  33v " << name << ": no end within 30 s: owed " << registry->anySaveOwed()
+                    std::cerr << "  33v " << name << ": no end: owed " << registry->anySaveOwed()
                               << ", writing " << session->writing() << ", saves " << finished.size() << ", dropped \""
                               << session->owedSaveDropped().toStdString() << "\"\n";
                 }
@@ -7688,10 +7582,7 @@ int main(int argc, char **argv)
         {
             controller.setAheadFlushForTesting([flushHeld, inFlush]() {
                 inFlush->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 33m's flush", [&] { return !flushHeld->load(); });
                 return std::string();
             });
             writeWav(computer / "Refused" / "refused one.wav", 44100, 94);
@@ -7761,10 +7652,7 @@ int main(int argc, char **argv)
         {
             controller.setAheadFlushForTesting([flushHeld, inFlush]() {
                 inFlush->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 33o's flush", [&] { return !flushHeld->load(); });
                 return std::string();
             });
             writeWav(computer / "Out" / "out one.wav", 44100, 98);
@@ -7795,18 +7683,12 @@ int main(int argc, char **argv)
             gone->setExperimentalEnabled(true);
             gone->setAnalyserForTesting(
                 [hold](const std::string &, const application::CancellationToken &, std::string *) {
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                    while (hold->load() && std::chrono::steady_clock::now() < until) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
+                    holdUntil("case 33p's analysis", [&] { return !hold->load(); });
                     return std::shared_ptr<const ImportAnalysis>();
                 });
             gone->setAheadFlushForTesting([flushHeld, inFlush]() {
                 inFlush->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 33p's flush", [&] { return !flushHeld->load(); });
                 return std::string();
             });
             writeWav(computer / "Gone" / "gone one.wav", 44100, 100);
@@ -8044,10 +7926,7 @@ int main(int argc, char **argv)
                 auto inRemove = std::make_shared<std::atomic<bool>>(false);
                 controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
                     inRemove->store(true);
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
+                    holdUntil("taking the copy off, case 33q, Save owed", [&] { return !removeHeld->load(); });
                 });
                 answerDuringFlush("owed", 162);
                 assert(controller.importPossibleDuplicates());
@@ -8070,12 +7949,8 @@ int main(int argc, char **argv)
                     // The copy's end, while this save still writes.
                     aheadEnded.clear();
                     removeHeld->store(false);
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                    while (aheadEnded.isEmpty() && std::chrono::steady_clock::now() < until) {
-                        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
-                    endedWhileWriting = !aheadEnded.isEmpty() && session->writing();
+                    assert(waitUntil([&] { return !aheadEnded.isEmpty(); }) && "the copy ahead ends");
+                    endedWhileWriting = session->writing();
                 });
                 session->save();
                 assert(waitUntil([&] {
@@ -8103,10 +7978,7 @@ int main(int argc, char **argv)
                 auto inRemove = std::make_shared<std::atomic<bool>>(false);
                 controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
                     inRemove->store(true);
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
+                    holdUntil("taking the copy off, case 33q, thrown away", [&] { return !removeHeld->load(); });
                 });
                 answerDuringFlush("thrown", 170);
                 assert(controller.importPossibleDuplicates());
@@ -8143,10 +8015,7 @@ int main(int argc, char **argv)
                 auto inRemove = std::make_shared<std::atomic<bool>>(false);
                 controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
                     inRemove->store(true);
-                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    }
+                    holdUntil("taking the copy off, case 33q, refused", [&] { return !removeHeld->load(); });
                 });
                 answerDuringFlush("refused", 175);
                 assert(controller.importPossibleDuplicates());
@@ -8188,10 +8057,7 @@ int main(int argc, char **argv)
                                           "again.";
             controller.setAheadFlushForTesting([flushHeld, inFlush, unflushed]() {
                 inFlush->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("case 33q's flush that fails", [&] { return !flushHeld->load(); });
                 return unflushed;
             });
             answerDuringFlush("failing", 156);
@@ -8237,10 +8103,7 @@ int main(int argc, char **argv)
             controller.resultClosed();
             controller.setAheadFlushForTesting([flushHeld, inFlush]() {
                 inFlush->store(true);
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
+                holdUntil("the flush after case 33q", [&] { return !flushHeld->load(); });
                 return std::string();
             });
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
@@ -8520,14 +8383,6 @@ int main(int argc, char **argv)
         //      duplicate does not fit either, so it is asked, not left out
         //      without a word. "dup song.wav" goes on the stick first; the
         //      offer has its name and length, not its bytes.
-        const auto waitUntil = [](const std::function<bool()> &done) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            while (!done() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            return done();
-        };
         controller.setRoomForTracksForTesting(std::nullopt);
         writeWav(computer / "DupFirst" / "dup song.wav", 20 * 44100, 165);
         {
@@ -8608,14 +8463,6 @@ int main(int argc, char **argv)
             rows.createPlaylist(rows.createPlaylist(0, "Twin", true), "Set", false);
             assert(rows.commit());
         }
-        const auto waitUntil = [](const std::function<bool()> &done) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
-            while (!done() && std::chrono::steady_clock::now() < until) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            return done();
-        };
         writeWav(computer / "Slash" / "slash one.wav", 44100, 171);
         const QVariantList one{pathToQString(computer / "Slash")};
         TrackImportController slash;
