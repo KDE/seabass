@@ -723,6 +723,9 @@ TestCase {
         // about whatever it cannot prove is Seabass's own.
         const words = findByObjectName(host, "interruptedSaveText");
         verify(words.text.indexOf("If the stick was used in a player") < 0, words.text);
+        // The offer does not stay for ever (#418).
+        const ends = "The next save that finishes ends this offer and keeps the stick as it is.";
+        verify(words.text.endsWith(ends), words.text);
         var button = findByObjectName(host, "undoInterruptedSaveButton");
         compare(button.text, "Undo Last Save");
         button.clicked();
@@ -731,6 +734,7 @@ TestCase {
         session.dirty = true;
         session.pendingCount = 3;
         tryCompare(button, "text", "Discard and Undo Last Save");
+        verify(words.text.endsWith(ends), words.text);
         button.clicked();
         compare(session.calls.slice(-2).join(","), "discard,undoLastSave");
         compare(session.dirty, false);
@@ -753,6 +757,8 @@ TestCase {
         const carryOn = findByObjectName(host, "carryOnSaveButton");
         verify(carryOn !== null);
         compare(carryOn.visible, true);
+        // Here the next save puts that one back first.
+        verify(findByObjectName(host, "interruptedSaveText").text.indexOf("ends this offer") < 0);
         const confirm = findByObjectName(host, "saveConfirmDialog");
         carryOn.clicked();
         tryVerify(() => confirm.opened, 5000, "Carry On asks first");

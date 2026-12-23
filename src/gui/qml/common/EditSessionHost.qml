@@ -464,7 +464,8 @@ Item {
                          + " that save's; undoing discards them. Carry On puts back what that save had written, "
                          + "checks the stick, and then saves all of them."
                        : (host.dirty ? " Undoing first discards the "
-                         + host.plural(host.session.pendingCount, "change", "changes") + " still staged." : ""))
+                         + host.plural(host.session.pendingCount, "change", "changes") + " still staged." : "")
+                         + " The next save that finishes ends this offer and keeps the stick as it is.")
             }
             // Save after the interrupted one, offered where it is explained:
             // the same question as the Save button asks.

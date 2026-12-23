@@ -966,8 +966,9 @@ int main(int argc, char **argv)
         write(stick.standIns[0], changed);
         session->setStickPresent(true, QStringLiteral("hardware"));
         const std::string error = carryOn(session).value("error").toString().toStdString();
-        check(error.find("stand-in-pdb") != std::string::npos && error.find("stand-in-engine") == std::string::npos,
-              "case 6: the save names the changed file, only that one: " + error);
+        check(error.find("something else changed the rekordbox library on the stick") != std::string::npos
+                  && error.find("Engine") == std::string::npos && error.find("stand-in") == std::string::npos,
+              "case 6: the save names what changed, only that, and no file name (#418): " + error);
         check(read(stick.standIns[0]) == changed && read(stick.standIns[1]) == Before && read(stick.standIns[2]) == Before,
               "case 6: nothing is written");
         check(session->pendingCount() == 1 && session->saveFinishesInterruptedFirst(),
@@ -976,6 +977,44 @@ int main(int argc, char **argv)
         check(session->pendingCount() == 0 && !session->saveFinishesInterruptedFirst(),
               "case 6: Discard leaves nothing to carry on with");
         std::cout << "case 6 (a file changed since: refused, named, nothing written) done\n";
+    }
+
+    // ---- 6b. a file that cannot be read, and a stick that does not answer: neither is "changed" (#418) --
+    if (runs(1)) {
+        Stick stick(scratch / "six-b");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-six-b"), stick);
+        check(pullMidSave(session, stick), "case 6b: the pull leaves an interrupted save");
+        pulled = false;
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        // A folder where the file was cannot be read as one.
+        const std::string left = read(stick.standIns[0]);
+        fs::remove(stick.standIns[0]);
+        fs::create_directories(stick.standIns[0]);
+        const std::string unread = carryOn(session).value("error").toString().toStdString();
+        check(unread.find("Seabass could not read the rekordbox library on the stick, so it cannot tell whether something "
+                          "else changed it since") != std::string::npos,
+              "case 6b: it could not be read: " + unread);
+        check(session->pendingCount() == 1 && session->saveFinishesInterruptedFirst(), "case 6b: Carry On is still offered");
+        fs::remove(stick.standIns[0]);
+        write(stick.standIns[0], left);
+
+        static std::atomic<bool> answers{false};
+        answers = false;
+        LibraryEditSession::setCarryOnNoteReadForTesting([] {
+            for (int i = 0; i < 1000 && !answers; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+        LibraryEditSession::setCarryOnCheckLimitForTesting(500);
+        const std::string late = carryOn(session).value("error").toString().toStdString();
+        answers = true;
+        LibraryEditSession::setCarryOnNoteReadForTesting(nullptr);
+        LibraryEditSession::setCarryOnCheckLimitForTesting(60000);
+        check(late.find("because the stick did not answer in time") != std::string::npos
+                  && late.find("changed") == std::string::npos,
+              "case 6b: it did not answer in time: " + late);
+        check(session->pendingCount() == 1 && session->saveFinishesInterruptedFirst(), "case 6b: and still offered");
+        std::cout << "case 6b (not read, or not in time: said so) done\n";
     }
 
     // ---- 7. the note names other records: refused ------------------------------------------------------
@@ -1281,14 +1320,10 @@ int main(int argc, char **argv)
         check(!cut.value("error").toString().isEmpty() && session->saveFinishesInterruptedFirst(),
               "case 14: the pull leaves an interrupted save: " + cut.value("error").toString().toStdString());
         const QStringList unknown = session->carryOnUnknownFiles();
-        check(unknown.contains(QStringLiteral("x.db")),
-              "case 14: x.db is named as unknown: " + unknown.join(QStringLiteral(", ")).toStdString());
-        check(unknown.count(QStringLiteral("x.db")) == 1 && !unknown.contains(QStringLiteral("x.db-wal"))
-                  && !unknown.contains(QStringLiteral("x.db-journal")),
-              "case 14: once, its -wal and -journal named as it: " + unknown.join(QStringLiteral(", ")).toStdString());
-        check(!unknown.contains(QStringLiteral("stand-in-pdb")),
-              "case 14: the stand-in it saw is not: " + unknown.join(QStringLiteral(", ")).toStdString());
-        check(registry.carryOnUnknownFiles().contains(QStringLiteral("x.db")),
+        check(unknown == QStringList{QStringLiteral("the rekordbox library")},
+              "case 14: x.db, its -wal and its -journal are named once, by what they are (#418): "
+                  + unknown.join(QStringLiteral(", ")).toStdString());
+        check(registry.carryOnUnknownFiles() == unknown,
               "case 14: and so is the quit dialog: "
                   + registry.carryOnUnknownFiles().join(QStringLiteral(", ")).toStdString());
         session->discard();
@@ -3581,7 +3616,8 @@ int main(int argc, char **argv)
                                     const Stick &stick, LibraryEditSession *session) {
             const std::string error = summary.value("error").toString().toStdString();
             check(error.find("did not finish, and " + database) != std::string::npos
-                      && error.find("press Undo Last Save") != std::string::npos,
+                      && error.find("press Undo Last Save") != std::string::npos
+                      && error.find("in Manage Backups") != std::string::npos,
                   name + ": refused, and says what to do: " + error);
             check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0}, name + ": nothing is written");
             check(session->pendingCount() == 1, name + ": the change stays staged");

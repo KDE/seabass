@@ -1529,10 +1529,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     return result;
                 }
                 if (!damaged.empty()) {
-                    result.error = QStringLiteral("The last save to %1 did not finish, and %2. %3. Discard your changes, "
+                    result.error = QStringLiteral("The last save to %1 did not finish, and %2, so %3. Discard your changes, "
                                                   "then press Undo Last Save: it puts the library back as it was before "
-                                                  "that save. If it is not offered, close Seabass and start it again, "
-                                                  "or restore the stick from a backup.")
+                                                  "that save (if it is not offered, close Seabass and start it "
+                                                  "again). If that does not work, put a full backup of the stick back: "
+                                                  "press Restore\u2026 in Manage Backups.")
                                        .arg(stickName, QString::fromStdString(damaged), wroteNothing);
                     return result;
                 }
@@ -2250,18 +2251,19 @@ bool LibraryEditSession::saveFinishesInterruptedFirst() const
     return m_cutOff.has_value();
 }
 
+std::string LibraryEditSession::cutOffStickRoot() const
+{
+    const UndoableBackup &first = m_cutOff->backups.front();
+    return first.stickRoot.isEmpty() ? infrastructure::backup::stickRootForBackupDir(first.backupDir.toStdString())
+                                     : first.stickRoot.toStdString();
+}
+
 QStringList LibraryEditSession::carryOnUnknownFiles() const
 {
     QStringList files;
     if (m_cutOff) {
         for (const std::string &path : m_cutOff->stamps.unknown) {
-            // A database's -wal and -journal are named as the database.
-            QString name = pathToQString(pathFromUtf8(path).filename());
-            for (const QLatin1String sidecar : {QLatin1String("-wal"), QLatin1String("-journal")}) {
-                if (name.endsWith(QLatin1String(".db") + sidecar)) {
-                    name.chop(sidecar.size());
-                }
-            }
+            const QString name = namedOnStick({path}, cutOffStickRoot());
             if (!files.contains(name)) {
                 files << name;
             }
@@ -2337,16 +2339,22 @@ void LibraryEditSession::startCarryOn()
                 cmp.found = CarryOnComparison::Found::NoteOther;
                 return cmp;
             }
+            std::vector<std::string> unreadable;
             for (const auto &[path, stamp] : known) {
                 const auto now = SaveContext::stampForCarryOn(path);
-                if (!now || !(*now == stamp)) {
+                if (!now) {
+                    unreadable.push_back(path);
+                } else if (!(*now == stamp)) {
                     cmp.found = CarryOnComparison::Found::Changed;
-                    cmp.changed << pathToQString(pathFromUtf8(path).filename());
+                    cmp.files.push_back(path);
                 }
             }
+            if (cmp.files.empty() && !unreadable.empty()) {
+                cmp = {CarryOnComparison::Found::Unreadable, std::move(unreadable)};
+            }
         } catch (const std::exception &e) {
-            cmp.found = CarryOnComparison::Found::Changed;
-            cmp.changed << QStringLiteral("the backups folder (%1)").arg(QString::fromUtf8(e.what()));
+            qCWarning(lcSave) << "session: the note of the save that was cut off could not be compared:" << e.what();
+            cmp = {CarryOnComparison::Found::NoteUnreadable, {}};
         }
         return cmp;
     };
@@ -2370,9 +2378,7 @@ void LibraryEditSession::startCarryOn()
     // The worker keeps running until its read returns; what it says then
     // is dropped by the generation.
     QTimer::singleShot(carryOnCheckLimit(), this, [this, generation] {
-        carryOnCompared(generation,
-                        CarryOnComparison{CarryOnComparison::Found::Changed,
-                                          {QStringLiteral("the stick, which could not be read in time")}});
+        carryOnCompared(generation, CarryOnComparison{CarryOnComparison::Found::TimedOut, {}});
     });
 }
 
@@ -2386,7 +2392,26 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         endCarryOn(QString(), true, false);
         return;
     }
+    // The files by what they are to a person; the log has their paths.
+    for (const std::string &file : cmp.files) {
+        qCInfo(lcSave) << "session: not as the save that was cut off left it:" << QString::fromStdString(file);
+    }
+    bool several = false;
+    const QString what = namedOnStick(cmp.files, cutOffStickRoot(), &several);
     switch (cmp.found) {
+    case CarryOnComparison::Found::TimedOut:
+        endCarryOn(QStringLiteral("Seabass could not check what the save that did not finish had written, because the "
+                                  "stick did not answer in time. Check that it is plugged in and press Carry On again, "
+                                  "or discard your changes"),
+                   false, false);
+        return;
+    case CarryOnComparison::Found::Unreadable:
+        endCarryOn(QStringLiteral("Seabass could not read %1 on the stick, so it cannot tell whether something else "
+                                  "changed %2 since the save that did not finish. Seabass did not write anything. Close "
+                                  "any program that may have %2 open and press Carry On again, or discard your changes")
+                       .arg(what, several ? QStringLiteral("them") : QStringLiteral("it")),
+                   false, false);
+        return;
     case CarryOnComparison::Found::StickGone:
         // Kept: Carry On is still offered once the stick is back.
         endCarryOn(QStringLiteral("Seabass could not check what the save that did not finish had written, because the "
@@ -2439,7 +2464,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
                                   "Seabass did not write anything. To keep the stick as it is now, discard your "
                                   "changes. To go back to before that save, discard your changes and use Undo "
                                   "Last Save")
-                       .arg(cmp.changed.join(QStringLiteral(", "))),
+                       .arg(what),
                    false, false);
         return;
     case CarryOnComparison::Found::Same:

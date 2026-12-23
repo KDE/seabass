@@ -202,6 +202,15 @@ QString named(const QStringList &things, bool *plural = nullptr)
 }
 }  // namespace
 
+QString namedOnStick(const std::vector<std::string> &files, const std::string &stickRoot, bool *plural)
+{
+    QStringList things;
+    for (const std::string &file : files) {
+        things << whatTheFileIs(file, stickRoot);
+    }
+    return named(things, plural);
+}
+
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const
 {
     // Asked of the records, on the stick and read a moment ago, rather

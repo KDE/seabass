@@ -24,6 +24,9 @@ namespace seabass::gui
 // at the end of a finished save, under its lock. A file that cannot be
 // fingerprinted gets undoFingerprintUnknown().
 UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, SaveContext &ctx);
+// What `files` of the stick at `stickRoot` are to a person, for a sentence:
+// "the rekordbox library and Seabass's own notes". `plural`: more than one.
+QString namedOnStick(const std::vector<std::string> &files, const std::string &stickRoot, bool *plural = nullptr);
 // Every file the records of `backups` name, read from the records.
 std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
 

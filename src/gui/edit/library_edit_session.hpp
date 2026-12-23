@@ -435,10 +435,12 @@ private:
     void startCarryOn();
     struct CarryOnComparison
     {
-        enum class Found { Same, NoteGone, NoteUnreadable, NoteOther, Changed, StickGone };
+        enum class Found { Same, NoteGone, NoteUnreadable, NoteOther, Changed, Unreadable, TimedOut, StickGone };
         Found found = Found::Same;
-        QStringList changed;  // file names, Found::Changed
+        std::vector<std::string> files;  // Found::Changed, Found::Unreadable
     };
+    // The root of the stick the cut-off save wrote (m_cutOff is set).
+    std::string cutOffStickRoot() const;
     void carryOnCompared(quint64 generation, const CarryOnComparison &comparison);
     void restoreForCarryOn();
     void checkBeforeCarryingOn();

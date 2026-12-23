@@ -302,8 +302,8 @@ TestCase {
     }
 
     // A save cut off by a pull, the stick back (#232): the quit question
-    // says its Save puts that save back first and names the file Seabass
-    // could not see, and its Save is the one that carries on, as asked.
+    // says its Save puts that save back first and names what Seabass could
+    // not see, and its Save is the one that carries on, as asked.
     function test_j_quitQuestionAfterACutOffSave() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         controllerFixture.setStickStrongIdAt(stick, "uuid-cut");
@@ -319,9 +319,10 @@ TestCase {
                                       + "written, checks the stick, and then saves your changes.") >= 0, dialog.message);
         verify(dialog.message.indexOf("It is put back as it was before that save too: changes a player made to it "
                                       + "since then are lost.") >= 0, dialog.message);
-        verify(dialog.message.indexOf("Seabass cannot tell whether something else changed cut.db since then") >= 0,
+        verify(dialog.message.indexOf("Seabass cannot tell whether something else changed the rekordbox library since then") >= 0,
                dialog.message);
-        verify(dialog.message.indexOf("cut-stand-in") < 0, "the file it saw is not named: " + dialog.message);
+        verify(dialog.message.indexOf("cut-stand-in") < 0 && dialog.message.indexOf("cut.db") < 0,
+               "no file names: " + dialog.message);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         const finished = createTemporaryObject(signalSpyComponent, testCase, {target: session, signalName: "saveFinished"});
         // Save without the question's yes is refused: this one carries on.
