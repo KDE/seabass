@@ -61,6 +61,7 @@
 #include "fixture_copy.hpp"
 #include "hang_limit.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -1300,6 +1301,25 @@ int main(int argc, char **argv)
         expectCommentEverywhere(s, file, "agreed");
         assert(!buildStickPathIndex(s.pioneerQ(), s.engineQ()).rowsFor(file).commentsDisagree());
         std::cout << "case 19 (the index tells when the catalogs disagree on a comment) OK\n";
+    }
+
+    // 20. #415: a catalog that cannot be looked at is not a missing one. No
+    //     edit is staged against the others only.
+    if (runs(20)) {
+        for (const bool engine : {true, false}) {
+            FixtureStick s(fixture, "seabass_track_edit_unlookable");
+            if (!seabass::testing::makeUnlookable(engine ? s.mdb() : s.pdb())) {
+                break;
+            }
+            bool refused = false;
+            try {
+                buildStickPathIndex(s.pioneerQ(), s.engineQ());
+            } catch (const std::exception &) {
+                refused = true;
+            }
+            assert(refused && "the catalog that will not answer is named, not left out");
+        }
+        std::cout << "case 20 (a catalog that cannot be looked at stops the edit) OK\n";
     }
 
     return 0;

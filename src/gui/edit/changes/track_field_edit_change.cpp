@@ -22,6 +22,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -46,10 +47,25 @@ std::string engineDbOf(const std::string &enginePath)
     return pathToUtf8(pathFromUtf8(enginePath) / "Database2" / "m.db");
 }
 
+// A catalog that will not say whether it is there is not a missing one: the
+// field would go into the others only and be reported saved (#415).
 bool isFile(const std::string &path)
 {
-    std::error_code ec;
-    return !path.empty() && fs::is_regular_file(pathFromUtf8(path), ec);
+    if (path.empty()) {
+        return false;
+    }
+    const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(path));
+    if (looked.cannotTell()) {
+        throw std::runtime_error("could not look at " + path);
+    }
+    return looked.isFile();
+}
+
+// For the files to back up: apply() refuses what will not say, so a file
+// that is not clearly gone is named.
+bool mayBeThere(const std::string &path)
+{
+    return !infrastructure::lookAt(pathFromUtf8(path)).notThere();
 }
 
 bool hasPdb(const std::string &pioneer)
@@ -171,9 +187,8 @@ bool hasEngine1x(const std::string &pioneer, const std::string &engine)
     if (!pioneer.empty()) {
         libraries.push_back(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneer)) / "Engine Library");
     }
-    std::error_code ec;
     for (const auto &library : libraries) {
-        if (fs::is_regular_file(library / "m.db", ec) && !fs::is_regular_file(library / "Database2" / "m.db", ec)) {
+        if (!isFile(pathToUtf8(library / "Database2" / "m.db")) && isFile(pathToUtf8(library / "m.db"))) {
             return true;
         }
     }
@@ -353,7 +368,9 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
     };
     // Copies a crashed run left behind, before this read makes its own.
     infrastructure::removeStaleReadCopies();
-    if (hasPdb(pioneer)) {
+    bool pdbThere = false;
+    reading("export.pdb", [&] { pdbThere = hasPdb(pioneer); });
+    if (pdbThere) {
         reading("export.pdb", [&] {
             data.rekordbox.present = true;
             const infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(pioneer));
@@ -371,7 +388,9 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             }
         });
     }
-    if (hasEngine(engine)) {
+    bool engineThere = false;
+    reading("Engine library", [&] { engineThere = hasEngine(engine); });
+    if (engineThere) {
         reading("Engine library", [&] {
             data.engine.present = true;
             const auto engineJoined = engineJoin(engine);
@@ -380,7 +399,7 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             }
         });
     }
-    data.engineUnwritable = hasEngine1x(pioneer, engine);
+    reading("Engine library", [&] { data.engineUnwritable = hasEngine1x(pioneer, engine); });
     index.m_data = std::move(built);
     return index;
 }
@@ -518,13 +537,14 @@ std::vector<BackupTarget> TrackFieldEditChange::filesToBackup(SaveContext &ctx) 
     using State = CatalogRows::State;
     std::vector<BackupTarget> targets;
     const std::string pioneer = m_pioneerRoot.toStdString();
-    if (m_rows.rekordbox.state == State::Listed && hasPdb(pioneer)) {
+    if (m_rows.rekordbox.state == State::Listed && !pioneer.empty() && mayBeThere(exportPdbOf(pioneer))) {
         targets.push_back({exportPdbOf(pioneer), Label});
     }
     if (m_rows.oneLibrary.state == State::Listed && hasOneLibrary(pioneer)) {
         targets.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label});
     }
-    if (m_rows.engine.state == State::Listed && hasEngine(m_enginePath.toStdString())) {
+    if (m_rows.engine.state == State::Listed && !m_enginePath.isEmpty()
+        && mayBeThere(engineDbOf(m_enginePath.toStdString()))) {
         targets.push_back({engineDbOf(m_enginePath.toStdString()), Label});
     }
     return targets;
