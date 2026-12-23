@@ -43,6 +43,7 @@
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_jobs.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/stick_job_gate.hpp"
@@ -3070,6 +3071,13 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSettings(sandbox / "config");
     QCoreApplication app(argc, argv);
 
+#ifdef _WIN32
+    // What LibraryEditSession::stickRoot() is made of, for a stick that is a
+    // whole drive. Not through a session: that would read a real stick there.
+    expect(seabass::gui::qtPathFromUtf8(seabass::infrastructure::paths::normalStickRootForCatalogPath("E:/PIONEER"))
+               == QStringLiteral("E:/"),
+           "a drive's own root keeps its slash, forward");
+#endif
     aRunningBackupOutlivesItsPage();
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
