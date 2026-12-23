@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -165,6 +166,15 @@ inline void removeStaleReadCopies(const LeftoverRemover &remove = removeWholeTre
     removeStaleEntries(fs::temp_directory_path(ec), isStale, remove);
 }
 
+// A file beside a database that could not be looked at as it was copied.
+// Beside a save of Seabass's own it may be on its way out, so the read
+// cache tries again (StickReadSnapshots).
+class StickFileUnlookable : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class DatabaseReadCopy
 {
 public:
@@ -224,8 +234,10 @@ public:
             if (walStatus.type() == fs::file_type::regular) {
                 fs::copy_file(wal, walCopy);
             } else if (walStatus.type() != fs::file_type::not_found) {
-                throw std::runtime_error("could not look for " + pathToUtf8(wal) + ": "
-                                         + (ec ? ec.message() : "not a file"));
+                if (ec) {
+                    throw StickFileUnlookable("could not look for " + pathToUtf8(wal) + ": " + ec.message());
+                }
+                throw std::runtime_error("could not look for " + pathToUtf8(wal) + ": not a file");
             } else if (!isRollbackModeSqlite(db) && !std::ofstream(walCopy, std::ios::binary)) {
                 // Not beside a database with a rollback journal (copied
                 // for its pending journal, see readWritesBeside()), which
@@ -251,7 +263,7 @@ public:
                 journalCopy += "-journal";
                 fs::copy_file(journal, journalCopy);
             } else if (!fs::status_known(journalStatus) && ec != std::errc::permission_denied) {
-                throw std::runtime_error("could not look for " + pathToUtf8(journal) + ": " + ec.message());
+                throw StickFileUnlookable("could not look for " + pathToUtf8(journal) + ": " + ec.message());
             }
             fs::copy_file(db, m_path);
             // copy_file() brings the mode along, and a file that is
@@ -563,8 +575,10 @@ private:
         };
         try {
             bool looked = true;
+            std::exception_ptr unlooked;
             for (int attempt = 0; attempt < attempts; ++attempt) {
                 std::shared_ptr<const DatabaseReadCopy> copy;
+                unlooked = nullptr;
                 try {
                     copy = std::make_shared<const DatabaseReadCopy>(db, relative);
                 } catch (const std::filesystem::filesystem_error &e) {
@@ -573,6 +587,10 @@ private:
                     if (e.code() != std::errc::no_such_file_or_directory || StickDatabaseStamp::of(db) == before) {
                         throw;
                     }
+                } catch (const StickFileUnlookable &) {
+                    // No copy: beside a save of ours the next try may
+                    // find the file gone.
+                    unlooked = std::current_exception();
                 }
                 if (copyHookForTesting()) {
                     copyHookForTesting()();
@@ -597,6 +615,11 @@ private:
             // may be on its way out as it is looked at: tried again then.
             if (!looked && attempts > 1) {
                 throw std::runtime_error("its files could not be looked at");
+            }
+            // The copy's own look failed where the stamp's did not: its
+            // error says more than "kept changing".
+            if (unlooked && attempts > 1) {
+                std::rethrow_exception(unlooked);
             }
             throw StickDatabaseChanging();
         } catch (...) {
