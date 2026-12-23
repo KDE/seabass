@@ -286,6 +286,17 @@ struct KeptAnalysisFileInfo
     bool originKnown = true;
 };
 
+// What a kept file is now, read again: asked right before one listed as
+// damaged is removed, which cannot be undone. `why` is set for NotRead.
+enum class KeptFileNow
+{
+    Damaged,   // read whole and found to be no entry
+    Readable,  // read whole and good
+    NotRead,   // could not be read, or is one only a newer Seabass reads
+    Gone,
+};
+KeptFileNow keptFileNow(const std::filesystem::path &file, bool engine, std::string *why);
+
 // Every entry in the stick's two kept-analysis folders, a rekordbox entry
 // with its record (a record with no entry beside it is not listed: it
 // holds no analysis, and the next keep of its track writes it again). A

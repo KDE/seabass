@@ -648,6 +648,10 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     int back = 0;
     int unknown = 0;
     std::string firstUnknown;
+    int mended = 0;
+    std::string firstMended;
+    int unreadNow = 0;
+    std::string firstUnreadNow;
     int failed = 0;
     int notReached = 0;
     int pulledLeft = 0;
@@ -682,6 +686,28 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
             if (track == infrastructure::Presence::CannotTell) {
                 if (unknown++ == 0) {
                     firstUnknown = why;
+                }
+                ctx.log().record("free up space: kept analysis left alone, " + why + " -> " + entry.info.file);
+                continue;
+            }
+        }
+        // Listed as damaged, maybe a while ago, and removing cannot be
+        // undone: read it again first.
+        if (entry.info.damaged) {
+            std::string why;
+            const auto now = infrastructure::local::keptFileNow(pathFromUtf8(entry.info.file),
+                                                                entry.kind == QStringLiteral("engine"), &why);
+            const std::string name = pathToUtf8(pathFromUtf8(entry.info.file).filename());
+            if (now == infrastructure::local::KeptFileNow::Readable) {
+                if (mended++ == 0) {
+                    firstMended = name;
+                }
+                ctx.log().record("free up space: kept analysis left alone, it can be read now -> " + entry.info.file);
+                continue;
+            }
+            if (now == infrastructure::local::KeptFileNow::NotRead) {
+                if (unreadNow++ == 0) {
+                    firstUnreadNow = name + ": " + why;
                 }
                 ctx.log().record("free up space: kept analysis left alone, " + why + " -> " + entry.info.file);
                 continue;
@@ -743,7 +769,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     }
     // The playlist and row menus go by the kept folders' names and records.
     noteKeptAnalysisFilesChanged(root, touched);
-    m_skipped = back + unknown + failed + notReached + pulledLeft;
+    m_skipped = back + unknown + mended + unreadNow + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, 0, 0, removed, freed)) {
             ctx.addSummaryNote(sentence);
@@ -761,6 +787,22 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
                                     unknown == 1 ? QStringLiteral("its track is") : QStringLiteral("their tracks are"),
                                     unknown == 1 ? QString() : QStringLiteral("the first: "),
                                     QString::fromStdString(firstUnknown)));
+    }
+    if (mended > 0) {
+        ctx.addSummaryNote(QStringLiteral("%1 left alone: listed as damaged, and %2 be read now (%3%4). Open Free Up "
+                                          "Space again.")
+                               .arg(count(mended, "kept original analysis was", "kept original analyses were"),
+                                    mended == 1 ? QStringLiteral("it can") : QStringLiteral("they can"),
+                                    mended == 1 ? QString() : QStringLiteral("the first: "),
+                                    QString::fromStdString(firstMended)));
+    }
+    if (unreadNow > 0) {
+        ctx.addSummaryNote(QStringLiteral("%1 left alone: %2 not be read again before removing (%3%4). Check the "
+                                          "stick, then open Free Up Space again.")
+                               .arg(count(unreadNow, "kept original analysis was", "kept original analyses were"),
+                                    unreadNow == 1 ? QStringLiteral("it could") : QStringLiteral("they could"),
+                                    unreadNow == 1 ? QString() : QStringLiteral("the first: "),
+                                    QString::fromStdString(firstUnreadNow)));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be removed (%2) and %3 still on the stick. Check the stick, "

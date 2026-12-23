@@ -71,6 +71,7 @@
 
 #include <sqlite3.h>
 
+#include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
@@ -966,6 +967,51 @@ int main(int argc, char **argv)
         check(change->unitsSkipped() == 1, what + "counted skipped");
         check(notes.contains(QStringLiteral("1 kept original analysis was left alone"))
                   && notes.contains(readable ? QStringLiteral("looped.mp3") : QStringLiteral("k1.tsv.gz")),
+              what + "the summary names the file: " + notes.toStdString());
+    }
+
+    // R2 of the Round 2 review: a kept file listed as damaged is read again
+    // right before it is removed, which cannot be undone.
+    for (const char *now : {"damaged", "readable", "unreadable"}) {
+        const std::string what = std::string("17 ") + now + ": ";
+        const Stick stick = freshStick(scratch, std::string("STICK17") + now);
+        const fs::path entry = seabass::infrastructure::paths::stickKeptEngineAnalysisDir(stick.root) / "k1.tsv";
+        writeText(entry, "no entry at all");
+        seabass::gui::KeptAnalysisToRemove remove;
+        remove.kind = QStringLiteral("engine");
+        remove.info.file = seabass::pathToUtf8(entry);
+        remove.info.bytes = 100;
+        remove.info.damaged = true;
+        if (std::string(now) == "readable") {
+            seabass::application::KeptEngineAnalysis good;
+            good.pathKey = "/contents/looped.mp3";
+            good.trackFile = "/Contents/looped.mp3";
+            const std::string text = seabass::infrastructure::local::serializeKeptEngineAnalysis(good);
+            check(seabass::infrastructure::local::parseKeptEngineAnalysis(text).status
+                      == seabass::application::KeptEngineAnalysisLookup::Status::Found,
+                  what + "the entry written is a good one");
+            writeText(entry, text);
+        } else if (std::string(now) == "unreadable" && !seabass::testing::makeUnlookable(entry)) {
+            continue;
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(
+            pioneer, QString(), std::vector<seabass::gui::KeptAnalysisToRemove>{remove});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        const bool stays = fs::exists(fs::symlink_status(entry));
+        check(result.error.isEmpty(), what + "no error: " + result.error.toStdString());
+        if (std::string(now) == "damaged") {
+            check(!stays && change->unitsSkipped() == 0, what + "still damaged, so removed: " + notes.toStdString());
+            continue;
+        }
+        check(stays, what + "the kept file stays: " + notes.toStdString());
+        check(change->unitsSkipped() == 1, what + "counted skipped");
+        check(notes.contains(QStringLiteral("1 kept original analysis was left alone"))
+                  && notes.contains(QStringLiteral("k1.tsv")),
               what + "the summary names the file: " + notes.toStdString());
     }
 

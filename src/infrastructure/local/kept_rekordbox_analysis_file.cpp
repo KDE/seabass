@@ -635,19 +635,17 @@ std::vector<fs::path> entryFilesIn(const fs::path &dir, const std::string &suffi
     return files;
 }
 
-// Whether the entry's file, read whole, is no entry. Not one a newer
-// Seabass wrote, nor one past what is read.
-bool readWholeAndBad(const fs::path &file)
+// A rekordbox entry's file, already known to be a file.
+KeptFileNow rekordboxFileNow(const fs::path &file, std::string *why)
 {
-    std::string problem;
-    const std::optional<std::string> bytes = readWholeFile(file, &problem);
+    const std::optional<std::string> bytes = readWholeFile(file, why);
     if (!bytes) {
-        return false;
+        return KeptFileNow::NotRead;
     }
     std::istringstream in(*bytes);
     std::string text;
-    if (!gunzip(in, false, MaxText, &text, &problem)) {
-        return text.size() <= MaxText;
+    if (!gunzip(in, false, MaxText, &text, why)) {
+        return text.size() <= MaxText ? KeptFileNow::Damaged : KeptFileNow::NotRead;
     }
     const std::string_view first = std::string_view(text).substr(0, text.find('\n'));
     const std::vector<std::string_view> fields = splitTabs(first);
@@ -655,13 +653,63 @@ bool readWholeAndBad(const fs::path &file)
     if (fields.size() >= 2 && fields[0] == Magic) {
         const auto [end, error] = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), version);
         if (error == std::errc() && version > KeptRekordboxAnalysisFormatVersion) {
-            return false;
+            *why = "was written by a newer Seabass";
+            return KeptFileNow::NotRead;
         }
     }
-    return parseKeptRekordboxAnalysis(text).status == KeptRekordboxAnalysisLookup::Status::Damaged;
+    return parseKeptRekordboxAnalysis(text).status == KeptRekordboxAnalysisLookup::Status::Damaged
+        ? KeptFileNow::Damaged
+        : KeptFileNow::Readable;
+}
+
+// Whether the entry's file, read whole, is no entry. Not one a newer
+// Seabass wrote, nor one past what is read.
+bool readWholeAndBad(const fs::path &file)
+{
+    std::string why;
+    return rekordboxFileNow(file, &why) == KeptFileNow::Damaged;
 }
 
 }  // namespace
+
+KeptFileNow keptFileNow(const fs::path &file, bool engine, std::string *why)
+{
+    why->clear();
+    const Looked looked = lookAt(file);
+    if (looked.cannotTell()) {
+        *why = "cannot be looked at (" + looked.error.message() + ")";
+        return KeptFileNow::NotRead;
+    }
+    if (looked.notThere()) {
+        return KeptFileNow::Gone;
+    }
+    if (!looked.isFile()) {
+        *why = "is not a file";
+        return KeptFileNow::NotRead;
+    }
+    if (!engine) {
+        return rekordboxFileNow(file, why);
+    }
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(file, ec);
+    if (ec || size > KeptEngineAnalysisMaxBytes) {
+        *why = ec ? "cannot be read (" + ec.message() + ")" : std::string("is far larger than an entry");
+        return KeptFileNow::NotRead;
+    }
+    const std::optional<std::string> text = readWholeFile(file, why);
+    if (!text) {
+        return KeptFileNow::NotRead;
+    }
+    const application::KeptEngineAnalysisLookup parsed = parseKeptEngineAnalysis(*text);
+    if (parsed.status == application::KeptEngineAnalysisLookup::Status::Found) {
+        return KeptFileNow::Readable;
+    }
+    if (parsed.foreign) {
+        *why = "was written by a newer Seabass";
+        return KeptFileNow::NotRead;
+    }
+    return KeptFileNow::Damaged;
+}
 
 std::vector<KeptAnalysisFileInfo> listKeptRekordboxAnalyses(const fs::path &stickRoot, std::string *error)
 {
