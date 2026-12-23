@@ -865,7 +865,7 @@ void gridsCase(const fs::path &fixture)
     {
         SyncController first;
         first.analyze(stick.pioneerPath(), stick.enginePath());
-        waitFor(&first, &SyncController::busyChanged, [&] { return !first.busy(); });
+        waitFor("the first check", [&] { return !first.busy(); });
         assert(first.errorMessage().isEmpty());
         first.plansModel()->setAllIncluded(false);
         const auto &plans = first.plansModel()->plans();
@@ -930,7 +930,7 @@ void gridsCase(const fs::path &fixture)
     SyncController controller;
     const auto analyze = [&] {
         controller.analyze(stick.pioneerPath(), stick.enginePath());
-        waitFor(&controller, &SyncController::busyChanged, [&] { return !controller.busy(); });
+        waitFor("Sync's check", [&] { return !controller.busy(); });
         if (!controller.errorMessage().isEmpty()) {
             std::cerr << controller.errorMessage().toStdString() << "\n";
         }
@@ -1134,7 +1134,7 @@ void gridsAgainCase(const fs::path &fixture)
     SyncController controller;
     const auto analyze = [&] {
         controller.analyze(stick.pioneerPath(), stick.enginePath());
-        waitFor(&controller, &SyncController::busyChanged, [&] { return !controller.busy(); });
+        waitFor("Sync's check", [&] { return !controller.busy(); });
         assert(controller.errorMessage().isEmpty());
         std::cout << "page: " << controller.analysisUncheckedText().toStdString() << "\n";
         assert(controller.plansModel()->conflicts().empty());
@@ -1178,7 +1178,7 @@ void gridsAgainCase(const fs::path &fixture)
     // Undo Last Save takes grids and cues back alike.
     QSignalSpy finished(sessionOf(stick), &LibraryEditSession::saveFinished);
     sessionOf(stick)->undoLastSave();
-    waitFor(sessionOf(stick), &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    waitFor("the save", [&] { return !finished.isEmpty(); });
     assert(sessionOf(stick)->lastSummary().value("error").toString().isEmpty());
     invalidate(stick);
     for (const std::string &file : all) {
