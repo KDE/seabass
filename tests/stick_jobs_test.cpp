@@ -3109,6 +3109,37 @@ void aReadBesideASaveThatKeepsWritingGetsACopy()
     closeSessions({&f.stickA});
 }
 
+// A direct save locks m.db for one item at a time. A page that reads the
+// stick's own file, as it does where nothing lies beside it, waits that
+// long for its rows and is not refused (#371).
+void aLiveReadDuringADirectItemIsNotRefused()
+{
+    Fixture f;
+    const fs::path library = engineLibraryOnA(f);
+    const auto read = seabass::infrastructure::StickDatabaseRead::engine(seabass::pathToUtf8(library));
+    expect(read.path() == library / "Database2" / "m.db", "the stick's own file is read", seabass::pathToUtf8(read.path()));
+    std::atomic<bool> locked{false};
+    std::thread item([&] {
+        sqlite3 *handle = nullptr;
+        locked = sqlite3_open(seabass::pathToUtf8(library / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK
+            && sqlite3_exec(handle, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        sqlite3_close(handle);
+    });
+    expect(spinUntil([&] { return locked.load(); }), "an item holds the lock");
+    const auto began = std::chrono::steady_clock::now();
+    std::string said;
+    try {
+        said = seabass::infrastructure::engine::openEngineForReading(read).tracks().empty() ? "no tracks" : "read";
+    } catch (const std::exception &e) {
+        said = e.what();
+    }
+    const auto took = std::chrono::steady_clock::now() - began;
+    item.join();
+    expect(said == "read", "the read gets its rows", said);
+    expect(took > std::chrono::milliseconds(300), "after waiting for the item");
+}
+
 // A catalog prefetch gives way to a long save in the background (#229,
 // #371) as to any other: told to stop, waited for before the first write,
 // and run again, once, when the save is over.
@@ -3278,6 +3309,7 @@ int main(int argc, char **argv)
     aReaderDuringABackgroundSaveLeavesItsJournalAlone();
     aPrefetchStopsForATaggedSaveAndRunsAfter();
     aReadBesideASaveThatKeepsWritingGetsACopy();
+    aLiveReadDuringADirectItemIsNotRefused();
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();
