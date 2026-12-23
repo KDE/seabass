@@ -623,6 +623,30 @@ Item {
         }
     }
 
+    // Undo Last Save after a cut-off run, over files it cannot match
+    // (#413). No writes nothing, and the offer stays.
+    MessageDialog {
+        id: undoQuestionDialog
+        objectName: "undoQuestionDialog"
+        severity: SeabassDialog.Warning
+        destructive: true
+        title: "Undo Last Save"
+        acceptText: "Put back"
+        acceptObjectName: "undoOverAskedButton"
+        rejectText: "Leave as it is"
+        rejectObjectName: "undoQuestionDeclineButton"
+        onAccepted: {
+            if (host.session && !host.writing) {
+                host.session.undoLastSaveOverAsked();
+            }
+        }
+        onRejected: {
+            if (host.session) {
+                host.session.declineUndoQuestion();
+            }
+        }
+    }
+
     // What the page's Save removes for good, asked before it writes
     // (saveConfirmText). Declined, nothing is written and the changes stay
     // staged; a leave that waited for the save stays where it is.
@@ -783,6 +807,15 @@ Item {
                 // save does not block that): the leave asked for is stale,
                 // and must not walk the stack on a later save.
                 internal.dropPendingLeave();
+                return;
+            }
+            // Undo Last Save after a cut-off run found files it cannot
+            // match with anything Seabass wrote (#413): it asks, and puts
+            // them back only after a yes.
+            if (summary.undoQuestion && summary.undoQuestion.length > 0) {
+                internal.dropPendingLeave();
+                undoQuestionDialog.headline = summary.undoQuestion;
+                undoQuestionDialog.open();
                 return;
             }
             if (host.landsQuietly(summary)) {

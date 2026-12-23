@@ -51,6 +51,8 @@ TestCase {
             signal writeRefused(string message)
             function discard() { calls.push("discard"); dirty = false; pendingCount = 0; state = "idle"; }
             function undoLastSave() { calls.push("undoLastSave"); }
+            function undoLastSaveOverAsked() { calls.push("undoLastSaveOverAsked"); }
+            function declineUndoQuestion() { calls.push("declineUndoQuestion"); }
             function cancelWrite() { calls.push("cancelWrite"); }
         }
     }
@@ -281,6 +283,38 @@ TestCase {
         compare(findByObjectName(summary, "countLabel").text, "0 of 1 undo step written.");
         findByObjectName(summary, "okButton").clicked();
         tryCompare(summary, "opened", false);
+    }
+
+    // Undo Last Save after a cut-off run asks about a file it cannot match
+    // (#413): the question, not the summary; No puts nothing back, yes
+    // undoes over it.
+    function test_theUndoQuestionPutsBackOnlyAfterAYes() {
+        const t = makeHost();
+        const question = "The file PIONEER/rekordbox/export.pdb on USB Stick A3 was being written when the stick was "
+                         + "taken out, and Seabass cannot match what it holds now with what it wrote. Undo Last Save "
+                         + "can put it back as it was before the save, with the rest of it. Anything else written to "
+                         + "it since is then lost.";
+        const asked = {written: 0, total: 1, unit: "undo steps", verb: "written", undo: true, cancelled: false,
+                       error: question, undoQuestion: question};
+        t.session.saveFinished(asked);
+        const dialog = findByObjectName(t.host, "undoQuestionDialog");
+        const summary = findByObjectName(t.host, "summaryDialog");
+        tryCompare(dialog, "opened", true);
+        compare(summary.opened, false);
+        compare(t.toast.count, 0);
+        compare(dialog.headline, question);
+        waitForRendering(t.host);
+        saveScreenshot(t.host, "undo_question_dialog");
+        findByObjectName(dialog, "undoQuestionDeclineButton").clicked();
+        tryCompare(dialog, "opened", false);
+        compare(t.session.calls.indexOf("declineUndoQuestion") >= 0, true);
+        compare(t.session.calls.indexOf("undoLastSaveOverAsked"), -1);
+
+        t.session.saveFinished(asked);
+        tryCompare(dialog, "opened", true);
+        findByObjectName(dialog, "undoOverAskedButton").clicked();
+        tryCompare(dialog, "opened", false);
+        compare(t.session.calls.indexOf("undoLastSaveOverAsked") >= 0, true);
     }
 
     // Ctrl+S is a window shortcut (SaveOverlayButton's Shortcut): it fires only while

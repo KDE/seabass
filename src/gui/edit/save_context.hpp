@@ -168,6 +168,12 @@ public:
     // A file this save removed or moved, its bytes no longer what was
     // noted: the end of the save reads it as it is.
     void forgetWrittenFile(const std::string &path);
+    // The write observer's: `path` is about to get bytes of this whole
+    // SHA-256, and has got them (CutOffWrites, #413).
+    void noteWriteBegun(const std::string &path, const std::string &whole);
+    void noteWriteLanded(const std::string &path);
+    void noteWriteReplacing(const std::string &path);
+    CutOffWrites cutOffWrites() const;
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
     std::optional<WrittenFile> writtenFile(const std::string &path) const;
     // Every file noted written, by normalizedPathKey, with its time as
@@ -572,8 +578,13 @@ public:
     // NewerWork: a file the undo would put back holds what was written
     // since the save (#413). CannotCheck: one could not be read, or could
     // not be told apart from a changed one; the offer stays.
-    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck };
+    // AskFirst: files after a cut-off run that match none of Seabass's own
+    // states but may be its own (undoAsk()); the undo goes on over them
+    // only after a yes (#413).
+    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
+    void setUndoAsk(std::vector<std::string> keys) { m_undoAsk = std::move(keys); }
+    const std::vector<std::string> &undoAsk() const { return m_undoAsk; }
     UndoRefusal undoRefusal() const { return m_undoRefusal; }
     // Closes every writer, then puts every file this save wrote back as it
     // was before the save: the copy the first change to protect it took. A
@@ -941,9 +952,11 @@ private:
     bool m_keepWrittenTimes = false;
     UndoFingerprints m_checkBeforeWriting;          // by normalizedPathKey, taken out once compared
     std::set<std::string> m_changedBeforeWriting;
+    CutOffWrites m_cutOffWrites;  // under m_writtenLock
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
+    std::vector<std::string> m_undoAsk;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     // Engine databases this save may write in place. Noted when the save

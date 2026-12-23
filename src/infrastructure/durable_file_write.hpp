@@ -76,7 +76,9 @@ void noteDeviceWriteError(const std::filesystem::path &path, const std::error_co
 void noteDurableWriteLanded(const std::string &path) noexcept;
 
 // Tests: the errno a write or a flush of `path` fails with, 0 for none.
-enum class DurableStep { Write, Flush };
+// Replace: the written temp about to take the file's name (its path the
+// file's), the one step that touches the file itself.
+enum class DurableStep { Write, Flush, Replace };
 using DurableStepFailureForTests = std::function<int(const std::string &path, DurableStep step)>;
 void setDurableStepFailureForTests(DurableStepFailureForTests failure);
 
@@ -254,6 +256,9 @@ public:
     virtual std::string digest(const std::string &path, std::string_view data) = 0;
     // Once `path` holds those bytes at its name.
     virtual void landed(const std::string &path, const std::string &digest) = 0;
+    // As the written temp is about to take `path`'s name: from here until
+    // landed(), a pull may leave the file in neither state.
+    virtual void replacing(const std::string &path) { (void)path; }
 };
 
 // While it lives, `observer` is told this thread's durable writes.

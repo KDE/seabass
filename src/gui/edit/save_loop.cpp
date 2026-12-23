@@ -791,6 +791,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     result.undoStickGone = ctx.undoRefusal() == SaveContext::UndoRefusal::StickGone;
     result.undoNewerWork = ctx.undoRefusal() == SaveContext::UndoRefusal::NewerWork;
     result.undoCannotCheck = ctx.undoRefusal() == SaveContext::UndoRefusal::CannotCheck;
+    if (ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst) {
+        result.undoAsk = ctx.undoAsk();
+    }
 
     if (!ctx.saveFailed() && !finish.error) {
         result.notes = ctx.summaryNotes();
@@ -811,6 +814,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     result.recordFiles = ctx.recordFiles();
     result.putBackTimes = ctx.putBackTimes();
     result.changedBeforeWriting = ctx.changedBeforeWriting();
+    result.cutOffWrites = ctx.cutOffWrites();
     if (ctx.keepsWrittenTimes()) {
         result.writtenTimes = ctx.writtenTimes();
     }

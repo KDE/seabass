@@ -120,6 +120,10 @@ enum class UndoFingerprintVerdict {
 // time: whole quarter hours, within FAT's two-second steps.
 bool onlyAZoneShift(std::filesystem::file_time_type a, std::filesystem::file_time_type b);
 
+// The SHA-256 of all of `file` (hex), read from the stick (counted in
+// undoFingerprintBytesRead()); nullopt when it cannot be read.
+std::optional<std::string> undoWholeHashOfFile(const std::filesystem::path &file);
+
 // `after` against the file as it is now, reading only what its kind needs
 // (an audio file whole only when its time moved).
 UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &after, const std::filesystem::path &file);

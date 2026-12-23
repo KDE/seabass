@@ -7,7 +7,9 @@
 #include <QString>
 
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/undo_fingerprint.hpp"
@@ -19,6 +21,31 @@ namespace seabass::gui
 // application::normalizedPathKey: Undo Last Save restores nothing while
 // one of them differs, nor over one it has none for.
 using UndoFingerprints = std::map<std::string, infrastructure::UndoFingerprint>;
+
+// What a run cut off by a pull (a save, or Undo Last Save) may have left in
+// the files it wrote (#413): every content it began to put in each, its
+// whole SHA-256 as its writer was given it, before the write; the files it
+// was still writing when it stopped; and the moves it made. With the
+// backups and the fingerprints from before, these are the states a file
+// can be in that are Seabass's own: anything else is newer work.
+struct CutOffWrites
+{
+    std::map<std::string, std::vector<std::string>> wholes;  // by application::normalizedPathKey
+    std::set<std::string> inProgress;                        // keys: begun, not known to have landed
+    std::map<std::string, std::string> paths;                // key -> the path as written
+    std::vector<std::pair<std::string, std::string>> moves;  // from, to: the file went from one to the other
+    bool empty() const { return wholes.empty() && inProgress.empty() && moves.empty(); }
+    void merge(const CutOffWrites &more)
+    {
+        for (const auto &[key, list] : more.wholes) {
+            auto &into = wholes[key];
+            into.insert(into.end(), list.begin(), list.end());
+        }
+        inProgress.insert(more.inProgress.begin(), more.inProgress.end());
+        paths.insert(more.paths.begin(), more.paths.end());
+        moves.insert(moves.end(), more.moves.begin(), more.moves.end());
+    }
+};
 
 // One backup made as part of a just-completed write operation, kept just
 // long enough to support "Undo Last Operation": restoring every tracked

@@ -1664,6 +1664,31 @@ bool FilesystemBackupStore::isRestorable(const std::string &id) const
            && fs::is_regular_file(dir / ArchiveFileName, ec);
 }
 
+std::optional<std::string> FilesystemBackupStore::backedUpBytes(const std::string &id, const std::string &file) const
+{
+    try {
+        const fs::path dir = recordDirFor(m_baseDirectory, id);
+        const Manifest manifest = readManifest(dir);
+        if (!manifest.readable || !isKnownManifestVersion(manifest.version)) {
+            return std::nullopt;
+        }
+        const std::string wanted = application::normalizedPathKey(file);
+        for (std::size_t i = 0; i < manifest.entries.size(); ++i) {
+            if (application::normalizedPathKey(pathToUtf8(resolveRecordedPath(manifest.entries[i].second))) != wanted) {
+                continue;
+            }
+            OpenedArchive opened;
+            std::string failure;
+            if (!openArchive(dir, manifest.entries, &failure, opened)) {
+                return std::nullopt;
+            }
+            return opened.reader->readEntryToString(opened.indexes[i]);
+        }
+    } catch (const std::exception &) {
+    }
+    return std::nullopt;
+}
+
 bool FilesystemBackupStore::restore(const std::string &id)
 {
     m_lastRestoreError.clear();

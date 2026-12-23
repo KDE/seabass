@@ -381,6 +381,17 @@ UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &aft
     return V::CannotTell;
 }
 
+std::optional<std::string> undoWholeHashOfFile(const fs::path &file)
+{
+    const fs::path safe = longPathSafe(file);
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(safe, ec);
+    if (ec || unreadableForTesting(pathToUtf8(file))) {
+        return std::nullopt;
+    }
+    return hashOf(safe, 0, size);
+}
+
 std::uint64_t undoFingerprintBytesRead()
 {
     return bytesRead.load();

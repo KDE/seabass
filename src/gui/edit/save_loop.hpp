@@ -31,6 +31,9 @@ struct SaveLoopResult
     // (the offer goes), or because it could not check (it stays). #413.
     bool undoNewerWork = false;
     bool undoCannotCheck = false;
+    // SaveContext::undoAsk(): the undo asks before it goes on over these
+    // files (their keys); its error is the question.
+    std::vector<std::string> undoAsk;
     // A finished save: every file its records name (backed up, created,
     // moved), as the save left it (#413).
     gui::UndoFingerprints afterFingerprints;
@@ -43,6 +46,8 @@ struct SaveLoopResult
     std::map<std::string, std::filesystem::file_time_type> writtenTimes;
     // SaveContext::changedBeforeWriting().
     std::set<std::string> changedBeforeWriting;
+    // SaveContext::cutOffWrites(): what a run cut off may have left.
+    CutOffWrites cutOffWrites;
     // In order; a change here is settled: fully on the stick, or skipped.
     // Either way it leaves the pending list, since there is nothing left of
     // it to retry.

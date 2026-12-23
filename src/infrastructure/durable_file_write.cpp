@@ -1159,7 +1159,10 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
         return false;
     }
 
-    if (!replaceFile(tempPath, target, whenOpen, mayReplace)) {
+    if (observer) {
+        observer->replacing(path);
+    }
+    if (failsForTests(target, DurableStep::Replace) || !replaceFile(tempPath, target, whenOpen, mayReplace)) {
         std::error_code ec;
         fs::remove(longPathSafe(tempPath), ec);
         return false;
@@ -1355,7 +1358,11 @@ bool DeferredDurableWrites::commit(std::string &error)
     // rollback takes those away, and the rest of the temps go here.
     for (std::size_t i = 0; i < m_entries.size(); ++i) {
         std::error_code ec;
-        if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
+        if (m_entries[i].observer) {
+            m_entries[i].observer->replacing(m_entries[i].path);
+        }
+        if (failsForTests(pathFromUtf8(m_entries[i].path), DurableStep::Replace)
+            || !replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
             const std::string path = m_entries[i].path;
             const std::string why = ec ? ec.message() : std::string();
             const std::string note = lastReplaceNote();

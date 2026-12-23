@@ -249,6 +249,11 @@ public:
     // For an undo that restores several records and must not start on the
     // first unless every one of them is there.
     bool isRestorable(const std::string &id) const;
+    // The bytes record `id` holds of `file` (a path as restore() would put
+    // it back), read without writing anything; nullopt when it holds none
+    // or cannot be read (#413: a file still as it was backed up is one of
+    // the states a save cut off can have left it in).
+    std::optional<std::string> backedUpBytes(const std::string &id, const std::string &file) const;
     // The identity written into the record `id` when it was made
     // (BackupRecord::identity); empty when it has none (made before 1.1)
     // or is not there.

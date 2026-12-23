@@ -63,6 +63,26 @@ public:
     {
         m_cutOffStamps = std::move(stamps);
     }
+    // The undo after a run cut off by a pull (#413): a save that did not
+    // finish, or this undo itself, stopped halfway. A file may then be in
+    // any state that is Seabass's own: as `after` says (the last finished
+    // save, or the first half), anything the cut-off runs began to write
+    // to it (`writes`), as one of the backups holds it, absent where the
+    // records say it was absent before the save, moved by a run. A
+    // database written in place, which has no write noted, may also match
+    // Carry On's stamp of it. A file in none of them refuses (the offer
+    // stays: the stick holds part of a save or of an undo). One the run was
+    // writing as it stopped, or whose state the save could not see
+    // (`unknown`), asks first: allowOver() names those the person said yes
+    // to. `undoCutOff`: the run cut off was this undo, not the save.
+    void compareAfterCutOff(CutOffWrites writes, std::vector<std::string> unknown, bool undoCutOff)
+    {
+        m_cutOffMode = true;
+        m_writes = std::move(writes);
+        m_unknown = std::move(unknown);
+        m_undoCutOff = undoCutOff;
+    }
+    void allowOver(std::set<std::string> keys) { m_allowedOver = std::move(keys); }
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
     static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
@@ -102,8 +122,17 @@ private:
     // Refuses (and says why) when a file differs from `m_after`; nullopt
     // when the undo may go on.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx) const;
+    // The same after a cut-off run (compareAfterCutOff()).
+    std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx) const;
+    // The stick, or its backups folder, gone: a pull, whatever the files read as.
+    std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     bool m_keepWrittenTimes = false;
     std::vector<std::pair<std::string, infrastructure::StickDatabaseStamp::File>> m_cutOffStamps;
+    bool m_cutOffMode = false;
+    CutOffWrites m_writes;
+    std::vector<std::string> m_unknown;
+    bool m_undoCutOff = false;
+    std::set<std::string> m_allowedOver;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;

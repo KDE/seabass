@@ -105,14 +105,17 @@ public:
         infrastructure::hashing::Sha256 sha;
         sha.update(data);
         std::string kept = infrastructure::hashing::toHex(sha.finish());
+        m_ctx.noteWriteBegun(path, kept);
         kept += '|';
         if (infrastructure::undoComparesByEnds(pathFromUtf8(path), data.size())) {
             kept += infrastructure::undoEndsHashOf(data);
         }
         return kept;
     }
+    void replacing(const std::string &path) override { m_ctx.noteWriteReplacing(path); }
     void landed(const std::string &path, const std::string &digest) override
     {
+        m_ctx.noteWriteLanded(path);
         const std::size_t bar = digest.find('|');
         if (bar != std::string::npos) {
             m_ctx.noteWrittenFile(path, digest.substr(0, bar), digest.substr(bar + 1));
@@ -144,6 +147,32 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
         return;
     }
     m_written.insert_or_assign(key, std::move(written));
+}
+
+void SaveContext::noteWriteBegun(const std::string &path, const std::string &whole)
+{
+    const std::string key = application::normalizedPathKey(path);
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_cutOffWrites.wholes[key].push_back(whole);
+    m_cutOffWrites.paths.emplace(key, path);
+}
+
+void SaveContext::noteWriteReplacing(const std::string &path)
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_cutOffWrites.inProgress.insert(application::normalizedPathKey(path));
+}
+
+void SaveContext::noteWriteLanded(const std::string &path)
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_cutOffWrites.inProgress.erase(application::normalizedPathKey(path));
+}
+
+CutOffWrites SaveContext::cutOffWrites() const
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    return m_cutOffWrites;
 }
 
 void SaveContext::forgetWrittenFile(const std::string &path)
@@ -1531,6 +1560,10 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
     joinUndoCopy();
     forgetWrittenFile(from);
     forgetWrittenFile(to);
+    {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        m_cutOffWrites.moves.emplace_back(from, to);
+    }
     std::error_code sizeEc;
     const std::uintmax_t size = fs::file_size(pathFromUtf8(from), sizeEc);
     if (sizeEc) {
@@ -1615,6 +1648,10 @@ std::string SaveContext::setAside(const std::string &file, const std::string &la
 
 void SaveContext::noteMovedForRollback(const std::string &from, const std::string &to, std::uintmax_t sizeBytes)
 {
+    {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        m_cutOffWrites.moves.emplace_back(from, to);
+    }
     if (m_inChange) {
         m_movesThisChange.push_back(moveOf(from, to, sizeBytes));
     }
