@@ -12,7 +12,6 @@
 #include "gui/main_thread_shared.hpp"
 
 #include <QPointer>
-#include <QRegularExpression>
 #include <QTimer>
 #include <QUrl>
 #include <QtConcurrent>
@@ -1007,8 +1006,14 @@ void LibraryEditSession::beginSave()
     }
 }
 
-QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes)
+QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes, bool *saysStaged)
 {
+    const auto staysStaged = [&](const QString &said) {
+        if (saysStaged && !said.isEmpty()) {
+            *saysStaged = true;
+        }
+        return said;
+    };
     // Nothing is backed up or written unless the stick at this session's
     // root is still its stick (#114): pulled and another one, one with the
     // same label say, mounted where it was, is never written to. And no
@@ -1033,7 +1038,7 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
     // restore, a clone, ...) keeps a save out too (#170).
     // A backup's or a restore's says what the padlock on Save says (#342).
     if (refusal.isEmpty()) {
-        refusal = m_registry->jobRefusal(m_libraryId, QStringLiteral("save"));
+        refusal = staysStaged(m_registry->jobRefusal(m_libraryId, QStringLiteral("save")));
     }
     if (refusal.isEmpty()) {
         refusal = m_registry->directWriteHoldRefusal(m_libraryId);
@@ -1053,7 +1058,7 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
             if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(place))) {
                 const QString purpose = QString::fromStdString(job->purpose);
                 const QString name = m_stickLabel.isEmpty() ? QStringLiteral("this stick") : m_stickLabel;
-                refusal = EditSessionRegistry::jobRefusalSentence(purpose, name, QStringLiteral("save"));
+                refusal = staysStaged(EditSessionRegistry::jobRefusalSentence(purpose, name, QStringLiteral("save")));
                 break;
             }
         }
@@ -1064,7 +1069,7 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
     if (refusal.isEmpty()) {
         for (const auto &change : changes) {
             for (const QString &source : change->sourcePaths()) {
-                refusal = m_registry->readRefusal(source, QStringLiteral("saveFrom"));
+                refusal = staysStaged(m_registry->readRefusal(source, QStringLiteral("saveFrom")));
                 if (!refusal.isEmpty()) {
                     return refusal;
                 }
@@ -1080,7 +1085,7 @@ QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<Pendin
             if (from.strongId.isEmpty()) {
                 continue;
             }
-            refusal = stickSourceReplaced(from.strongId, m_registry->strongStickIdentityAt(from.root));
+            refusal = staysStaged(stickSourceReplaced(from.strongId, m_registry->strongStickIdentityAt(from.root)));
             if (!refusal.isEmpty()) {
                 return refusal;
             }
@@ -2467,12 +2472,9 @@ void LibraryEditSession::carryOnChecked(quint64 generation, const std::vector<st
     }
     // Asked again: the stick may have gone, or another task taken it,
     // while it was looked at.
-    if (const QString refusal = saveRefusal(m_changes); !refusal.isEmpty()) {
-        QString why = refusal.trimmed();
-        while (why.endsWith(QLatin1Char('.'))) {
-            why.chop(1);
-        }
-        endCarryOn(why, false, true);
+    bool saysStaged = false;
+    if (const QString refusal = saveRefusal(m_changes, &saysStaged); !refusal.isEmpty()) {
+        endCarryOn(refusal.trimmed(), false, true, saysStaged);
         return;
     }
     m_carryOn = CarryOn::Saving;
@@ -2495,7 +2497,7 @@ QString LibraryEditSession::carryOnBackupGoneText()
                           "or discard them");
 }
 
-void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool restored)
+void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool restored, bool saysStaged)
 {
     m_carryOn = CarryOn::None;
     ++m_carryOnGeneration;
@@ -2506,10 +2508,7 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
         while (said.endsWith(QLatin1Char('.'))) {
             said.chop(1);
         }
-        // Once: a refusal may have said so itself.
-        static const QRegularExpression SaysStaged(QStringLiteral("stays? staged|still staged"));
-        said += said.contains(SaysStaged) ? QStringLiteral(".")
-                                          : QStringLiteral(". Your changes were not saved and are still staged.");
+        said += saysStaged ? QStringLiteral(".") : QStringLiteral(". Your changes were not saved and are still staged.");
     }
     QVariantMap summary = {{"written", 0},
                            {"total", pendingUnits()},

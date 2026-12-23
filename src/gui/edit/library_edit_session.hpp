@@ -417,7 +417,9 @@ private:
     // Why the save of `changes` may not start now (no library path is
     // checked by save()): the stick is not this session's, a change names
     // a place off it, or a direct write holds the library. "" for none.
-    QString saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes);
+    // `saysStaged` (may be null): whether it says itself that the changes
+    // stay staged.
+    QString saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes, bool *saysStaged = nullptr);
     // Starts the worker that writes `changes` (all of m_changes, or one
     // half of them: see m_savingHalf). The refusals are asked before.
     void startSave(std::vector<std::shared_ptr<PendingChange>> changes);
@@ -441,7 +443,8 @@ private:
     void restoreForCarryOn();
     void checkBeforeCarryingOn();
     void carryOnChecked(quint64 generation, const std::vector<std::string> &problems);
-    void endCarryOn(const QString &error, bool cancelled, bool restored);
+    // `saysStaged`: `error` says itself that the changes are still staged.
+    void endCarryOn(const QString &error, bool cancelled, bool restored, bool saysStaged = false);
     // Carry On refused because the cut-off save's backup is not as it left it.
     static QString carryOnBackupGoneText();
     // Carry On refused because another save has written the stick since.
