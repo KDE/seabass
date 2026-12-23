@@ -13,7 +13,9 @@
 
 #include "application/library_file_name.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::gui
 {
@@ -24,6 +26,18 @@ namespace
 QString fromPath(const std::filesystem::path &path)
 {
     return QString::fromStdString(seabass::pathToGenericUtf8(path));
+}
+
+// Something is at `path` and cannot be read, so it must not be replaced or
+// removed: it may be edits nobody has been offered yet.
+bool cannotBeRead(const QString &path)
+{
+    const std::filesystem::path file = seabass::pathFromUtf8(path.toStdString());
+    const infrastructure::Looked looked = infrastructure::lookAt(file);
+    if (looked.notThere()) {
+        return false;
+    }
+    return !looked.isFile() || !infrastructure::readWholeFile(file).has_value();
 }
 
 }  // namespace
@@ -97,7 +111,7 @@ QString StagedEditsStore::reroot(const QString &mountPoint, const QString &relat
 
 bool StagedEditsStore::write(const StagedEdits &edits, const QString &mountPoint) const
 {
-    if (edits.libraryId.isEmpty()) {
+    if (edits.libraryId.isEmpty() || cannotBeRead(pathFor(edits.libraryId))) {
         return false;
     }
     if (edits.requests.empty()) {

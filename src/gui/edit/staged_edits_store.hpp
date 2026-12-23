@@ -107,7 +107,8 @@ public:
 
     // Writes `edits` whole (atomically), its files made relative to
     // `mountPoint`; with no requests, removes the file instead. False when
-    // the file could not be written.
+    // the file could not be written, or one is there that cannot be read:
+    // it is left as it is.
     bool write(const StagedEdits &edits, const QString &mountPoint) const;
     // The edits kept for `libraryId`, their files re-rooted on
     // `mountPoint`; nothing when there is no file, it holds no edit, or

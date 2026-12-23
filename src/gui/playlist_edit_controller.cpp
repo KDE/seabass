@@ -4590,6 +4590,7 @@ void PlaylistEditController::writeSnapshot()
     const QString mountPoint = mountPointFor(m_session->rekordboxPath(), m_session->enginePath());
     if (!m_store.write(edits, mountPoint)) {
         qWarning("Could not keep the staged playlist edits in %s", qPrintable(m_store.pathFor(edits.libraryId)));
+        return;  // not ours to remove later
     }
     m_ownsSnapshot = true;
     m_snapshotLibraryId = edits.libraryId;

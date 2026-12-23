@@ -20,6 +20,7 @@
 
 #include "gui/edit/staged_edits_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 
 using seabass::gui::StagedEditRequest;
@@ -285,6 +286,27 @@ int main()
         assert(read->requests[1].playlist.isEmpty() && read->requests[1].shown == QStringLiteral("rekordbox"));
         store.remove(edits.libraryId);
         std::cout << "case 11 (a folder's new order round-trips, titles whole) OK\n";
+    }
+
+    {
+        // #415: kept edits that cannot be read are neither replaced by the
+        // next snapshot nor removed by an empty one.
+        StagedEdits edits = batch(mount);
+        edits.libraryId = QStringLiteral("unreadable-415");
+        assert(store.write(edits, mount));
+        const std::string path = store.pathFor(edits.libraryId).toStdString();
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &asked) {
+            return asked == path ? std::optional<std::size_t>(0) : std::nullopt;
+        };
+        StagedEdits next = edits;
+        next.requests = {edits.requests[0]};
+        assert(!store.write(next, mount));
+        next.requests.clear();
+        assert(!store.write(next, mount));
+        seabass::infrastructure::readStopsAtForTesting() = {};
+        assert(store.read(edits.libraryId, mount)->requests.size() == edits.requests.size());
+        assert(store.write(next, mount) && !QFile::exists(store.pathFor(edits.libraryId)));
+        std::cout << "case 12 (kept edits that cannot be read are left as they are) OK\n";
     }
 
     fs::remove_all(scratch);
