@@ -47,7 +47,7 @@ PendingDeletionResolution resolvePendingDeletions(const std::vector<PendingDelet
             .push_back(entry);
     }
 
-    if (catalogs.present().empty() || !catalogs.withUnreadPaths().empty()) {
+    if (catalogs.present().empty() || !catalogs.unreadPaths().empty()) {
         // Nothing was read, or a library only in part, so nothing can be
         // shown to be unreferenced.
         // Protect every entry rather than clearing the stick.

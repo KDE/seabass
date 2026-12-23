@@ -48,10 +48,20 @@ struct CatalogTracks
     // Names of the catalogs actually supplied, in a fixed order.
     std::vector<std::string> present() const;
 
-    // Of those, the ones with a row for a file on the stick whose path could
-    // not be read: that library was read only in part.
-    std::vector<std::string> withUnreadPaths() const;
+    // Of those, each row for a file on the stick whose path could not be
+    // read: its library was read only in part.
+    struct UnreadPath
+    {
+        std::string catalog;
+        const domain::Track *track = nullptr;
+    };
+    std::vector<UnreadPath> unreadPaths() const;
 };
+
+// For a refusal over unreadPaths(), which must not be empty: the first row by
+// name and library, then what the user can do about it.
+std::string unreadPathProblem(const std::vector<CatalogTracks::UnreadPath> &unread);
+std::string unreadPathRemedy(const std::vector<CatalogTracks::UnreadPath> &unread);
 
 struct UnreferencedFileScan
 {

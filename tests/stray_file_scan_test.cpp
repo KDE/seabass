@@ -138,6 +138,22 @@ int main()
         std::cout << "case 1 (an unreadable catalog refuses the whole scan) OK\n";
     }
 
+    // The same for a library read only in part: the row whose path could not
+    // be read may name any of these files.
+    {
+        application::CatalogTracks partly = catalogs;
+        partly.engine->front().filePath.clear();
+        partly.engine->front().pathUnread = true;
+        auto refused = infrastructure::cleanup::scanStrayFiles(seabass::pathToUtf8(root), partly, {},
+                                                                application::CancellationToken::none());
+        assert(!refused.usable);
+        assert(refused.tracks.empty());
+        assert(refused.filesFound == 0);
+        assert(refused.refusal.find("\"Sky and Sand\" by Fritz Kalkbrenner") != std::string::npos);
+        assert(refused.refusal.find("Engine DJ") != std::string::npos);
+        std::cout << "case 1b (an unread path refuses the scan and names the track) OK\n";
+    }
+
     // No catalog at all is the same refusal, not "everything on this
     // stick is unreferenced".
     {

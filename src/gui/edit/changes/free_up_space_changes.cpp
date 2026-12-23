@@ -253,12 +253,12 @@ ChangeOutcome DeletePendingFilesChange::apply(SaveContext &ctx)
                                        "Library Health, then save again.")
                             .arg(libraryName(catalogs.failed.front()), why));
     }
-    const std::vector<std::string> partly = catalogs.catalogs.withUnreadPaths();
-    if (!partly.empty()) {
-        return leaveAll(QStringLiteral("No file was deleted: not every file path in the %1 library on this stick could "
-                                       "be read, so there is no way to tell whether it still needs the files. Check "
-                                       "the stick in Library Health, then save again.")
-                            .arg(libraryName(partly.front())));
+    const auto unread = catalogs.catalogs.unreadPaths();
+    if (!unread.empty()) {
+        return leaveAll(QStringLiteral("No file was deleted: %1, so there is no way to tell whether the library still "
+                                       "needs one of the files. %2, then save again.")
+                            .arg(QString::fromStdString(application::unreadPathProblem(unread)),
+                                 QString::fromStdString(application::unreadPathRemedy(unread))));
     }
     const std::vector<std::string> present = catalogs.catalogs.present();
     for (const std::string &seen : m_librariesSeen) {

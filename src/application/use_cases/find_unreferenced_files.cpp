@@ -5,6 +5,7 @@
 #include "application/use_cases/find_unreferenced_files.hpp"
 
 #include "application/path_key.hpp"
+#include "domain/product_names.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -47,18 +48,50 @@ std::vector<std::string> CatalogTracks::present() const
     return names;
 }
 
-std::vector<std::string> CatalogTracks::withUnreadPaths() const
+std::vector<CatalogTracks::UnreadPath> CatalogTracks::unreadPaths() const
 {
-    std::vector<std::string> names;
+    std::vector<UnreadPath> unread;
     for (const auto &[name, catalog] : {std::pair{"rekordbox", &rekordbox}, std::pair{"engine", &engine},
                                         std::pair{"onelibrary", &oneLibrary}}) {
-        if (*catalog && std::any_of((*catalog)->begin(), (*catalog)->end(), [](const domain::Track &track) {
-                return track.pathUnread && track.streamingSource.empty();
-            })) {
-            names.emplace_back(name);
+        if (!*catalog) {
+            continue;
+        }
+        for (const domain::Track &track : **catalog) {
+            if (track.pathUnread && track.streamingSource.empty()) {
+                unread.push_back({name, &track});
+            }
         }
     }
-    return names;
+    return unread;
+}
+
+std::string unreadPathProblem(const std::vector<CatalogTracks::UnreadPath> &unread)
+{
+    const domain::Track &track = *unread.front().track;
+    std::string name;
+    if (!track.title.empty()) {
+        name = "\"" + track.title + "\"" + (track.artist.empty() ? "" : " by " + track.artist);
+    } else if (!track.filename.empty()) {
+        name = "\"" + track.filename + "\"";
+    } else {
+        name = "track number " + track.sourceId;
+    }
+    if (unread.size() > 1) {
+        name += " (the first of " + std::to_string(unread.size()) + " such tracks)";
+    }
+    const std::string &catalog = unread.front().catalog;
+    const std::string_view library = catalog == "engine" ? domain::product_names::kEngineDj
+        : catalog == "onelibrary"                        ? std::string_view("OneLibrary")
+                                                         : domain::product_names::kRekordbox;
+    return "the file path of " + name + " in the " + std::string(library) + " library on this stick could not be read";
+}
+
+std::string unreadPathRemedy(const std::vector<CatalogTracks::UnreadPath> &unread)
+{
+    // OneLibrary is written by rekordbox's export.
+    const std::string_view program = unread.front().catalog == "engine" ? domain::product_names::kEngineDjDesktop
+                                                                        : domain::product_names::kRekordbox;
+    return "Remove that track and add it again in " + std::string(program);
 }
 
 UnreferencedFileScan findUnreferencedFiles(const std::vector<AudioFileOnDisk> &filesOnDisk,

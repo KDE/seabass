@@ -63,6 +63,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -79,6 +80,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -860,11 +862,28 @@ int main(int argc, char **argv)
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         check(session->stage(std::make_unique<DeletePendingFilesChange>(pioneer, std::vector<PendingDeletion>{entryFor(a)})),
               what + "staged");
+        std::map<std::string, std::string> titles;
+        {
+            seabass::application::NullProgressReporter quiet;
+            const auto read = seabass::gui::readAllStickCatalogs(pioneer.toStdString(), quiet,
+                                                                  seabass::application::CancellationToken::none());
+            seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(seabass::pathToUtf8(stick.root));
+            const auto &rows = std::string(partly.format) == "engine" ? read.catalogs.engine : read.catalogs.oneLibrary;
+            check(rows.has_value(), what + "the library is on the stick");
+            for (const auto &row : rows.value_or(std::vector<seabass::domain::Track>{})) {
+                titles[row.sourceId] = row.title;
+            }
+        }
         int asked = 0;
+        std::string unreadId;
         if (partly.unread) {
-            seabass::infrastructure::pathUnreadableForTesting = [&asked, &partly](std::string_view format,
-                                                                                  std::string_view) {
-                return format == partly.format && asked++ == 0;
+            seabass::infrastructure::pathUnreadableForTesting = [&asked, &unreadId, &partly](std::string_view format,
+                                                                                             std::string_view id) {
+                if (format != partly.format || asked++ != 0) {
+                    return false;
+                }
+                unreadId = id;
+                return true;
             };
         }
         session->save();
@@ -878,6 +897,10 @@ int main(int argc, char **argv)
             check(said.contains(QStringLiteral("No file was deleted"))
                       && said.contains(QString::fromLatin1(partly.named)),
                   what + "the summary names the library: " + said.toStdString());
+            check(!titles[unreadId].empty()
+                      && said.contains(QStringLiteral("\"%1\"").arg(QString::fromStdString(titles[unreadId]))),
+                  what + "and the track: " + said.toStdString());
+            check(said.contains(QStringLiteral("add it again in")), what + "and what helps: " + said.toStdString());
         } else {
             check(!fs::exists(seabass::pathFromUtf8(a)), what + "the file is deleted: " + said.toStdString());
         }

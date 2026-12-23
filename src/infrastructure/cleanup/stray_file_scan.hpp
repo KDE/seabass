@@ -121,6 +121,13 @@ inline StrayFileScanResult scanStrayFiles(const std::string &stickRoot, const ap
                          "Files no catalog references are not listed.";
         return result;
     }
+    if (const auto unread = catalogs.unreadPaths(); !unread.empty()) {
+        std::string problem = application::unreadPathProblem(unread);
+        problem.front() = 'T';
+        result.refusal = problem + ", so which files are still needed is unknown. Files no catalog references are "
+                                   "not listed. " + application::unreadPathRemedy(unread) + ", then scan again.";
+        return result;
+    }
     auto scan = application::findUnreferencedFiles(walk.files, catalogs);
     if (!scan.usable) {
         result.refusal = "No catalog on this stick could be read, so nothing can be called unreferenced.";
