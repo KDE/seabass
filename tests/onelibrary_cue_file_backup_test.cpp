@@ -281,6 +281,15 @@ int main()
             check(result.error.contains(QStringLiteral("exportLibrary.db")),
                   "a OneLibrary that cannot be looked at fails the save: " + result.error.toStdString());
             check(bytesOf(ext) == extBefore, "and the .EXT is as it was");
+            std::string said;
+            try {
+                onelibrary::OneLibraryCueWriter writer(root);
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            check(said.find("could not be read") != std::string::npos
+                      && said.find("does not exist") == std::string::npos,
+                  "a writer does not call a database it cannot look at missing: " + said);
         }
         seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(seabass::pathToUtf8(pioneer.parent_path()));
     }

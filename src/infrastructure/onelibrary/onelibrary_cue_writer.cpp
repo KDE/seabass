@@ -453,9 +453,13 @@ OneLibraryCueWriter::OneLibraryCueWriter(std::string pioneerRoot, std::optional<
     m_dbFile = pathFromUtf8(m_dbPath);
     std::error_code ec;
     m_originalFileSize = fs::file_size(m_dbFile, ec);
-    m_originalMtime = seabass::infrastructure::lastWriteTime(m_dbFile, ec);
+    if (!ec) {
+        m_originalMtime = seabass::infrastructure::lastWriteTime(m_dbFile, ec);
+    }
     if (ec) {
-        throw std::runtime_error("onelibrary: " + m_dbPath + " does not exist, check existsFor() first");
+        throw std::runtime_error(ec == std::errc::no_such_file_or_directory
+                                     ? "onelibrary: " + m_dbPath + " does not exist"
+                                     : "onelibrary: " + m_dbPath + " could not be read (" + ec.message() + ")");
     }
     m_originalChecksum = computeChecksum();
 }
