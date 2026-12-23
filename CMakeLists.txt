@@ -5453,6 +5453,19 @@ if(TARGET seabass_edit)
         set_tests_properties(playlist_scope_twins_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Library Health does not list a track whose file cannot be looked
+        # at as missing.
+        get_target_property(health_controller_sources playlist_scope_twins_test SOURCES)
+        list(REMOVE_ITEM health_controller_sources tests/playlist_scope_twins_test.cpp)
+        add_executable(health_unchecked_file_test ${health_controller_sources} tests/health_unchecked_file_test.cpp)
+        target_include_directories(health_unchecked_file_test PRIVATE src tests)
+        target_link_libraries(health_unchecked_file_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME health_unchecked_file_test COMMAND health_unchecked_file_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_unchecked_file_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Analyse again keeps the analysis rekordbox and the player made, and
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.

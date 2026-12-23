@@ -1009,7 +1009,19 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             // is_regular_file, via the shared rule: a directory at a
             // track's path exists() but cannot be played, and calling it
             // healthy is how an unreadable file was reported as fine.
-            (application::trackFileIsPresent(t) ? healthy : broken).push_back(std::move(t));
+            std::string why;
+            switch (application::trackFilePresence(t, &why)) {
+            case infrastructure::Presence::There:
+                healthy.push_back(std::move(t));
+                break;
+            case infrastructure::Presence::NotThere:
+                broken.push_back(std::move(t));
+                break;
+            case infrastructure::Presence::CannotTell:
+                // Neither a copy to repair from nor a row to remove.
+                result.uncheckedFiles.push_back({t.filePath, why});
+                break;
+            }
         }
         result.issues = domain::LibraryConsistencyChecker::check(healthy, broken);
 
@@ -1407,6 +1419,8 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_cueTablesError.clear();
     m_damagedAnalysis.clear();
     emit damagedAnalysisChanged();
+    m_uncheckedFiles.clear();
+    emit uncheckedFilesChanged();
     m_movedFiles.clear();
     m_movedFilesChecked = false;
     m_movedFilesError.clear();
@@ -1669,6 +1683,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
                 m_damagedAnalysis.emplace(key, std::move(track));
             }
             emit damagedAnalysisChanged();
+        }
+        if (!result.uncheckedFiles.empty()) {
+            for (const auto &[file, why] : result.uncheckedFiles) {
+                m_uncheckedFiles.emplace(application::normalizedPathKey(file),
+                                         QString::fromStdString(file + " (" + why + ")"));
+            }
+            emit uncheckedFilesChanged();
         }
         if (result.movedFilesChecked || !result.movedFilesError.empty()) {
             m_movedFiles = std::move(result.movedFiles);
@@ -3185,6 +3206,15 @@ QVariantList LibraryConsistencyController::cueTableRows() const
                                            : QString::fromStdString(domain::describeCuePlaces(e.row.cues));
         m["staged"] = cueTableRowStaged(std::stoll(e.row.sourceId));
         out << m;
+    }
+    return out;
+}
+
+QStringList LibraryConsistencyController::uncheckedFiles() const
+{
+    QStringList out;
+    for (const auto &[key, file] : m_uncheckedFiles) {
+        out << file;
     }
     return out;
 }

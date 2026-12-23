@@ -16,6 +16,7 @@
 #include "folder_link.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 
@@ -32,11 +33,21 @@ void check(bool ok, const std::string &what)
     }
 }
 
-bool present(const fs::path &path)
+seabass::domain::Track trackAt(const fs::path &path)
 {
     seabass::domain::Track track;
     track.filePath = seabass::pathToUtf8(path);
-    return seabass::application::trackFileIsPresent(track);
+    return track;
+}
+
+bool present(const fs::path &path)
+{
+    return seabass::application::trackFileIsPresent(trackAt(path));
+}
+
+seabass::infrastructure::Presence presence(const fs::path &path, std::string *why = nullptr)
+{
+    return seabass::application::trackFilePresence(trackAt(path), why);
 }
 
 }  // namespace
@@ -62,6 +73,18 @@ int main()
     check(fs::symlink_status(root / "dangling.mp3", ec).type() != fs::file_type::not_found,
           "the dangling link is there to be judged");
     check(!present(root / "dangling.mp3"), "a dangling link is not present");
+
+    using seabass::infrastructure::Presence;
+    check(presence(root / "regular.mp3") == Presence::There, "there");
+    check(presence(root / "directory.mp3") == Presence::NotThere, "a folder is no track file");
+    check(presence(root / "missing.mp3") == Presence::NotThere, "not there");
+    check(presence(fs::path()) == Presence::NotThere, "a row with no path is not there");
+    if (seabass::testing::makeUnlookable(root / "unlookable.mp3")) {
+        std::string why;
+        check(presence(root / "unlookable.mp3", &why) == Presence::CannotTell && !why.empty(),
+              "a file that cannot be looked at is not said to be gone, and why is told");
+        check(!present(root / "unlookable.mp3"), "nor is it present");
+    }
 
     if (failures != 0) {
         return EXIT_FAILURE;

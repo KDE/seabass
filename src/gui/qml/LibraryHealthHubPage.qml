@@ -258,6 +258,21 @@ Page {
     readonly property int artworkRepairableCount: healthController.artworkRepairableCount
     readonly property int artworkUncheckedCount: healthController.artworkUncheckedCount
 
+    // Track files the scan could not look at: neither there nor missing.
+    readonly property var uncheckedFiles: healthController.uncheckedFiles
+    readonly property string uncheckedText: {
+        const count = root.uncheckedFiles.length;
+        if (count === 0) {
+            return "";
+        }
+        return (count === 1
+                ? "One file could not be checked, so whether it is there is unknown: " + root.uncheckedFiles[0]
+                  + ". Its tracks are left as they are."
+                : count + " files could not be checked, so whether they are there is unknown; the first is "
+                  + root.uncheckedFiles[0] + ". Their tracks are left as they are.")
+            + " Check the stick, then scan again.";
+    }
+
     readonly property string brokenSummary: {
         if (root.scanning) {
             return "Checking every row in every catalog against the files on the stick"
@@ -268,7 +283,9 @@ Page {
             return "Not checked yet.";
         }
         if (root.brokenCount === 0) {
-            return "Every track in every catalog on this stick points at a file that is really there.";
+            return root.uncheckedText.length > 0
+                ? root.uncheckedText
+                : "Every track in every catalog on this stick points at a file that is really there.";
         }
         let text = root.brokenCount === 1
             ? "One track points at a file that is no longer on the stick."
@@ -279,6 +296,9 @@ Page {
                  + " the rest need a decision.";
         } else {
             text += " None of them has a healthy copy to repair from, so each needs a decision.";
+        }
+        if (root.uncheckedText.length > 0) {
+            text += " " + root.uncheckedText;
         }
         return text;
     }
@@ -832,7 +852,7 @@ Page {
                 title: "Tracks and their files"
                 summary: root.brokenSummary
                 running: root.scanning
-                ok: root.brokenCount === 0
+                ok: root.brokenCount === 0 && root.uncheckedText.length === 0
                 actionLabel: root.brokenCount > 0 ? "Review these tracks" : ""
                 onActionRequested: root.detailRequested("broken")
             }

@@ -332,6 +332,8 @@ struct LibraryConsistencyScanResult
     // The rekordbox and OneLibrary legs: tracks with cue points that could
     // not be read out of their analysis file (#363).
     std::vector<DamagedAnalysisTrack> damagedAnalysis;
+    // Track files that could not be looked at, each with why.
+    std::vector<std::pair<std::string, std::string>> uncheckedFiles;
     // The last leg only: rows whose file is gone, paired with the files
     // on the stick no catalog names (#103, domain::findMovedFiles). The
     // walk of the stick happens only when some row is missing.
@@ -542,6 +544,9 @@ private:
     // filePath, audioThere}. Not every broken one: a waveform or a beat
     // grid is not read here (AnalysisFilesController reads them all).
     Q_PROPERTY(QVariantList damagedAnalysisTracks READ damagedAnalysisTracks NOTIFY damagedAnalysisChanged)
+    // Track files the scan could not look at, one "<path> (<why>)" each.
+    // Their rows are in no finding: whether the file is there is unknown.
+    Q_PROPERTY(QStringList uncheckedFiles READ uncheckedFiles NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
     // the stick that may be it (#103): "N tracks point at a file that has
     // moved. Found on the stick: M." Checked by the last leg of a full
@@ -716,6 +721,7 @@ public:
     int cueTableRowCount() const { return static_cast<int>(m_cueTables.excess.size()); }
     QVariantList cueTableRows() const;
     QVariantList damagedAnalysisTracks() const;
+    QStringList uncheckedFiles() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
     bool movedFilesChecked() const { return m_movedFilesChecked; }
@@ -889,6 +895,7 @@ signals:
     void playlistsChanged();
     void cueTablesChanged();
     void damagedAnalysisChanged();
+    void uncheckedFilesChanged();
     void movedFilesChanged();
     void importLeftoversChanged();
     void importStateChanged();
@@ -1036,6 +1043,7 @@ private:
     bool m_cueTablesChecked = false;
     QString m_cueTablesError;
     std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
+    std::map<std::string, QString> m_uncheckedFiles;                // by path key, "<path> (<why>)"
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,
     // in place of the one staged before. False when staging refused.

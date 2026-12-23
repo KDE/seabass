@@ -5,15 +5,20 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 
 #include "domain/track.hpp"
+#include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
 {
 
-// Whether a catalog row's audio file is actually there to be played.
+// Whether a catalog row's audio file is actually there to be played. A file
+// that cannot be looked at is CannotTell, not NotThere: nothing offers to
+// remove its rows as missing.
 //
-// is_regular_file, NOT exists. A directory exists, and a directory at a
+// A regular file, NOT anything that exists. A directory exists, and a directory at a
 // track's path is a shape real sticks produce -- a half-finished copy, or
 // a filesystem repair that turned a cross-linked chain into a directory
 // entry. exists() called that healthy, so Library Health told the person
@@ -28,13 +33,25 @@ namespace seabass::application
 //
 // Streaming rows are not this function's business -- they have no local
 // file by definition and every caller skips them first.
+inline infrastructure::Presence trackFilePresence(const domain::Track &track, std::string *why = nullptr)
+{
+    using infrastructure::Presence;
+    if (track.filePath.empty()) {
+        return Presence::NotThere;
+    }
+    const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(track.filePath));
+    if (looked.cannotTell()) {
+        if (why != nullptr) {
+            *why = looked.error.message();
+        }
+        return Presence::CannotTell;
+    }
+    return looked.isFile() ? Presence::There : Presence::NotThere;
+}
+
 inline bool trackFileIsPresent(const domain::Track &track)
 {
-    if (track.filePath.empty()) {
-        return false;
-    }
-    std::error_code ec;
-    return std::filesystem::is_regular_file(track.filePath, ec);
+    return trackFilePresence(track) == infrastructure::Presence::There;
 }
 
 }  // namespace seabass::application
