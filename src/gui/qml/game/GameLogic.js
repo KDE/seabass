@@ -383,6 +383,8 @@ function boatPos(state) {
 // the boat on the surface, a lantern fish in the deep, a mini-sub with a cable.
 const lanternWidth = 14
 const minisubWidth = 20
+// The track ends short of the right edge: the sound button sits there.
+const progressTrackEnd = Levels.width - 56
 
 function progressStyleOf(state) {
     const style = state.level ? state.level.progressStyle : ""
@@ -392,19 +394,19 @@ function progressStyleOf(state) {
 // Where the lantern or the mini-sub is for the job of this state: x is the left
 // edge, y a small bob, dir 1 going right and -1 going left, and unknown is set
 // while the progress is not known: then it wanders to and fro in the middle
-// part of the screen instead of advancing.
+// part of the screen instead of advancing. end is where the track stops.
 function progressPos(state, style) {
     const job = state.job
     if (!job) { return null }
     const width = style === "minisub" ? minisubWidth : lanternWidth
-    const room = Levels.width - width
+    const room = progressTrackEnd - width
     if (job.progress < 0) {
         const phase = state.t / 70
         return { x: Math.round(room / 2 + Math.sin(phase) * room * 0.38), y: Math.round(Math.sin(state.t / 12)),
-                 dir: Math.cos(phase) >= 0 ? 1 : -1, unknown: true, width: width }
+                 dir: Math.cos(phase) >= 0 ? 1 : -1, unknown: true, width: width, end: progressTrackEnd }
     }
     return { x: Math.round(job.progress * room), y: Math.round(Math.sin(state.t / 25)), dir: 1, unknown: false,
-             width: width }
+             width: width, end: progressTrackEnd }
 }
 
 function ringBox(ring) {

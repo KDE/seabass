@@ -1144,7 +1144,8 @@ TestCase {
             const p1 = Logic.progressPos(s, style);
             compare(p0.x, 0, style);
             verify(p5.x > p0.x && p5.x < p1.x, style);
-            compare(p1.x + p1.width, Levels.width, style);
+            compare(p1.x + p1.width, p1.end, style);
+            verify(p1.end <= Levels.width - 50, style + " stops short of the sound button");
             verify(!p1.unknown && p1.dir === 1);
         }
     }
@@ -1159,7 +1160,7 @@ TestCase {
                 s.t = i;
                 const p = Logic.progressPos(s, style);
                 verify(p.unknown);
-                verify(p.x >= 0 && p.x + p.width <= Levels.width, style + " stays on screen");
+                verify(p.x >= 0 && p.x + p.width <= p.end, style + " stays on the track");
                 dirs.add(p.dir);
                 lo = Math.min(lo, p.x);
                 hi = Math.max(hi, p.x);

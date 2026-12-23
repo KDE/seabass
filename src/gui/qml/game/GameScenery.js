@@ -893,7 +893,7 @@ function navalFloor(ctx, cam, top) {
 function lanternProgress(ctx, t, pos) {
     const cx = pos.x + (pos.width >> 1)
     const cy = 7 + pos.y
-    for (let x = 3; x < W - 3; x += 5) {
+    for (let x = 3; x < pos.end - 3; x += 5) {
         const h = hash(x * 3 + 1)
         const y = 6 + (h % 5) - 2
         if (pos.unknown) {
@@ -971,7 +971,7 @@ function minisubProgress(ctx, t, pos) {
             ctx.fillRect(x, cy + 2, 1, 3)
         }
         ctx.fillStyle = "rgba(190,215,230,0.35)"
-        for (let x = x0 + pos.width + 6; x < W; x += 4) {
+        for (let x = x0 + pos.width + 6; x < pos.end; x += 4) {
             ctx.fillRect(x, cy + 3, 1, 1)
         }
     } else {
