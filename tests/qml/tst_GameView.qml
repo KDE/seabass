@@ -374,7 +374,7 @@ TestCase {
         keyClick(Qt.Key_Question, Qt.ShiftModifier);
         compare(view.mode, "help");
         compare(view.previousMode, "paused", "a running game must pause under the help");
-        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
         compare(view.mode, "paused");
         keyClick(Qt.Key_P);
         compare(view.mode, "playing");
@@ -394,8 +394,39 @@ TestCase {
         compare(view.mode, "paused");
         view.padPressed("help");
         compare(view.mode, "help");
-        view.padPressed("choose");
+        view.padPressed("back");
         compare(view.mode, "paused");
+        view.padPressed("back");
+        compare(view.mode, "title");
+    }
+
+    // Help has two pages: the controls, then the story.
+    function test_helpHasTwoPages() {
+        const view = makeView(scratch + "-helppages");
+        keyClick(Qt.Key_Question, Qt.ShiftModifier);
+        compare(view.mode, "help");
+        compare(view.helpPage, 0);
+        keyClick(Qt.Key_Right);
+        compare(view.helpPage, 1);
+        keyClick(Qt.Key_Left);
+        compare(view.helpPage, 0);
+        keyClick(Qt.Key_Return);
+        compare(view.helpPage, 1, "Enter goes on to the story");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "title", "Enter on the last page closes");
+        keyClick(Qt.Key_Question, Qt.ShiftModifier);
+        compare(view.helpPage, 0, "help always opens on the controls");
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "title", "Escape closes from the first page");
+        keyClick(Qt.Key_Question, Qt.ShiftModifier);
+        keyClick(Qt.Key_Right);
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "title", "Escape closes from the second page");
+        view.padPressed("help");
+        view.padPressed("right");
+        compare(view.helpPage, 1);
+        view.padPressed("left");
+        compare(view.helpPage, 0);
         view.padPressed("back");
         compare(view.mode, "title");
     }

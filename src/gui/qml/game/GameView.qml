@@ -311,6 +311,9 @@ FocusScope {
         }
     }
 
+    // Page 0 of help lists the controls, page 1 tells the story.
+    property int helpPage: 0
+
     // Help opens over the title or a paused game; a running game pauses first.
     function showHelp() {
         if (mode === "playing") {
@@ -318,6 +321,7 @@ FocusScope {
         }
         if (mode === "title" || mode === "paused") {
             previousMode = mode
+            helpPage = 0
             mode = "help"
         }
     }
@@ -1259,7 +1263,9 @@ FocusScope {
         Column {
             anchors.centerIn: parent
             spacing: Theme.rowSpacing
-            width: Math.min(parent.width - Theme.sectionSpacing * 2, 420)
+            width: Math.min(parent.width - Theme.sectionSpacing * 2, root.mode === "help" ? 720 : 420)
+            // A small window shrinks the help pages to fit instead of clipping them.
+            scale: root.mode === "help" ? Math.min(1, (parent.height - Theme.rowSpacing) / Math.max(1, implicitHeight)) : 1
 
             Text {
                 width: parent.width
@@ -1369,41 +1375,148 @@ FocusScope {
                 }
             }
 
-            // The help screen: one block per topic.
-            Repeater {
-                model: root.mode === "help" ? [
-                    { head: qsTr("Swim and shoot"),
-                      body: qsTr("Arrows or WASD swim. Space, Z or X blow bubbles. C or V throws a harpoon, if you have one: the count shows as xN at the bottom right. P or Escape pauses, M turns the sound off and on. F toggles fullscreen.") },
-                    { head: qsTr("Joystick"),
-                      body: qsTr("Stick or D-pad swims. On a gamepad A blows bubbles, B or X throws a harpoon, Start pauses and Back opens this help. On a plain joystick the left fire button blows bubbles and the right one throws a harpoon. With one button, hold it for a moment to throw a harpoon, hold it with the stick down to pause and with the stick up for help. With two buttons, press both together. In menus the stick moves and the fire button chooses. To enter a name, up and down change the letter, left and right move, fire confirms.") },
-                    { head: qsTr("Pick up"),
-                      body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
-                    { head: qsTr("Watch out"),
-                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Sonar pings in the U-boat level: when the ring touches you, a torpedo follows. Mines hang on chains: a bubble sets one off, and the blast hurts enemies nearby, so lure them close. Depth charges sink in bursts. Nautilus: shoot it when it peeks out of its shell. Now and then a trawler crosses the level and drags its net along the sea floor: stay above the net, or the sea floor is swept clean of pearls and fish, and you with them.") },
-                    { head: qsTr("Bosses"),
-                      body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest, the kraken in the Deep and the U-boat at the end. Hit the U-boat on top, where its hatch is. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
-                    { head: qsTr("Treasure cave or wreck"),
-                      body: qsTr("Every level hides a cave or a sunken wreck in the sea floor, just behind a rock. Dive into it for a room full of pearls and a chest, but the air in there runs out: swim back out through the light on the left before the bar on top is empty.") }
-                ] : []
-                delegate: Column {
-                    required property var modelData
+            // The help screen: page 0 shows the controls, page 1 the story.
+            Item {
+                id: helpControls
+                objectName: "helpControls"
+                visible: root.mode === "help" && root.helpPage === 0
+                width: parent.width
+                height: visible ? helpColumns.implicitHeight : 0
+
+                Row {
+                    id: helpColumns
                     width: parent.width
-                    spacing: Theme.tightSpacing
-                    Text {
-                        width: parent.width
-                        color: "#ffcf4a"
-                        font.pointSize: Theme.fontNormal
-                        font.bold: true
-                        text: modelData.head
-                    }
-                    Text {
-                        width: parent.width
-                        color: "#eef4f7"
-                        font.pointSize: Theme.fontSmall
-                        wrapMode: Text.WordWrap
-                        text: modelData.body
+                    spacing: Theme.sectionSpacing
+                    Repeater {
+                        model: root.mode === "help" ? [
+                            { head: qsTr("Keyboard"), rows: [
+                                { keys: ["←", "↑", "→", "↓", "W", "A", "S", "D"], what: qsTr("Swim") },
+                                { keys: ["Space", "Z", "X"], what: qsTr("Bubbles") },
+                                { keys: ["C", "V"], what: qsTr("Harpoon (the count shows as xN)") },
+                                { keys: ["P", "Esc"], what: qsTr("Pause") },
+                                { keys: ["M"], what: qsTr("Sound") },
+                                { keys: ["F"], what: qsTr("Fullscreen") },
+                                { keys: ["?"], what: qsTr("Help") }
+                            ] },
+                            { head: qsTr("Joystick or gamepad"), rows: [
+                                { keys: ["Stick"], what: qsTr("Swim") },
+                                { keys: ["Left fire"], what: qsTr("Bubbles (gamepad: A)") },
+                                { keys: ["Right fire"], what: qsTr("Harpoon (gamepad: B or X)") },
+                                { keys: ["Start"], what: qsTr("Pause") },
+                                { keys: ["Back"], what: qsTr("Help") },
+                                { keys: ["Hold fire"], what: qsTr("One button: harpoon") },
+                                { keys: ["Fire", "↓"], what: qsTr("One button: pause") },
+                                { keys: ["Fire", "↑"], what: qsTr("One button: help") }
+                            ] }
+                        ] : []
+                        delegate: Column {
+                            required property var modelData
+                            width: (helpColumns.width - helpColumns.spacing) / 2
+                            spacing: Theme.tightSpacing
+                            Text {
+                                width: parent.width
+                                color: "#ffcf4a"
+                                font.pointSize: Theme.fontLarge
+                                font.bold: true
+                                text: modelData.head
+                            }
+                            Repeater {
+                                model: modelData.rows
+                                delegate: Column {
+                                    required property var modelData
+                                    width: parent.width
+                                    spacing: 2
+                                    Flow {
+                                        width: parent.width
+                                        spacing: 3
+                                        Repeater {
+                                            model: modelData.keys
+                                            delegate: Rectangle {
+                                                required property string modelData
+                                                width: Math.max(height, capLabel.implicitWidth + Theme.rowSpacing)
+                                                height: Theme.fontNormal * 1.7
+                                                radius: 3
+                                                color: "#24394a"
+                                                border.width: 2
+                                                border.color: "#eef4f7"
+                                                Text {
+                                                    id: capLabel
+                                                    anchors.centerIn: parent
+                                                    color: "#eef4f7"
+                                                    font.pointSize: Theme.fontNormal
+                                                    font.bold: true
+                                                    text: parent.modelData
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        color: "#eef4f7"
+                                        font.pointSize: Theme.fontSmall
+                                        wrapMode: Text.WordWrap
+                                        text: modelData.what
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+            }
+
+            Column {
+                objectName: "helpStory"
+                visible: root.mode === "help" && root.helpPage === 1
+                width: parent.width
+                spacing: Theme.tightSpacing
+                Repeater {
+                    model: root.mode === "help" ? [
+                        { head: qsTr("The goal"),
+                          body: qsTr("A little seabass swims through four seas. Collect pearls, keep your air up and avoid the enemies. Bubbles and harpoons are your weapons.") },
+                        { head: qsTr("1 Shallows"),
+                          body: qsTr("Sunlit sand, crabs and the first sharks. Boss: the orca.") },
+                        { head: qsTr("2 Kelp Forest"),
+                          body: qsTr("Tall kelp, anglers, squid and a sunken wreck. Boss: the haunted pirate ship.") },
+                        { head: qsTr("3 The Deep"),
+                          body: qsTr("Dark water and the nautilus. Boss: the kraken.") },
+                        { head: qsTr("4 The U-boat"),
+                          body: qsTr("Sonar, torpedoes, mines and depth charges. Boss: the U-boat. Hit it on top, at its hatch.") },
+                        { head: qsTr("Hidden treasure"),
+                          body: qsTr("Each level hides a cave or a wreck behind a rock. Dive in for pearls and a chest, but swim out before the time bar runs out.") },
+                        { head: qsTr("Pickups and harpoons"),
+                          body: qsTr("Shield takes one hit, Fin is faster, Magnet pulls pearls in, Air refills your breath, Rapid fires faster. A harpoon hurts as much as five bubbles.") },
+                        { head: qsTr("The trawler"),
+                          body: qsTr("Now and then a trawler drags its net along the sea floor. Stay above the net.") }
+                    ] : []
+                    delegate: Column {
+                        required property var modelData
+                        width: parent.width
+                        spacing: 1
+                        Text {
+                            width: parent.width
+                            color: "#ffcf4a"
+                            font.pointSize: Theme.fontNormal
+                            font.bold: true
+                            text: modelData.head
+                        }
+                        Text {
+                            width: parent.width
+                            color: "#eef4f7"
+                            font.pointSize: Theme.fontSmall
+                            wrapMode: Text.WordWrap
+                            text: modelData.body
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: root.mode === "help"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffcf4a"
+                font.pointSize: Theme.fontSmall
+                text: root.helpPage === 0 ? qsTr("Right or Enter: the story   Esc: back")
+                                          : qsTr("Left: controls   Esc or Enter: back")
             }
 
             // The name of a new high score.
@@ -1457,7 +1570,7 @@ FocusScope {
                 text: qsTr("No scores yet")
             }
             Text {
-                visible: root.mode === "scores" || root.mode === "over" || root.mode === "won" || root.mode === "help"
+                visible: root.mode === "scores" || root.mode === "over" || root.mode === "won"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 color: "#ffcf4a"
@@ -1534,7 +1647,12 @@ FocusScope {
             else if (name === "help") { showHelp() }
             else if (name === "back") { jobFailed || jobDone ? leave() : toTitle() }
         } else if (mode === "help") {
-            if (name === "choose" || name === "back" || name === "help" || name === "pause") { closeHelp() }
+            if (name === "back") { closeHelp() }
+            else if (name === "left") { helpPage = 0 }
+            else if (name === "right") { helpPage = 1 }
+            else if (name === "choose" || name === "help" || name === "pause") {
+                if (helpPage === 0) { helpPage = 1 } else { closeHelp() }
+            }
         } else if (mode === "title") {
             if (name === "up") { selected = (selected + menuItems.length - 1) % menuItems.length }
             else if (name === "down") { selected = (selected + 1) % menuItems.length }
@@ -1586,7 +1704,12 @@ FocusScope {
         }
         const question = k === Qt.Key_Question || k === Qt.Key_F1 || event.text === "?"
         if (mode === "help") {
-            if (question || k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Escape || k === Qt.Key_Space) { closeHelp() }
+            if (k === Qt.Key_Escape) { closeHelp() }
+            else if (k === Qt.Key_Left) { helpPage = 0 }
+            else if (k === Qt.Key_Right) { helpPage = 1 }
+            else if (question || k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) {
+                if (helpPage === 0) { helpPage = 1 } else { closeHelp() }
+            }
             event.accepted = true
             return
         }
