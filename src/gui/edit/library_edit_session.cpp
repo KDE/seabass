@@ -11,6 +11,7 @@
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 
+#include <QDir>
 #include <QPointer>
 #include <QTimer>
 #include <QUrl>
@@ -2797,7 +2798,7 @@ QString LibraryEditSession::stickRoot() const
     const QString &catalog = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
     // normal: ".../PIONEER/" has the same root as ".../PIONEER".
     return catalog.isEmpty() ? QString()
-                             : QString::fromStdString(infrastructure::paths::normalStickRootForCatalogPath(catalog.toStdString()));
+                             : qtPathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(catalog.toStdString()));
 }
 
 QString LibraryEditSession::notTheStickReason()
@@ -2826,7 +2827,7 @@ QString LibraryEditSession::notTheStickReason()
     }
     return QStringLiteral("The stick at %1 is not %2 any more: another stick is there now. Nothing was written. "
                           "Discard these changes and open the stick that is there from the stick list.")
-        .arg(root, m_stickLabel.isEmpty() ? QStringLiteral("the one these changes were made on") : "USB Stick " + m_stickLabel);
+        .arg(QDir::toNativeSeparators(root), m_stickLabel.isEmpty() ? QStringLiteral("the one these changes were made on") : "USB Stick " + m_stickLabel);
 }
 
 void LibraryEditSession::reverifyReturn()
