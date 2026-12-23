@@ -324,7 +324,9 @@ int main(int argc, char **argv)
         // path fails past MAX_PATH before the fingerprint is reached); the
         // fingerprint gets the plain path, as Seabass names files.
         const fs::path top = fs::absolute(scratch) / "fourteen";
-        fs::remove_all(seabass::infrastructure::longPathSafe(top));
+        // Not remove_all(): `top` is short, so longPathSafe() leaves it as it
+        // is, and on Windows remove_all() then stops at the long names below.
+        seabass::infrastructure::removeTreeBestEffort(top);
         fs::path dir = top;
         while (pathToUtf8(dir).size() < 280) {
             dir /= std::string(40, 'd');
@@ -340,7 +342,7 @@ int main(int argc, char **argv)
         wal += "-wal";
         write(seabass::infrastructure::longPathSafe(wal), "frames");
         check(verdictOf(after, file) == Verdict::Changed, "14: its -wal is seen");
-        fs::remove_all(seabass::infrastructure::longPathSafe(top));
+        seabass::infrastructure::removeTreeBestEffort(top);
         std::cout << "case 14 (a long path) OK\n";
     }
 
