@@ -499,6 +499,9 @@ private:
         std::set<std::string> ids;               // their record ids, all in the note
         std::set<std::string> allowedIds;        // what else the note may name
         CarryOnStamps stamps;                    // its files, as it last saw them
+        // The first half's fingerprints of files this save wrote too: its
+        // put-back brings them back to that content (#413).
+        UndoFingerprints fingerprints;
     };
     std::optional<CutOffSave> m_cutOff;
     // m_lastBackups that are no part of m_cutOff (a first half's): after a

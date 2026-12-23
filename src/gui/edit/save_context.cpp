@@ -130,7 +130,7 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
     // Its size and time as it is in place now: a write that does not go
     // through Seabass's writers afterwards moves them, and the undo then
     // reads the file back rather than trust these bytes.
-    WrittenFile written{whole, ends, 0, {}};
+    WrittenFile written{whole, ends, 0, {}, path};
     std::error_code ec;
     const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
     written.size = fs::file_size(file, ec);
@@ -144,6 +144,12 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
         return;
     }
     m_written.insert_or_assign(key, std::move(written));
+}
+
+void SaveContext::forgetWrittenFile(const std::string &path)
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_written.erase(application::normalizedPathKey(path));
 }
 
 std::optional<SaveContext::WrittenFile> SaveContext::writtenFile(const std::string &path) const
@@ -162,6 +168,29 @@ infrastructure::DurableWriteObserver *SaveContext::writeObserver()
         m_writeObserver = std::make_unique<SaveWriteObserver>(*this);
     }
     return m_writeObserver.get();
+}
+
+std::map<std::string, std::filesystem::file_time_type> SaveContext::writtenTimes() const
+{
+    const std::lock_guard lock(m_writtenLock);
+    std::map<std::string, std::filesystem::file_time_type> times;
+    for (const auto &[key, file] : m_written) {
+        std::error_code ec;
+        const fs::file_time_type now = fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(file.path)), ec);
+        if (!ec) {
+            times.emplace(key, now);
+        }
+    }
+    return times;
+}
+
+std::vector<SaveContext::PutBackTime> SaveContext::putBackTimes() const
+{
+    std::vector<PutBackTime> times;
+    for (const auto &[key, time] : m_putBackTimes) {
+        times.push_back(time);
+    }
+    return times;
 }
 
 void SaveContext::noteRecordFiles(const std::vector<std::string> &files)
@@ -1477,6 +1506,8 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
 void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label)
 {
     joinUndoCopy();
+    forgetWrittenFile(from);
+    forgetWrittenFile(to);
     std::error_code sizeEc;
     const std::uintmax_t size = fs::file_size(pathFromUtf8(from), sizeEc);
     if (sizeEc) {
@@ -1657,6 +1688,8 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
             std::error_code moveEc;
             if (!infrastructure::retryWhileOpen(it->to, [&] {
                     fs::rename(to, from, moveEc);
+                    forgetWrittenFile(it->from);
+                    forgetWrittenFile(it->to);
                     return !moveEc;
                 })) {
                 error = QStringLiteral("could not move %1 back to %2%3: %4")
@@ -1894,6 +1927,13 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
         const fs::path memberPath = infrastructure::longPathSafe(pathFromUtf8(member));
         std::error_code ec;
         const bool isFile = fs::is_regular_file(memberPath, ec);
+        if (isFile) {
+            std::error_code timeEc;
+            const fs::file_time_type before = fs::last_write_time(memberPath, timeEc);
+            if (!timeEc) {
+                checkpoint.before = before;
+            }
+        }
         if (!isFile) {
             // No copy is recorded as "was not there", and a rollback removes
             // what has none. So "not a file" has to really be "nothing
@@ -2260,6 +2300,10 @@ CarryOnStamps SaveContext::carryOnStamps() const
 
 void SaveContext::noteOwnPutBack(const std::string &path, const std::string &from)
 {
+    // A removal; a copy put back was noted by its writer just now.
+    if (from.empty()) {
+        forgetWrittenFile(path);
+    }
     if (!isScratchCopy(path)) {
         const std::string key = application::normalizedPathKey(path);
         restampForCarryOn(key);
@@ -2556,6 +2600,17 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             noteOwnPutBack(it->original, it->copy);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
+            if (it->before) {
+                std::error_code timeEc;
+                const fs::file_time_type after =
+                    fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(it->original)), timeEc);
+                if (!timeEc) {
+                    // The first time before this save, the last one after.
+                    const auto [kept, isNew] = m_putBackTimes.try_emplace(
+                        application::normalizedPathKey(it->original), PutBackTime{it->original, *it->before, after});
+                    kept->second.after = after;
+                }
+            }
         } catch (const std::exception &e) {
             // Changed in the wait of this very put-back.
             if (changedByOthers(it->original)) {

@@ -163,14 +163,33 @@ public:
         std::string ends;
         std::uintmax_t size = 0;
         std::filesystem::file_time_type modified{};
+        std::string path;
     };
+    // A file this save removed or moved, its bytes no longer what was
+    // noted: the end of the save reads it as it is.
+    void forgetWrittenFile(const std::string &path);
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
     std::optional<WrittenFile> writtenFile(const std::string &path) const;
+    // Every file noted written, by normalizedPathKey, with its time as
+    // it is now (asked at the end of the save, under its lock: a restore
+    // puts a file's recorded time back after writing it).
+    std::map<std::string, std::filesystem::file_time_type> writtenTimes() const;
     // Told every durable write of the thread the save runs on.
     infrastructure::DurableWriteObserver *writeObserver();
     // Every file this save's records name (copied, noted absent, moved
     // from or to), in the order first named, from memory.
     const std::vector<std::string> &recordFiles() const { return m_recordFiles; }
+    // Each file a rollback copied back as it was: its time before this save
+    // first wrote it, and its time once put back (a copy has a new one).
+    // The bytes are those of `before`, so Undo Last Save of an earlier save
+    // may take the new time for the old (#413).
+    struct PutBackTime
+    {
+        std::string path;
+        std::filesystem::file_time_type before{};
+        std::filesystem::file_time_type after{};
+    };
+    std::vector<PutBackTime> putBackTimes() const;
 
     application::OperationLog &log();
     application::BackupStore &backupStore();
@@ -908,6 +927,7 @@ private:
     mutable std::mutex m_writtenLock;
     std::map<std::string, WrittenFile> m_written;  // by normalizedPathKey
     std::unique_ptr<infrastructure::DurableWriteObserver> m_writeObserver;
+    std::map<std::string, PutBackTime> m_putBackTimes;  // by normalizedPathKey
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
@@ -969,6 +989,8 @@ private:
         bool asUndoCopyBegan = false;
         // Of all the copy holds, once asked for; empty when it did not read.
         std::optional<std::string> copyHash;
+        // The file's time when the copy was taken, before this save wrote it.
+        std::optional<std::filesystem::file_time_type> before;
     };
     // Puts every checkpoint in `checkpoints` back, newest first, the
     // cue-origins files after all others: copies over, files that did not

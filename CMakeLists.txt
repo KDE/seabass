@@ -4913,7 +4913,7 @@ if(TARGET seabass_edit)
     # A save cut off by a pulled stick, then Save again: the half-write is put back first (#232 S5).
     add_executable(carry_on_interrupted_save_test tests/carry_on_interrupted_save_test.cpp)
     target_include_directories(carry_on_interrupted_save_test PRIVATE src tests)
-    target_link_libraries(carry_on_interrupted_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    target_link_libraries(carry_on_interrupted_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     add_test(NAME carry_on_interrupted_save_test COMMAND carry_on_interrupted_save_test)
     set_tests_properties(carry_on_interrupted_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
     set_tests_properties(cleanup_prune_stale_backups_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")

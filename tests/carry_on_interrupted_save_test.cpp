@@ -62,6 +62,8 @@
 //   empty, not a file) is not a note gone: refused, nothing written, Carry
 //   On kept, and carried on once the note reads again.
 
+#include <sqlite3.h>
+
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QSignalSpy>
@@ -202,6 +204,102 @@ private:
     QString m_id;
     bool m_reshapesTree;
     std::vector<std::string> m_creates;
+};
+
+// SQL run on a real database in rollback mode, as a player or Engine
+// writes one: in place, the file's first page counting the commit.
+bool runSql(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    bool ok = sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK
+              && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(handle);
+    return ok;
+}
+
+// A save that writes a database in place (#413): one row added, then,
+// with `fail`, the change fails and the save goes back whole.
+class DatabaseChange : public PendingChange
+{
+public:
+    DatabaseChange(fs::path db, std::string row, bool fail) : m_db(std::move(db)), m_row(std::move(row)), m_fail(fail) {}
+    QString id() const override { return QStringLiteral("test:database"); }
+    QString description() const override { return QStringLiteral("add a row"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        const std::string db = pathToUtf8(m_db);
+        return {{db, "carry-on-test"}, {db + "-journal", "carry-on-test", true}};
+    }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        if (!runSql(m_db, "INSERT INTO t VALUES ('" + m_row + "')")) {
+            return ChangeOutcome::failure(QStringLiteral("could not write the database"));
+        }
+        if (m_fail) {
+            return ChangeOutcome::failure(QStringLiteral("the second save failed on purpose"));
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    fs::path m_db;
+    std::string m_row;
+    bool m_fail;
+};
+
+// One half of a click (case 22): a row added to a database in place,
+// then a line to each text file. With `pullAfterRow` the stick goes after
+// the row, once; run again (Carry On), the row is added again only with
+// `rowAgain`.
+class HalfChange : public PendingChange
+{
+public:
+    HalfChange(QString id, bool secondHalf, fs::path db, std::vector<std::string> texts, bool pullAfterRow, bool rowAgain)
+        : m_id(std::move(id)), m_secondHalf(secondHalf), m_db(std::move(db)), m_texts(std::move(texts)),
+          m_pullAfterRow(pullAfterRow), m_rowAgain(rowAgain)
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("a half"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    bool reshapesPlaylistTree() const override { return m_secondHalf; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        const std::string db = pathToUtf8(m_db);
+        std::vector<BackupTarget> targets{{db, "carry-on-test"}, {db + "-journal", "carry-on-test", true}};
+        for (const auto &file : m_texts) {
+            targets.push_back({file, "carry-on-test"});
+        }
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        if ((m_runs++ == 0 || m_rowAgain) && !runSql(m_db, "INSERT INTO t VALUES ('" + m_id.toStdString() + "')")) {
+            return ChangeOutcome::failure(QStringLiteral("could not write the database"));
+        }
+        if (m_pullAfterRow) {
+            m_pullAfterRow = false;
+            pulled = true;
+        }
+        for (const auto &file : m_texts) {
+            if (!infrastructure::writeFileDurablyAtomic(file, read(pathFromUtf8(file)) + Line)) {
+                return ChangeOutcome::failure(QStringLiteral("could not write ") + QString::fromStdString(file));
+            }
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+    bool m_secondHalf;
+    fs::path m_db;
+    std::vector<std::string> m_texts;
+    bool m_pullAfterRow;
+    bool m_rowAgain;
+    int m_runs = 0;
 };
 
 // A save of another stick that copies tracks with their analysis from
@@ -1688,6 +1786,48 @@ int main(int argc, char **argv)
             check(stick->lines() == std::vector<int>{1, 1, 1}, "case 19g: nothing restored");
             std::cout << "case 19g (no fingerprint on a finished save: refused) done\n";
         }
+        // 19i/19j. A later save that failed and went back whole put the
+        //      database back with the bytes the last save left, under a new
+        //      time. Undo Last Save of that save still undoes (19i), unless
+        //      a player wrote the database before the failed save (19j).
+        for (const bool playerWrote : {false, true}) {
+            const char *name = playerWrote ? "nineteen-j" : "nineteen-i";
+            const std::string what = playerWrote ? "case 19j" : "case 19i";
+            Stick stick(scratch / name);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  what + ": a database made");
+            const std::string beforeSave = read(db);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<DatabaseChange>(db, "the save", false));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty(), what + ": saved");
+            if (playerWrote) {
+                check(runSql(db, "INSERT INTO t VALUES ('a play')"), what + ": a player wrote");
+            }
+            const std::string leftBefore = read(db);
+            // The put-back's time then lies past FAT's two seconds.
+            std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            session->stage(std::make_unique<DatabaseChange>(db, "the failed save", true));
+            session->save();
+            const QString failed = finishOne(finished).value("error").toString();
+            check(failed.contains(QStringLiteral("the second save failed on purpose")) && read(db) == leftBefore
+                      && session->canUndo() && !session->interruptedSave(),
+                  what + ": the second save failed and went back whole: " + failed.toStdString());
+            session->discard();
+            const QString error = undo(session).value("error").toString();
+            if (!playerWrote) {
+                check(error.isEmpty() && read(db) == beforeSave, what + ": undone: " + error.toStdString());
+            } else {
+                check(error.contains(QStringLiteral("has changed since that save")) && read(db) == leftBefore,
+                      what + ": the player's write: refused, nothing restored: " + error.toStdString());
+            }
+            std::cout << what << (playerWrote ? " (a player wrote, a later save failed: refused)"
+                                              : " (a later save failed and went back whole: undone)")
+                      << " done\n";
+        }
         // 19h. Cancel while the press compares the stick: nothing restored,
         //      the offer stays, and the next press undoes.
         {
@@ -1822,6 +1962,61 @@ int main(int argc, char **argv)
         check(fs::exists(song) && stick->lines() == std::vector<int>{1, 1, 1}, "case 21b: nothing restored");
         fs::remove(source);
         std::cout << "case 21b (a song's tag rewritten: refused) done\n";
+    }
+
+    // ---- 22. Undo Last Save after Carry On, halves with other files (#413) ----------------------------
+    // The first half writes a file of its own and the database; the second
+    // half the database again and a file of its own, and is cut off after
+    // the database. Carry On puts the second half's files back and saves
+    // it again. Undo Last Save then takes the stick back to before the
+    // click: the first half's fingerprints survive the put-back (22), the
+    // database as the resumed save wrote it again counts (22b), and a file
+    // only the first half wrote, changed while the stick was out, refuses
+    // (22c).
+    for (const char *variant : {"22", "22b", "22c"}) {
+        const std::string what = std::string("case ") + variant;
+        const bool rowAgain = std::string(variant) == "22b";
+        const bool playerWrote = std::string(variant) == "22c";
+        Stick stick(scratch / (std::string("twenty-two-") + variant));
+        const fs::path db = stick.engine / "Database2" / "m.db";
+        check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+              what + ": a database made");
+        const std::string dbBefore = read(db);
+        const fs::path own = stick.pioneer / "rekordbox" / "first-half-only";
+        write(own, Before);
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-22-") + QString::fromLatin1(variant), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<HalfChange>(QStringLiteral("test:22-first"), false, db,
+                                                    std::vector<std::string>{pathToUtf8(own)}, false, false));
+        session->stage(std::make_unique<HalfChange>(QStringLiteral("test:22-second"), true, db,
+                                                    std::vector<std::string>{pathToUtf8(stick.standIns[0])}, true,
+                                                    rowAgain));
+        session->save();
+        const QVariantMap cut = finishOne(finished);
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        check(!cut.value("error").toString().isEmpty() && session->interruptedSave() && read(own) == Before + Line,
+              what + ": the first half is in, the second cut off");
+        if (playerWrote) {
+            write(own, Before + Line + "a play written by a player\n");
+        }
+        pulled = false;
+        // The put-back's time then lies past FAT's two seconds.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        const QString carried = carryOn(session).value("error").toString();
+        check(carried.isEmpty() && session->pendingCount() == 0 && read(stick.standIns[0]) == Before + Line,
+              what + ": Carry On saves the second half: " + carried.toStdString());
+        const QString error = undo(session).value("error").toString();
+        if (!playerWrote) {
+            check(error.isEmpty() && read(own) == Before && read(db) == dbBefore && stick.asBefore(),
+                  what + ": Undo Last Save takes back the click: " + error.toStdString());
+        } else {
+            check(error.contains(QStringLiteral("the rekordbox library on USB Stick S5 has changed since that save"))
+                      && read(own) == Before + Line + "a play written by a player\n",
+                  what + ": the first half's file changed while the stick was out: refused: " + error.toStdString());
+        }
+        std::cout << what << " (Undo after Carry On, halves with other files) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

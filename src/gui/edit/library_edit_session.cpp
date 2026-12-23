@@ -1719,11 +1719,40 @@ void LibraryEditSession::onSaveFinished()
                 m_undoFingerprints.insert_or_assign(key, it->second);
             } else {
                 // Nothing vouches for it: the undo refuses as "cannot tell".
+                // A cut-off second half keeps the first half's: Carry On's
+                // put-back brings the file back to it.
+                if (const auto had = m_undoFingerprints.find(key); cutOffSave && had != m_undoFingerprints.end()) {
+                    cutOffSave->fingerprints.try_emplace(key, had->second);
+                }
                 m_undoFingerprints.erase(key);
             }
         }
     };
-    if (undoRan && finished) {
+    // A rollback that copied a file back put the bytes it had before this
+    // save there with a new time. A fingerprint whose time is that from
+    // before this save moves with it; one with another time (a player
+    // wrote the file before this save) stays, and refuses as it should.
+    for (const SaveContext::PutBackTime &time : result.putBackTimes) {
+        const auto it = m_undoFingerprints.find(application::normalizedPathKey(time.path));
+        if (it != m_undoFingerprints.end() && it->second.present
+            && (it->second.modified == time.before || infrastructure::onlyAZoneShift(it->second.modified, time.before))) {
+            it->second.modified = time.after;
+        }
+    }
+    if (undoRan && finished && m_carryOn == CarryOn::Restoring && m_cutOff && !result.cancelled) {
+        // Carry On put the cut-off half's files back as the first half left
+        // them: the first half's fingerprints stand (not fresh ones, which
+        // would take in what a player wrote to the first half's files
+        // while the stick was out), those of files both halves wrote with
+        // the time of the put-back. The save that follows adds its own.
+        for (auto [key, fingerprint] : m_cutOff->fingerprints) {
+            if (const auto written = result.writtenTimes.find(key);
+                fingerprint.present && written != result.writtenTimes.end()) {
+                fingerprint.modified = written->second;
+            }
+            m_undoFingerprints.insert_or_assign(key, fingerprint);
+        }
+    } else if (undoRan && finished) {
         m_lastBackups.clear();
         m_undoFingerprints.clear();
     } else if (result.undoNewerWork) {

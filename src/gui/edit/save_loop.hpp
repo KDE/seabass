@@ -37,6 +37,10 @@ struct SaveLoopResult
     // Every file the records of this save name, finished or not: a save
     // that did not finish leaves them as nothing vouches for.
     std::vector<std::string> recordFiles;
+    // SaveContext::putBackTimes(): a failed save's rollback.
+    std::vector<SaveContext::PutBackTime> putBackTimes;
+    // SaveContext::writtenTimes().
+    std::map<std::string, std::filesystem::file_time_type> writtenTimes;
     // In order; a change here is settled: fully on the stick, or skipped.
     // Either way it leaves the pending list, since there is nothing left of
     // it to retry.
