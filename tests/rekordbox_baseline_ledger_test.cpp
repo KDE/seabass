@@ -38,6 +38,11 @@
 // 10. A rekordbox playlist whose save leaves the record unreadable: the
 //    save stands with a warning that names the badge the stick may show
 //    ("Record out of date"). Undo puts the record back byte for byte.
+// 11. Whether the record is there cannot be told: warned, not written over.
+// 12. Engine's database unreadable when the save looks at the import level:
+//    warned, the save stands.
+// 13. export.pdb unreadable then, after an Engine-only save: warned without
+//    claiming that export.pdb changed.
 
 #include <QCoreApplication>
 
@@ -143,6 +148,52 @@ public:
 
 private:
     fs::path m_record;
+};
+
+// A rekordbox playlist whose apply damages Engine's m.db once it has
+// landed: the save's look at the import level afterwards cannot read it.
+class SpoilEnginePlaylist : public CreatePlaylistChange
+{
+public:
+    SpoilEnginePlaylist(const QString &rekordbox, const QString &engine, fs::path db)
+        : CreatePlaylistChange(rekordbox, engine, "Made in Seabass", QStringList{QStringLiteral("rekordbox")})
+        , m_db(std::move(db))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CreatePlaylistChange::apply(ctx);
+        std::ofstream(m_db, std::ios::binary | std::ios::trunc) << std::string(4096, 'x');
+        return outcome;
+    }
+    QString playlistEdited() const override { return {}; }
+
+private:
+    fs::path m_db;
+};
+
+// An Engine-only playlist that leaves a folder in export.pdb's place once
+// it has landed: the import level cannot be read, and this save never
+// touched export.pdb.
+class SpoilPdbEnginePlaylist : public CreatePlaylistChange
+{
+public:
+    SpoilPdbEnginePlaylist(const QString &rekordbox, const QString &engine)
+        : CreatePlaylistChange(rekordbox, engine, "Made in Seabass", QStringList{QStringLiteral("engine")})
+        , m_pdb(pathFromQString(rekordbox) / "rekordbox" / "export.pdb")
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CreatePlaylistChange::apply(ctx);
+        fs::remove(m_pdb);
+        fs::create_directory(m_pdb);
+        return outcome;
+    }
+    QString playlistEdited() const override { return {}; }
+
+private:
+    fs::path m_pdb;
 };
 
 void reportError(const SaveLoopResult &result, const char *what)
@@ -394,6 +445,55 @@ int main(int argc, char **argv)
         // up front, before the change spoilt it: Undo puts it back.
         assert(testing::fileBytes(testing::baselineFileOf(p.stick)) == p.bytes && "Undo restores the record");
         std::cout << "case 10 (record unreadable after a playlist save: warned, Undo restores it) OK\n";
+    }
+
+#ifndef _WIN32
+    // 11. Whether the record is there cannot be told (a link that loops):
+    //     not taken for no record. The save that moves export.pdb says the
+    //     record could not be moved on, and writes nothing over it.
+    {
+        const Planted p = plantedStick(fixture, "ledger_record_unlookable", testing::FixtureSequence);
+        const fs::path record = testing::baselineFileOf(p.stick);
+        fs::remove(record);
+        fs::create_symlink(record.filename(), record);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        std::cout << "  warning: " << saved.warning.toStdString() << "\n";
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
+        assert(saved.warning.contains(QStringLiteral("could not be moved on with this save")));
+        assert(fs::is_symlink(record) && "nothing written over it");
+        fs::remove(record);
+        std::cout << "case 11 (a record that cannot be looked at: warned, not written over) OK\n";
+    }
+#endif
+
+    // 12. Engine's m.db cannot be read when the save looks at the import
+    //     level after export.pdb moved: said, the save stands.
+    {
+        const Planted p = plantedStick(fixture, "ledger_engine_unreadable", testing::FixtureSequence);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<SpoilEnginePlaylist>(p.stick.pioneerPath(), p.stick.enginePath(), pathFromUtf8(p.stick.db))},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        std::cout << "  error: " << saved.error.toStdString() << "\n  warning: " << saved.warning.toStdString() << "\n";
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
+        assert(saved.warning.contains(QStringLiteral("could not check whether Engine and the rekordbox library still match")));
+        std::cout << "case 12 (Engine unreadable at the import-level look: warned, the save stands) OK\n";
+    }
+
+    // 13. An Engine-only save on a stick whose export.pdb cannot be read
+    //     afterwards: said without claiming that export.pdb changed.
+    {
+        const Planted p = plantedStick(fixture, "ledger_pdb_unreadable", testing::FixtureSequence);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<SpoilPdbEnginePlaylist>(p.stick.pioneerPath(), p.stick.enginePath())},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        std::cout << "  error: " << saved.error.toStdString() << "\n  warning: " << saved.warning.toStdString() << "\n";
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
+        assert(saved.warning.contains(QStringLiteral("could not check whether Engine and the rekordbox library still match")));
+        assert(!saved.warning.contains(QStringLiteral("export.pdb changed")));
+        std::cout << "case 13 (export.pdb unreadable after an Engine-only save: warned, no change claimed) OK\n";
     }
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";

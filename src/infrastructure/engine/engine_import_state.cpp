@@ -6,6 +6,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <sqlite3.h>
@@ -35,16 +36,22 @@ fs::path engineDatabase(const std::string &engineLibraryPath)
 // the sequence the whole file is stamped with. Read by hand rather than
 // through the kaitai parser, which walks every table page to answer a
 // question that lives in the first 24 bytes.
-std::optional<std::uint64_t> librarySequenceOf(const std::string &pioneerPath)
+// A file that is there and cannot be read says so in `error`: it is not
+// a stick without a rekordbox library.
+std::optional<std::uint64_t> librarySequenceOf(const std::string &pioneerPath, std::string &error)
 {
     const fs::path pdb = pathFromUtf8(pioneerPath) / "rekordbox" / "export.pdb";
-    std::ifstream in(pdb, std::ios::binary);
-    if (!in) {
+    std::error_code ec;
+    if (!existsAsWindowsSaysIt(pdb, ec) && !ec) {
         return std::nullopt;
     }
+    std::ifstream in(pdb, std::ios::binary);
     std::array<std::uint32_t, 6> header{};
-    in.read(reinterpret_cast<char *>(header.data()), sizeof(header));
-    if (in.gcount() != static_cast<std::streamsize>(sizeof(header))) {
+    if (in) {
+        in.read(reinterpret_cast<char *>(header.data()), sizeof(header));
+    }
+    if (ec || !in || in.gcount() != static_cast<std::streamsize>(sizeof(header))) {
+        error = "could not read export.pdb's sequence" + (ec ? ": " + ec.message() : std::string());
         return std::nullopt;
     }
     return header[5];
@@ -56,12 +63,27 @@ RekordboxImportState readRekordboxImportState(const std::string &engineLibraryPa
                                                ReadFor purpose)
 {
     RekordboxImportState state;
-    std::error_code ec;
-    state.hasEngineLibrary = !engineLibraryPath.empty() && fs::is_regular_file(engineDatabase(engineLibraryPath), ec);
-    const auto sequence = pioneerPath.empty() ? std::nullopt : librarySequenceOf(pioneerPath);
+    const auto sequence = pioneerPath.empty() ? std::nullopt : librarySequenceOf(pioneerPath, state.error);
     state.hasRekordboxLibrary = sequence.has_value();
+    state.rekordboxLibraryUnreadable = !state.error.empty();
     state.librarySequence = sequence.value_or(0);
-    if (!state.hasEngineLibrary) {
+    if (engineLibraryPath.empty()) {
+        return state;
+    }
+    // Only a database that is not there is no Engine library: one that
+    // cannot be looked at, or is not a file, is a library not read.
+    std::error_code ec;
+    const fs::path database = engineDatabase(engineLibraryPath);
+    const bool there = existsAsWindowsSaysIt(database, ec);
+    if (!there && !ec) {
+        return state;
+    }
+    state.hasEngineLibrary = true;
+    if (ec || !fs::is_regular_file(database, ec)) {
+        state.error = "could not read the Engine database: " + (ec ? ec.message() : std::string("m.db is not a file"));
+        return state;
+    }
+    if (!state.error.empty()) {
         return state;
     }
     // A journal a pulled stick left is rolled back on the stick first,
@@ -100,11 +122,12 @@ RekordboxImportState readRekordboxImportState(const std::string &engineLibraryPa
         return state;
     }
     // No busy timeout: SyncController reads this on the main thread.
-    // A lock (another connection writing) or a journal still pending is a
-    // read that failed, not a library without this column.
+    // Only a schema without the column (a plain SQLITE_ERROR from prepare)
+    // or no Information row is a library this app cannot reason about;
+    // anything else (a lock, a damaged or unreadable file) is a read that
+    // failed, said as one.
     const auto failedToRead = [&state, handle](int code) {
-        const int primary = code & 0xff;
-        if (primary != SQLITE_BUSY && primary != SQLITE_LOCKED && primary != SQLITE_READONLY) {
+        if (code == SQLITE_ERROR || code == SQLITE_DONE) {
             return false;
         }
         state.error = std::string("could not read the Engine database: ") + sqlite3_errmsg(handle);
@@ -120,9 +143,10 @@ RekordboxImportState readRekordboxImportState(const std::string &engineLibraryPa
                            "SELECT lastRekordBoxLibraryImportReadCounter FROM Information ORDER BY id LIMIT 1;", -1,
                            &stmt, nullptr)
         == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int stepped = sqlite3_step(stmt);
+        if (stepped == SQLITE_ROW) {
             state.engineCounter = static_cast<std::uint64_t>(sqlite3_column_int64(stmt, 0));
-        } else if (!failedToRead(sqlite3_extended_errcode(handle))) {
+        } else if (!failedToRead(stepped == SQLITE_DONE ? SQLITE_DONE : sqlite3_extended_errcode(handle))) {
             // No Information row is an Engine library this app cannot
             // reason about, not a finding to report.
             state.hasEngineLibrary = false;

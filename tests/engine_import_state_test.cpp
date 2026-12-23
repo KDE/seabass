@@ -177,6 +177,40 @@ int main()
         std::cout << "case 6 (a writer mid-commit is not a pulled stick) OK\n";
     }
 
+    // 7. A library that is there and cannot be read is a read that failed,
+    //    never "no library": a folder in m.db's place, a damaged m.db, and
+    //    a folder in export.pdb's place. Truly absent ones stay silent.
+    {
+        const auto said = [](const char *what, const RekordboxImportState &state) {
+            std::cout << "  " << what << ": engine " << state.hasEngineLibrary << " rekordbox " << state.hasRekordboxLibrary
+                      << " unreadable " << state.rekordboxLibraryUnreadable << " error '" << state.error << "'\n";
+        };
+        const fs::path folderLibrary = root / "folder" / "Engine Library";
+        fs::create_directories(folderLibrary / "Database2" / "m.db" / "in the way");
+        const auto folder = readRekordboxImportState(seabass::pathToUtf8(folderLibrary), seabass::pathToUtf8(pioneer));
+        said("m.db a folder", folder);
+        assert(folder.hasEngineLibrary && !folder.error.empty() && !folder.playerWillOfferImport());
+
+        const fs::path damagedLibrary = root / "damaged" / "Engine Library";
+        fs::create_directories(damagedLibrary / "Database2");
+        std::ofstream(damagedLibrary / "Database2" / "m.db", std::ios::binary) << std::string(4096, 'x');
+        const auto damaged = readRekordboxImportState(seabass::pathToUtf8(damagedLibrary), seabass::pathToUtf8(pioneer));
+        said("m.db damaged", damaged);
+        assert(damaged.hasEngineLibrary && !damaged.error.empty() && !damaged.playerWillOfferImport());
+
+        const fs::path folderPioneer = root / "folder" / "PIONEER";
+        fs::create_directories(folderPioneer / "rekordbox" / "export.pdb" / "in the way");
+        const auto pdb = readRekordboxImportState(seabass::pathToUtf8(library), seabass::pathToUtf8(folderPioneer));
+        said("export.pdb a folder", pdb);
+        assert(pdb.rekordboxLibraryUnreadable && !pdb.hasRekordboxLibrary && !pdb.error.empty()
+               && !pdb.playerWillOfferImport());
+
+        const auto absent = readRekordboxImportState(seabass::pathToUtf8(root / "nowhere"), seabass::pathToUtf8(root / "nowhere"));
+        assert(!absent.hasEngineLibrary && !absent.hasRekordboxLibrary && !absent.rekordboxLibraryUnreadable
+               && absent.error.empty());
+        std::cout << "case 7 (a library that cannot be read is said, not taken for none) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "engine_import_state_test: all cases passed\n";
     return 0;

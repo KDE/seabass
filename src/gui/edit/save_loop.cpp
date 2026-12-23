@@ -86,6 +86,8 @@ QString keepImportLevel(SaveContext &ctx, bool wanted)
                                                                          rekordbox ? rekordbox->writeRoot()
                                                                                    : rekordboxPath,
                                                                          infrastructure::ReadFor::Writing);
+    // Not read: settleImportLevel() looks again at the end, and says so if
+    // it still cannot.
     if (!after.hasEngineLibrary || !after.hasRekordboxLibrary || !after.error.empty() || importLevel(after)) {
         return {};
     }
@@ -125,6 +127,17 @@ QString settleImportLevel(SaveContext &ctx)
     const auto now = infrastructure::engine::readRekordboxImportState(ctx.enginePath().toStdString(),
                                                                        ctx.rekordboxPath().toStdString(),
                                                                        infrastructure::ReadFor::Writing);
+    // A library that is there and cannot be read is said, never taken for
+    // none: the player may then offer an import over the Engine side. One
+    // truly absent has no prompt to keep quiet.
+    if (!now.error.empty() && now.hasEngineLibrary && (now.hasRekordboxLibrary || now.rekordboxLibraryUnreadable)) {
+        ctx.log().record("engine import counter: could not be checked after the save: " + now.error);
+        // This save need not have moved export.pdb: said so it holds either way.
+        return QStringLiteral("Seabass could not check whether Engine and the rekordbox library still match after this "
+                              "save (%1), so a Denon player may offer to import the rekordbox library over the Engine "
+                              "one. Choose No there, and look at Library Health")
+            .arg(QString::fromStdString(now.error));
+    }
     if (!now.hasEngineLibrary || !now.hasRekordboxLibrary || !now.error.empty() || importLevel(now)) {
         return {};
     }

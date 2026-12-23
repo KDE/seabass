@@ -40,6 +40,8 @@ struct RekordboxImportState
 {
     bool hasEngineLibrary = false;
     bool hasRekordboxLibrary = false;
+    // export.pdb is there and could not be read (`error` says why).
+    bool rekordboxLibraryUnreadable = false;
     std::uint64_t engineCounter = 0;   // what Engine last imported
     std::uint64_t librarySequence = 0; // what the rekordbox library says now
     std::string error;

@@ -49,6 +49,9 @@ struct BaselineAtSaveStart
     std::optional<std::uint64_t> baselineSequence;
     std::optional<std::uint64_t> pdbSequence;
     std::string error;  // the header could not be read
+    // Whether the record is there could not be told (why): never taken
+    // for no record, and never written over.
+    std::string notLookedAt;
 };
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 

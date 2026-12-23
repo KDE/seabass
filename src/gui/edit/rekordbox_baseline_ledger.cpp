@@ -14,6 +14,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "seabass_version.hpp"
@@ -55,13 +56,17 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
     const std::string stickRoot = ctx.stickRoot();
     const fs::path file = infrastructure::paths::stickRekordboxBaseline(pathFromUtf8(stickRoot));
     std::error_code ec;
-    if (!fs::exists(file, ec) || ec) {
+    const bool there = infrastructure::existsAsWindowsSaysIt(file, ec);
+    if (ec) {
+        start.notLookedAt = ec.message();
+    } else if (!there) {
         return start;
+    } else {
+        start.exists = true;
+        start.file = pathToUtf8(file);
+        start.baselineSequence =
+            infrastructure::local::readRekordboxBaselineSequence(pathFromUtf8(stickRoot), &start.error);
     }
-    start.exists = true;
-    start.file = pathToUtf8(file);
-    start.baselineSequence =
-        infrastructure::local::readRekordboxBaselineSequence(pathFromUtf8(stickRoot), &start.error);
     const auto pdb = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
     if (pdb.hasRekordboxLibrary) {
         start.pdbSequence = pdb.librarySequence;
@@ -77,7 +82,7 @@ std::string baselineWriter()
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label)
 {
-    if (!start.exists) {
+    if (!start.exists && start.notLookedAt.empty()) {
         return {};
     }
     const bool hasWrites = !after.rekordboxWrites.empty();
@@ -91,6 +96,19 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
                          "than restores.")
         : QStringLiteral("The record of this stick's last %2 export could not be moved on with this save (%1). The "
                          "stick may show \"Record out of date\" until the next Sync after %2 Export.");
+
+    // A record that could not be looked at is said when the save had
+    // something for it, and nothing is written over it.
+    if (!start.notLookedAt.empty()) {
+        const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
+        const bool moved = now.librarySequence != start.pdbSequence.value_or(now.librarySequence);
+        if (hasWrites || moved) {
+            return failed.arg(QStringLiteral("the record could not be read: %1")
+                                  .arg(QString::fromStdString(start.notLookedAt)),
+                              rekordbox);
+        }
+        return {};
+    }
 
     // Current at save start: the record follows export.pdb's sequence to
     // where this save left it, whether or not the save wrote a cue, a rating
