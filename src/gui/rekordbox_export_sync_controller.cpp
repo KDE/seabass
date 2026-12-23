@@ -2110,6 +2110,11 @@ void RekordboxExportSyncController::stageSelected()
             planned.push_back({{i}, toEngine,
                                [rekordboxPath, enginePath, plan, answer](int hint) -> std::unique_ptr<PendingChange> {
                                    auto inner = std::make_unique<SyncPlanChange>(rekordboxPath, enginePath, plan, hint);
+                                   // Written only onto the cues the page read: a
+                                   // player's cue set since, with the stick out
+                                   // and back, is not written over (#424).
+                                   inner->setCheckTargetAsRead(true);
+                                   inner->setLeftAloneAsChosen(true);
                                    if (!answer) {
                                        return ownedByRekordboxExportSync(std::move(inner));
                                    }

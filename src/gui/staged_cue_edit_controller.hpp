@@ -118,6 +118,13 @@ protected:
     // already emitted stagedChanged().
     virtual void onStagedChangeApplied(bool rowRemoved) { (void)rowRemoved; }
 
+    // The save applied a staged change and wrote nothing for it: it left
+    // the track alone (a cue set on the stick since the page read it,
+    // #424) or skipped it. Its row went from the list all the same, so
+    // the feature may read the stick again. Called just before
+    // onStagedChangeApplied() for that change.
+    virtual void onStagedChangeLeftAlone() {}
+
     // The session discarded every staged change at once, so the base has
     // cleared its own map and every row's staged mark. Same kind of hook
     // as onStagedChangeApplied(), for that path.

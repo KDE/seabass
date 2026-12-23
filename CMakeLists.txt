@@ -1625,6 +1625,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/cleanup_group_change.cpp
         src/gui/edit/changes/copy_cues_change.hpp
         src/gui/edit/changes/copy_cues_change.cpp
+        src/gui/edit/changes/staged_track_check.hpp
+        src/gui/edit/changes/staged_track_check.cpp
         src/gui/edit/changes/delete_orphan_change.hpp
         src/gui/edit/changes/delete_orphan_change.cpp
         src/gui/edit/changes/align_playlist_change.cpp

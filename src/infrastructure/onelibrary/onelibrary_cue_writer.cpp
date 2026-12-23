@@ -1284,6 +1284,24 @@ std::optional<std::string> OneLibraryCueWriter::analysisPathOf(int64_t contentId
     return files.empty() ? std::nullopt : std::optional<std::string>(files.front());
 }
 
+std::map<int64_t, domain::TrackAnnotation> OneLibraryCueWriter::annotations()
+{
+    SqlCipherDb &db = writeConnection();
+    SqlCipherStatement read(db, "SELECT content_id, rating, djComment FROM content");
+    std::map<int64_t, domain::TrackAnnotation> byId;
+    while (read.step()) {
+        domain::TrackAnnotation now;
+        // OneLibraryReader's rule: 0 or NULL is no stars, and so is
+        // anything past 5.
+        if (!read.columnIsNull(1) && read.columnInt64(1) > 0 && read.columnInt64(1) <= 5) {
+            now.rating = static_cast<int>(read.columnInt64(1));
+        }
+        now.comment = read.columnText(2);
+        byId.emplace(read.columnInt64(0), std::move(now));
+    }
+    return byId;
+}
+
 std::optional<std::vector<CuePoint>> OneLibraryCueWriter::analysisFileCuesOf(int64_t contentId)
 {
     SqlCipherDb &db = writeConnection();

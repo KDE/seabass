@@ -300,7 +300,8 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
             group.at[spelled.file] = files.size();
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
-                                             row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified});
+                                             row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
+                                             {row.rating, row.comment}});
             files.back().spellingUnsure = spelled.unsure;
             files.back().spellingMissing = spelled.missing;
             continue;
@@ -312,7 +313,8 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         // union, and a per-catalog write needs the difference between
         // the two.
         existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
-                                             row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified});
+                                             row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
+                                             {row.rating, row.comment}});
         fillGapsFrom(existing, row);
     }
 

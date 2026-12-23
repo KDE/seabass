@@ -59,7 +59,24 @@ std::vector<domain::Track> filesOf(const Catalogs &catalogs)
             rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
         }
     }
-    return application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+    std::vector<domain::Track> files = application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+    // Each row's own rating and comment, OneLibrary's too: a save that
+    // writes either into a catalog compares what it finds there with what
+    // that catalog held (#424), and the fold above took OneLibrary's away.
+    std::map<std::pair<std::string, std::string>, domain::TrackAnnotation> asRead;
+    for (const domain::Track &row : rows) {
+        if (row.format == "onelibrary") {
+            asRead[{row.format, row.sourceId}] = {row.rating, row.comment};
+        }
+    }
+    for (domain::Track &file : files) {
+        for (domain::CatalogRowRef &ref : file.catalogRows) {
+            if (const auto found = asRead.find({ref.format, ref.sourceId}); found != asRead.end()) {
+                ref.annotation = found->second;
+            }
+        }
+    }
+    return files;
 }
 
 // Where a stored track was last backed up from, for the row and the stick
@@ -850,6 +867,7 @@ void MetadataRestoreController::takeAppliedChanges()
         if (changes.size() == before) {
             continue;
         }
+        m_readAgainWhenSaved = true;
         const bool hadMetadata = m_model.isMetadataStaged(index);
         const bool hadAnalysis = m_model.isAnalysisStaged(index);
         m_model.setStagedChanges(index, changes);
@@ -865,6 +883,16 @@ void MetadataRestoreController::takeAppliedChanges()
     m_model.removeAll(std::move(landed));
     refreshScope();
     noteAnalysisChanged();
+    // After a save of this page the stick is read again, once nothing of
+    // the page waits for a save (#424). A track left alone, its cues,
+    // rating or comment changed on the stick since the page read them, is
+    // offered again from what the stick holds now; and a row of the same
+    // track in the other format, which this save may have written through
+    // the OneLibrary mirror, is not staged later from what it read before.
+    if (m_readAgainWhenSaved && m_model.stagedCount() == 0 && !m_libraryPath.isEmpty()) {
+        m_readAgainWhenSaved = false;
+        scan(m_libraryPath);
+    }
 }
 
 void MetadataRestoreController::search(const QString &text)

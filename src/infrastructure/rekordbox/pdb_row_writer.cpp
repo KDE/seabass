@@ -1178,6 +1178,18 @@ bool PdbRowWriter::setTrackRating(uint32_t trackId, int rating)
     return true;
 }
 
+std::optional<int> PdbRowWriter::trackRating(uint32_t trackId) const
+{
+    auto found = findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {
+        auto *t = dynamic_cast<Pdb::track_row_t *>(body);
+        return t != nullptr && t->id() == trackId;
+    });
+    if (!found) {
+        return std::nullopt;
+    }
+    return static_cast<int>(static_cast<unsigned char>(m_buffer.at(found->rowBodyOffset + TrackRatingOffset)));
+}
+
 bool PdbRowWriter::setTrackPlayCount(uint32_t trackId, int playCount)
 {
     auto found = findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {

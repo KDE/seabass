@@ -199,6 +199,22 @@ void LibdjinteropEngineCueWriter::writeAnnotation(const std::string &trackSource
     }
 }
 
+std::optional<domain::TrackAnnotation> LibdjinteropEngineCueWriter::storedAnnotation(const std::string &trackSourceId)
+{
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        return std::nullopt;
+    }
+    domain::TrackAnnotation now;
+    // The reader's rule (libdjinterop_engine_reader.cpp): 0 to 100, twenty
+    // per star, nothing at or below 0.
+    if (const auto rating = track->rating(); rating && *rating > 0) {
+        now.rating = *rating / 20;
+    }
+    now.comment = track->comment().value_or("");
+    return now;
+}
+
 void LibdjinteropEngineCueWriter::writeRating(const std::string &trackSourceId, std::optional<int> stars)
 {
     if (stars && (*stars < 1 || *stars > 5)) {

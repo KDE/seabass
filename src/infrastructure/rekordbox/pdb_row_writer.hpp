@@ -114,6 +114,10 @@ public:
     // anything structural. Returns false if no track with this id
     // exists; throws if the rating is outside 0..5.
     bool setTrackRating(uint32_t trackId, int rating);
+    // The rating byte setTrackRating() writes, as the row holds it now
+    // (0 to 5 in a sound file, 0 for none); nothing when no track row has
+    // this id.
+    std::optional<int> trackRating(uint32_t trackId) const;
 
     // Overwrites a track row's play count in place: a u2 in the row's
     // fixed part, the same one-field overwrite as setTrackRating. Clamped

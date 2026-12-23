@@ -182,6 +182,16 @@ struct PlaylistInfo
     std::vector<std::string> titles;
 };
 
+// The two authored fields of a track that are not cues, as a reader puts
+// them into Track::rating and Track::comment.
+struct TrackAnnotation
+{
+    std::optional<int> rating;
+    std::string comment;
+
+    bool operator==(const TrackAnnotation &) const = default;
+};
+
 // One format's row for a file: which format wrote it, and its row id
 // there. Not "which library" -- see Track::catalogRows.
 struct CatalogRowRef
@@ -212,6 +222,12 @@ struct CatalogRowRef
     // This row's Track::cueRateUnverified: folded, only the first row's is
     // the track's.
     bool cueRateUnverified = false;
+    // This row's Track::rating and Track::comment, as its catalog holds
+    // them: the folded Track carries the first row's that has one, and a
+    // save that writes either into this catalog compares what it finds
+    // there with this (#424). Filled by collapseCatalogRows(), from the
+    // rows as handed to it.
+    TrackAnnotation annotation;
 };
 
 // How old each field of a stored track is: the date of the stick its value was

@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include "domain/duplicate_cleanup.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -40,8 +41,14 @@ public:
     // files -- see application::collapseCatalogRows().
     QStringList doomedRowFormats() const;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // Reads the kept copy and every copy to be removed again, before the
+    // save writes anything (#424): if any of them changed on the stick
+    // since the group was chosen, the whole group is left alone.
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
-    bool notesWhyLeftAlone() const override { return m_keptFileHeld; }
+    // Either reason holds the whole group: the kept copy's file (#434), or a
+    // copy that changed on the stick since it was chosen (#424).
+    bool notesWhyLeftAlone() const override { return m_keptFileHeld || !m_changedSinceStaged.empty(); }
 
 private:
     QString m_format;
@@ -49,6 +56,9 @@ private:
     domain::DuplicateCleanupPlan m_plan;
     int m_itemCountHint;
     bool m_keptFileHeld = false;
+    // The copies beforeSave() found changed on the stick since staging, or
+    // could not read again (#424), with what it found.
+    std::vector<std::pair<domain::Track, SinceStaged>> m_changedSinceStaged;
 };
 
 }  // namespace seabass::gui

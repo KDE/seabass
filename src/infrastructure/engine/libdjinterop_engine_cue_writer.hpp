@@ -18,6 +18,7 @@
 #include "application/ports/cue_writer.hpp"
 #include "domain/beat_grid.hpp"
 #include "domain/mp3_lead_in.hpp"
+#include "domain/track.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 
 namespace seabass::infrastructure::engine
@@ -190,6 +191,11 @@ public:
     // only ever puts a rating back. Throws if the track doesn't exist or
     // stars is outside 1..5.
     void writeRating(const std::string &trackSourceId, std::optional<int> stars);
+
+    // The row's rating and comment as they are now, read as the Engine
+    // reader reads them into domain::Track (stars, nothing for 0 or none;
+    // the comment, empty for none). Nothing when the row is not there.
+    std::optional<domain::TrackAnnotation> storedAnnotation(const std::string &trackSourceId);
 
     // Fills in a Clean Up survivor's missing bpm/key from another copy
     // in its duplicate group (see domain::DuplicateCleanupPlan). Only

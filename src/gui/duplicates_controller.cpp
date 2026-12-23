@@ -516,6 +516,20 @@ bool DuplicatesController::hasOneLibrary(const QString &pioneerRoot) const
     return infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot.toStdString());
 }
 
+// After a save of this page the stick is read again once nothing of the
+// page is staged (#424): a track left alone, its cues changed on the stick
+// since the page read them, comes back with the cues it has now, and no
+// row is staged later from what the page read before the save.
+void DuplicatesController::onStagedChangeApplied(bool)
+{
+    emit plansChanged();
+    m_readAgainWhenSaved = true;
+    if (m_stagedByKey.empty()) {
+        m_readAgainWhenSaved = false;
+        startRescan(true);
+    }
+}
+
 void DuplicatesController::startRescan(bool restart)
 {
     const QString format = m_format;

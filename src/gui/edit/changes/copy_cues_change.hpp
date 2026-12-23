@@ -7,9 +7,11 @@
 #include <QString>
 #include <QStringList>
 
+#include <utility>
 #include <vector>
 
 #include "domain/track.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -40,7 +42,12 @@ public:
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    // Reads the source and every copy it writes again, before the save
+    // writes anything (#424): one that changed on the stick since the
+    // group was chosen leaves the whole group alone.
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return !m_changedSinceStaged.empty(); }
 
 private:
     QString m_format;
@@ -58,6 +65,9 @@ private:
     int m_cuesLeftOut = 0;
     int m_startCuesReplaced = 0;
     bool m_anyMoved = false;
+    // The tracks beforeSave() found changed on the stick since staging, or
+    // could not read again (#424), with what it found.
+    std::vector<std::pair<domain::Track, SinceStaged>> m_changedSinceStaged;
 };
 
 }  // namespace seabass::gui

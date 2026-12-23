@@ -1622,6 +1622,17 @@ void CleanupController::attachSession()
                         // The doomed copies were appended to the pending-
                         // deletion manifest as a real side effect.
                         refreshPendingDeletions();
+                        // After a save of this page the stick is read again,
+                        // once the save's last staged group has been told
+                        // (#424): a group left alone, a copy's cues changed
+                        // on the stick since the page read them, comes back
+                        // as the stick has it now, and no group is staged
+                        // later from what the page read before the save.
+                        m_readAgainWhenSaved = true;
+                        if (m_stagedBySurvivor.empty() && !m_pendingOnly) {
+                            m_readAgainWhenSaved = false;
+                            rescan(true);
+                        }
                         break;
                     }
                 }

@@ -17,6 +17,7 @@
 #include "domain/junk_cue.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
@@ -193,8 +194,36 @@ std::vector<BackupTarget> CopyCuesChange::filesToBackup(SaveContext &ctx) const
     return targets;
 }
 
+void CopyCuesChange::beforeSave(SaveContext &ctx)
+{
+    m_changedSinceStaged.clear();
+    const auto check = [&](domain::Track row) {
+        row.format = m_format.toStdString();
+        if (const SinceStaged since = cuesSinceStaged(ctx, m_path.toStdString(), row); since != SinceStaged::Same) {
+            m_changedSinceStaged.emplace_back(std::move(row), since);
+        }
+    };
+    check(m_op.source);
+    for (size_t i = 0; i < m_op.targets.size(); ++i) {
+        if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
+            continue;  // not written in apply() either
+        }
+        check(m_op.targets[i]);
+    }
+}
+
 ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
 {
+    // A track of the group changed on the stick since it was chosen
+    // (#424): the copy would write over what changed, or copy cues the
+    // source no longer has. The whole group is left alone, as for a
+    // damaged file below, and each such track is named.
+    if (!m_changedSinceStaged.empty()) {
+        for (const auto &[row, since] : m_changedSinceStaged) {
+            noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "copy-cues");
+        }
+        return ChangeOutcome::leaveAlone();
+    }
     std::string key = "dup:" + m_format.toStdString();
     std::unordered_map<std::string, std::string> oneLibrarySourceIdToPath;
     if (m_format == "onelibrary") {

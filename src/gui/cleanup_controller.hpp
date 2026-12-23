@@ -653,6 +653,9 @@ private:
         QString description;
     };
     std::map<std::string, StagedInfo> m_stagedBySurvivor;  // survivor sourceId -> what is staged
+    // A staged group was left alone by the save (#424): the list is read
+    // from the stick again once the last staged group has been told.
+    bool m_readAgainWhenSaved = false;
     std::vector<StaleBackup> m_staleBackups;
     // The ticked old backups, by id.
     std::set<QString> m_staleIncluded;

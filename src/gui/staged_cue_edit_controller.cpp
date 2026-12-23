@@ -110,6 +110,10 @@ void StagedCueEditController::onSessionChangeApplied(const QString &changeId)
         }
         clearStagedStatusIfNothingStaged();
         emit stagedChanged();
+        // Told after the save, with the ids it skipped already known.
+        if (m_session && m_session->lastSkippedIds().contains(changeId)) {
+            onStagedChangeLeftAlone();
+        }
         onStagedChangeApplied(index >= 0);
         break;
     }

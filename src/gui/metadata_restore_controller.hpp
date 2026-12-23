@@ -308,6 +308,7 @@ private:
     bool m_analysisPending = false;
     QSet<QString> m_appliedChanges;
     bool m_takeAppliedQueued = false;
+    bool m_readAgainWhenSaved = false;
 
     RestoreProposalListModel m_model;
     QPointer<LibraryEditSession> m_session;

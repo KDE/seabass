@@ -69,6 +69,9 @@ public:
     QString refusalBeforeSave(SaveContext &ctx) override { return m_inner->refusalBeforeSave(ctx); }
     SourceStick sourceStick() const override { return m_inner->sourceStick(); }
     bool sharesHeldWrites() const override;
+    // The summary's count of tracks left alone with a note saying why
+    // (#424) is asked of the change the page staged.
+    bool notesWhyLeftAlone() const override { return m_inner->notesWhyLeftAlone(); }
     ChangeOutcome apply(SaveContext &ctx) override;
 
 private:

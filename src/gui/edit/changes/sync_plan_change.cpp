@@ -15,6 +15,7 @@
 
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -350,6 +351,32 @@ void SyncPlanChange::beforeSave(SaveContext &ctx)
     if (m_rider) {
         m_rider->beforeSave(ctx);
     }
+    m_leftAloneSinceChosen = false;
+    m_asReadAtStart.reset();
+    if (!m_checkTargetAsRead) {
+        return;
+    }
+    // Both sides: the target is written over, and what goes onto it is
+    // the source's cues as they were read. No writer of the save is open
+    // yet, so cuesNow() reads each library as the stick holds it.
+    const domain::Track &tgt = target();
+    const domain::Track &src = source();
+    const std::string targetPath = (tgt.format == "engine" ? m_enginePath : m_rekordboxPath).toStdString();
+    const std::string sourcePath = (src.format == "engine" ? m_enginePath : m_rekordboxPath).toStdString();
+    AsRead found;
+    if (!targetPath.empty()) {
+        const auto targetNow = cuesNow(ctx, tgt, targetPath);
+        found.targetReadable = targetNow.has_value();
+        found.targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
+    }
+    if (!sourcePath.empty()) {
+        const auto sourceNow = cuesNow(ctx, src, sourcePath);
+        const std::optional<std::vector<domain::CuePoint>> copied = sourceCuesCopied();
+        found.sourceReadable = sourceNow.has_value();
+        found.sourceAsRead =
+            sourceNow && (copied ? stillHolds(src, *copied, *sourceNow) : sameCuesAsReadFor(src, *sourceNow));
+    }
+    m_asReadAtStart = found;
 }
 
 // The rekordbox target's whole set is the plan's cues, which apply()
@@ -392,21 +419,25 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     });
 
     if (m_checkTargetAsRead) {
-        // Both sides: the target is written over, and what goes onto it is
-        // the source's cues as they were read.
+        // Read in beforeSave(); a change saved without it (none today)
+        // finds nothing as read and writes nothing.
+        const AsRead found = m_asReadAtStart.value_or(AsRead{});
         const domain::Track &src = source();
-        const std::string sourcePath = (src.format == "engine" ? m_enginePath : m_rekordboxPath).toStdString();
-        const auto targetNow = cuesNow(ctx, tgt, catalogPath);
-        const auto sourceNow = cuesNow(ctx, src, sourcePath);
-        const bool targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
-        const std::optional<std::vector<domain::CuePoint>> copied = sourceCuesCopied();
-        const bool sourceAsRead =
-            sourceNow && (copied ? stillHolds(src, *copied, *sourceNow) : sameCuesAsReadFor(src, *sourceNow));
+        const bool targetAsRead = found.targetAsRead;
+        const bool sourceAsRead = found.sourceAsRead;
         if (!targetAsRead || !sourceAsRead) {
             // Which side, and whether it could not be read at all (a read
             // error, or the row gone) or holds other cues than were read.
-            const bool unreadable = !targetNow || !sourceNow;
-            const std::string &side = (!targetNow || (targetNow && !targetAsRead)) ? targetFormat : src.format;
+            const bool unreadable = !found.targetReadable || !found.sourceReadable;
+            const std::string &side = (!found.targetReadable || !targetAsRead) ? targetFormat : src.format;
+            if (m_leftAloneAsChosen) {
+                const domain::Track &changed = side == targetFormat ? tgt : src;
+                noteChangedSinceStaged(ctx, changed,
+                                       unreadable ? SinceStaged::Unreadable : SinceStaged::Changed,
+                                       QStringLiteral("cues"), "sync");
+                m_leftAloneSinceChosen = true;
+                return ChangeOutcome::leaveAlone();
+            }
             noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
             return ChangeOutcome::skip();
         }

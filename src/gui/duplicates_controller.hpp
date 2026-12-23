@@ -197,8 +197,13 @@ protected:
     StagedPlanModel *stagedPlanModel() override { return &m_model; }
     // After an undo what a running scan read is out of date: restart.
     void reanalyzeAfterUndo() override { startRescan(true); }
-    void onStagedChangeApplied(bool) override { emit plansChanged(); }
-    void onStagedCleared() override { emit plansChanged(); }
+    void onStagedChangeApplied(bool) override;
+    void onStagedChangeLeftAlone() override { m_readAgainWhenSaved = true; }
+    void onStagedCleared() override
+    {
+        m_readAgainWhenSaved = false;
+        emit plansChanged();
+    }
 
 private:
     QString m_audioComparisonNote;
@@ -212,6 +217,9 @@ private:
     ConsolidationPlanListModel m_model;
     QString m_format;
     QString m_path;
+    // A staged copy was left alone by the save (#424): the list is read
+    // from the stick again once the last staged change has been told.
+    bool m_readAgainWhenSaved = false;
 };
 
 }  // namespace seabass::gui

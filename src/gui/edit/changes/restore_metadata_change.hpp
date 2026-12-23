@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include "domain/metadata_restore.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -50,7 +51,16 @@ public:
     // track. The comment is not recorded: the baseline has no origin for
     // it.
     std::vector<RekordboxWrite> rekordboxWrites() const override;
+    // Reads the track's cues in this catalog again, before the save writes
+    // anything, when it is to write them (#424): the list it writes was
+    // made from what the page read. Its rating and comment likewise, by
+    // the value each library it writes them into held when staged.
+    void beforeSave(SaveContext &ctx) override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override
+    {
+        return m_sinceStaged != SinceStaged::Same || m_annotationSinceStaged != SinceStaged::Same;
+    }
 
 private:
     QString m_format;
@@ -61,6 +71,11 @@ private:
     // Once applied: the rekordbox cues written, with the ones of the first
     // second the track had by then.
     std::optional<std::vector<domain::CuePoint>> m_cuesWritten;
+    // What beforeSave() found of the track's cues in this catalog against
+    // what the page read (#424).
+    SinceStaged m_sinceStaged = SinceStaged::Same;
+    // The same for the rating and comment it writes.
+    SinceStaged m_annotationSinceStaged = SinceStaged::Same;
 };
 
 }  // namespace seabass::gui

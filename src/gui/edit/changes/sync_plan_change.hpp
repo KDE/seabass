@@ -49,6 +49,16 @@ public:
     // with what this plan read before it. Sync Cue Points' own plans and
     // its cue offset repairs set it.
     void setCheckTargetAsRead(bool check) { m_checkTargetAsRead = check; }
+    // Both tracks are read for that check in beforeSave(), before the
+    // first write of the save, so that a change of the same save, one on
+    // the same track among them, is never taken for a change made since
+    // the read (#424).
+    // With this on as well, a track left alone by the check is named as one
+    // that changed on the stick after the user chose this
+    // (changedSinceStagedNote()) and counted in the summary as left alone
+    // with a note. Sync after Rekordbox Export sets it.
+    void setLeftAloneAsChosen(bool asChosen) { m_leftAloneAsChosen = asChosen; }
+    bool notesWhyLeftAlone() const override { return m_leftAloneSinceChosen; }
 
     // Carries `rider` (see above). Null takes it away.
     void setAnalysisRider(std::unique_ptr<PendingChange> rider);
@@ -91,6 +101,18 @@ private:
     domain::SyncPlan m_plan;
     int m_itemCountHint;
     bool m_checkTargetAsRead = false;
+    bool m_leftAloneAsChosen = false;
+    bool m_leftAloneSinceChosen = false;
+    // What beforeSave() found for setCheckTargetAsRead(): whether each
+    // side still holds what was read, and whether it could be read at all.
+    struct AsRead
+    {
+        bool targetReadable = false;
+        bool targetAsRead = false;
+        bool sourceReadable = false;
+        bool sourceAsRead = false;
+    };
+    std::optional<AsRead> m_asReadAtStart;
 };
 
 }  // namespace seabass::gui

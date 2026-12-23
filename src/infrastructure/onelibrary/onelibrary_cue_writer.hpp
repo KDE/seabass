@@ -469,6 +469,11 @@ public:
     void writeAnnotationForPath(const std::string &filePath, const std::optional<int> &stars,
                                  const std::optional<std::string> &comment);
 
+    // Every content row's rating and comment as they are now, by
+    // content_id, read as OneLibraryReader reads them into domain::Track
+    // (1 to 5 stars, nothing otherwise; djComment, empty for NULL).
+    std::map<int64_t, domain::TrackAnnotation> annotations();
+
     // Sets a content row's play count (djPlayCount). Clean Up's survivor
     // gets its duplicate copies' counts added up. Read back before it is
     // trusted, like the annotation above.

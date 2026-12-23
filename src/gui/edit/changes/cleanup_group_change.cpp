@@ -423,6 +423,29 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
     return targets;
 }
 
+void CleanupGroupChange::beforeSave(SaveContext &ctx)
+{
+    m_changedSinceStaged.clear();
+    // Each copy in the catalog it was read from, by the row its cues came
+    // from. A stray file has no row: nothing of it is read back.
+    const auto check = [&](const domain::Track &copy) {
+        if (copy.isUnreferenced) {
+            return;
+        }
+        const std::string path = copy.format == m_format.toStdString()
+            ? m_path.toStdString()
+            : infrastructure::catalogPathFor(copy.format, m_path.toStdString());
+        const SinceStaged since = path.empty() ? SinceStaged::Unreadable : cuesSinceStaged(ctx, path, copy);
+        if (since != SinceStaged::Same) {
+            m_changedSinceStaged.emplace_back(copy, since);
+        }
+    };
+    check(m_plan.survivor);
+    for (const auto &doomed : m_plan.toRemove) {
+        check(doomed);
+    }
+}
+
 ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 {
     const auto &plan = m_plan;
@@ -446,6 +469,18 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         ctx.log().record("cleanup: left the group alone, the kept copy's file "
                          + std::string(kept == KeptCopyFile::Missing ? "is not there: " : "could not be read: ")
                          + plan.survivor.filePath);
+        return ChangeOutcome::leaveAlone();
+    }
+
+    // A copy of the group changed on the stick since it was chosen (#424):
+    // the kept one would be written with cues that leave out what changed,
+    // or a removed one would take what changed with it. The whole group is
+    // left alone, before anything of it is recorded, written or removed,
+    // and each such copy is named.
+    if (!m_changedSinceStaged.empty()) {
+        for (const auto &[row, since] : m_changedSinceStaged) {
+            noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "cleanup");
+        }
         return ChangeOutcome::leaveAlone();
     }
 

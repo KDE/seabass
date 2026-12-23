@@ -548,10 +548,58 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
     return {std::move(write)};
 }
 
+// Every cue writer replaces the track's whole set, and the set this one
+// writes keeps the cues the track had when the page read it, not ones a
+// player set on it since: read again before the save writes anything, so
+// this save's own writes are never taken for such a change.
+namespace
+{
+// The annotation fields applyAnnotation() writes for this proposal.
+AnnotationFields annotationWritten(const domain::MetadataRestoreProposal &proposal)
+{
+    return {.rating = proposal.ratingOffered && proposal.rating.has_value(), .comment = proposal.commentOffered};
+}
+}  // namespace
+
+void RestoreMetadataChange::beforeSave(SaveContext &ctx)
+{
+    m_sinceStaged = SinceStaged::Same;
+    m_annotationSinceStaged = SinceStaged::Same;
+    domain::Track row = m_proposal.stickTrack;
+    row.format = m_format.toStdString();
+    row.sourceId = m_sourceId.toStdString();
+    if (m_proposal.cuesOffered) {
+        m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row);
+    }
+    if (m_sinceStaged == SinceStaged::Same) {
+        m_annotationSinceStaged = annotationSinceStaged(ctx, m_path.toStdString(), row, annotationWritten(m_proposal));
+    }
+}
+
 ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
 {
     const domain::Track &track = m_proposal.stickTrack;
     const std::string sourceId = m_sourceId.toStdString();
+
+    // The track's cues changed on the stick since the page read them
+    // (#424): the whole restore of this track in this catalog is left
+    // alone, its rating and comment with it, and the track named.
+    if (m_sinceStaged != SinceStaged::Same) {
+        domain::Track row = track;
+        row.format = m_format.toStdString();
+        row.sourceId = sourceId;
+        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), LogTag);
+        return ChangeOutcome::leaveAlone();
+    }
+    // Its rating or comment changed there since (#424): the same.
+    if (m_annotationSinceStaged != SinceStaged::Same) {
+        domain::Track row = track;
+        row.format = m_format.toStdString();
+        row.sourceId = sourceId;
+        noteChangedSinceStaged(ctx, row, m_annotationSinceStaged, annotationFieldsText(annotationWritten(m_proposal)),
+                               LogTag);
+        return ChangeOutcome::leaveAlone();
+    }
 
     // One writer per format for the whole save, not one per track. The
     // key deliberately does not carry the sourceId: the OneLibrary
