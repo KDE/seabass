@@ -822,7 +822,9 @@ int main()
         }
         const SaveLoopResult result = runUndo(stick.saved.pioneer, stick.backups);
         FilesystemBackupStore::setRoomForTesting(std::nullopt);
-        if (result.error != expected || !stick.untouched(scratch.path)) {
+        const bool logged = read(scratch.path / "Seabass" / "seabass.log").find("as undoing the newer backups would leave it")
+            != std::string::npos;
+        if (result.error != expected || !stick.untouched(scratch.path) || logged != (what == "moved")) {
             std::cerr << "FAILED: an undo over a damaged file, older backup " << what << ": \"" << read(stick.db) << "\" \""
                       << read(stick.saved.pdb) << "\" " << result.error.toStdString() << std::endl;
             return 1;

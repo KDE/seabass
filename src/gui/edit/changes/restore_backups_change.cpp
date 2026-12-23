@@ -1187,7 +1187,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             }
             if (const auto &stuck = store.lastRestoreStuckMove(); stuck && !m_keepWrittenTimes) {
                 // What to do by hand, with the folders; the paths are in the log.
-                ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError());
+                // The check before the first write looks at the stick as the
+                // undo of the newer backups would leave it. No save puts back,
+                // in a newer one, the name an older one moved a file from.
+                ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError()
+                                 + (checksOut ? "" : " (on the stick as undoing the newer backups would leave it)"));
                 // Pulled just now, it reads as in neither.
                 if (auto pull = restored == 0 ? refusalForAPull(ctx, root) : std::nullopt) {
                     return std::move(*pull);
