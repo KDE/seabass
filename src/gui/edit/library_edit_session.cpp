@@ -1517,8 +1517,18 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             };
             if (mayFollowUnfinished && !unfinished.empty()
                 && std::all_of(unfinished.begin(), unfinished.end(), thereToUndo)) {
-                const auto [damaged, notChecked] =
-                    damagedByUnfinishedSave(rekordboxPath.toStdString(), enginePath.toStdString());
+                const auto [damaged, library, notChecked, stickFails] = damagedByUnfinishedSave(
+                    rekordboxPath.toStdString(), enginePath.toStdString(),
+                    infrastructure::backup::FilesystemBackupStore(lockDir).archiveFileOf(unfinished.front()));
+                if (damaged.empty() && !stickFails.empty()) {
+                    result.error = QStringLiteral("The last save to %1 did not finish. Seabass can't read %2 on it, and "
+                                                  "another file there doesn't read either, so the stick itself may be "
+                                                  "failing or not plugged in properly. %3, and your changes are still "
+                                                  "staged. Take the stick out and plug it in again, then press Save "
+                                                  "again. If this comes back, check the stick for errors.")
+                                       .arg(stickName, QString::fromStdString(stickFails), wroteNothing);
+                    return result;
+                }
                 // Not checked is not damaged: no undo is advised for it.
                 if (damaged.empty() && !notChecked.empty()) {
                     result.error = QStringLiteral("The last save to %1 did not finish, and %2, so Seabass cannot tell "
@@ -1529,12 +1539,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     return result;
                 }
                 if (!damaged.empty()) {
-                    result.error = QStringLiteral("The last save to %1 did not finish, and %2, so %3. Discard your changes, "
-                                                  "then press Undo Last Save: it puts the library back as it was before "
+                    result.error = QStringLiteral("The last save to %1 did not finish, and %2 is damaged, so %3. Discard your "
+                                                  "changes, then press Undo Last Save: it puts the library back as it was before "
                                                   "that save (if it is not offered, close Seabass and start it "
                                                   "again). If that does not work, put a full backup of the stick back: "
                                                   "press Restore\u2026 in Manage Backups.")
-                                       .arg(stickName, QString::fromStdString(damaged), wroteNothing);
+                                       .arg(stickName, QString::fromStdString(library), wroteNothing);
                     return result;
                 }
             }

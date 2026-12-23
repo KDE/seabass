@@ -3676,11 +3676,11 @@ int main(int argc, char **argv)
             stageNext(session, stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            refusedFor("case 32, Save", finishOne(finished), "m.db is damaged", stick, session);
+            refusedFor("case 32, Save", finishOne(finished), "the Engine library is damaged", stick, session);
             session->saveInBackground();
-            refusedFor("case 32, a background save", finishOne(finished), "m.db is damaged", stick, session);
+            refusedFor("case 32, a background save", finishOne(finished), "the Engine library is damaged", stick, session);
             registry.saveAll(false);
-            refusedFor("case 32, Save All", finishOne(finished), "m.db is damaged", stick, session);
+            refusedFor("case 32, Save All", finishOne(finished), "the Engine library is damaged", stick, session);
             check(read(db) == damaged, "case 32: the database is not touched");
             session->discard();
             check(session->canUndo(), "case 32: Undo Last Save is still offered");
@@ -3707,7 +3707,7 @@ int main(int argc, char **argv)
             stageNext(later, stick);
             QSignalSpy finished(later, &LibraryEditSession::saveFinished);
             later->save();
-            refusedFor("case 32b", finishOne(finished), "m.db is damaged", stick, later);
+            refusedFor("case 32b", finishOne(finished), "the Engine library is damaged", stick, later);
             later->discard();
             const QString error = undoAnsweringYes(later).value("error").toString();
             check(error.isEmpty() && rowsOf(stick.engine / "Database2" / "m.db") == "before " && stick.asBefore(),
@@ -3736,7 +3736,7 @@ int main(int argc, char **argv)
             stageNext(session, stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            refusedFor("case 32e", finishOne(finished), "m.db is damaged", stick, session);
+            refusedFor("case 32e", finishOne(finished), "the Engine library is damaged", stick, session);
             session->discard();
             const QString undone = undoAnsweringYes(session).value("error").toString();
             check(undone.isEmpty() && stick.asBefore(), "case 32e: undone: " + undone.toStdString());
@@ -3819,6 +3819,52 @@ int main(int argc, char **argv)
                   name + ": pressed again, saved: " + saved.toStdString());
             std::cout << name << " (said as not checked, then saved) done\n";
         }
+        // 32h. m.db cannot be checked because it does not read, the rest of
+        //      the stick does: damaged, and Undo is advised, not "press Save
+        //      again" for ever (#428). When the backup does not read either,
+        //      it is the stick. SQLite is kept out by a lock here; the reads
+        //      that fail are the hook's.
+        for (const bool stickFails : {false, true}) {
+            const std::string name = stickFails ? "case 32h, the stick" : "case 32h, the file";
+            Stick stick(scratch / (stickFails ? "thirty-two-h-stick" : "thirty-two-h"));
+            LibraryEditSession *session = open(stickFails ? QStringLiteral("lib-s5-32h-stick") : QStringLiteral("lib-s5-32h"), stick);
+            cutOffLeaving(name, stick, Left::Whole, session);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            stageNext(session, stick);
+            sqlite3 *other = nullptr;
+            check(sqlite3_open(pathToUtf8(db).c_str(), &other) == SQLITE_OK
+                      && sqlite3_exec(other, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK,
+                  name + ": SQLite cannot check it");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            QVariantMap summary;
+            {
+                const testing::ReadStops stops([db, stickFails](const fs::path &asked) -> std::optional<std::size_t> {
+                    std::error_code ec;
+                    return fs::equivalent(asked, db, ec) || (stickFails && asked.filename() == "backup.zip")
+                               ? std::optional<std::size_t>(3)
+                               : std::nullopt;
+                });
+                session->save();
+                summary = finishOne(finished);
+            }
+            sqlite3_close(other);
+            if (!stickFails) {
+                refusedFor(name, summary, "the Engine library is damaged", stick, session);
+            } else {
+                const QString error = summary.value("error").toString();
+                check(error
+                          == QStringLiteral("The last save to USB Stick S5 did not finish. Seabass can't read the Engine "
+                                            "library on it, and another file there doesn't read either, so the stick itself "
+                                            "may be failing or not plugged in properly. Seabass wrote nothing, and your "
+                                            "changes are still staged. Take the stick out and plug it in again, then press "
+                                            "Save again. If this comes back, check the stick for errors."),
+                      name + ": told to check the stick: " + error.toStdString());
+                check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0} && session->pendingCount() == 1,
+                      name + ": nothing is written, the change stays staged");
+            }
+            session->discard();
+            std::cout << name << " (does not read) done\n";
+        }
         // 32d. The other database.
         {
             Stick stick(scratch / "thirty-two-d");
@@ -3827,7 +3873,7 @@ int main(int argc, char **argv)
             stageNext(session, stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            refusedFor("case 32d", finishOne(finished), "exportLibrary.db ", stick, session);
+            refusedFor("case 32d", finishOne(finished), "the rekordbox library is damaged", stick, session);
             session->discard();
             std::cout << "case 32d (exportLibrary.db damaged: refused) done\n";
         }

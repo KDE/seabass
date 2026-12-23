@@ -12,6 +12,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -214,12 +215,13 @@ bool restOfStickReads(const std::string &archive, const std::string &rekordboxPa
     return noneLeft;
 }
 
-AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath)
+AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath,
+                                            const std::string &archive)
 {
     AfterUnfinishedSave result;
     // Both are looked at: one that is damaged counts for more than one that
     // could not be checked, since only that one needs the undo.
-    const auto look = [&result](const std::string &name, const auto &passes) {
+    const auto look = [&](const std::string &name, const std::string &library, const fs::path &database, const auto &passes) {
         if (!result.damaged.empty()) {
             return;
         }
@@ -238,15 +240,29 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
         } catch (const std::exception &e) {
             notChecked = name + " could not be checked (" + e.what() + ")";
         }
+        const std::string file = pathToUtf8(database);
+        const auto doesNotRead = [&file] {
+            return !infrastructure::damageReading(file).empty() || !infrastructure::damageReading(file + "-wal").empty();
+        };
+        if (!notChecked.empty() && !archive.empty() && doesNotRead() && doesNotRead()) {
+            const bool restReads =
+                restOfStickReads(archive, rekordboxPath, enginePath, {application::normalizedPathKey(file)});
+            (restReads ? result.damaged : result.stickFails) = restReads ? name + " is damaged" : library;
+        }
+        if (!result.damaged.empty()) {
+            result.library = library;
+            return;
+        }
         if (result.notChecked.empty()) {
             result.notChecked = notChecked;
         }
     };
-    look("exportLibrary.db", [&](std::string &) {
+    look("exportLibrary.db", "the rekordbox library",
+         pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(rekordboxPath)), [&](std::string &) {
         return rekordboxPath.empty() || !infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)
                || oneLibraryPasses(rekordboxPath, "PRAGMA integrity_check(1)");
     });
-    look("m.db", [&](std::string &notChecked) {
+    look("m.db", "the Engine library", pathFromUtf8(enginePath) / "Database2" / "m.db", [&](std::string &notChecked) {
         std::vector<std::string> found;
         const bool toCheck = !enginePath.empty() && thereToCheck(pathFromUtf8(enginePath) / "Database2" / "m.db", found);
         if (!found.empty()) {
