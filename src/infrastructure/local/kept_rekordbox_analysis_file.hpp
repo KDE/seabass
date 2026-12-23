@@ -267,7 +267,7 @@ std::vector<std::string> keptRekordboxSeabassGrids(const std::filesystem::path &
 // rekordbox entries `trackFile` is the stick path (the first line); for
 // the Engine ones, the row's Track.path as stored, from the Engine Library
 // folder. `readable` is false for a file whose track cannot be read from
-// it; such a file is listed all the same, as one whose track is gone.
+// it: listed all the same, but whether its track is gone cannot be told.
 struct KeptAnalysisFileInfo
 {
     std::string file;
