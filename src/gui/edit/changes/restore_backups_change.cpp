@@ -122,13 +122,13 @@ namespace
 // What a file of the stick belongs to, for a refusal: "the rekordbox
 // library", "the Engine library", or the file itself by its place on the
 // stick.
-QString whatTheFileIs(const std::string &file, const std::string &stickRoot, bool asFile = false)
+QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
 {
     const std::string generic = pathToGenericUtf8(pathFromUtf8(file));
     // A song is itself, wherever it lies: Engine keeps the ones it
     // imported under Engine Library/Music.
     const bool song = infrastructure::undoComparesByEnds(pathFromUtf8(file), std::numeric_limits<std::uintmax_t>::max());
-    const bool library = !asFile && !song && generic.find("/Engine Library/Music/") == std::string::npos;
+    const bool library = !song && generic.find("/Engine Library/Music/") == std::string::npos;
     if (library && generic.find("/PIONEER/") != std::string::npos) {
         return QStringLiteral("the rekordbox library");
     }
@@ -325,6 +325,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
             }
         }
         const bool marked = known && known->changedSince;
+        // Unknown for good: asked about, whatever it matches (#413).
+        const bool unknownForGood = known && known->unknownSince;
         std::error_code ec;
         const bool there = infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(path), ec);
         if (ec || infrastructure::unreadableForTesting(file)) {
@@ -391,7 +393,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
         // A file known to have changed since is never proven, whatever it
         // matches: the player's work may be in what it matches.
-        if (proven && !marked) {
+        if (proven && !marked && !unknownForGood) {
             continue;
         }
         if (marked) {
@@ -439,6 +441,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         allAllowed = allAllowed && allowed != m_allowedOver.end() && allowed->second == state;
     }
     if (allAllowed) {
+        ctx.noteWentOverAYes();
         ctx.log().record("undo: after a cut-off run, goes on over " + std::to_string(ask.size())
                          + " file(s) the person said yes to");
         return std::nullopt;
@@ -449,22 +452,42 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     }
     ctx.log().record("undo: asks after a cut-off run: " + joined);
     // What is shown: a library once, however many of its files; songs and
-    // other files by name.
-    QStringList changedThings;
-    QStringList unknownThings;
+    // other files by their name alone, with their folder only where two
+    // shown would read the same.
+    struct Shown {
+        QString thing;
+        QString name;  // file name, "" for a library
+        QString path;  // from the stick's root
+        bool changed;
+    };
+    std::vector<Shown> shown;
     for (const std::string &file : files) {
         const std::string key = application::normalizedPathKey(file);
         if (!ask.contains(key)) {
             continue;
         }
+        const bool changed = knownChanged.contains(key);
         const QString thing = whatTheFileIs(file, stickRoot);
-        QStringList &into = knownChanged.contains(key) ? changedThings : unknownThings;
-        if (!changedThings.contains(thing) && !into.contains(thing)) {
-            into << thing;
+        const bool library = !thing.startsWith(QStringLiteral("the file "));
+        const auto same = std::find_if(shown.begin(), shown.end(), [&](const Shown &s) { return s.thing == thing; });
+        if (same != shown.end()) {
+            same->changed = same->changed || changed;
+            continue;
         }
-        if (knownChanged.contains(key)) {
-            unknownThings.removeAll(thing);
+        shown.push_back({thing, library ? QString() : QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename())),
+                         library ? QString() : thing.mid(9), changed});
+    }
+    const auto label = [&](const Shown &s) {
+        if (s.name.isEmpty()) {
+            return s.thing;
         }
+        const int alike = std::count_if(shown.begin(), shown.end(), [&](const Shown &o) { return o.name == s.name; });
+        return alike > 1 ? s.path : s.name;
+    };
+    QStringList changedThings;
+    QStringList unknownThings;
+    for (const Shown &s : shown) {
+        (s.changed ? changedThings : unknownThings) << label(s);
     }
     const auto list = [](const QStringList &things) {
         if (things.size() == 1) {
@@ -475,27 +498,25 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         }
         return QStringLiteral("%1, %2, %3 and %4 more").arg(things[0], things[1], things[2]).arg(things.size() - 3);
     };
-    const QString since = m_undoCutOff ? QStringLiteral("Undo Last Save stopped halfway")
-                                       : QStringLiteral("the save that did not finish");
-    QStringList sentences;
+    const QString after = m_undoCutOff ? QStringLiteral("after Undo Last Save stopped halfway")
+                                       : QStringLiteral("after the interrupted save");
+    QStringList paragraphs;
     if (!changedThings.isEmpty()) {
-        QString sentence = QStringLiteral("%1 on %2 %3 changed since %4, by a player or another program.")
-                               .arg(list(changedThings), on,
-                                    changedThings.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"), since);
-        sentence[0] = sentence[0].toUpper();
-        sentences << sentence;
+        QString first = QStringLiteral("%1 %2 changed %3, by a player or another program.")
+                            .arg(list(changedThings),
+                                 changedThings.size() == 1 ? QStringLiteral("was") : QStringLiteral("were"), after);
+        first[0] = first[0].toUpper();
+        paragraphs << first;
     }
     if (!unknownThings.isEmpty()) {
-        sentences << QStringLiteral("Seabass cannot tell whether a player or another program changed %1 on %2 since %3.")
-                         .arg(list(unknownThings), on, since);
+        paragraphs << QStringLiteral("Seabass can't tell whether %1 changed%2: %3.")
+                          .arg(unknownThings.size() == 1 ? QStringLiteral("this was") : QStringLiteral("these were"),
+                               changedThings.isEmpty() ? QString() : QStringLiteral(" too"), list(unknownThings));
     }
-    const bool one = changedThings.size() + unknownThings.size() == 1;
-    sentences << QStringLiteral("Undo Last Save puts %1 back as %2 before that save, and such changes would be lost.")
-                     .arg(one ? QStringLiteral("it") : QStringLiteral("them"),
-                          one ? QStringLiteral("it was") : QStringLiteral("they were"));
+    paragraphs << QStringLiteral("Put back: everything goes back to how it was before that save, and such changes are lost.");
     ctx.setUndoAsk(std::move(ask));
     ctx.setUndoRefusal(SaveContext::UndoRefusal::AskFirst);
-    return ChangeOutcome::failure(sentences.join(QLatin1Char(' ')));
+    return ChangeOutcome::failure(paragraphs.join(QStringLiteral("\n\n")));
 }
 
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const

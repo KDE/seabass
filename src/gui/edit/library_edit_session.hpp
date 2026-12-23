@@ -101,8 +101,6 @@ class LibraryEditSession : public QObject
     // session cut off on a stick known by a strong id (m_cutOff): one
     // adopted from the stick's note is offered as Undo, never carried on.
     Q_PROPERTY(bool saveFinishesInterruptedFirst READ saveFinishesInterruptedFirst NOTIFY canUndoChanged)
-    // Undo Last Save of an interrupted save can check that nothing wrote
-    // to the stick since (#413): only for one this session saw cut off.
     // The files the cut-off save touched whose state Seabass could not see
     // when it stopped (names only): the page's question names them, since
     // Carry On cannot tell whether something else wrote them since.
@@ -510,13 +508,9 @@ private:
         UndoFingerprints fingerprints;
     };
     std::optional<CutOffSave> m_cutOff;
-    // m_cutOff's stamps of its files, kept when its changes are discarded
-    // (the undo needs them gone), for Undo Last Save to compare (#413).
-    // Only while m_interruptedSave holds and m_cutOff is gone.
-    // What the runs cut off since the last finished save began to write
-    // (a save that did not finish, an undo pulled halfway): the undo
-    // after them compares with these as well (#413). Kept in this session
-    // only.
+    // What the runs cut off since the last finished save wrote (a save
+    // that did not finish, an undo pulled halfway): the undo after them
+    // takes these as Seabass's own (#413). Kept in this session only.
     CutOffWrites m_cutOffWrites;
     bool m_undoWasCutOff = false;   // the last run cut off was Undo Last Save
     // Files the undo asked about (undoQuestion), and those the person

@@ -37,19 +37,33 @@ bool isPlainSqlite(const std::filesystem::path &db)
 
 bool sidecarHasContent(const std::filesystem::path &sidecar)
 {
+    // One that cannot be read is not taken as empty (#413): it may hold
+    // anything, so it counts as content.
     std::error_code ec;
     const std::filesystem::path safe = longPathSafe(sidecar);
+    if (!existsAsWindowsSaysIt(safe, ec)) {
+        return static_cast<bool>(ec);
+    }
     const std::uintmax_t size = std::filesystem::file_size(safe, ec);
-    if (ec || size == 0) {
+    if (ec) {
+        return true;
+    }
+    if (size == 0) {
         return false;
     }
     if (pathToUtf8(sidecar).ends_with("-journal")) {
         // A journal SQLite would roll back starts with its magic; one
         // zeroed or cut short (journal_mode PERSIST or TRUNCATE) is none.
+        if (size < 8) {
+            return false;
+        }
         std::ifstream in(safe, std::ios::binary);
         unsigned char magic[8] = {};
         static constexpr unsigned char Hot[8] = {0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7};
-        return in.read(reinterpret_cast<char *>(magic), sizeof magic) && std::equal(magic, magic + 8, Hot);
+        if (!in || !in.read(reinterpret_cast<char *>(magic), sizeof magic)) {
+            return true;
+        }
+        return std::equal(magic, magic + 8, Hot);
     }
     return true;
 }

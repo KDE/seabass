@@ -112,7 +112,14 @@ public:
         }
         return kept;
     }
-    void settled(const std::string &path, const std::string &whole) override { m_ctx.noteWriteBegun(path, whole); }
+    // A database settled in place holds whatever its -wal or -journal held:
+    // Seabass's own only when the undo did not go on over a yes (#413).
+    void settled(const std::string &path, const std::string &whole) override
+    {
+        if (!m_ctx.wentOverAYes()) {
+            m_ctx.noteWriteBegun(path, whole);
+        }
+    }
     void landed(const std::string &path, const std::string &digest) override
     {
         const std::size_t bar = digest.find('|');
@@ -1993,10 +2000,14 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
             if (it == m_checkBeforeWriting.end()) {
                 continue;
             }
-            // Only a change marks it: a file that cannot be read just now,
-            // or one nothing vouches for, is no proof of anyone's work.
-            if (infrastructure::compareUndoFingerprintWithFile(it->second, pathFromUtf8(name))
-                == infrastructure::UndoFingerprintVerdict::Changed) {
+            // A change marks it changed for good; a file that cannot be
+            // read just now, or one nothing vouches for, stays unknown for
+            // good: no fingerprint taken after this write vouches for it.
+            const auto verdict = infrastructure::compareUndoFingerprintWithFile(it->second, pathFromUtf8(name));
+            if (verdict == infrastructure::UndoFingerprintVerdict::CannotTell
+                || verdict == infrastructure::UndoFingerprintVerdict::Unreadable) {
+                m_unknownBeforeWriting.insert(it->first);
+            } else if (verdict == infrastructure::UndoFingerprintVerdict::Changed) {
                 m_changedBeforeWriting.insert(it->first);
                 if (hasStick()) {
                     log().record("save: " + name + " changed since the save Carry On finishes; Undo Last Save will "

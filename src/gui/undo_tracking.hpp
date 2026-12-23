@@ -38,7 +38,6 @@ struct CutOffWrites
     // the press while the time stands).
     std::map<std::string, std::vector<infrastructure::UndoFingerprint>> landed;
     std::vector<std::pair<std::string, std::string>> moves;  // from, to: the file went from one to the other
-    bool empty() const { return wholes.empty() && landed.empty() && moves.empty(); }
     void merge(const CutOffWrites &more)
     {
         for (const auto &[key, list] : more.wholes) {

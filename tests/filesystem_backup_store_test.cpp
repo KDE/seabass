@@ -929,9 +929,15 @@ int main()
         fs::create_directories(stuck);
         writeFile(stuck / "keeps-it-alive", "not going anywhere");
 
-        assert(!store.restore(record.id) && "a sidecar that survives means the restore did not hold");
-        assert(fs::exists(stuck) && "and it really is still there");
-        std::cout << "case: a sidecar that cannot be removed fails the restore OK\n";
+        // A -wal that cannot be read counts as one with content (#413):
+        // it is settled first, and as SQLite cannot, set aside under its
+        // own name. Nothing is left at the -wal's name for SQLite to
+        // replay; what cannot be removed stays aside.
+        fs::path aside = stuck;
+        aside += ".seabass-aside";
+        assert(store.restore(record.id) && readFile(db) == "generation 1");
+        assert(!fs::exists(stuck) && fs::exists(aside / "keeps-it-alive") && "set aside, not removed");
+        std::cout << "case: a sidecar that cannot be removed is set aside before the restore OK\n";
     }
 
 #ifndef _WIN32

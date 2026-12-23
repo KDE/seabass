@@ -1736,6 +1736,17 @@ void LibraryEditSession::onSaveFinished()
                 if (cutOffSave) {
                     cutOffSave->fingerprints.insert_or_assign(key, marked);
                 }
+            } else if (result.unknownBeforeWriting.contains(key)
+                       || (had != m_undoFingerprints.end() && had->second.unknownSince)) {
+                // Could not be read or told about before this save wrote
+                // it: nothing vouches for what was there, through any later
+                // save of this offer.
+                infrastructure::UndoFingerprint unknown = infrastructure::undoFingerprintUnknown();
+                unknown.unknownSince = true;
+                m_undoFingerprints.insert_or_assign(key, unknown);
+                if (cutOffSave) {
+                    cutOffSave->fingerprints.insert_or_assign(key, unknown);
+                }
             } else if (finished && it != result.afterFingerprints.end()) {
                 m_undoFingerprints.insert_or_assign(key, it->second);
             } else if (!finished) {

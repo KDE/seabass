@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -1375,7 +1376,7 @@ void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const st
 }
 
 bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
-                                                    const std::string &contents, const std::set<fs::path> &inArchive,
+                                                    const std::string &contents, const std::set<fs::path> &heldWithContent,
                                                     std::string *failure, bool &written)
 {
     written = false;
@@ -1391,11 +1392,16 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
             }
         }
     }
+    // Not settled where the record holds that sidecar with content: it is
+    // written back with the database as the state to go back to, and
+    // settling the stick's would only fold its frames into a file about
+    // to be replaced. (A pull between the two writes leaves the stick's
+    // frames beside the restored database: on the follow-up list.)
     std::vector<fs::path> full;
     for (const char *sidecar : {"-wal", "-journal"}) {
         fs::path side = target;
         side += sidecar;
-        if (!inArchive.contains(side) && infrastructure::sidecarHasContent(side)) {
+        if (!heldWithContent.contains(side) && infrastructure::sidecarHasContent(side)) {
             full.push_back(side);
         }
     }
@@ -1421,8 +1427,9 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     }
     std::string why = "refused for a test";
     if (!settleHooks().fails && infrastructure::settleSidecarsInPlace(target, why)) {
-        // What it holds now is one more state of Seabass's own: an undo
-        // pulled from here on finds it so (#413).
+        // What it holds now is one more state of Seabass's own, unless
+        // the undo goes on over a yes (SaveContext decides): an undo pulled
+        // from here on finds it so (#413).
         if (infrastructure::observingDurableWrites()) {
             if (const auto whole = infrastructure::undoWholeHashOfFile(target)) {
                 infrastructure::noteSettledInPlace(pathToUtf8(target), *whole);
@@ -1454,7 +1461,7 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     for (const char *sidecar : {"-wal", "-journal"}) {
         fs::path side = target;
         side += sidecar;
-        if (!inArchive.contains(side) && infrastructure::sidecarHasContent(side)) {
+        if (!heldWithContent.contains(side) && infrastructure::sidecarHasContent(side)) {
             full.push_back(side);
         }
     }
@@ -1502,10 +1509,40 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
     *filesWritten = 0;
     std::error_code ec;
     std::set<fs::path> inArchive;
-    for (const auto &[entryName, originalPath] : entries) {
-        inArchive.insert(resolveRecordedPath(originalPath));
-    }
+    // Sidecars the record holds with content (#413): an empty one is no
+    // state of its own, and the stick's beside it is settled as if the
+    // record held none.
+    std::set<fs::path> heldWithContent;
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        const fs::path original = resolveRecordedPath(entries[i].second);
+        inArchive.insert(original);
+        if (opened.reader->entries()[opened.indexes[i]].size > 0) {
+            heldWithContent.insert(original);
+        }
+    }
+    // A database before its -wal and -journal (#413): its sidecars on the
+    // stick are settled before anything of it is written, and not first
+    // replaced by the record's.
+    std::map<fs::path, std::size_t> position;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        position.emplace(resolveRecordedPath(entries[i].second), i);
+    }
+    const auto rank = [&](std::size_t i) {
+        const std::string path = pathToUtf8(resolveRecordedPath(entries[i].second));
+        for (const std::string_view sidecar : {std::string_view("-wal"), std::string_view("-journal")}) {
+            if (path.ends_with(sidecar)) {
+                const auto db = position.find(pathFromUtf8(path.substr(0, path.size() - sidecar.size())));
+                if (db != position.end()) {
+                    return std::make_pair(db->second, 1);
+                }
+            }
+        }
+        return std::make_pair(i, 0);
+    };
+    std::vector<std::size_t> order(entries.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank(a) < rank(b); });
+    for (const std::size_t i : order) {
         const auto &[entryName, originalPath] = entries[i];
         const std::size_t index = opened.indexes[i];
         // Stopped at the first failure, so the reason names it: going on
@@ -1523,7 +1560,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         bool writtenBeside = false;
         if (target.extension() == ".db"
-            && !settleBeforePuttingBack(recordDir, target, contents, inArchive, failure, writtenBeside)) {
+            && !settleBeforePuttingBack(recordDir, target, contents, heldWithContent, failure, writtenBeside)) {
             return false;
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents)) {

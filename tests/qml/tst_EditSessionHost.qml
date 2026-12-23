@@ -289,11 +289,10 @@ TestCase {
     // nothing back, yes undoes over it.
     function test_theUndoQuestionPutsBackOnlyAfterAYes() {
         const t = makeHost();
-        const question = "The rekordbox library on USB Stick A3 has changed since the save that did not finish, by a "
-                         + "player or another program. Seabass cannot tell whether a player or another program changed "
-                         + "the Engine library, the file Contents/Artist/Track one.mp3, the file Contents/Artist/Track "
-                         + "two.mp3 and 2 more on USB Stick A3 since the save that did not finish. Undo Last Save puts "
-                         + "them back as they were before that save, and such changes would be lost.";
+        const question = "The rekordbox library was changed after the interrupted save, by a player or another "
+                         + "program.\n\nSeabass can't tell whether these were changed too: the Engine library, Track "
+                         + "one.mp3, Track two.mp3 and 2 more.\n\nPut back: everything goes back to how it was before "
+                         + "that save, and such changes are lost.";
         const asked = {written: 0, total: 1, unit: "undo steps", verb: "written", undo: true, cancelled: false,
                        error: question, undoQuestion: question};
         t.session.saveFinished(asked);
@@ -303,6 +302,8 @@ TestCase {
         compare(summary.opened, false);
         compare(t.toast.count, 0);
         compare(dialog.headline, question);
+        // The stick in the title, as the question names none.
+        compare(dialog.title, "Undo Last Save on USB Stick " + t.session.stickLabel);
         waitForRendering(t.host);
         saveScreenshot(t.host, "undo_question_dialog");
         findByObjectName(dialog, "undoQuestionDeclineButton").clicked();

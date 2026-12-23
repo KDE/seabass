@@ -187,6 +187,8 @@ public:
     // the session keeps that file marked changed for Undo Last Save.
     void checkBeforeWriting(UndoFingerprints fingerprints) { m_checkBeforeWriting = std::move(fingerprints); }
     const std::set<std::string> &changedBeforeWriting() const { return m_changedBeforeWriting; }
+    // Those that could not be read or told about then (#413).
+    const std::set<std::string> &unknownBeforeWriting() const { return m_unknownBeforeWriting; }
     bool keepsWrittenTimes() const { return m_keepWrittenTimes; }
     // Told every durable write of the thread the save runs on.
     infrastructure::DurableWriteObserver *writeObserver();
@@ -582,6 +584,9 @@ public:
     enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
     void setUndoAsk(UndoAsked asked) { m_undoAsk = std::move(asked); }
+    // The undo goes on over files the person said yes to (#413).
+    void noteWentOverAYes() { m_wentOverAYes = true; }
+    bool wentOverAYes() const { return m_wentOverAYes; }
     const UndoAsked &undoAsk() const { return m_undoAsk; }
     UndoRefusal undoRefusal() const { return m_undoRefusal; }
     // Closes every writer, then puts every file this save wrote back as it
@@ -950,11 +955,13 @@ private:
     bool m_keepWrittenTimes = false;
     UndoFingerprints m_checkBeforeWriting;          // by normalizedPathKey, taken out once compared
     std::set<std::string> m_changedBeforeWriting;
+    std::set<std::string> m_unknownBeforeWriting;
     CutOffWrites m_cutOffWrites;  // under m_writtenLock
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
     UndoAsked m_undoAsk;
+    bool m_wentOverAYes = false;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     // Engine databases this save may write in place. Noted when the save

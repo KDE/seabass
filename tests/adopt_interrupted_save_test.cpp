@@ -129,7 +129,7 @@ int main(int argc, char **argv)
         // except those already as the undo ends on them: one question,
         // then the undo (#413).
         if (!summary.value("undoQuestion").toString().isEmpty()) {
-            assert(summary.value("undoQuestion").toString().contains("Seabass cannot tell whether a player or another program changed"));
+            assert(summary.value("undoQuestion").toString().contains("Seabass can't tell whether"));
             session->undoLastSaveOverAsked();
             assert(finished.wait(60000) && "the undo after the yes finishes");
             summary = finished.takeFirst().at(0).toMap();

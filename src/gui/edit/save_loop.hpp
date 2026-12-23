@@ -28,9 +28,8 @@ struct SaveLoopResult
     bool undoRecordsGone = false;
     bool undoStickGone = false;
     // Undo Last Save refused over work written on the stick since its save
-    // (the offer goes), or because it could not check (it stays). #413.
+    // (the offer goes). #413.
     bool undoNewerWork = false;
-    bool undoCannotCheck = false;
     // SaveContext::undoAsk(): the undo asks before it goes on over these
     // files (their keys); its error is the question.
     UndoAsked undoAsk;
@@ -46,6 +45,7 @@ struct SaveLoopResult
     std::map<std::string, std::filesystem::file_time_type> writtenTimes;
     // SaveContext::changedBeforeWriting().
     std::set<std::string> changedBeforeWriting;
+    std::set<std::string> unknownBeforeWriting;
     // SaveContext::cutOffWrites(): what a run cut off may have left.
     CutOffWrites cutOffWrites;
     // In order; a change here is settled: fully on the stick, or skipped.

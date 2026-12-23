@@ -626,7 +626,8 @@ Item {
         objectName: "undoQuestionDialog"
         severity: SeabassDialog.Warning
         destructive: true
-        title: "Undo Last Save"
+        // The stick in the title: the question names no stick (#413).
+        title: host.session && host.session.stickLabel ? "Undo Last Save on USB Stick " + host.session.stickLabel : "Undo Last Save"
         acceptText: "Put back"
         acceptObjectName: "undoOverAskedButton"
         rejectText: "Leave as it is"

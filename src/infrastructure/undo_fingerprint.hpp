@@ -63,6 +63,10 @@ struct UndoFingerprint
     // Marked as changed since the save for good: a file a resumed save
     // (Carry On) found changed before it wrote it (#413). Always Changed.
     bool changedSince = false;
+    // Unknown for good: a file a resumed save could not read or tell about
+    // before it wrote it (#413). Never readable, so always CannotTell, and
+    // no later write of Seabass's proves it.
+    bool unknownSince = false;
     std::filesystem::file_time_type modified{};
     std::string content;
     // Ends: the hash of the whole file, kept from the copy; empty when the

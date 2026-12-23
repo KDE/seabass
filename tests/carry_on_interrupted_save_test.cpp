@@ -690,7 +690,8 @@ QVariantMap undoAnsweringYes(LibraryEditSession *session, QString *asked = nullp
 
 // After a cut-off run nothing refuses for content: what is not proven
 // Seabass's own is asked about (#413).
-const QString CannotTell = QStringLiteral("Seabass cannot tell whether a player or another program changed ");
+const QString CannotTell = QStringLiteral("Seabass can't tell whether ");
+const QString PutBack = QStringLiteral("\n\nPut back: everything goes back to how it was before that save, and such changes are lost.");
 
 // A check of the stick that waits until the test lets it go.
 std::atomic<bool> checkEntered{false};
@@ -2288,11 +2289,18 @@ int main(int argc, char **argv)
     // On: the first half's file is compared too, and asked about.
     // 22f: the same as 22d, with Carry On's save cut off as it is about to
     // write that file: the undo asks, saying the file changed.
-    for (const char *variant : {"22", "22b", "22c", "22d", "22e", "22f"}) {
+    // 22g: the same as 22d, the file unreadable as Carry On's save checks
+    // it before writing it: unknown for good, so Undo refuses as "cannot
+    // tell" and keeps the offer.
+    // 22h: the same as 22g, Carry On's save cut off after it wrote the
+    // file: the undo asks; what that save wrote does not prove it.
+    for (const char *variant : {"22", "22b", "22c", "22d", "22e", "22f", "22g", "22h"}) {
         const std::string what = std::string("case ") + variant;
         const bool rowAgain = std::string(variant) == "22b";
         const bool resumedCutOff = std::string(variant) == "22f";
-        const bool editAgain = std::string(variant) == "22d" || resumedCutOff;
+        const bool unknownFirst = std::string(variant) == "22g" || std::string(variant) == "22h";
+        const bool cutAfterUnknown = std::string(variant) == "22h";
+        const bool editAgain = std::string(variant) == "22d" || resumedCutOff || unknownFirst;
         const bool undoInstead = std::string(variant) == "22e";
         const bool playerWrote = std::string(variant) == "22c" || editAgain || undoInstead;
         Stick stick(scratch / (std::string("twenty-two-") + variant));
@@ -2339,6 +2347,72 @@ int main(int argc, char **argv)
                                                               QStringLiteral("test:22-again"))),
                   what + ": an edit of that file staged");
         }
+        if (unknownFirst) {
+            if (cutAfterUnknown) {
+                check(session->stage(std::make_unique<LineChange>(
+                          std::vector<std::string>{pathToUtf8(stick.standIns[1])}, false, Line, QStringLiteral("test:22-later"))),
+                      what + ": a later edit staged");
+            }
+            // Unreadable once, as Carry On's save checks it before writing
+            // it: the third look at it (Carry On's own check of the stick
+            // looks twice first; the backup after it reads it as it is).
+            // With 22h the stick goes as the later edit begins to write.
+            const std::string held = pathToUtf8(own);
+            auto looks = std::make_shared<int>(0);
+            infrastructure::fileIsUnreadableForTesting() = [held, looks](const std::string &path) {
+                return path == held && (*looks)++ == 2;
+            };
+            const fs::path root = stick.root;
+            fs::path gone = root;
+            gone += ".gone";
+            infrastructure::setDurableStepFailureForTests(
+                [root, gone, cutAfterUnknown](const std::string &path, infrastructure::DurableStep step) {
+                    if (cutAfterUnknown && !pulled && step == infrastructure::DurableStep::Write
+                        && path.find("stand-in-onelibrary") != std::string::npos
+                        && path.find("/Seabass/") == std::string::npos) {
+                        std::error_code ec;
+                        fs::rename(root, gone, ec);
+                        pulled = true;
+                    }
+                    return pulled ? EIO : 0;
+                });
+            const QString carried = carryOn(session).value("error").toString();
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::setDurableStepFailureForTests(
+                [](const std::string &, infrastructure::DurableStep) { return pulled ? EIO : 0; });
+            const std::string ownNow = read(own);
+            if (!cutAfterUnknown) {
+                check(carried.isEmpty() && !session->interruptedSave() && ownNow.find(Again) != std::string::npos,
+                      what + ": Carry On's save finished: " + carried.toStdString());
+                const QVariantMap undone = undo(session);
+                const QString error = undone.value("error").toString();
+                check(undone.value("undoQuestion").toString().isEmpty()
+                          && error.contains(QStringLiteral("the rekordbox library")) && read(own) == ownNow
+                          && session->canUndo(),
+                      what + ": refused as cannot tell, the offer kept: " + error.toStdString());
+            } else {
+                session->setStickPresent(false, QStringLiteral("hardware"));
+                {
+                    std::error_code ec;
+                    fs::rename(gone, stick.root, ec);
+                }
+                pulled = false;
+                session->setStickPresent(true, QStringLiteral("hardware"));
+                session->discard();
+                const std::string ownBack = read(own);
+                check(!carried.isEmpty() && session->interruptedSave() && ownBack.find(Again) != std::string::npos,
+                      what + ": Carry On's save cut off after it wrote the file: " + carried.toStdString());
+                const QVariantMap asked = undo(session);
+                const QString question = asked.value("undoQuestion").toString();
+                check(question.startsWith(CannotTell) && question.contains(QStringLiteral("the rekordbox library"))
+                          && read(own) == ownBack,
+                      what + ": asked about the file: " + question.toStdString() + " / "
+                          + asked.value("error").toString().toStdString());
+                session->declineUndoQuestion();
+            }
+            std::cout << what << " (a file Carry On's save could not read before writing it: unknown for good) done\n";
+            continue;
+        }
         if (resumedCutOff) {
             // Pulled as the edit staged since begins to write the file:
             // the stick's folder goes.
@@ -2371,8 +2445,8 @@ int main(int argc, char **argv)
                   what + ": Carry On's save cut off before it wrote the file: " + carried.toStdString());
             const QVariantMap asked = undo(session);
             const QString question = asked.value("undoQuestion").toString();
-            check(question.startsWith(QStringLiteral("The rekordbox library on USB Stick S5 has changed since the save "
-                                                     "that did not finish, by a player or another program."))
+            check(question.startsWith(QStringLiteral("The rekordbox library was changed after the interrupted save, by a "
+                                                     "player or another program.\n\n"))
                       && read(own) == ownNow,
                   what + ": the undo asks, saying the file changed: " + question.toStdString() + " / "
                       + asked.value("error").toString().toStdString());
@@ -2421,9 +2495,7 @@ int main(int argc, char **argv)
             auto [stick, session] = cutOff("twenty");
             write(stick->standIns[0], read(stick->standIns[0]) + "a play written by a player\n");
             const QString error = undo(session).value("undoQuestion").toString();
-            check(error == CannotTell + QStringLiteral("the rekordbox library on USB Stick S5 since the save that did not "
-                                                       "finish. Undo Last Save puts it back as it was before that save, "
-                                                       "and such changes would be lost."),
+            check(error == CannotTell + QStringLiteral("this was changed: the rekordbox library.") + PutBack,
                   "case 20: a file the cut-off save wrote changed: asked: " + error.toStdString());
             session->declineUndoQuestion();
             // The offer stays: the stick holds part of the save.
@@ -2463,7 +2535,7 @@ int main(int argc, char **argv)
             text[150] = 'q';
             write(stick->standIns[0], text);
             const QString error = undo(session).value("undoQuestion").toString();
-            check(error.startsWith(CannotTell + QStringLiteral("the rekordbox library")),
+            check(error.startsWith(CannotTell + QStringLiteral("this was changed: the rekordbox library")),
                   "case 20d: a same-size change: asked: " + error.toStdString());
             check(read(stick->standIns[0]) == text && session->canUndo(), "case 20d: nothing restored, the offer stays");
             std::cout << "case 20d (interrupted, a same-size change: asked) done\n";
@@ -2516,8 +2588,7 @@ int main(int argc, char **argv)
             auto [stick, session] = pulledUndo("twenty-three-b", "stand-in-onelibrary", infrastructure::DurableStep::Write);
             write(stick->standIns[2], read(stick->standIns[2]) + "a play written by a player\n");
             const QString error = undo(session).value("undoQuestion").toString();
-            check(error.startsWith(CannotTell + QStringLiteral("the Engine library on USB Stick S5 since Undo Last Save "
-                                                               "stopped halfway.")),
+            check(error.startsWith(CannotTell + QStringLiteral("this was changed: the Engine library.")),
                   "case 23b: asked: " + error.toStdString());
             check(session->canUndo() && read(stick->standIns[2]).find("a play written") != std::string::npos,
                   "case 23b: nothing restored, the offer stays");
@@ -2532,8 +2603,7 @@ int main(int argc, char **argv)
             session->undoLastSave();
             const QVariantMap summary = finishOne(asked);
             const QString question = summary.value("undoQuestion").toString();
-            check(question.startsWith(CannotTell + QStringLiteral("the rekordbox library on USB Stick S5 since Undo Last "
-                                                                  "Save stopped halfway.")),
+            check(question.startsWith(CannotTell + QStringLiteral("this was changed: the rekordbox library.")),
                   "case 23c: the question: " + question.toStdString());
             session->declineUndoQuestion();
             check(read(stick->standIns[1]) == "torn by the pull" && session->canUndo(),
@@ -2643,11 +2713,18 @@ int main(int argc, char **argv)
     {
         // A save cut off with its row in the -wal; the offer of its undo,
         // the -wal still beside the database.
-        const auto cutOffWithWal = [&](const char *name) {
+        // `emptyWalFirst`: an empty -wal beside it before the save, so the
+        // record holds one.
+        const auto cutOffWithWal = [&](const char *name, bool emptyWalFirst = false) {
             auto stick = std::make_unique<Stick>(scratch / name);
             const fs::path db = stick->engine / "Database2" / "m.db";
             check(runSql(db, "PRAGMA journal_mode=WAL; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
                   std::string(name) + ": a database in WAL mode");
+            if (emptyWalFirst) {
+                fs::path empty = db;
+                empty += "-wal";
+                write(empty, "");
+            }
             LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), *stick);
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             pulled = false;
@@ -2680,7 +2757,7 @@ int main(int argc, char **argv)
             if (first.value("undoQuestion").toString().isEmpty()) {
                 return first.value("error").toString();
             }
-            check(first.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("the Engine library")),
+            check(first.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("this was changed: the Engine library")),
                   "case 24: the unstamped -wal is asked about: " + first.value("undoQuestion").toString().toStdString());
             QSignalSpy yes(session, &LibraryEditSession::saveFinished);
             session->undoLastSaveOverAsked();
@@ -2730,9 +2807,10 @@ int main(int argc, char **argv)
                   "case 24: pressed again, undone " + error.toStdString());
             std::cout << "case 24 (pulled after the database was put back beside a -wal: reads as restored) done\n";
         }
-        // 24b. Pulled between the settling and the restored bytes: the
-        //      settled database is a state of Seabass's own, pressed again
-        //      the undo goes through.
+        // 24b. Pulled between the settling and the restored bytes. The
+        //      undo went on over a yes, so the settled database holds what
+        //      the -wal held, not proven Seabass's own: pressed again, it
+        //      asks again, and yes undoes.
         {
             auto [stick, session, db, wal] = cutOffWithWal("twenty-four-b");
             const fs::path root = stick->root;
@@ -2746,9 +2824,12 @@ int main(int argc, char **argv)
             check(!first.isEmpty() && rowsOf(db) == "before cut " && fs::file_size(wal) == 0,
                   "case 24b: pulled after the settling (" + rowsOf(db) + "): " + first.toStdString());
             session->discard();
-            const QString error = undo(session).value("error").toString();
+            QString again;
+            const QString error = undoAnsweringYes(session, &again).value("error").toString();
+            check(again.startsWith(CannotTell + QStringLiteral("this was changed: the Engine library.")),
+                  "case 24b: pressed again, asked again: " + again.toStdString());
             check(error.isEmpty() && rowsOf(db) == "before " && stick->asBefore(),
-                  "case 24b: pressed again, undone " + error.toStdString());
+                  "case 24b: yes, undone " + error.toStdString());
             std::cout << "case 24b (pulled after settling the -wal: pressed again, undone) done\n";
         }
         // 24c. Pulled while SQLite settles it: the database may be torn,
@@ -2776,8 +2857,7 @@ int main(int argc, char **argv)
             const QString question = answer.value("undoQuestion").toString();
             // The database the settling was writing: one library, however
             // many of its files.
-            check(question.startsWith(CannotTell + QStringLiteral("the Engine library on USB Stick S5 since Undo Last "
-                                                                  "Save stopped halfway.")),
+            check(question.startsWith(CannotTell + QStringLiteral("this was changed: the Engine library.")),
                   "case 24c: the question: " + question.toStdString() + " / "
                       + answer.value("error").toString().toStdString() + " (" + rowsOf(db) + ")");
             session->declineUndoQuestion();
@@ -2802,6 +2882,27 @@ int main(int argc, char **argv)
                       + ", aside " + std::to_string(fs::exists(aside)) + ", as before " + std::to_string(stick->asBefore())
                       + "): " + error.toStdString());
             std::cout << "case 24d (SQLite refuses to settle: put back beside the -wal set aside) done\n";
+        }
+        // 24e. The record holds an empty -wal: the stick's, with the cut-off
+        //      save's row in it, is settled all the same before the
+        //      database is put back.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-e", true);
+            // The database itself changed too (the row folded in), and a
+            // second row left in the -wal: the database is put back, so its
+            // -wal is settled first.
+            check(runSql(db, "PRAGMA wal_checkpoint(TRUNCATE)") && runSqlLeavingWal(db, "INSERT INTO t VALUES ('more')"),
+                  "case 24e: the row folded in, another in the -wal");
+            static bool settledIt = false;
+            settledIt = false;
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting(
+                {}, [](const std::string &) { settledIt = true; }, false);
+            const QString error = undoSayingYes(session);
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+            check(settledIt && error.isEmpty() && rowsOf(db) == "before " && stick->asBefore(),
+                  "case 24e: settled before the database went back (" + rowsOf(db) + ", settled "
+                      + std::to_string(settledIt) + "): " + error.toStdString());
+            std::cout << "case 24e (an empty -wal in the record: the stick's settled all the same) done\n";
         }
     }
 
@@ -2912,9 +3013,7 @@ int main(int argc, char **argv)
             check(fs::exists(to) && !fs::exists(from), "case 25b: the song moved");
             QString asked;
             const QVariantMap undone = undoAnsweringYes(session, &asked);
-            check(asked == CannotTell + QStringLiteral("the file Contents/new-name.mp3 on USB Stick S5 since the save that did not finish. "
-                                                       "Undo Last Save puts it back as it was before that save, and such "
-                                                       "changes would be lost."),
+            check(asked == CannotTell + QStringLiteral("this was changed: new-name.mp3.") + PutBack,
                   "case 25b: the moved song asked about: " + asked.toStdString());
             check(undone.value("error").toString().isEmpty() && fs::exists(from) && !fs::exists(to) && stick.asBefore(),
                   "case 25b: yes: moved back, undone " + undone.value("error").toString().toStdString());
@@ -2965,7 +3064,7 @@ int main(int argc, char **argv)
             }
             const QVariantMap first = undo(session);
             const QString asked = first.value("undoQuestion").toString();
-            check(asked.startsWith(CannotTell + QStringLiteral("the Engine library on USB Stick S5")),
+            check(asked.startsWith(CannotTell + QStringLiteral("this was changed: the Engine library.")),
                   what + ": asked: " + asked.toStdString() + " / " + first.value("error").toString().toStdString());
             session->declineUndoQuestion();
             check(rowsOf(db) == "before player " && session->canUndo() && stick.lines() == std::vector<int>{1, 0, 0},
@@ -2986,7 +3085,7 @@ int main(int argc, char **argv)
                      "stand-in-onelibrary", "case 25d");
             check(rowsOf(db) == "before test:25d ", "case 25d: the row in place (" + rowsOf(db) + ")");
             const QVariantMap first = undo(session);
-            check(first.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("the Engine library")),
+            check(first.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("this was changed: the Engine library")),
                   "case 25d: the database the save wrote through SQLite asked about: "
                       + first.value("undoQuestion").toString().toStdString() + " / "
                       + first.value("error").toString().toStdString());
@@ -3021,7 +3120,7 @@ int main(int argc, char **argv)
             later->setStickPresent(true, QStringLiteral("hardware"));
             check(later->canUndo(), "case 25e: a later session takes the interrupted save up");
             const QVariantMap asked = undo(later);
-            check(asked.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("the rekordbox library")),
+            check(asked.value("undoQuestion").toString().startsWith(CannotTell + QStringLiteral("this was changed: the rekordbox library")),
                   "case 25e: found after a restart, the file the save wrote asked about: "
                       + asked.value("undoQuestion").toString().toStdString());
             QSignalSpy finished(later, &LibraryEditSession::saveFinished);
@@ -3105,6 +3204,57 @@ int main(int argc, char **argv)
                       + again.value("error").toString().toStdString());
             session->declineUndoQuestion();
             std::cout << "case 25g (an undo after yes failed: its rollback's bytes not Seabass's own) done\n";
+        }
+        // 25h. Files are named without their folder, unless two shown read
+        //      the same.
+        {
+            Stick stick(scratch / "twenty-five-h");
+            const std::vector<fs::path> files{stick.root / "Contents" / "A" / "notes.txt",
+                                              stick.root / "Contents" / "B" / "notes.txt",
+                                              stick.root / "Contents" / "C" / "other.txt"};
+            std::vector<std::string> names;
+            for (const fs::path &file : files) {
+                write(file, Before);
+                names.push_back(pathToUtf8(file));
+            }
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-five-h"), stick);
+            cutOffAt(session, stick, std::make_unique<LineChange>(names, false), "other.txt", "case 25h");
+            for (const fs::path &file : files) {
+                write(file, read(file) + "a play written by a player\n");
+            }
+            const QString asked = undo(session).value("undoQuestion").toString();
+            check(asked.startsWith(CannotTell + QStringLiteral("these were changed: ")) && asked.endsWith(PutBack)
+                      && asked.contains(QStringLiteral("Contents/A/notes.txt"))
+                      && asked.contains(QStringLiteral("Contents/B/notes.txt"))
+                      && asked.contains(QStringLiteral(" other.txt")) && !asked.contains(QStringLiteral("Contents/C")),
+                  "case 25h: the names: " + asked.toStdString());
+            session->declineUndoQuestion();
+            std::cout << "case 25h (names without folders unless two read the same) done\n";
+        }
+        // 25i. A -journal that cannot be read (a folder in its place) is not
+        //      taken as empty: refused as unreadable, the offer kept.
+        {
+            Stick stick(scratch / "twenty-five-i");
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  "case 25i: a database made");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-five-i"), stick);
+            cutOffAt(session, stick,
+                     std::make_unique<HalfChange>(QStringLiteral("test:25i"), false, db, stick.files(), false, false),
+                     "stand-in-onelibrary", "case 25i");
+            const std::string dbCut = read(db);
+            fs::path journal = db;
+            journal += "-journal";
+            fs::create_directories(journal / "in the way");
+            const QVariantMap undone = undo(session);
+            const QString error = undone.value("error").toString();
+            check(undone.value("undoQuestion").toString().isEmpty()
+                      && error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass could not read "
+                                                         "the Engine library"))
+                      && session->canUndo() && read(db) == dbCut,
+                  "case 25i: refused as unreadable, the offer kept: " + error.toStdString());
+            fs::remove_all(journal);
+            std::cout << "case 25i (a -journal that cannot be read is not empty) done\n";
         }
     }
 
