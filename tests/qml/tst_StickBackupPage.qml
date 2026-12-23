@@ -300,6 +300,28 @@ TestCase {
     // tooltip, so no width can cut it off: a tooltip never elides (#389).
     // At the page's minimum width the button itself must still fit, and no
     // text the progress display shows may be cut off either.
+    // "Play while you wait": the game's job follows the backup the page shows.
+    function test_playWhileYouWaitFollowsTheBackup() {
+        const page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
+                               bytesDone: 500, bytesTotal: 1000});
+        const job = findChild(page, "backupWaitingJob");
+        compare(job.title, "Backup", "a page opened on a running backup joins it");
+        compare(job.state, WaitingJob.Running);
+        // Phase two of five, half through it: the whole run, not the phase.
+        fuzzyCompare(job.progress, 0.3, 0.001);
+        verify(findChild(page, "playWhileYouWaitButton").visible);
+        // Cancelled with a decision left: no outcome comes, the wait still ends.
+        page.controller = makeFakeController({busy: false, pendingCancelDecision: true});
+        tryCompare(job, "state", WaitingJob.Failed);
+        compare(findChild(page, "playWhileYouWaitButton").visible, false);
+    }
+
+    function test_playWhileYouWaitIsNotOfferedForVerify() {
+        const page = makePage({busy: true, activity: "verify", phase: "verifying"});
+        compare(findChild(page, "playWhileYouWaitButton").visible, false);
+        compare(findChild(page, "backupWaitingJob").title, "");
+    }
+
     function test_runningBackupCancelTooltipIsWholeAtThePagesMinimumWidth() {
         var page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
                              filesDone: 441, filesTotal: 1161, bytesDone: 500, bytesTotal: 1000});

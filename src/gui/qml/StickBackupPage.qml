@@ -97,6 +97,10 @@ Page {
         // the same controller, live, is not configured afresh, and what
         // it said meanwhile is said now.
         const resumed = controller.busy === true || controller.pendingCancelDecision === true;
+        // The game's wait joins a backup that is already running.
+        if (root.waitingForBackup) {
+            root.beginWait();
+        }
         if (controller.configure && !resumed) {
             controller.configure(root.stickLabel, root.rekordboxPath, root.enginePath,
                                  root.appSettingsController.stickBackupDirectory);
@@ -159,17 +163,43 @@ Page {
     }
     // What the game shows while a backup runs ("Play while you wait"): the
     // page's own progress report feeds it, nothing is computed twice.
+    // The report's fraction is the current phase's only and starts again at
+    // every phase; the game gets the whole run, so its ring never goes back.
+    readonly property real backupShare: {
+        const phases = backupReport.phases;
+        const at = phases.indexOf(backupReport.phase);
+        const within = backupReport.indeterminate ? 0 : backupReport.fraction;
+        if (phases.length < 2 || at < 0) {
+            return backupReport.indeterminate ? -1 : within;
+        }
+        return (at + within) / phases.length;
+    }
     WaitingJob {
         id: waitJob
         objectName: "backupWaitingJob"
-        progress: backupReport.indeterminate ? -1 : backupReport.fraction
     }
-    readonly property bool waitingForBackup: root.controller.busy === true && root.controller.activity !== "decide"
-    onWaitingForBackupChanged: {
+    // A backup only: Verify and Compact are short and are not a backup.
+    readonly property bool waitingForBackup: root.controller.busy === true && root.controller.activity === "backup"
+    function beginWait() {
+        waitJob.begin(qsTr("Backup"));
+        // begin() starts the job at "unknown"; the run may be well on already.
+        waitJob.progress = Qt.binding(() => root.backupShare);
+    }
+    function beginOrEndWait() {
         if (waitingForBackup) {
-            waitJob.begin(qsTr("Backup"));
+            beginWait();
+        } else {
+            // A run that stops without an outcome (cancelled with a decision
+            // left, or no result at all) still ends the wait. The outcome,
+            // when there is one, is said in the same turn and comes first.
+            Qt.callLater(() => {
+                if (!root.waitingForBackup && waitJob.state === WaitingJob.Running) {
+                    waitJob.fail(qsTr("The backup stopped."));
+                }
+            });
         }
     }
+    onWaitingForBackupChanged: beginOrEndWait()
     Loader {
         id: gameLoader
         objectName: "gameLoader"
