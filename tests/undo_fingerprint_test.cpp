@@ -292,6 +292,51 @@ int main(int argc, char **argv)
         std::cout << "case 9 (unreadable, absent, appeared) OK\n";
     }
 
+    // 13. A file the system will not answer for (a link to itself: ELOOP,
+    //     not "not found") is unreadable, not absent, and so is a -wal
+    //     beside a database that will not answer.
+    {
+        const fs::path dir = scratch / "thirteen";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const fs::path file = dir / "export.pdb";
+        write(file, "rows");
+        const UndoFingerprint after = undoFingerprintOf(file);
+        fs::remove(file);
+        fs::create_symlink(file.filename(), file);
+        const UndoFingerprint looped = undoFingerprintOf(file);
+        check(!looped.readable, "13: a file that does not answer is not readable");
+        check(verdictOf(after, file) == Verdict::Unreadable, "13: unreadable, not changed");
+        fs::remove(file);
+        write(file, "rows");
+        fs::path wal = file;
+        wal += "-wal";
+        fs::create_symlink(wal.filename(), wal);
+        check(verdictOf(after, file) == Verdict::Unreadable, "13: a -wal that does not answer: unreadable");
+        std::cout << "case 13 (a file that does not answer: unreadable) OK\n";
+    }
+
+    // 14. A path past 260 characters, and its -wal: the same on both sides
+    //     (on Windows through longPathSafe(), inside the fingerprint).
+    {
+        fs::path dir = scratch / "fourteen";
+        fs::remove_all(scratch / "fourteen");
+        while (pathToUtf8(dir).size() < 280) {
+            dir /= std::string(40, 'd');
+        }
+        fs::create_directories(dir);
+        const fs::path file = dir / "m.db";
+        write(file, "not a database, read whole");
+        const UndoFingerprint after = undoFingerprintOf(file);
+        check(after.readable && after.present, "14: a long path is read");
+        check(verdictOf(after, file) == Verdict::Same, "14: the same");
+        fs::path wal = file;
+        wal += "-wal";
+        write(wal, "frames");
+        check(verdictOf(after, file) == Verdict::Changed, "14: its -wal is seen");
+        std::cout << "case 14 (a long path) OK\n";
+    }
+
     // 11. A song from what the save wrote: nothing read then; at the press
     //     its first and last MB, and the whole file only when its time
     //     moved. One the save only moved has no whole hash: a moved time

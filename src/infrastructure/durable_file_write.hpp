@@ -242,28 +242,6 @@ private:
     bool m_owed = true;
 };
 
-// Many files made durable together instead of one by one. Each write()
-// puts the bytes under a temp name beside the file and flushes nothing;
-// commit() flushes the filesystem once for all of them, then renames each
-// into place and flushes each folder once. Six flushes a file become two
-// or three for the whole batch, which is what a save that writes an image
-// per track can afford on a disk where a flush takes 10 ms.
-//
-// The same promise as writeFileDurablyAtomic() at each name: until
-// commit() has flushed them, nothing is at the name but what was there
-// before (a temp is never renamed unflushed), so a pull or a crash leaves
-// at most a stray temp. Flushed means past the device's write cache too:
-// Linux's syncfs() writes the data out but sends no cache flush on vfat or
-// exFAT, so after it commit() also fsyncs one file per filesystem, which
-// does (fat_file_fsync()). After the renames the folders are flushed, and
-// a folder that cannot be fails the commit: the names are durable only
-// through it. What it does not promise is the order: every file
-// of the batch becomes visible together, at commit(), not one by one. A
-// caller that names a file somewhere else (a database row) commits the
-// batch before it commits that.
-//
-// A batch that is not committed takes its temps away (discard(), and the
-// destructor), so a save that fails leaves nothing of it behind.
 // Told the bytes each durable write on this thread puts in place
 // (writeFileDurablyAtomic(), copyFileDurablyAtomic(), DeferredDurableWrites):
 // a save keeps a digest of them, so Undo Last Save can compare the files
@@ -291,6 +269,28 @@ private:
     DurableWriteObserver *m_outer;
 };
 
+// Many files made durable together instead of one by one. Each write()
+// puts the bytes under a temp name beside the file and flushes nothing;
+// commit() flushes the filesystem once for all of them, then renames each
+// into place and flushes each folder once. Six flushes a file become two
+// or three for the whole batch, which is what a save that writes an image
+// per track can afford on a disk where a flush takes 10 ms.
+//
+// The same promise as writeFileDurablyAtomic() at each name: until
+// commit() has flushed them, nothing is at the name but what was there
+// before (a temp is never renamed unflushed), so a pull or a crash leaves
+// at most a stray temp. Flushed means past the device's write cache too:
+// Linux's syncfs() writes the data out but sends no cache flush on vfat or
+// exFAT, so after it commit() also fsyncs one file per filesystem, which
+// does (fat_file_fsync()). After the renames the folders are flushed, and
+// a folder that cannot be fails the commit: the names are durable only
+// through it. What it does not promise is the order: every file
+// of the batch becomes visible together, at commit(), not one by one. A
+// caller that names a file somewhere else (a database row) commits the
+// batch before it commits that.
+//
+// A batch that is not committed takes its temps away (discard(), and the
+// destructor), so a save that fails leaves nothing of it behind.
 class DeferredDurableWrites
 {
 public:

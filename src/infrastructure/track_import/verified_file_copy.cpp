@@ -227,8 +227,10 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         const hashing::Sha256Digest read = hasher.finish();
         // Before the source is looked at again below, which then vouches
         // for these two MB too.
+        // Asked by the song's own name: a copy made ahead goes to a waiting
+        // name, and gets the song's (with the same extension) only later.
         std::string ends;
-        if (undoComparesByEnds(destination, size)) {
+        if (undoComparesByEnds(source, size) || undoComparesByEnds(destination, size)) {
             ends = undoEndsHashOfFile(longPathSafe(source), size, false).value_or(std::string());
         }
 
@@ -553,8 +555,9 @@ FileCopyResult takeWaitingFile(const fs::path &source, const fs::path &waiting, 
             result.cancelled = true;
             return result;
         }
-        // Before the source is looked at again below (see copy()).
-        if (undoComparesByEnds(waiting, size)) {
+        // Before the source is looked at again below (see copy()). By the
+        // song's name, not the waiting one (.seabass-import-ok).
+        if (undoComparesByEnds(source, size)) {
             result.endsSha256 = undoEndsHashOfFile(longPathSafe(source), size, false).value_or(std::string());
         }
         const std::uintmax_t sizeNow = fs::file_size(longPathSafe(source), ec);

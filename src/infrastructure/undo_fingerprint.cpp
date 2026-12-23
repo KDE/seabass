@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 
@@ -39,11 +41,12 @@ struct DatabaseMode
     std::uintmax_t pageSize = 0;
 };
 
-DatabaseMode askDatabaseMode(const std::filesystem::path &file)
+// `file` as Seabass names it, `safe` with longPathSafe()'s prefix.
+DatabaseMode askDatabaseMode(const std::filesystem::path &file, const std::filesystem::path &safe)
 {
     DatabaseMode mode;
     {
-        std::ifstream in(file, std::ios::binary);
+        std::ifstream in(safe, std::ios::binary);
         char magic[16] = {};
         if (!in.read(magic, sizeof magic) || std::string_view(magic, 16) != std::string_view("SQLite format 3\0", 16)) {
             return mode;  // not a database, or an encrypted one
@@ -57,7 +60,15 @@ DatabaseMode askDatabaseMode(const std::filesystem::path &file)
     // "immutable": opened so, SQLite answers "delete" for a WAL database
     // too. Not a plain read-only open: that makes a -wal and a -shm beside
     // a WAL database and leaves them.
-    const std::string generic = pathToGenericUtf8(file);
+    //
+    // The plain path, not the prefixed one: a URI cannot carry "\\?\". On
+    // Windows past MAX_PATH SQLite may then not open it; the mode is
+    // unknown, and the file is read whole, which costs time and decides
+    // nothing wrongly.
+    std::string generic = pathToGenericUtf8(file);
+    if (generic.starts_with("//?/")) {
+        generic.erase(0, 4);
+    }
     // "file:/C:/..." on Windows, "file:/..." elsewhere.
     std::string uri = generic.starts_with('/') ? "file:" : "file:/";
     for (const char c : generic) {
@@ -137,13 +148,15 @@ std::optional<std::string> hashOf(const fs::path &file, std::uintmax_t limit, st
     return hashing::toHex(sha.finish());
 }
 
+// `file` with longPathSafe()'s prefix.
 std::string companionHash(const fs::path &file, bool &readable)
 {
     std::error_code ec;
-    const auto status = fs::status(file, ec);
-    if (status.type() == fs::file_type::not_found) {
+    // Only a clean "not there" is none; anything else cannot be read.
+    if (!existsAsWindowsSaysIt(file, ec) && !ec) {
         return {};
     }
+    const auto status = ec ? fs::file_status{} : fs::status(file, ec);
     const std::uintmax_t size = !ec && status.type() == fs::file_type::regular ? fs::file_size(file, ec) : 0;
     if (ec) {
         readable = false;
@@ -157,10 +170,11 @@ std::string companionHash(const fs::path &file, bool &readable)
     return hash.value_or(std::string());
 }
 
+// `file` as Seabass names it: the suffix goes on first, the prefix after.
 void companions(const fs::path &file, UndoFingerprint &print)
 {
-    print.wal = companionHash(fs::path(file).concat("-wal"), print.readable);
-    print.journal = companionHash(fs::path(file).concat("-journal"), print.readable);
+    print.wal = companionHash(longPathSafe(fs::path(file).concat("-wal")), print.readable);
+    print.journal = companionHash(longPathSafe(fs::path(file).concat("-journal")), print.readable);
 }
 
 std::string lower(std::string text)
@@ -195,7 +209,7 @@ bool undoReadsBack(const fs::path &file)
     if (name.ends_with(".db") || isLog(name)) {
         return true;
     }
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(longPathSafe(file), std::ios::binary);
     char magic[16] = {};
     return in.read(magic, sizeof magic) && std::string_view(magic, 16) == std::string_view("SQLite format 3\0", 16);
 }
@@ -214,7 +228,7 @@ std::string undoEndsHashOf(std::string_view data)
 
 std::optional<std::string> undoEndsHashOfFile(const fs::path &file, std::uintmax_t size, bool stickRead)
 {
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(longPathSafe(file), std::ios::binary);
     if (!in) {
         return std::nullopt;
     }
@@ -231,16 +245,21 @@ std::optional<std::string> undoEndsHashOfFile(const fs::path &file, std::uintmax
 UndoFingerprint undoFingerprintOf(const fs::path &file)
 {
     UndoFingerprint print;
+    const fs::path safe = longPathSafe(file);
     std::error_code ec;
-    const fs::file_status status = fs::status(file, ec);
-    if (ec && status.type() != fs::file_type::not_found) {
+    // Only a clean "not there" is absent: an error (a failing stick, a
+    // refused folder, a file Windows will not show) is one that cannot be
+    // read, which refuses and keeps the offer.
+    const bool there = existsAsWindowsSaysIt(safe, ec);
+    const fs::file_status status = there && !ec ? fs::status(safe, ec) : fs::file_status{};
+    if (ec) {
         print.readable = false;
         return print;
     }
-    print.present = status.type() == fs::file_type::regular;
+    print.present = there && status.type() == fs::file_type::regular;
     if (print.present) {
-        print.size = fs::file_size(file, ec);
-        print.modified = fs::last_write_time(file, ec);
+        print.size = fs::file_size(safe, ec);
+        print.modified = fs::last_write_time(safe, ec);
         if (ec) {
             print.readable = false;
             return print;
@@ -260,11 +279,11 @@ UndoFingerprint undoFingerprintOf(const fs::path &file)
             print.kind = UndoFingerprintKind::Ends;
             hash = undoEndsHashOfFile(file, print.size, true);
         } else {
-            const DatabaseMode mode = askDatabaseMode(file);
+            const DatabaseMode mode = askDatabaseMode(file, safe);
             const std::string journalMode = lower(mode.journalMode);
             const bool firstPage = !journalMode.empty() && journalMode != "wal" && mode.pageSize > 0;
             print.kind = firstPage ? UndoFingerprintKind::FirstPage : UndoFingerprintKind::Whole;
-            hash = hashOf(file, firstPage ? mode.pageSize : 0, print.size);
+            hash = hashOf(safe, firstPage ? mode.pageSize : 0, print.size);
         }
         print.readable = hash.has_value() && !unreadableForTesting(pathToUtf8(file));
         print.content = hash.value_or(std::string());
@@ -321,7 +340,7 @@ UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &aft
     using V = UndoFingerprintVerdict;
     const UndoFingerprint now = undoFingerprintOf(file);
     if (!now.readable) {
-        return now.present || !now.wal.empty() || !now.journal.empty() ? V::Unreadable : V::Changed;
+        return V::Unreadable;
     }
     if (!after.readable) {
         return V::CannotTell;
@@ -349,7 +368,7 @@ UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &aft
         if (after.whole.empty()) {
             return V::CannotTell;
         }
-        const auto whole = hashOf(file, 0, now.size);
+        const auto whole = hashOf(longPathSafe(file), 0, now.size);
         if (!whole) {
             return V::Unreadable;
         }

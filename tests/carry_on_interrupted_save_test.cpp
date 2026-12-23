@@ -175,6 +175,8 @@ public:
     ChangeOutcome apply(SaveContext &) override
     {
         for (const auto &file : m_creates) {
+            std::error_code ec;
+            fs::create_directories(pathFromUtf8(file).parent_path(), ec);
             if (!infrastructure::writeFileDurablyAtomic(file, "made by the save\n")) {
                 return ChangeOutcome::failure(QStringLiteral("could not make ") + QString::fromStdString(file));
             }
@@ -361,11 +363,26 @@ public:
     }
     ChangeOutcome apply(SaveContext &ctx) override
     {
+        bool ahead = false;
         for (const auto &[source, destination] : m_audio) {
             fs::create_directories(destination.parent_path());
-            const auto copied = infrastructure::track_import::copyFileVerified(source, destination, {});
+            // Every other song as a copy made ahead makes it: to the waiting
+            // name, then moved to its own.
+            ahead = !ahead;
+            fs::path to = destination;
+            if (ahead) {
+                to += infrastructure::track_import::ImportVerifiedSuffix;
+            }
+            const auto copied = infrastructure::track_import::copyFileVerified(source, to, {});
             if (!copied.copied) {
                 return ChangeOutcome::failure(QString::fromStdString(copied.error));
+            }
+            if (ahead) {
+                std::error_code ec;
+                fs::rename(to, destination, ec);
+                if (ec) {
+                    return ChangeOutcome::failure(QStringLiteral("could not move a song copied ahead"));
+                }
             }
             ctx.noteWrittenFile(pathToUtf8(destination), infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
         }
@@ -1785,6 +1802,54 @@ int main(int argc, char **argv)
                   "case 19g: no fingerprint: cannot tell: " + error.toStdString());
             check(stick->lines() == std::vector<int>{1, 1, 1}, "case 19g: nothing restored");
             std::cout << "case 19g (no fingerprint on a finished save: refused) done\n";
+        }
+        // 19k. A file the system will not answer for (a link to itself in
+        //      its place: ELOOP, not "not found"): refused as unreadable,
+        //      nothing written, the offer stays; put right, Undo goes.
+        {
+            auto [stick, session] = savedOn("nineteen-k");
+            const fs::path file = stick->standIns[1];
+            const std::string saved = read(file);
+            fs::remove(file);
+            fs::create_symlink(file.filename(), file);
+            const QString error = undo(session).value("error").toString();
+            fs::remove(file);
+            write(file, saved);
+            check(error.startsWith(QStringLiteral("Undo Last Save did not restore anything: Seabass could not read the "
+                                                  "rekordbox library on USB Stick S5")),
+                  "case 19k: a file that does not answer: unreadable: " + error.toStdString());
+            check(session->canUndo() && stick->lines() == std::vector<int>{1, 1, 1},
+                  "case 19k: nothing written, the offer stays");
+            const QString again = undo(session).value("error").toString();
+            check(again.isEmpty() && stick->asBefore(), "case 19k: put right, undone " + again.toStdString());
+            std::cout << "case 19k (a file that does not answer: unreadable, offer kept) done\n";
+        }
+        // 19l. A second save in the same session: its fingerprints replace
+        //      the first's, and Undo Last Save takes back the second.
+        {
+            auto [stick, session] = savedOn("nineteen-l");
+            const std::string Second = "the second save\n";
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->stage(std::make_unique<LineChange>(stick->files(), false, Second, QStringLiteral("test:second")));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty(), "case 19l: saved again");
+            const QString error = undo(session).value("error").toString();
+            check(error.isEmpty() && stick->lines() == std::vector<int>{1, 1, 1}
+                      && stick->lines(Second) == std::vector<int>{0, 0, 0},
+                  "case 19l: the second save undone " + error.toStdString());
+            std::cout << "case 19l (a second save in the session: undone) done\n";
+        }
+        // 19m. The words for one song Engine keeps, whose name holds "and":
+        //      the file by its place, and "has".
+        {
+            const fs::path song = scratch / "nineteen-m" / "Engine Library" / "Music" / "Above and Beyond.mp3";
+            auto [stick, session] = savedOn("nineteen-m", {pathToUtf8(song)});
+            write(song, "retagged by a player\n");
+            const QString error = undo(session).value("error").toString();
+            check(error.startsWith(QStringLiteral("Undo Last Save did not restore anything: the file Engine "
+                                                  "Library/Music/Above and Beyond.mp3 on USB Stick S5 has changed")),
+                  "case 19m: the words: " + error.toStdString());
+            std::cout << "case 19m (one song, \"and\" in its name: the words) done\n";
         }
         // 19i/19j. A later save that failed and went back whole put the
         //      database back with the bytes the last save left, under a new

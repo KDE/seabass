@@ -16,6 +16,15 @@
 namespace seabass::gui
 {
 
+// Every file this save's records name (SaveContext::recordFiles()),
+// fingerprinted as it is now (#413), by application::normalizedPathKey:
+// from what the save wrote where it can, read back where it must. Called
+// at the end of a finished save, under its lock. A file that cannot be
+// fingerprinted gets undoFingerprintUnknown().
+UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, SaveContext &ctx);
+// Every file the records of `backups` name, read from the records.
+std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
+
 // The undo of one save ("Undo Last Save"): puts every file that save backed
 // up back the way it was, newest backup first.
 //
@@ -28,15 +37,6 @@ namespace seabass::gui
 // a restore fails part-way, what was already restored is put back by the
 // save's rollback, since every file about to be overwritten is protected
 // first.
-// Every file this save's records name (SaveContext::recordFiles()),
-// fingerprinted as it is now (#413), by application::normalizedPathKey:
-// from what the save wrote where it can, read back where it must. Called
-// at the end of a finished save, under its lock. A file that cannot be
-// fingerprinted gets undoFingerprintUnknown().
-UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, const SaveContext &ctx);
-// Every file the records of `backups` name, read from the records.
-std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
-
 class RestoreBackupsChange : public PendingChange
 {
 public:

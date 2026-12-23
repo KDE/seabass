@@ -5,6 +5,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <filesystem>
 #include <set>
 
@@ -69,7 +70,7 @@ std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backup
     return files;
 }
 
-UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, const SaveContext &ctx)
+UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, SaveContext &ctx)
 {
     namespace fs = std::filesystem;
     UndoFingerprints prints;
@@ -82,16 +83,27 @@ UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, cons
         try {
             const fs::path path = infrastructure::longPathSafe(pathFromUtf8(file));
             // Taken from what Seabass wrote, as long as the file is still
-            // as it was once written: same size and time. A database is
-            // written in place by SQLite, so it is read back.
+            // as it was once written: same size and time. A file Seabass
+            // wrote that no longer is (something else wrote it during the
+            // save) is not taken in: nothing vouches for it, and the undo
+            // refuses as "cannot tell". None of the save's own steps writes
+            // a file after its writer without telling the save (a move or
+            // a removal forgets it, a put-back notes it again). A database
+            // is written in place by SQLite, so it is read back, as is a
+            // file with no write noted (moved, or backed up and not
+            // written) and one no longer there.
             const auto written = infrastructure::undoReadsBack(path) ? std::nullopt : ctx.writtenFile(file);
             std::error_code ec;
-            const std::uintmax_t size = written ? fs::file_size(path, ec) : 0;
-            const fs::file_time_type modified = written && !ec ? fs::last_write_time(path, ec) : fs::file_time_type{};
-            if (written && !ec && size == written->size && modified == written->modified) {
-                print = infrastructure::undoFingerprintOfWritten(path, size, modified, written->whole, written->ends);
+            const bool there = written && infrastructure::existsAsWindowsSaysIt(path, ec) && !ec;
+            const std::uintmax_t size = there ? fs::file_size(path, ec) : 0;
+            const fs::file_time_type modified = there && !ec ? fs::last_write_time(path, ec) : fs::file_time_type{};
+            if (there && !ec && size == written->size && modified == written->modified) {
+                print = infrastructure::undoFingerprintOfWritten(pathFromUtf8(file), size, modified, written->whole,
+                                                                 written->ends);
+            } else if (there || (written && ec)) {
+                ctx.log().record("undo: " + file + " is not as this save wrote it, so it cannot be vouched for");
             } else {
-                print = infrastructure::undoFingerprintOf(path);
+                print = infrastructure::undoFingerprintOf(pathFromUtf8(file));
             }
         } catch (...) {
             // A pull just now: nothing vouches for it, so the undo refuses
@@ -110,10 +122,14 @@ namespace
 QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
 {
     const std::string generic = pathToGenericUtf8(pathFromUtf8(file));
-    if (generic.find("/PIONEER/") != std::string::npos) {
+    // A song is itself, wherever it lies: Engine keeps the ones it
+    // imported under Engine Library/Music.
+    const bool song = infrastructure::undoComparesByEnds(pathFromUtf8(file), std::numeric_limits<std::uintmax_t>::max());
+    const bool library = !song && generic.find("/Engine Library/Music/") == std::string::npos;
+    if (library && generic.find("/PIONEER/") != std::string::npos) {
         return QStringLiteral("the rekordbox library");
     }
-    if (generic.find("/Engine Library/") != std::string::npos) {
+    if (library && generic.find("/Engine Library/") != std::string::npos) {
         return QStringLiteral("the Engine library");
     }
     std::string shown = generic;
@@ -129,7 +145,7 @@ QString whatTheFileIs(const std::string &file, const std::string &stickRoot)
 
 // "the rekordbox library", "the rekordbox and Engine libraries", "the
 // Engine library and the file X", "the files X and Y", in that order.
-QString named(const QStringList &things)
+QString named(const QStringList &things, bool *plural = nullptr)
 {
     QStringList libraries;
     QStringList files;
@@ -145,6 +161,9 @@ QString named(const QStringList &things)
     std::sort(libraries.begin(), libraries.end(), [](const QString &a, const QString &b) {
         return a.contains(QStringLiteral("rekordbox")) && !b.contains(QStringLiteral("rekordbox"));
     });
+    if (plural) {
+        *plural = libraries.size() + files.size() > 1;
+    }
     QStringList parts;
     if (libraries.size() == 2) {
         parts << QStringLiteral("the rekordbox and Engine libraries");
@@ -225,9 +244,18 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     if (changed.isEmpty() && cannotTell.isEmpty() && unreadable.isEmpty()) {
         return std::nullopt;
     }
-    // A stick that went is a pull, whatever its files read as.
+    // A stick that went is a pull, whatever its files read as. Asked of
+    // the records, on the stick and read a moment ago, rather than of its
+    // folder: a mount point that lingers after a pull is still a folder,
+    // and every file in it reads as absent.
+    bool recordsThere = true;
+    for (const UndoableBackup &backup : m_backups) {
+        recordsThere = recordsThere
+                       && infrastructure::backup::FilesystemBackupStore(backup.backupDir.toStdString())
+                              .isRestorable(backup.id.toStdString());
+    }
     std::error_code ec;
-    if (!stickRoot.empty() && !std::filesystem::is_directory(pathFromUtf8(stickRoot), ec)) {
+    if (!recordsThere || (!stickRoot.empty() && !std::filesystem::is_directory(pathFromUtf8(stickRoot), ec))) {
         ctx.log().record("undo: refused, the stick is not there to compare its files");
         ctx.setUndoRefusal(SaveContext::UndoRefusal::StickGone);
         return ChangeOutcome::failure(QStringLiteral(
@@ -244,12 +272,12 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
         "If you have a full backup of this stick from before the save, you can restore it in Manage Backups.");
     if (!changed.isEmpty()) {
         ctx.setUndoRefusal(SaveContext::UndoRefusal::NewerWork);
-        const bool plural = named(changed).contains(QStringLiteral("libraries"))
-            || named(changed).contains(QStringLiteral(" and "));
+        bool plural = false;
+        const QString what = named(changed, &plural);
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: %1 on %2 %3 changed since that save, and undoing "
                            "would throw that away. Playing from the stick in a player changes its library too. %4")
-                .arg(named(changed), on, plural ? QStringLiteral("have") : QStringLiteral("has"), backupHelp));
+                .arg(what, on, plural ? QStringLiteral("have") : QStringLiteral("has"), backupHelp));
     }
     ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
     if (!unreadable.isEmpty()) {
