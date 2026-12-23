@@ -457,7 +457,8 @@ SeabassGridCheck seabassGridOnEngine(const SeabassAnalysisRecord &record, const 
         check.state = SeabassGridCheck::State::Unknown;
         return check;
     }
-    if (check.datGrid.empty() || rekordboxGrid == record.rekordboxGridOf.end()) {
+    check.halfRecord = rekordboxGrid == record.rekordboxGridOf.end();
+    if (check.datGrid.empty() || check.halfRecord) {
         return check;
     }
     check.seabassEngineGrid = engineGrid->second;
@@ -1078,7 +1079,8 @@ QString SyncAnalysisChange::changedSincePage(infrastructure::engine::Libdjintero
             return QStringLiteral("its cue points on Engine changed since they were checked") + stay;
         }
         // The page compared Engine's grid with the cues over this shift.
-        if (order.move && std::abs(writer.cueTimelineShiftMs(engineId) - order.engine.engineCueWriteShiftMs) > 0.01) {
+        if ((order.move || !order.engine.cues.empty())
+            && std::abs(writer.cueTimelineShiftMs(engineId) - order.engine.engineCueWriteShiftMs) > 0.01) {
             return QStringLiteral("its audio file's start reads differently than when it was checked") + stay;
         }
     } catch (const std::exception &e) {

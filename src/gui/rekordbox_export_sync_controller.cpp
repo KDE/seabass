@@ -29,6 +29,7 @@
 #include "application/use_cases/copy_beat_grids.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "domain/cue_tolerance.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/rekordbox_baseline.hpp"
@@ -454,6 +455,27 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             || keys == rowKeys.end()) {
             return replacedText + cuesStay;
         }
+        // rekordbox's own cues were set against rekordbox's grid. One that is
+        // level with Engine's may have come from there, set against Seabass's:
+        // which it is cannot be told.
+        if (domain::unreadAmong({&pair.engine, &pair.rekordbox}) != nullptr || domain::rekordboxCuesUnread(pair.rekordbox)) {
+            return replacedText + " Seabass could not read rekordbox's cue points whole, so it cannot tell where these "
+                                  "belong."
+                + cuesStay;
+        }
+        const application::CounterpartsLeft apart = application::counterpartsLeft(
+            pair.engine.cues, plan, pair.rekordbox.cues,
+            domain::cueToleranceFor(pair.rekordbox.bpm, pair.engine.bpm).unsureUpToMs);
+        if (!apart.none()) {
+            return replacedText
+                + (apart.level > 0 ? " rekordbox has at least one of them at the same place as Engine now, so moving them "
+                                     "with the beat grid would take the two apart."
+                                   : "")
+                + (apart.apart > 0 ? " rekordbox has at least one of them at another place, and not where the beat grid "
+                                     "would move it."
+                                   : "")
+                + cuesStay;
+        }
         domain::CueGridMoveEdit move;
         move.header.key = domain::cueGridMoveItemKey(pair.pathKey);
         move.header.rekordboxState = seabass.datGrid + "|" + seabass.engineGrid;
@@ -539,8 +561,11 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                     outcome = application::importAnalysisItem(item, analysis, writer, ledger, ask, facts);
                 }
             } else if (seabass.state == SeabassGridCheck::State::Unknown) {
-                seabassReason = " Seabass could not read its own record of this track's analysis, so it cannot tell whether "
-                                "Engine's beat grid is Seabass's.";
+                seabassReason = seabass.halfRecord
+                    ? " Seabass's own record of this track's analysis is incomplete, so it cannot tell whether a rekordbox "
+                      "Export has replaced that analysis."
+                    : " Seabass could not read its own record of this track's analysis, so it cannot tell whether Engine's "
+                      "beat grid is Seabass's.";
                 if (!pair.engine.cues.empty()) {
                     seabassReason += cuesStay;
                 }
@@ -643,6 +668,9 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                                               "waveform goes in only with the rest of rekordbox's analysis: its "
                                               "beat grid, tempo and key too. The player's waveform is kept on the "
                                               "stick first.";
+                if (!pair.engine.cues.empty()) {
+                    conflict.header.reasonText += cuesStay;
+                }
             }
             conflict.pathKey = pair.pathKey;
             conflict.rekordboxSide = grid ? "Use rekordbox's beat grid on Engine"

@@ -124,6 +124,24 @@ enum class GridAtCues {
 GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                       const std::vector<double> &newBeats);
 
+// Where rekordbox has the cues `plan` leaves or moves on Engine, against
+// where the plan leaves them (#236). rekordbox's were set against its own
+// grid, so they say where a cue belongs. A counterpart is a cue of the same
+// pad, however far, or, without one, any cue less than `toleranceMs` away:
+// rekordbox's memory cues are on pads in Engine. Within a millisecond as
+// rekordbox stores places (domain::storedCueMs), a loop's end too, the two
+// agree.
+struct CounterpartsLeft
+{
+    // Cues at one place in both now, and no longer after the plan.
+    int level = 0;
+    // Cues that are apart, and still would be.
+    int apart = 0;
+    bool none() const { return level == 0 && apart == 0; }
+};
+CounterpartsLeft counterpartsLeft(const std::vector<domain::CuePoint> &engineCues, const CueGridPlan &plan,
+                                  const std::vector<domain::CuePoint> &rekordboxCues, double toleranceMs);
+
 // One move from `oldMs` to `newMs` as an amount (earlier and later
 // alike), and as it is stored: rekordbox's analysis files keep whole ms,
 // each position cut to the whole ms below it (storedCueMs()), so a move of 9.3 ms from

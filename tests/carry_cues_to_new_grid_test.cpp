@@ -535,6 +535,46 @@ int main()
         std::cout << "case 18 (a grid the same, moved or too different at each cue, on a beat or not) OK\n";
     }
 
+    // 19. rekordbox's own cues against what a plan leaves on Engine (#236).
+    //     The beats go from 1100 + n * 500 to 4 ms later.
+    {
+        using seabass::application::counterpartsLeft;
+        using seabass::domain::CuePoint;
+        const std::vector<double> old = grid(1100.0, 500.0, 40);
+        const std::vector<double> later = grid(1104.0, 500.0, 40);
+        const auto memory = [&](double at) {
+            CuePoint cue = hot(0, at);
+            cue.kind = CuePoint::Kind::Memory;
+            return cue;
+        };
+        const auto left = [&](const std::vector<CuePoint> &engine, const std::vector<CuePoint> &rekordbox) {
+            const auto result = counterpartsLeft(engine, application::planCueGridMoves(engine, old, later), rekordbox, 250.0);
+            return std::pair<int, int>{result.level, result.apart};
+        };
+        using P = std::pair<int, int>;
+        assert((left({hot(1, 2100.0)}, {}) == P{0, 0}));                 // no counterpart
+        assert((left({hot(1, 2100.0)}, {hot(1, 2104.0)}) == P{0, 0}));   // where it goes
+        assert((left({hot(1, 2100.0)}, {hot(1, 2105.0)}) == P{0, 0}));   // a millisecond from there
+        assert((left({hot(1, 2100.0)}, {hot(1, 2106.0)}) == P{0, 1}));
+        assert((left({hot(1, 2104.0)}, {hot(1, 2104.0)}) == P{1, 0}));   // level, 4 ms from the old beat
+        assert((left({hot(1, 2100.0)}, {hot(1, 2140.0)}) == P{0, 1}));   // in neither place
+        assert((left({hot(1, 2100.0)}, {hot(1, 9100.0)}) == P{0, 1}));   // the pad's own, however far
+        assert((left({hot(1, 2100.0)}, {hot(2, 9100.0)}) == P{0, 0}));   // another pad's, far away
+        // On a pad in Engine, a memory cue in rekordbox; and the other way.
+        assert((left({hot(1, 2100.0)}, {memory(2104.0)}) == P{0, 0}));
+        assert((left({hot(1, 2100.0)}, {memory(2100.0)}) == P{1, 0}));
+        assert((left({memory(2100.0)}, {memory(2140.0)}) == P{0, 1}));
+        assert((left({memory(2100.0)}, {memory(9100.0)}) == P{0, 0}));
+        // A cue that stays, on no beat: level is fine, apart is not.
+        assert((left({hot(1, 2100.0), hot(2, 3300.0)}, {hot(2, 3300.0)}) == P{0, 0}));
+        assert((left({hot(1, 2100.0), hot(2, 3300.0)}, {hot(2, 3340.0)}) == P{0, 1}));
+        // Loops, with their ends.
+        assert((left({loop(5100.0, 7100.0)}, {loop(5104.0, 7104.0)}) == P{0, 0}));
+        assert((left({loop(5100.0, 7100.0)}, {loop(5104.0, 7150.0)}) == P{0, 1}));
+        assert((left({loop(5100.0, 7100.0)}, {loop(5100.0, 7100.0)}) == P{1, 0}));
+        std::cout << "case 19 (rekordbox's own cues: a plan that lands on them, or takes the two apart) OK\n";
+    }
+
     std::cout << "carry_cues_to_new_grid_test: all cases passed\n";
     return 0;
 }

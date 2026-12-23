@@ -327,12 +327,14 @@ public:
             Settled,
             // The user answered the grid's conflict with rekordbox's.
             Answered,
-            // The user ticked the grid's own row (Sync Cue Points). Nothing
-            // is said of the cues: they stay where they are.
+            // The user ticked the grid's own row (Sync Cue Points). Not
+            // settled: nothing is said of the cues, which stay where they
+            // are (#414).
             Chosen,
             // Not Seabass's analysis: the grid ledger decides, as it did
             // before #236. A grid it knows, which Seabass copied from
-            // rekordbox, is replaced without a look at the cues.
+            // rekordbox, is replaced without a look at the cues. Not
+            // settled either (#414).
             CopiedBefore,
         };
         GridPermission gridPermission = GridPermission::None;
@@ -606,6 +608,8 @@ struct SeabassGridCheck
 {
     enum class State { NotSeabass, Unknown, Unchanged, Replaced };
     State state = State::NotSeabass;
+    // Unknown because the record names Engine's grid alone.
+    bool halfRecord = false;
     std::string datGrid;
     std::string engineGrid;
     // The ledger's Engine grid, the one to treat as Seabass's own.
