@@ -334,7 +334,16 @@ bool sidecarHasContent(const std::filesystem::path &sidecar);
 // its header (the first 100 bytes, the file change counter at 24 among
 // them); a save in rollback mode leaves or takes a -journal. Sizes and
 // times are compared too, but are not relied on: FAT keeps a time to two
-// seconds.
+// seconds. Known gap: a -wal SQLite restarts without shrinking, written
+// again to the same size within one such step, changes neither size nor
+// time, and only its header tells; a commit after that in the same step
+// changes nothing here, and the copy read before it is kept. That needs
+// another program committing in WAL mode while Seabass reads, which
+// Seabass does not guard against (it assumes it is the stick's only writer
+// while mounted); a player cannot, as a stick is not pulled, written and
+// put back within two seconds.
+// A file that could not be looked at (File::looked) equals no other, not
+// even itself, and is not taken for one that is not there.
 struct StickDatabaseStamp
 {
     struct File
@@ -348,6 +357,10 @@ struct StickDatabaseStamp
         // itself: two reads that fail the same way say nothing about
         // whether the file changed.
         bool headRead = true;
+        // False when even whether it is there, its size or its time could
+        // not be learned (an I/O error, a stick going away). Such a file
+        // is not taken for absent, and its stamp equals none, as above.
+        bool looked = true;
 
         bool operator==(const File &other) const
         {
@@ -363,7 +376,8 @@ struct StickDatabaseStamp
     private:
         bool sameSizeAndTime(const File &other) const
         {
-            return present == other.present && size == other.size && modified == other.modified;
+            return looked && other.looked && present == other.present && size == other.size
+                && modified == other.modified;
         }
     };
     File db;
@@ -384,12 +398,28 @@ struct StickDatabaseStamp
         const bool held = headBytes > 0 && unreadableForTesting(pathToUtf8(file));
         // Prefixed, since Windows calls a file past MAX_PATH not there.
         const std::filesystem::path asked = seabass::infrastructure::longPathSafe(file);
-        if (!std::filesystem::is_regular_file(asked, ec)) {
+        const std::filesystem::file_status status = std::filesystem::status(asked, ec);
+        if (status.type() == std::filesystem::file_type::not_found) {
+            return out;
+        }
+        if (ec || status.type() == std::filesystem::file_type::none) {
+            out.looked = false;
+            return out;
+        }
+        if (!std::filesystem::is_regular_file(status)) {
             return out;
         }
         out.present = true;
         out.size = std::filesystem::file_size(asked, ec);
+        if (ec) {
+            out.looked = false;
+            return out;
+        }
         out.modified = seabass::infrastructure::lastWriteTime(asked, ec);
+        if (ec) {
+            out.looked = false;
+            return out;
+        }
         if (headBytes == 0) {
             return out;
         }
@@ -528,6 +558,7 @@ private:
             m_copied.notify_all();
         };
         try {
+            bool looked = true;
             for (int attempt = 0; attempt < attempts; ++attempt) {
                 std::shared_ptr<const DatabaseReadCopy> copy;
                 try {
@@ -543,6 +574,7 @@ private:
                     copyHookForTesting()();
                 }
                 const StickDatabaseStamp after = StickDatabaseStamp::of(db);
+                looked = after.db.looked && after.wal.looked && after.journal.looked;
                 if (copy && after == before) {
                     settleReadCopy(copy->path());
                     {
@@ -556,6 +588,11 @@ private:
                     return copy;
                 }
                 before = after;
+            }
+            // Beside a save of Seabass's own (one attempt at a time) a file
+            // may be on its way out as it is looked at: tried again then.
+            if (!looked && attempts > 1) {
+                throw std::runtime_error("its files could not be looked at");
             }
             throw StickDatabaseChanging();
         } catch (...) {
