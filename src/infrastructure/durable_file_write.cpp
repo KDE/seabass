@@ -1182,6 +1182,25 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
 
 }  // namespace
 
+bool observingDurableWrites()
+{
+    return writeObserver != nullptr;
+}
+
+void noteChangingInPlace(const std::string &path)
+{
+    if (writeObserver) {
+        writeObserver->replacing(path);
+    }
+}
+
+void noteSettledInPlace(const std::string &path, const std::string &whole)
+{
+    if (writeObserver) {
+        writeObserver->settled(path, whole);
+    }
+}
+
 bool writeFileDurablyAtomic(const std::string &path, const std::string &data, WhenOpen whenOpen)
 {
     return writeAtomic(path, data, DirectorySync::Now, whenOpen);

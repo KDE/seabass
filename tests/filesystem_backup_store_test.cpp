@@ -1358,7 +1358,12 @@ int main()
         assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
                && "the reason says the stick was taken out");
         FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
-        assert(fs::exists(pulled.away / "PIONEER" / "rekordbox" / "rekordbox.db-wal") && "the sidecar is still there");
+        // Its frames went before the restored bytes took the database's
+        // name (settled, or here set aside, as SQLite cannot open these
+        // bytes): nothing on the stick would be replayed over it (#413).
+        assert(!fs::exists(pulled.away / "PIONEER" / "rekordbox" / "rekordbox.db-wal")
+               && !fs::exists(pulled.away / "PIONEER" / "rekordbox" / "rekordbox.db-wal.seabass-aside")
+               && "no frames are left beside the restored database");
         pulled.putBack();
         assert(store.isRestorable(record.id) && "the record stays on offer");
         assert(store.restore(record.id));

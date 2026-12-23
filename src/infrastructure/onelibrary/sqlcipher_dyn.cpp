@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/onelibrary_settle.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -442,6 +444,15 @@ SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, b
     // safe before the key is given. OneLibraryCueWriter sets a shorter
     // wait where it folds the log.
     (void)lib.busyTimeout(m_db, BusyTimeoutMs);
+}
+
+void settleEncryptedSidecars(const std::string &path)
+{
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, path, false);
+    db.exec(oneLibraryKeyPragma(path));
+    db.exec("SELECT count(*) FROM sqlite_master;");
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 }
 
 SqlCipherDb::~SqlCipherDb()

@@ -113,6 +113,11 @@ public:
         return kept;
     }
     void replacing(const std::string &path) override { m_ctx.noteWriteReplacing(path); }
+    void settled(const std::string &path, const std::string &whole) override
+    {
+        m_ctx.noteWriteBegun(path, whole);
+        m_ctx.noteWriteLanded(path);
+    }
     void landed(const std::string &path, const std::string &digest) override
     {
         m_ctx.noteWriteLanded(path);

@@ -230,6 +230,13 @@ public:
     // library folder and the record's manifest away there, as a pulled
     // stick would take both. Empty (the default) does nothing.
     static void setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook);
+    // Test seams around settling a database's sidecars before its restored
+    // bytes take its name (#413): `during` runs once the database is
+    // noted as changing, before SQLite opens it (a pull then); `after`
+    // once it is settled, before the restored bytes are written; with
+    // `fails` the settling refuses, as SQLite or a missing SQLCipher would.
+    static void setSettleHooksForTesting(std::function<void(const std::string &db)> during,
+                                         std::function<void(const std::string &db)> after, bool fails);
     // Test seam: called in restoreUnguarded() between the look that finds
     // the file the backed-up save created still there and the removeEntry()
     // that removes it, with the path about to be removed. A test moves the
@@ -282,6 +289,16 @@ private:
                        const OpenedArchive &opened) const;
     std::uint64_t restoreSpaceNeeded(const std::vector<std::pair<std::string, std::string>> &entries,
                                      const OpenedArchive &opened) const;
+    // Before the restored bytes `contents` take the name of the database
+    // `target`: a -wal or -journal beside it with content is settled into
+    // it first, so a pull between the rename and their removal leaves
+    // nothing SQLite would replay over the restored file. If SQLite
+    // refuses, the restored bytes go in beside the sidecars set aside
+    // (`written` then true). False and `failure` when neither could be
+    // done.
+    bool settleBeforePuttingBack(const std::filesystem::path &recordDir, const std::filesystem::path &target,
+                                 const std::string &contents, const std::set<std::filesystem::path> &inArchive,
+                                 std::string *failure, bool &written);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,
                             std::string *failure, std::size_t *filesWritten);

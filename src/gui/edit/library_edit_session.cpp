@@ -1854,8 +1854,11 @@ void LibraryEditSession::onSaveFinished()
         m_carryOnKept.clear();
     }
     // The kept stamps describe the stick only until something more is
-    // written to it, or the undo they were for is no longer on offer.
-    if (!m_interruptedSave || m_cutOff || madeBackups || result.unfinished) {
+    // written to it, or the undo they were for is no longer on offer. An
+    // undo of that save cut off keeps them: a file it did not get to is
+    // still as the save left it, one of the states that undo compares
+    // with (#413).
+    if (!m_interruptedSave || m_cutOff || ((madeBackups || result.unfinished) && !m_savingUndo)) {
         m_cutOffStampsKept.reset();
     }
     emit canUndoChanged();

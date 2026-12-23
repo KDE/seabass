@@ -314,6 +314,16 @@ inline bool readWritesBeside(const std::filesystem::path &db)
 // it read-only. Throws when it cannot be done.
 void settleReadCopy(const std::filesystem::path &copy);
 
+// Folds what the -wal beside the database `db` holds into it (the -wal
+// stays, empty) and rolls back a hot -journal, in place, as SQLite does
+// on its next open; an encrypted OneLibrary database with its key. False,
+// and `why`, when SQLite refuses or a sidecar with content is still
+// there after it.
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why);
+// A -wal or -journal beside a database with anything in it SQLite would
+// act on: a -wal with any bytes, a -journal with its header.
+bool sidecarHasContent(const std::filesystem::path &sidecar);
+
 // What a database on the stick and the files beside it look like, for
 // telling whether a copy of it is still the database. Every commit to a
 // WAL-mode database grows its -wal or, once a checkpoint has emptied it,

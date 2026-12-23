@@ -224,6 +224,94 @@ bool runSql(const fs::path &db, const std::string &sql)
     return ok;
 }
 
+// SQL run on a database in WAL mode by a writer the stick took away before
+// it checkpointed: the commit stays in the -wal beside it (case 24).
+bool runSqlLeavingWal(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    char *message = nullptr;
+    bool ok = sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK
+              && sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr) == SQLITE_OK
+              && sqlite3_exec(handle, "PRAGMA wal_autocheckpoint=0;", nullptr, nullptr, &message) == SQLITE_OK
+              && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << "sql on " << pathToUtf8(db) << ": " << (message ? message : sqlite3_errmsg(handle)) << "\n";
+    }
+    sqlite3_free(message);
+    sqlite3_close(handle);
+    return ok;
+}
+
+// The rows of table t, in order, read as SQLite reads them (a -wal beside
+// the file replayed): "" when it cannot be read.
+std::string rowsOf(const fs::path &db)
+{
+    sqlite3 *handle = nullptr;
+    std::string rows;
+    if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_stmt *statement = nullptr;
+        if (sqlite3_prepare_v2(handle, "SELECT x FROM t ORDER BY rowid", -1, &statement, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(statement) == SQLITE_ROW) {
+                rows += reinterpret_cast<const char *>(sqlite3_column_text(statement, 0));
+                rows += ' ';
+            }
+        }
+        sqlite3_finalize(statement);
+    }
+    sqlite3_close(handle);
+    return rows;
+}
+
+// A save that adds a row to a database in WAL mode and is cut off before
+// the row is checkpointed: the stick goes, the -wal holds it (case 24).
+class WalChange : public PendingChange
+{
+public:
+    WalChange(fs::path root, fs::path db, std::vector<std::string> standIns)
+        : m_root(std::move(root)), m_db(std::move(db)), m_standIns(std::move(standIns))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:wal"); }
+    QString description() const override { return QStringLiteral("add a row"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        const std::string db = pathToUtf8(m_db);
+        std::vector<BackupTarget> targets{{db, "carry-on-test"},
+                                          {db + "-wal", "carry-on-test", true},
+                                          {db + "-journal", "carry-on-test", true}};
+        for (const auto &file : m_standIns) {
+            targets.push_back({file, "carry-on-test"});
+        }
+        return targets;
+    }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        if (!runSqlLeavingWal(m_db, "INSERT INTO t VALUES ('cut')")) {
+            return ChangeOutcome::failure(QStringLiteral("could not write the database"));
+        }
+        // The stick goes, its folder with it: nothing of the save's
+        // rollback reaches it.
+        fs::path gone = m_root;
+        gone += ".gone";
+        std::error_code ec;
+        fs::rename(m_root, gone, ec);
+        pulled = true;
+        for (const auto &file : m_standIns) {
+            if (!infrastructure::writeFileDurablyAtomic(file, read(pathFromUtf8(file)) + Line)) {
+                return ChangeOutcome::failure(QStringLiteral("could not write ") + QString::fromStdString(file));
+            }
+        }
+        return ChangeOutcome::success();
+    }
+
+private:
+    fs::path m_root;
+    fs::path m_db;
+    std::vector<std::string> m_standIns;
+};
+
 // A save that writes a database in place (#413): one row added, then,
 // with `fail`, the change fails and the save goes back whole.
 class DatabaseChange : public PendingChange
@@ -2481,6 +2569,176 @@ int main(int argc, char **argv)
             check(error.isEmpty() && stick->asBefore() && fs::exists(from) && !fs::exists(to),
                   "case 23e: pressed again, undone " + error.toStdString());
             std::cout << "case 23e (an undo pulled after it moved a song back: pressed again, undone) done\n";
+        }
+    }
+
+    // ---- 24. A database put back beside a -wal a cut-off save left (#413) ----------------------------
+    // The -wal is settled into the database before the restored bytes
+    // take its name: a pull between the rename and the -wal's removal
+    // then leaves nothing SQLite would replay over the restored file.
+    {
+        // A save cut off with its row in the -wal; the offer of its undo,
+        // the -wal still beside the database.
+        const auto cutOffWithWal = [&](const char *name) {
+            auto stick = std::make_unique<Stick>(scratch / name);
+            const fs::path db = stick->engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=WAL; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                  std::string(name) + ": a database in WAL mode");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), *stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<WalChange>(stick->root, db, stick->files()));
+            session->save();
+            const QString cut = finishOne(finished).value("error").toString();
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            {
+                fs::path gone = stick->root;
+                gone += ".gone";
+                std::error_code ec;
+                fs::rename(gone, stick->root, ec);
+            }
+            fs::path wal = db;
+            wal += "-wal";
+            check(!cut.isEmpty() && session->interruptedSave() && fs::file_size(wal) > 0
+                      && rowsOf(db) == "before cut ",
+                  std::string(name) + ": cut off with the row in the -wal (" + rowsOf(db) + "): " + cut.toStdString());
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            session->discard();
+            return std::make_tuple(std::move(stick), session, db, wal);
+        };
+        // The -wal the cut-off save could not stamp (the stick was gone by
+        // its end) is asked about first; yes, and the undo goes on.
+        const auto undoSayingYes = [&](LibraryEditSession *session) {
+            QSignalSpy asked(session, &LibraryEditSession::saveFinished);
+            session->undoLastSave();
+            const QVariantMap first = finishOne(asked);
+            if (first.value("undoQuestion").toString().isEmpty()) {
+                return first.value("error").toString();
+            }
+            check(first.value("undoQuestion").toString().contains(QStringLiteral("Database2/m.db-wal")),
+                  "case 24: the unstamped -wal is asked about: " + first.value("undoQuestion").toString().toStdString());
+            QSignalSpy yes(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            return finishOne(yes).value("error").toString();
+        };
+        // The stick folder taken away and brought back, as a pull.
+        const auto pullNow = [](const fs::path &root) {
+            fs::path gone = root;
+            gone += ".gone";
+            std::error_code ec;
+            fs::rename(root, gone, ec);
+            pulled = true;
+        };
+        const auto plugBack = [](const fs::path &root) {
+            fs::path gone = root;
+            gone += ".gone";
+            std::error_code ec;
+            fs::rename(gone, root, ec);
+            pulled = false;
+        };
+        // 24. Pulled as the -wal is about to go, after the restored bytes
+        //     took the database's name: the database reads as restored.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four");
+            const fs::path root = stick->root;
+            const std::string walPath = pathToUtf8(wal);
+            infrastructure::backup::FilesystemBackupStore::setBeforeRemovalForTesting([root, walPath](const std::string &target) {
+                if (!pulled && target == walPath) {
+                    fs::path gone = root;
+                    gone += ".gone";
+                    std::error_code ec;
+                    fs::rename(root, gone, ec);
+                    pulled = true;
+                }
+            });
+            const QString first = undoSayingYes(session);
+            infrastructure::backup::FilesystemBackupStore::setBeforeRemovalForTesting({});
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            plugBack(root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(!first.isEmpty() && rowsOf(db) == "before ",
+                  "case 24: pulled before the -wal went, the database reads as restored (" + rowsOf(db) + "): "
+                      + first.toStdString());
+            session->discard();
+            const QString error = undo(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick->asBefore(),
+                  "case 24: pressed again, undone " + error.toStdString());
+            std::cout << "case 24 (pulled after the database was put back beside a -wal: reads as restored) done\n";
+        }
+        // 24b. Pulled between the settling and the restored bytes: the
+        //      settled database is a state of Seabass's own, pressed again
+        //      the undo goes through.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-b");
+            const fs::path root = stick->root;
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting(
+                {}, [root, pullNow](const std::string &) { pullNow(root); }, false);
+            const QString first = undoSayingYes(session);
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            plugBack(root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(!first.isEmpty() && rowsOf(db) == "before cut " && fs::file_size(wal) == 0,
+                  "case 24b: pulled after the settling (" + rowsOf(db) + "): " + first.toStdString());
+            session->discard();
+            const QString error = undo(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick->asBefore(),
+                  "case 24b: pressed again, undone " + error.toStdString());
+            std::cout << "case 24b (pulled after settling the -wal: pressed again, undone) done\n";
+        }
+        // 24c. Pulled while SQLite settles it: the database may be torn,
+        //      and the undo asks before it puts it back.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-c");
+            const fs::path root = stick->root;
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting(
+                [root, pullNow](const std::string &) { pullNow(root); }, {}, false);
+            const QString first = undoSayingYes(session);
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            plugBack(root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(!first.isEmpty(), "case 24c: the undo was cut off: " + first.toStdString());
+            {
+                std::fstream torn(db, std::ios::in | std::ios::out | std::ios::binary);
+                torn.seekp(200);
+                torn.write("torn by the pull", 16);
+            }
+            session->discard();
+            QSignalSpy asked(session, &LibraryEditSession::saveFinished);
+            session->undoLastSave();
+            const QVariantMap answer = finishOne(asked);
+            const QString question = answer.value("undoQuestion").toString();
+            // The database the settling was writing, and the -wal still
+            // unstamped.
+            check(question.startsWith(QStringLiteral("The files Engine Library/Database2/m.db and Engine "
+                                                     "Library/Database2/m.db-wal on USB Stick S5 were being written "
+                                                     "when the stick was taken out")),
+                  "case 24c: the question: " + question.toStdString() + " / "
+                      + answer.value("error").toString().toStdString() + " (" + rowsOf(db) + ")");
+            session->declineUndoQuestion();
+            check(session->canUndo(), "case 24c: no: the offer stays");
+            std::cout << "case 24c (pulled while settling the -wal: asked) done\n";
+        }
+        // 24d. SQLite refuses to settle it: the restored database goes in
+        //      beside the -wal set aside, and nothing set aside stays.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-d");
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+            const QString error = undoSayingYes(session);
+            infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+            fs::path aside = wal;
+            aside += ".seabass-aside";
+            // Read before the -wal is looked at: SQLite makes an empty one
+            // for a database in WAL mode.
+            check(error.isEmpty() && (!fs::exists(wal) || fs::file_size(wal) == 0) && rowsOf(db) == "before "
+                      && !fs::exists(aside)
+                      && stick->asBefore(),
+                  "case 24d: put back beside the -wal set aside (" + rowsOf(db) + ", wal " + std::to_string(fs::exists(wal))
+                      + ", aside " + std::to_string(fs::exists(aside)) + ", as before " + std::to_string(stick->asBefore())
+                      + "): " + error.toStdString());
+            std::cout << "case 24d (SQLite refuses to settle: put back beside the -wal set aside) done\n";
         }
     }
 

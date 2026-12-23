@@ -9,6 +9,9 @@
 #include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
@@ -32,6 +35,7 @@
 #include <mutex>
 #include <random>
 #include <fstream>
+#include <iostream>
 #include <set>
 #include <exception>
 #include <optional>
@@ -666,6 +670,23 @@ FilesystemBackupStore::FilesystemBackupStore(std::string baseDirectory, std::str
 
 namespace
 {
+
+struct SettleHooks
+{
+    std::function<void(const std::string &)> during;
+    std::function<void(const std::string &)> after;
+    bool fails = false;
+};
+
+SettleHooks &settleHooks()
+{
+    static SettleHooks hooks;
+    return hooks;
+}
+
+// What a pull left set aside beside a database (settleBeforePuttingBack()):
+// SQLite reads no such name, nor does any scan of Seabass.
+constexpr const char *AsideSuffix = ".seabass-aside";
 
 std::function<void(const std::string &, std::size_t)> &beforeRestoreMoveHook()
 {
@@ -1346,6 +1367,135 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
     }
 }
 
+void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const std::string &db)> during,
+                                                     std::function<void(const std::string &db)> after, bool fails)
+{
+    settleHooks() = {std::move(during), std::move(after), fails};
+}
+
+bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
+                                                    const std::string &contents, const std::set<fs::path> &inArchive,
+                                                    std::string *failure, bool &written)
+{
+    written = false;
+    // What an earlier put-back a pull stopped left set aside goes now.
+    for (const char *sidecar : {"-wal", "-journal"}) {
+        fs::path aside = target;
+        aside += std::string(sidecar) + AsideSuffix;
+        std::error_code asideEc;
+        if (existsAsWindowsSaysIt(longPathSafe(aside), asideEc)) {
+            std::string why;
+            if (!infrastructure::removeEntry(aside, why)) {
+                std::cerr << "restore: could not remove " << pathToUtf8(aside) << ", set aside before: " << why << '\n';
+            }
+        }
+    }
+    std::vector<fs::path> full;
+    for (const char *sidecar : {"-wal", "-journal"}) {
+        fs::path side = target;
+        side += sidecar;
+        if (!inArchive.contains(side) && infrastructure::sidecarHasContent(side)) {
+            full.push_back(side);
+        }
+    }
+    if (full.empty()) {
+        return true;
+    }
+    // Not on a stick going away: SQLite would write into what is left of it.
+    const auto pulled = [&] {
+        if (recordStillThere(recordDir)) {
+            return false;
+        }
+        *failure = "could not put " + pathToUtf8(target) + " back: the stick was taken out";
+        return true;
+    };
+    if (pulled()) {
+        return false;
+    }
+    // From here SQLite writes into the database in place: a pull may tear it.
+    infrastructure::noteChangingInPlace(pathToUtf8(target));
+    if (settleHooks().during) {
+        settleHooks().during(pathToUtf8(target));
+    }
+    if (pulled()) {
+        return false;
+    }
+    std::string why = "refused for a test";
+    if (!settleHooks().fails && infrastructure::settleSidecarsInPlace(target, why)) {
+        // What it holds now is one more state of Seabass's own: an undo
+        // pulled from here on finds it so (#413).
+        if (infrastructure::observingDurableWrites()) {
+            if (const auto whole = infrastructure::undoWholeHashOfFile(target)) {
+                infrastructure::noteSettledInPlace(pathToUtf8(target), *whole);
+            }
+        }
+        if (settleHooks().after) {
+            settleHooks().after(pathToUtf8(target));
+        }
+        return true;
+    }
+    // Said in the log, not to the person: the restore goes on without it.
+    std::cerr << "restore: could not settle the sidecars of " << pathToUtf8(target) << " (" << why
+              << "); putting it back beside them set aside\n";
+    if (pulled()) {
+        return false;
+    }
+    // The restored bytes in full beside it first, so the names change
+    // quickly: the sidecars aside, then the database.
+    fs::path restored = target;
+    restored += ".seabass-restored";
+    if (!writeFileDurablyAtomic(pathToUtf8(restored), contents)) {
+        std::error_code ec;
+        fs::remove(longPathSafe(restored), ec);
+        *failure = "could not write " + pathToUtf8(restored) + lastReplaceNote();
+        return false;
+    }
+    // Looked at again: SQLite's attempt may have removed one already.
+    full.clear();
+    for (const char *sidecar : {"-wal", "-journal"}) {
+        fs::path side = target;
+        side += sidecar;
+        if (!inArchive.contains(side) && infrastructure::sidecarHasContent(side)) {
+            full.push_back(side);
+        }
+    }
+    std::vector<fs::path> setAside;
+    for (const fs::path &side : full) {
+        fs::path aside = side;
+        aside += AsideSuffix;
+        std::error_code ec;
+        if (!retryWhileOpen(pathToUtf8(side), [&] {
+                fs::rename(longPathSafe(side), longPathSafe(aside), ec);
+                return !ec;
+            })) {
+            *failure = "could not set " + pathToUtf8(side.filename()) + " aside to put " + pathToUtf8(target)
+                       + " back: " + ec.message();
+            return false;
+        }
+        setAside.push_back(aside);
+    }
+    std::error_code ec;
+    if (!retryWhileOpen(pathToUtf8(target), [&] {
+            fs::rename(longPathSafe(restored), longPathSafe(target), ec);
+            return !ec;
+        })) {
+        *failure = "could not put " + pathToUtf8(target) + " back" + lastReplaceNote() + ": " + ec.message();
+        return false;
+    }
+    infrastructure::fsyncDirectoryContaining(pathToUtf8(target));
+    infrastructure::hashing::Sha256 sha;
+    sha.update(contents);
+    infrastructure::noteSettledInPlace(pathToUtf8(target), infrastructure::hashing::toHex(sha.finish()));
+    for (const fs::path &aside : setAside) {
+        std::string removeWhy;
+        if (!infrastructure::removeEntry(aside, removeWhy)) {
+            std::cerr << "restore: could not remove " << pathToUtf8(aside) << ": " << removeWhy << '\n';
+        }
+    }
+    written = true;
+    return true;
+}
+
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
                                                const std::vector<std::pair<std::string, std::string>> &entries,
                                                std::string *failure, std::size_t *filesWritten)
@@ -1372,7 +1522,12 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         }
         const fs::path target = resolveRecordedPath(originalPath);
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
-        if (!writeFileDurablyAtomic(pathToUtf8(target), contents)) {
+        bool writtenBeside = false;
+        if (target.extension() == ".db"
+            && !settleBeforePuttingBack(recordDir, target, contents, inArchive, failure, writtenBeside)) {
+            return false;
+        }
+        if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents)) {
             // A write, not a read: the archive was fine, the volume was not.
             // Nor the volume when another program has the file open: the
             // room on the stick would point at the wrong cause.

@@ -259,7 +259,23 @@ public:
     // As the written temp is about to take `path`'s name: from here until
     // landed(), a pull may leave the file in neither state.
     virtual void replacing(const std::string &path) { (void)path; }
+    // `path` was changed in place, not through a durable write (SQLite
+    // settling a database's sidecars into it), and now holds bytes of
+    // this whole SHA-256 (hex).
+    virtual void settled(const std::string &path, const std::string &whole)
+    {
+        (void)path;
+        (void)whole;
+    }
 };
+
+// For a change made in place, outside the durable writes: tells this
+// thread's observer, if any, that `path` is about to change and may be
+// torn by a pull, and then what it holds. observingDurableWrites() says
+// whether anyone listens (the hash is not worth reading otherwise).
+bool observingDurableWrites();
+void noteChangingInPlace(const std::string &path);
+void noteSettledInPlace(const std::string &path, const std::string &whole);
 
 // While it lives, `observer` is told this thread's durable writes.
 class ObservedDurableWrites

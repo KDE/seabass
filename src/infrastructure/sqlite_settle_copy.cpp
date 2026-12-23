@@ -8,6 +8,7 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -15,6 +16,8 @@
 #include <string_view>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/onelibrary/onelibrary_settle.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure
@@ -31,6 +34,70 @@ bool isPlainSqlite(const std::filesystem::path &db)
 }
 
 }  // namespace
+
+bool sidecarHasContent(const std::filesystem::path &sidecar)
+{
+    std::error_code ec;
+    const std::filesystem::path safe = longPathSafe(sidecar);
+    const std::uintmax_t size = std::filesystem::file_size(safe, ec);
+    if (ec || size == 0) {
+        return false;
+    }
+    if (pathToUtf8(sidecar).ends_with("-journal")) {
+        // A journal SQLite would roll back starts with its magic; one
+        // zeroed or cut short (journal_mode PERSIST or TRUNCATE) is none.
+        std::ifstream in(safe, std::ios::binary);
+        unsigned char magic[8] = {};
+        static constexpr unsigned char Hot[8] = {0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7};
+        return in.read(reinterpret_cast<char *>(magic), sizeof magic) && std::equal(magic, magic + 8, Hot);
+    }
+    return true;
+}
+
+bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why)
+{
+    const std::filesystem::path safe = longPathSafe(db);
+    try {
+        if (!isPlainSqlite(safe)) {
+            onelibrary::settleEncryptedSidecars(pathToUtf8(db));
+        } else {
+            sqlite3 *handle = nullptr;
+            const auto failed = [&handle](const std::string &what) {
+                const std::string message = handle ? sqlite3_errmsg(handle) : "out of memory";
+                sqlite3_close(handle);
+                return std::runtime_error(what + ": " + message);
+            };
+            if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
+                throw failed("open");
+            }
+            sqlite3_busy_timeout(handle, 2000);
+            // The first read rolls back a hot journal; the checkpoint folds
+            // the -wal into the database and leaves it empty, and the
+            // database in its journal mode.
+            if (sqlite3_exec(handle, "SELECT count(*) FROM sqlite_master;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+                throw failed("read");
+            }
+            if (sqlite3_exec(handle, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) != SQLITE_OK) {
+                throw failed("checkpoint");
+            }
+            if (sqlite3_close(handle) != SQLITE_OK) {
+                throw std::runtime_error("close");
+            }
+        }
+    } catch (const std::exception &e) {
+        why = e.what();
+        return false;
+    }
+    for (const char *suffix : {"-wal", "-journal"}) {
+        std::filesystem::path side = db;
+        side += suffix;
+        if (sidecarHasContent(side)) {
+            why = pathToUtf8(side.filename()) + " still holds what SQLite would replay";
+            return false;
+        }
+    }
+    return true;
+}
 
 void settleReadCopy(const std::filesystem::path &copy)
 {
