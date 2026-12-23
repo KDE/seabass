@@ -649,6 +649,28 @@ int main()
             assert(refused.error.contains(QStringLiteral("could not back up before saving"))
                    && refused.error.contains(QStringLiteral("write failed")) && refused.appliedIds.isEmpty()
                    && refused.backups.empty() && "an error sending the copy on to the stick stops the save");
+            assert(refused.error.count(QStringLiteral("could not back up before saving")) == 1
+                   && "the reason is said once, not twice");
+        }
+        // The same refusal met by an undo copy that ran alongside, joined
+        // by the save's own copy: its message already starts with the
+        // words, and the save does not say them a second time.
+        {
+            Log joinedLog;
+            RecordingReporter joinedProgress;
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = [] { return EIO; };
+            SaveContext joining(token, joinedProgress, [&](const QString &s) { joinedLog.statuses << s; }, rb, {});
+            const bool started = joining.startUndoCopyInBackground({{pathToUtf8(big), "test"}});
+            std::vector<std::shared_ptr<PendingChange>> again = {
+                std::make_shared<BacksUpFiles>("b", std::vector<std::string>{pathToUtf8(big)}),
+            };
+            const auto joined = runSaveLoop(again, joining);
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = nullptr;
+            assert(started && "the copy alongside was started");
+            assert(joined.error.contains(QStringLiteral("could not back up before saving"))
+                   && joined.appliedIds.isEmpty() && "the copy alongside that failed stops the save");
+            assert(joined.error.count(QStringLiteral("could not back up before saving")) == 1
+                   && "the reason is said once, not twice, when it comes from the copy alongside");
         }
         // A full stick says so, in words that tell what to do, whichever
         // write of the undo copy met it: the archive, or the record's

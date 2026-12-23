@@ -345,12 +345,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
             // user nothing and protects everything.
+            // The undo copy's own failure already carries the prefix.
             const std::string what = e.what();
             const std::string prefix = "could not back up before saving: ";
-            ctx.log().record("save: " + (what.rfind(prefix, 0) == 0 ? what : prefix + what));
-            result.error = isStickFull(e)
-                ? QString::fromStdString(stickFullMessage(true))
-                : QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
+            const std::string why = what.rfind(prefix, 0) == 0 ? what : prefix + what;
+            ctx.log().record("save: " + why);
+            result.error = isStickFull(e) ? QString::fromStdString(stickFullMessage(true)) : QString::fromUtf8(why);
             ctx.progress().finish();
             return result;
         }
