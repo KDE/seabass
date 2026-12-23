@@ -193,6 +193,20 @@ TestCase {
         compare(page.controller.calls.indexOf("start:true") >= 0, true);
     }
 
+    // An exact clone removes nothing when its backup could not read the
+    // whole stick, which is known only during the run: the dialog says
+    // the removal on that condition, never as a promise.
+    function test_exactCloneRemovesOnlyIfTheBackupReadsAll() {
+        const page = makePage({preview: makePreview({targetHasEngineLibrary: true, archiveExists: true, restoreKnown: true,
+                                                     restoreFilesToWrite: 14, restoreExtras: 2})},
+                              {targetHasLibrary: true});
+        compare(findChild(page, "exactCheckBox").checked, true);
+        const dialog = findChild(page, "confirmDialog");
+        verify(dialog.warningTitle.indexOf("removes everything") > 0);
+        verify(dialog.warningTitle.indexOf("if the backup reads all of MAIN") > 0);
+        verify(dialog.warningText.indexOf("2 files or folders not on MAIN removed, if the backup reads all of MAIN.") > 0);
+    }
+
     // A target the computer calls a fixed disk: a fresh one too needs its
     // name typed and the box ticked that it is a stick.
     function test_fixedTargetNeedsTheDriveCheckAndTheName() {
