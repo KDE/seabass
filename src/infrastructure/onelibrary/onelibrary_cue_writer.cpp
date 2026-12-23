@@ -1582,6 +1582,15 @@ bool OneLibraryCueWriter::hasTrackAtPath(const std::string &filePath)
     return !contentIdsMatching(writeConnection(), toContentPath(m_stickRoot, filePath)).empty();
 }
 
+bool OneLibraryCueWriter::hasRowWithoutPath(int64_t contentId)
+{
+    checkNotStale();
+    SqlCipherStatement find(writeConnection(),
+                            "SELECT 1 FROM content WHERE content_id = ? AND (path IS NULL OR path = '')");
+    find.bindInt64(1, contentId);
+    return find.step();
+}
+
 void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doomedFilePath,
                                                            const std::string &survivorFilePath)
 {

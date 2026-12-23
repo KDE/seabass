@@ -143,10 +143,13 @@ HealthCheckPage {
     MessageDialog {
         id: confirmDeleteOrphanDialog
         property int pendingIndex: -1
+        property bool namesNoFile: false
         severity: SeabassDialog.Warning
         destructive: true
         title: "Stage deleting this orphaned entry?"
-        headline: "No copy of this track was found anywhere else in this catalog. It's really gone."
+        headline: namesNoFile
+            ? qsTr("This entry names no file, and no other copy of this track was found in this catalog.")
+            : "No copy of this track was found anywhere else in this catalog. It's really gone."
         detailText: qsTr("Backed up first, but there's nothing to restore it from besides re-adding the track "
             + "via %1 or %2 and re-exporting.").arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjDesktop)
         acceptText: "Stage Deletion"
@@ -460,7 +463,9 @@ HealthCheckPage {
                             return issueDelegate.format === "onelibrary"
                                 ? qsTr("No copy found anywhere in OneLibrary. Re-add via %1 or %2, or delete this orphaned entry.")
                                     .arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjDesktop)
-                                : qsTr("No copy found anywhere in this catalog. Re-add the track via %1.")
+                                : qsTr("No copy found anywhere in this catalog. Library Health can only remove such "
+                                       + "an entry from OneLibrary, so remove the track in %1, then add it again if "
+                                       + "you still have the file.")
                                     .arg(issueDelegate.format === "engine" ? FormatLabels.engineDjDesktop : FormatLabels.rekordbox);
                             }
                         }
@@ -546,6 +551,7 @@ HealthCheckPage {
                         enabled: !consistencyController?.busy && !consistencyController?.writing
                         onClicked: {
                             confirmDeleteOrphanDialog.pendingIndex = issueDelegate.index;
+                            confirmDeleteOrphanDialog.namesNoFile = !issueDelegate.brokenTracks[0].filePath;
                             confirmDeleteOrphanDialog.open();
                         }
                     }

@@ -277,7 +277,21 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             w.session.noteItemApplied();
             ctx.log().record("consistency: merged cues onto survivor \"" + survivor.title + "\"");
         }
+        bool didAnything = !m_issue.survivorCues.empty();
         for (const auto &broken : m_issue.brokenGroup) {
+            if (broken.filePath.empty()) {
+                const std::int64_t contentId = std::stoll(broken.sourceId);
+                if (!w.oneLibrary->hasRowWithoutPath(contentId)) {
+                    ctx.log().record("consistency: no row without a path left to remove for \"" + broken.title + "\"");
+                    continue;
+                }
+                w.oneLibrary->removeTrackByIdReplacingWith(contentId, std::stoll(survivor.sourceId));
+                didAnything = true;
+                w.session.noteItemApplied();
+                ctx.log().record("consistency: removed broken row \"" + broken.title + "\"");
+                continue;
+            }
+            didAnything = true;
             // A rekordbox stick with OneLibrary lists a broken file in both
             // catalogs, so Repair All stages both repairs, and the rekordbox
             // one mirrors its row removal here first. The row being gone is
@@ -290,6 +304,9 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
             w.oneLibrary->removeTrackByPathReplacingWith(broken.filePath, survivor.filePath);
             w.session.noteItemApplied();
             ctx.log().record("consistency: removed broken row \"" + broken.title + "\"");
+        }
+        if (!didAnything) {
+            return ChangeOutcome::skip();
         }
     } else {
         return ChangeOutcome::failure("Unknown library format: " + format);

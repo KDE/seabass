@@ -75,11 +75,31 @@ ChangeOutcome DeleteOrphanChange::apply(SaveContext &ctx)
     // said "Done", with no measurement and no warning if that fold failed.
     ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(root), "consistency-delete-orphan");
     auto &writer = sharedOneLibraryWriter(ctx, root);
+    bool removedAny = false;
     for (const auto &broken : m_issue.brokenGroup) {
-        writer.removeTrackByPath(broken.filePath);
-        ctx.log().record("consistency: deleted orphaned OneLibrary row \"" + broken.title + "\"");
+        bool removed = false;
+        if (broken.filePath.empty()) {
+            const std::int64_t contentId = std::stoll(broken.sourceId);
+            if (writer.hasRowWithoutPath(contentId)) {
+                writer.removeTracksByContentIds({contentId});
+                removed = true;
+            }
+        } else {
+            try {
+                writer.removeTrackByPath(broken.filePath);
+                removed = true;
+            } catch (const infrastructure::onelibrary::OneLibraryRowInTwoSpellings &) {
+                throw;
+            } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
+                // Gone, or removed just now with another row of its file.
+            }
+        }
+        removedAny = removedAny || removed;
+        ctx.log().record(std::string(removed ? "consistency: deleted orphaned OneLibrary row \""
+                                             : "consistency: no orphaned OneLibrary row left to delete for \"")
+                         + broken.title + "\"");
     }
-    return ChangeOutcome::success();
+    return removedAny ? ChangeOutcome::success() : ChangeOutcome::skip();
 }
 
 }  // namespace seabass::gui

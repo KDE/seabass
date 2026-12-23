@@ -354,6 +354,53 @@ TestCase {
     // worth being careful about: a reader that does not report
     // memberships gives an empty list, which means "not known" and must
     // never be shown as "in no playlist".
+    function findText(item, part) {
+        if (item.visible && typeof item.text === "string" && item.text.indexOf(part) >= 0) {
+            return item;
+        }
+        for (const child of item.children) {
+            const found = findText(child, part);
+            if (found !== null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    // A missing row Seabass has no button for says what to do about it.
+    function test_aMissingRowSeabassCannotRemoveSaysHow() {
+        const track = {title: "A track", artist: "An artist", filePath: "", cues: [], playlists: [],
+                       durationMs: 0, sourceId: "1", artworkPath: "", format: "engine"};
+        // Plain arrays, so brokenTracks is one, as the real model gives it.
+        var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
+            {kind: "missing", format: "engine", survivor: {}, brokenTracks: [track], cueMergeNeeded: false,
+             cuesCannotBeLinedUp: false, staged: false, stagedDescription: ""}]});
+        var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        // What the MISSING badge says on hover.
+        function findBadge(item) {
+            if (typeof item.tooltipText === "string" && item.tooltipText.length > 0 && item.label !== undefined) {
+                return item;
+            }
+            for (const child of item.children) {
+                const found = findBadge(child);
+                if (found !== null) {
+                    return found;
+                }
+            }
+            return null;
+        }
+        tryVerify(() => findBadge(page) !== null, 5000);
+        const badge = findBadge(page);
+        verify(badge.tooltipText.indexOf("can only remove such an entry from OneLibrary") >= 0, badge.tooltipText);
+        verify(findText(page, "Delete Orphaned Entry") === null, "no button for an Engine row");
+        if (screenshotDir) {
+            mouseMove(badge);
+            wait(1500);
+            grabImage(testCase.Window.window.contentItem).save(screenshotDir + "/LibraryConsistencyPage-missing-row.png");
+        }
+    }
+
     function test_thePlaylistLineSaysWhichSetsLoseATrack() {
         const controller = createTemporaryObject(controllerComponent, testCase);
         const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});

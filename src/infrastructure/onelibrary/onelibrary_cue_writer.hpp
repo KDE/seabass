@@ -433,6 +433,9 @@ public:
     // rekordbox repair mirrors its row removal here -- and that must tell
     // "already done" from "never there" before removing it.
     bool hasTrackAtPath(const std::string &filePath);
+    // True if this row is there and its path is empty: a row no path can
+    // name, so a caller removing it has to do so by id.
+    bool hasRowWithoutPath(int64_t contentId);
     // Every content row's id and path, as exportLibrary.db spells it
     // ("/Contents/..."), read through this writer's connection: for a
     // caller matching paths by its own rule. See oneLibraryContentPaths()
