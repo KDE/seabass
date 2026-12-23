@@ -1932,7 +1932,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             m_lastRestoreError = "could not read the size of " + pathToUtf8(to) + ": " + sizeEc.message();
             return false;
         }
-        if (note.sizeBytes && size != *note.sizeBytes) {
+        if (note.sizeBytes && size != *note.sizeBytes
+            && !m_moveBackChanged.contains(application::normalizedPathKey(pathToUtf8(to)))) {
             m_lastRestoreError = pathToUtf8(to) + " is " + std::to_string(size) + " bytes, and the file the save moved "
                                  "there was " + std::to_string(*note.sizeBytes)
                                  + " bytes: another file has been put there since, so it is not moved away";
@@ -2147,6 +2148,14 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         std::error_code moveEc;
         paths::makeFolderOnStick(move.from.parent_path(), m_stickRoot, moveEc, &m_rootAsGiven);
         moveEc.clear();  // refused or not, the move below says what came of it
+        // Looked at above, but other files were restored since, and a rename
+        // writes over what has the name.
+        if (existsAsWindowsSaysIt(longPathSafe(move.from), moveEc) || moveEc) {
+            m_lastRestoreError = "could not move " + pathToUtf8(move.to) + " back to " + pathToUtf8(move.from) + ": "
+                                 + (moveEc ? moveEc.message() : "another file has been put there since");
+            restored = false;
+            break;
+        }
         if (!retryWhileOpen(pathToUtf8(move.to), [&] {
                 fs::rename(move.to, move.from, moveEc);
                 return !moveEc;

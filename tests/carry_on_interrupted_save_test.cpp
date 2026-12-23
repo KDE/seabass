@@ -3218,6 +3218,39 @@ int main(int argc, char **argv)
                   "case 31b: yes: moved back, undone " + undone.value("error").toString().toStdString());
             std::cout << "case 31b (a save cut off after a move: the song asked about, yes undoes) done\n";
         }
+        // 31b2. The same, and a player wrote into the song since: yes moves
+        //       it back as it is now (#418). Without the yes nothing moves,
+        //       and nothing goes over a file that has the old name.
+        for (const bool oldPlaceTaken : {false, true}) {
+            const std::string name = oldPlaceTaken ? "case 31b2, old place taken" : "case 31b2";
+            Stick stick(scratch / (oldPlaceTaken ? "twenty-five-b2-taken" : "twenty-five-b2"), Pullable::Yes);
+            const fs::path from = stick.root / "Contents" / "old-name.mp3";
+            const fs::path to = stick.root / "Contents" / "new-name.mp3";
+            fs::create_directories(from.parent_path());
+            write(from, std::string(4096, 'm'));
+            LibraryEditSession *session =
+                open(oldPlaceTaken ? QStringLiteral("lib-s5-25-b2-taken") : QStringLiteral("lib-s5-25-b2"), stick);
+            cutOffAt(session, stick, std::make_unique<MoveChange>(from, to, stick.files()), "stand-in-onelibrary", name);
+            const std::string grown(5000, 'n');
+            write(to, grown);
+            if (oldPlaceTaken) {
+                write(from, "another song");
+            }
+            const std::vector<int> cut = stick.lines();
+            const QVariantMap first = undo(session);
+            check(first.value("undoQuestion").toString().contains(QStringLiteral("new-name.mp3")) && read(to) == grown
+                      && stick.lines() == cut,
+                  name + ": asked first, nothing moved: " + first.value("undoQuestion").toString().toStdString());
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            if (oldPlaceTaken) {
+                check(!error.isEmpty() && read(from) == "another song" && read(to) == grown && stick.lines() == cut,
+                      name + ": refused, both files as they were: " + error.toStdString());
+            } else {
+                check(error.isEmpty() && read(from) == grown && !fs::exists(to) && stick.asBefore(),
+                      name + ": moved back with its new content, undone: " + error.toStdString());
+            }
+            std::cout << name << " (a moved song changed since: yes puts it back as it is) done\n";
+        }
         // 31c. A database in WAL mode the cut-off save backed up; a player
         //      commits to it while the offer stands: in the -wal, and
         //      folded into the file with its first 100 bytes and size

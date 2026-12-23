@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 
+#include "application/path_key.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1552,6 +1553,27 @@ int main()
         assert(store.lastRestoreError().find("bytes") != std::string::npos);
         assert(readFile(to) == "another file, longer" && !fs::exists(from) && "and it stays where it is");
         assert(!store.lastPreRestoreId().has_value() && "nothing moved, so no pre-restore record kept");
+
+        // With the person's yes to that very file it goes back as it is
+        // now (#418), never over a file that has its old name: there from
+        // the start, or put there while the restore runs.
+        store.setMoveBackChanged({seabass::application::normalizedPathKey(pathToUtf8(from))});
+        assert(!store.restore(record.id) && "a yes to another file is none to this one");
+        store.setMoveBackChanged({seabass::application::normalizedPathKey(pathToUtf8(fs::absolute(to)))});
+        writeFile(from, "in the old place");
+        assert(!store.restore(record.id) && readFile(from) == "in the old place" && readFile(to) == "another file, longer");
+        fs::remove(from);
+        FilesystemBackupStore::setBeforeRestoreMoveForTesting(
+            [&](const std::string &, std::size_t) { writeFile(from, "in the old place"); });
+        assert(!store.restore(record.id) && readFile(from) == "in the old place" && readFile(to) == "another file, longer");
+        FilesystemBackupStore::setBeforeRestoreMoveForTesting({});
+        fs::remove(from);
+        assert(store.restore(record.id) && "with the yes, another size moves back");
+        assert(readFile(from) == "another file, longer" && !fs::exists(to));
+        assert(store.lastRestoreMoves().size() == 1 && store.lastRestoreMoves()[0].sizeBytes == 20);
+        store.setMoveBackChanged({});
+        fs::create_directories(to.parent_path());
+        fs::rename(from, to);
 
         writeFile(to, "audio");
         assert(store.restore(record.id) && "the same size moves back");

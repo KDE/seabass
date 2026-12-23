@@ -988,6 +988,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         // that save) restores what it had recorded before it; said in the
         // stick's log, whichever way the restore goes.
         store.setArchiveRepairLog([&ctx](const std::string &note) { ctx.log().record("undo: " + note); });
+        // Over the yes of the person, checked above: a song the save moved
+        // goes back to its old place as it is now (#418).
+        std::set<std::string> saidYesTo;
+        for (const auto &[key, state] : m_allowedOver) {
+            saidYesTo.insert(key);
+        }
+        store.setMoveBackChanged(std::move(saidYesTo));
         const bool ok = store.restore(it->id.toStdString());
         // The files this restore moved (#103) go back if a later restore
         // of this undo fails, or the save does: an undo is all or nothing

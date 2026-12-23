@@ -217,6 +217,11 @@ public:
     // what will be read -- so the stick's log gets it on every path. A
     // caller that holds the stick's log sets it.
     void setArchiveRepairLog(std::function<void(const std::string &note)> log) { m_archiveRepairLog = std::move(log); }
+    // Files the person said to put back although they changed since (#418),
+    // by application::normalizedPathKey: restore() moves one back from where
+    // the save put it whatever its size is now. Any other file of another
+    // size than the save moved is refused.
+    void setMoveBackChanged(std::set<std::string> pathKeys) { m_moveBackChanged = std::move(pathKeys); }
     // Test seam: called in restore() before each file it moves back
     // (#103), with the directory of the pre-restore record the move is
     // noted in and the move's place in the restore's order (0 first). A
@@ -337,6 +342,7 @@ private:
     bool m_lastRestoreLeftMoves = false;
     std::vector<std::string> m_lastRestoreKept;
     std::vector<std::string> m_lastRestoreUncopied;
+    std::set<std::string> m_moveBackChanged;
     // restore() without its catch-all; see restore().
     bool restoreUnguarded(const std::string &id);
 
