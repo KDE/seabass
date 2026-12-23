@@ -133,4 +133,39 @@ TestCase {
         verify(stickFixture.fileExists(engineAlone), "the player's analysis kept alone is not Free Up Space's");
         verify(!stickFixture.fileExists(kept[2]), "the ticked one of a track gone is removed");
     }
+
+    // A kept file that was read and is no entry: a group of its own that
+    // says so, unticked, and removed only when ticked.
+    function test_c_aDamagedEntryCanBeRemoved() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const kept = stickFixture.plantKeptAnalyses(stick, 2, 0);
+        compare(kept.length, 2, "two kept entries planted");
+        verify(stickFixture.writeText(kept[0], "damaged"));
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        verify(page !== null);
+        const section = findChild(page, "keptAnalysisSection");
+        tryCompare(section.controller, "totalCount", 2, 10000);
+        const groups = section.controller.groups;
+        compare(groups.length, 2);
+        compare(groups[1].damaged, true);
+        compare(groups[1].count, 1);
+        compare(groups[1].included, false, "never ticked by itself");
+        compare(section.groupText(groups[1]),
+                "Damaged: the original analysis kept for 1 track, which cannot be restored");
+        verify(section.controller.setIncluded(1, true), "a tick stages");
+        const host = findChild(page, "editHost");
+        verify(host.saveConfirmDetail.indexOf("damaged and cannot be restored") >= 0, host.saveConfirmDetail);
+        verify(host.saveConfirmDetail.indexOf("Restore original analysis") < 0, host.saveConfirmDetail);
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        mouseClick(button);
+        const dialog = findChild(page, "saveConfirmDialog");
+        tryVerify(() => dialog.opened, 5000);
+        mouseClick(findChild(dialog, "confirmSaveButton"));
+        tryCompare(section.controller, "totalCount", 1, 30000);
+        verify(!stickFixture.fileExists(kept[0]), "the ticked damaged one is removed");
+        verify(stickFixture.fileExists(kept[1]), "the sound one stays");
+    }
 }
