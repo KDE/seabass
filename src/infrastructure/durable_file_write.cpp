@@ -612,6 +612,10 @@ thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
 thread_local DurableWriteObserver *writeObserver = nullptr;
 thread_local Refused refused = Refused::No;
+// Whether tryWhileOpen() gave up right after its attempt failed, rather
+// than refusing before it tried: only then is the attempt's error the
+// reason it gave up (#416).
+thread_local bool endedOnFailedAttempt = false;
 thread_local std::uint64_t waits = 0;
 
 }  // namespace
@@ -700,6 +704,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
                   const std::function<bool()> &stillFine = {}, const std::function<MayReplace()> &mayTry = {})
 {
     refused = Refused::No;
+    endedOnFailedAttempt = false;
     OpenFilesWait longer;
     WatchedWait watched;
     // A test's open file is refused here: elsewhere than on Windows the
@@ -722,15 +727,20 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             const bool changed = watched.changed(differed && !went && differs());
             if (changed || went) {
                 refused = changed ? Refused::FileChanged : Refused::No;
+                endedOnFailedAttempt = false;
                 return false;
             }
         }
         const MayReplace may = mayTry ? mayTry() : MayReplace::Yes;
         if (may == MayReplace::Changed) {
             refused = Refused::FileChanged;
+            endedOnFailedAttempt = false;
             return false;
         }
-        if (may == MayReplace::Yes && !openForTesting() && watched.mayTry() && attempt()) {
+        const bool tries = may == MayReplace::Yes && !openForTesting() && watched.mayTry();
+        endedOnFailedAttempt = tries;
+        if (tries && attempt()) {
+            endedOnFailedAttempt = false;
             refused = Refused::No;
             watched.done = true;
             // It worked the next time, so something was in the way: a file
@@ -782,7 +792,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
     if (!mayReplace) {
         stillFine = [&] { return FileLook::at(target) == before; };
     }
-    return tryWhileOpen(
+    const bool replaced = tryWhileOpen(
         {target, from},
         [&] {
             std::error_code ec;
@@ -795,6 +805,11 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return !ec;
         },
         whenOpen != WhenOpen::Fail, stillFine, mayReplace);
+    if (error && !endedOnFailedAttempt) {
+        // Refused before the last try: an earlier try's error is not why.
+        *error = {};
+    }
+    return replaced;
 }
 
 }  // namespace
