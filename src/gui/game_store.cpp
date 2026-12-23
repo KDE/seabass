@@ -23,6 +23,8 @@ namespace
 
 constexpr int kFormat = 1;
 constexpr qint64 kMaxFileBytes = 64 * 1024;
+// A suspended game holds every enemy, shot and pickup of a level.
+constexpr qint64 kMaxSuspendBytes = 8 * 1024 * 1024;
 
 QString fileIn(const QString &directory, const QString &name)
 {
@@ -38,13 +40,13 @@ void setError(QString *error, const QString &text)
 
 // The object in the file, or an empty one when the file is missing, too
 // big, not JSON or not an object.
-bool readObject(const QString &path, QJsonObject *object)
+bool readObject(const QString &path, QJsonObject *object, qint64 maxBytes = kMaxFileBytes)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return false;
     }
-    if (file.size() > kMaxFileBytes) {
+    if (file.size() > maxBytes) {
         return false;
     }
     const QByteArray bytes = file.readAll();
@@ -157,6 +159,29 @@ bool writeSaveGame(const QString &directory, const SaveGame &save, QString *erro
     object.insert(QStringLiteral("air"), std::clamp(save.air, 1, kMaxAir));
     object.insert(QStringLiteral("unlocked"), QJsonArray::fromStringList(save.unlocked));
     return writeObject(directory, QStringLiteral("savegame.json"), object, error);
+}
+
+bool writeSuspended(const QString &directory, const QJsonObject &game, QString *error)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("game"), game);
+    return writeObject(directory, QStringLiteral("suspended.json"), object, error);
+}
+
+QJsonObject loadSuspended(const QString &directory)
+{
+    QJsonObject object;
+    if (!readObject(fileIn(directory, QStringLiteral("suspended.json")), &object, kMaxSuspendBytes)) {
+        return {};
+    }
+    const QJsonValue game = object.value(QStringLiteral("game"));
+    return game.isObject() ? game.toObject() : QJsonObject{};
+}
+
+bool removeSuspended(const QString &directory)
+{
+    const QString path = fileIn(directory, QStringLiteral("suspended.json"));
+    return !QFile::exists(path) || QFile::remove(path);
 }
 
 QList<HighScore> loadHighScores(const QString &directory)
@@ -310,8 +335,18 @@ void GameStore::reload()
         m_difficulty = difficulty;
         emit difficultyChanged();
     }
+    const bool hadSuspended = m_hasSuspended;
+    m_hasSuspended = !loadSuspended(m_directory).isEmpty();
+    if (!m_hasSuspended) {
+        // A damaged file is no suspended game: it is removed so it
+        // cannot be mistaken for one later.
+        removeSuspended(m_directory);
+    }
     emit saveChanged();
     emit highScoresChanged();
+    if (hadSuspended != m_hasSuspended) {
+        emit suspendedChanged();
+    }
 }
 
 void GameStore::setMuted(bool muted)
@@ -369,6 +404,56 @@ bool GameStore::newGame()
     m_save = {};
     m_hasSave = false;
     emit saveChanged();
+    return true;
+}
+
+bool GameStore::suspendGame(const QString &json)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject() || document.object().isEmpty()) {
+        return false;
+    }
+    if (!writeSuspended(m_directory, document.object())) {
+        return false;
+    }
+    if (!m_hasSuspended) {
+        m_hasSuspended = true;
+        emit suspendedChanged();
+    }
+    return true;
+}
+
+QString GameStore::takeSuspended()
+{
+    // Cleared first and whatever happens next: a suspended game that
+    // cannot be read must not be offered again.
+    const QJsonObject game = loadSuspended(m_directory);
+    const bool removed = removeSuspended(m_directory);
+    const bool had = m_hasSuspended;
+    m_hasSuspended = !removed && QFile::exists(fileIn(m_directory, QStringLiteral("suspended.json")));
+    if (had != m_hasSuspended) {
+        emit suspendedChanged();
+    }
+    // Single use: when the file could not be removed it is not handed out.
+    if (!removed || game.isEmpty()) {
+        return {};
+    }
+    return QString::fromUtf8(QJsonDocument(game).toJson(QJsonDocument::Compact));
+}
+
+bool GameStore::discardSuspended()
+{
+    if (!m_hasSuspended && !QFile::exists(fileIn(m_directory, QStringLiteral("suspended.json")))) {
+        return true;
+    }
+    if (!removeSuspended(m_directory)) {
+        return false;
+    }
+    if (m_hasSuspended) {
+        m_hasSuspended = false;
+        emit suspendedChanged();
+    }
     return true;
 }
 

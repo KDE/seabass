@@ -12,6 +12,7 @@
 // A missing, empty or damaged file is a fresh start, never an error the
 // player sees. Nothing here touches the network.
 
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -69,6 +70,12 @@ bool writeMuted(const QString &directory, bool muted, QString *error = nullptr);
 // Both settings share settings.json; each write keeps the other's value.
 bool writeDifficulty(const QString &directory, const QString &difficulty, QString *error = nullptr);
 
+// The suspended game (leaving mid level): one JSON object in suspended.json,
+// separate from the saved game. Empty object / false when missing or damaged.
+QJsonObject loadSuspended(const QString &directory);
+bool writeSuspended(const QString &directory, const QJsonObject &game, QString *error = nullptr);
+bool removeSuspended(const QString &directory);
+
 // The table with one more entry: best first, an earlier equal score above
 // a later one, no more than ten. The name is trimmed, cut to twelve
 // characters and "ANON" when empty. `rank` (optional) is the 1 based place
@@ -86,6 +93,7 @@ class GameStore : public QObject
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(QString difficulty READ difficulty WRITE setDifficulty NOTIFY difficultyChanged)
     Q_PROPERTY(bool hasSave READ hasSave NOTIFY saveChanged)
+    Q_PROPERTY(bool hasSuspended READ hasSuspended NOTIFY suspendedChanged)
     Q_PROPERTY(int level READ level NOTIFY saveChanged)
     Q_PROPERTY(int pearls READ pearls NOTIFY saveChanged)
     Q_PROPERTY(int air READ air NOTIFY saveChanged)
@@ -102,6 +110,7 @@ public:
     QString difficulty() const { return m_difficulty; }
     void setDifficulty(const QString &difficulty);
     bool hasSave() const { return m_hasSave; }
+    bool hasSuspended() const { return m_hasSuspended; }
     int level() const { return m_save.level; }
     int pearls() const { return m_save.pearls; }
     int air() const { return m_save.air; }
@@ -115,6 +124,14 @@ public:
     // Forgets the saved game, on disk too. The top ten and the sound
     // setting stay.
     Q_INVOKABLE bool newGame();
+    // Keeps a game left mid level, as the JSON text the game made. False
+    // when it is not a JSON object or could not be written.
+    Q_INVOKABLE bool suspendGame(const QString &json);
+    // The suspended game as JSON text, and gone from disk: it is handed out
+    // once. Empty when there is none, it was damaged, or it could not be
+    // removed.
+    Q_INVOKABLE QString takeSuspended();
+    Q_INVOKABLE bool discardSuspended();
     Q_INVOKABLE bool qualifies(int score) const;
     // Adds the score, writes the table and returns the 1 based place, 0
     // when it did not make the table or could not be written.
@@ -125,12 +142,14 @@ signals:
     void mutedChanged();
     void difficultyChanged();
     void saveChanged();
+    void suspendedChanged();
     void highScoresChanged();
 
 private:
     QString m_directory;
     SaveGame m_save;
     bool m_hasSave = false;
+    bool m_hasSuspended = false;
     bool m_muted = false;
     QString m_difficulty = QStringLiteral("normal");
     QList<HighScore> m_scores;

@@ -202,6 +202,51 @@ void difficultyTests(const QString &dir)
     check(!shown.isEmpty() && shown.first().toMap().value(QStringLiteral("difficulty")).toString() == QStringLiteral("hard"), "store shows the tag");
     check(loadHighScores(dir).first().difficulty == QStringLiteral("hard"), "stored tag is hard");
 }
+
+void suspendedTests(const QString &dir)
+{
+    const QString path = dir + QStringLiteral("/suspended.json");
+    GameStore store;
+    store.setDirectory(dir);
+    check(!store.hasSuspended(), "no suspended game at first");
+    check(store.takeSuspended().isEmpty(), "taking nothing gives nothing");
+    int changes = 0;
+    QObject::connect(&store, &GameStore::suspendedChanged, [&] { ++changes; });
+
+    check(!store.suspendGame(QStringLiteral("not json")) && !store.suspendGame(QStringLiteral("[1,2]")) && !store.suspendGame(QStringLiteral("{}")), "junk is not suspended");
+    check(!store.hasSuspended() && !QFile::exists(path), "junk leaves nothing behind");
+
+    // The level checkpoint is a different file and stays as it is.
+    check(store.saveProgress(2, 9, 4, {QStringLiteral("shallows")}), "checkpoint saved");
+    check(store.suspendGame(QStringLiteral("{\"version\":1,\"state\":{\"score\":12}}")), "suspend");
+    check(store.hasSuspended() && changes == 1 && QFile::exists(path), "suspended game exists and is announced");
+    check(store.hasSave() && store.level() == 2, "checkpoint untouched by a suspend");
+
+    GameStore other;
+    other.setDirectory(dir);
+    check(other.hasSuspended(), "a second store sees the suspended game");
+    const QString text = store.takeSuspended();
+    check(text.contains(QStringLiteral("\"score\":12")), "take returns the game");
+    check(!store.hasSuspended() && changes == 2 && !QFile::exists(path), "take deletes it");
+    check(store.takeSuspended().isEmpty(), "single use");
+    check(store.hasSave() && store.level() == 2, "checkpoint survives take");
+
+    check(store.suspendGame(QStringLiteral("{\"a\":1}")) && store.discardSuspended() && !store.hasSuspended() && !QFile::exists(path), "discard");
+    check(store.discardSuspended(), "discard of nothing is fine");
+
+    // A damaged file is no suspended game, and is removed.
+    for (const QByteArray &bad : {QByteArray("{broken"), QByteArray(), QByteArray("[1]"), QByteArray("{\"game\":3}"), QByteArray("{\"game\":{}}")}) {
+        writeRaw(path, bad);
+        GameStore damaged;
+        damaged.setDirectory(dir);
+        check(!damaged.hasSuspended(), "damaged suspended file is ignored");
+        check(!QFile::exists(path), "damaged suspended file is removed");
+        writeRaw(path, bad);
+        GameStore taker;
+        taker.setDirectory(dir + QStringLiteral("/"));
+        check(taker.takeSuspended().isEmpty(), "damaged file gives nothing on take");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -222,6 +267,7 @@ int main(int argc, char **argv)
     highScoreTests(fresh("scores"));
     mutedAndStoreTests(fresh("store"));
     difficultyTests(fresh("difficulty"));
+    suspendedTests(fresh("suspended"));
 
     if (failures == 0) {
         std::cout << "game_store_test: all good\n";
