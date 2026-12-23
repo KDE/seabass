@@ -41,6 +41,8 @@ struct SaveLoopResult
     std::vector<SaveContext::PutBackTime> putBackTimes;
     // SaveContext::writtenTimes().
     std::map<std::string, std::filesystem::file_time_type> writtenTimes;
+    // SaveContext::changedBeforeWriting().
+    std::set<std::string> changedBeforeWriting;
     // In order; a change here is settled: fully on the stick, or skipped.
     // Either way it leaves the pending list, since there is nothing left of
     // it to retry.

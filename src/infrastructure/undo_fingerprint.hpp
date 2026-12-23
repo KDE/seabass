@@ -60,6 +60,9 @@ struct UndoFingerprint
     bool readable = true;
     UndoFingerprintKind kind = UndoFingerprintKind::Whole;
     std::uintmax_t size = 0;
+    // Marked as changed since the save for good: a file a resumed save
+    // (Carry On) found changed before it wrote it (#413). Always Changed.
+    bool changedSince = false;
     std::filesystem::file_time_type modified{};
     std::string content;
     // Ends: the hash of the whole file, kept from the copy; empty when the

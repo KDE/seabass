@@ -177,6 +177,12 @@ public:
     // Asked for by a put-back whose writes the session needs the times of
     // (Carry On's, #413): only then does the end of the save ask them.
     void keepWrittenTimes() { m_keepWrittenTimes = true; }
+    // Carry On's save (#413): the first half's fingerprints, each compared
+    // with its file before this save first protects (and so writes) it.
+    // One that differs is in changedBeforeWriting(): the save goes on, and
+    // the session keeps that file marked changed for Undo Last Save.
+    void checkBeforeWriting(UndoFingerprints fingerprints) { m_checkBeforeWriting = std::move(fingerprints); }
+    const std::set<std::string> &changedBeforeWriting() const { return m_changedBeforeWriting; }
     bool keepsWrittenTimes() const { return m_keepWrittenTimes; }
     // Told every durable write of the thread the save runs on.
     infrastructure::DurableWriteObserver *writeObserver();
@@ -933,6 +939,8 @@ private:
     std::unique_ptr<infrastructure::DurableWriteObserver> m_writeObserver;
     std::map<std::string, PutBackTime> m_putBackTimes;  // by normalizedPathKey
     bool m_keepWrittenTimes = false;
+    UndoFingerprints m_checkBeforeWriting;          // by normalizedPathKey, taken out once compared
+    std::set<std::string> m_changedBeforeWriting;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
@@ -997,6 +1005,8 @@ private:
         // The file's time when the copy was taken, before this save wrote it.
         std::optional<std::filesystem::file_time_type> before;
     };
+    // A file put back (or found back already): PutBackTime.
+    void notePutBackTime(const Checkpoint &checkpoint);
     // Puts every checkpoint in `checkpoints` back, newest first, the
     // cue-origins files after all others: copies over, files that did not
     // exist removed. Fills `notPutBack` with the

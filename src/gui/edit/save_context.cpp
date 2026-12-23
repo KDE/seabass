@@ -170,6 +170,29 @@ infrastructure::DurableWriteObserver *SaveContext::writeObserver()
     return m_writeObserver.get();
 }
 
+void SaveContext::notePutBackTime(const Checkpoint &checkpoint)
+{
+    if (!checkpoint.before) {
+        return;
+    }
+    std::error_code timeEc;
+    const fs::file_time_type after =
+        fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(checkpoint.original)), timeEc);
+    if (timeEc) {
+        return;
+    }
+    // The time before this save first wrote it, the last one after. A
+    // change rolled back first took its copy after an earlier change of
+    // this save wrote the file; the save's own copy (keptForSave) has the
+    // time from before it.
+    const auto [kept, isNew] = m_putBackTimes.try_emplace(
+        application::normalizedPathKey(checkpoint.original), PutBackTime{checkpoint.original, *checkpoint.before, after});
+    if (checkpoint.keptForSave) {
+        kept->second.before = *checkpoint.before;
+    }
+    kept->second.after = after;
+}
+
 std::map<std::string, std::filesystem::file_time_type> SaveContext::writtenTimes() const
 {
     const std::lock_guard lock(m_writtenLock);
@@ -1900,6 +1923,30 @@ void SaveContext::protectFiles(const std::vector<std::string> &files, std::vecto
 
 void SaveContext::protectFile(const std::string &file, std::vector<std::string> *damaged)
 {
+    // Before anything of this save copies or writes it, by the name the
+    // records give it (not a scratch copy's), with its sidecars.
+    if (!m_checkBeforeWriting.empty()) {
+        std::vector<std::string> names{file};
+        if (pathFromUtf8(file).extension() == ".db") {
+            names.push_back(file + "-wal");
+            names.push_back(file + "-journal");
+        }
+        for (const std::string &name : names) {
+            const auto it = m_checkBeforeWriting.find(application::normalizedPathKey(name));
+            if (it == m_checkBeforeWriting.end()) {
+                continue;
+            }
+            if (infrastructure::compareUndoFingerprintWithFile(it->second, pathFromUtf8(name))
+                != infrastructure::UndoFingerprintVerdict::Same) {
+                m_changedBeforeWriting.insert(it->first);
+                if (hasStick()) {
+                    log().record("save: " + name + " changed since the save Carry On finishes; Undo Last Save will "
+                                 "not put anything back over it");
+                }
+            }
+            m_checkBeforeWriting.erase(it);
+        }
+    }
     trackForCarryOn(file);
     const std::string target = writeTargetFor(file);
     // A SQLite database is its sidecars too. Absent ones are recorded as
@@ -2585,6 +2632,10 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             // Byte for byte, not by mtime: FAT keeps two-second mtimes, so
             // a same-size rewrite inside that window looks untouched.
             if (fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
+                // Its bytes from before the save under a time of now (a
+                // database whose own transaction went back): noted as a
+                // put-back, for the earlier save's Undo.
+                notePutBackTime(*it);
                 continue;
             }
             (void)mayReplace(it->original);
@@ -2600,23 +2651,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             noteOwnPutBack(it->original, it->copy);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
-            if (it->before) {
-                std::error_code timeEc;
-                const fs::file_time_type after =
-                    fs::last_write_time(infrastructure::longPathSafe(pathFromUtf8(it->original)), timeEc);
-                if (!timeEc) {
-                    // The time before this save first wrote it, the last one
-                    // after. A change rolled back first took its copy after an
-                    // earlier change of this save wrote the file; the save's
-                    // own copy (keptForSave) has the time from before it.
-                    const auto [kept, isNew] = m_putBackTimes.try_emplace(
-                        application::normalizedPathKey(it->original), PutBackTime{it->original, *it->before, after});
-                    if (it->keptForSave) {
-                        kept->second.before = *it->before;
-                    }
-                    kept->second.after = after;
-                }
-            }
+            notePutBackTime(*it);
         } catch (const std::exception &e) {
             // Changed in the wait of this very put-back.
             if (changedByOthers(it->original)) {

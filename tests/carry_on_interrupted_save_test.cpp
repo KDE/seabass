@@ -239,8 +239,15 @@ public:
         const std::string db = pathToUtf8(m_db);
         return {{db, "carry-on-test"}, {db + "-journal", "carry-on-test", true}};
     }
+    // The database's bytes as they were under a new time, as a transaction
+    // of its own that went back leaves it; then the change fails.
+    bool touchOnly = false;
     ChangeOutcome apply(SaveContext &) override
     {
+        if (touchOnly) {
+            fs::last_write_time(m_db, fs::file_time_type::clock::now());
+            return ChangeOutcome::failure(QStringLiteral("the second save failed on purpose"));
+        }
         if (!runSql(m_db, "INSERT INTO t VALUES ('" + m_row + "')")) {
             return ChangeOutcome::failure(QStringLiteral("could not write the database"));
         }
@@ -1862,9 +1869,12 @@ int main(int argc, char **argv)
         //      a player wrote the database before the failed save (19j).
         // 19n: the failed save wrote the database in two changes, the
         //      second failed: its own rollback, then the whole save's.
-        for (const char variant : {'i', 'j', 'n'}) {
+        // 19o: the failed save left the database's bytes as they were
+        //      under a new time: its rollback finds them back.
+        for (const char variant : {'i', 'j', 'n', 'o'}) {
             const bool playerWrote = variant == 'j';
             const bool twoChanges = variant == 'n';
+            const bool touchOnly = variant == 'o';
             const std::string nameText = std::string("nineteen-") + variant;
             const char *name = nameText.c_str();
             const std::string what = std::string("case 19") + variant;
@@ -1888,7 +1898,9 @@ int main(int argc, char **argv)
             if (twoChanges) {
                 session->stage(std::make_unique<DatabaseChange>(db, "the first change of the failed save", false));
             }
-            session->stage(std::make_unique<DatabaseChange>(db, "the failed save", true));
+            auto failing = std::make_unique<DatabaseChange>(db, "the failed save", true);
+            failing->touchOnly = touchOnly;
+            session->stage(std::move(failing));
             session->save();
             const QString failed = finishOne(finished).value("error").toString();
             check(failed.contains(QStringLiteral("the second save failed on purpose")) && read(db) == leftBefore
@@ -1905,6 +1917,7 @@ int main(int argc, char **argv)
             std::cout << what
                       << (playerWrote  ? " (a player wrote, a later save failed: refused)"
                           : twoChanges ? " (a later save of two changes failed and went back whole: undone)"
+                          : touchOnly  ? " (a later save failed, its rollback found the bytes back: undone)"
                                        : " (a later save failed and went back whole: undone)")
                       << " done\n";
         }
@@ -2053,10 +2066,14 @@ int main(int argc, char **argv)
     // database as the resumed save wrote it again counts (22b), and a file
     // only the first half wrote, changed while the stick was out, refuses
     // (22c).
-    for (const char *variant : {"22", "22b", "22c"}) {
+    // 22d: the same as 22c, with an edit staged since that writes that
+    // file again in Carry On's save: compared before it is written, it
+    // stays refused (#413).
+    for (const char *variant : {"22", "22b", "22c", "22d"}) {
         const std::string what = std::string("case ") + variant;
         const bool rowAgain = std::string(variant) == "22b";
-        const bool playerWrote = std::string(variant) == "22c";
+        const bool editAgain = std::string(variant) == "22d";
+        const bool playerWrote = std::string(variant) == "22c" || editAgain;
         Stick stick(scratch / (std::string("twenty-two-") + variant));
         const fs::path db = stick.engine / "Database2" / "m.db";
         check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
@@ -2084,16 +2101,24 @@ int main(int argc, char **argv)
         // The put-back's time then lies past FAT's two seconds.
         std::this_thread::sleep_for(std::chrono::milliseconds(2500));
         session->setStickPresent(true, QStringLiteral("hardware"));
+        const std::string Again = "an edit staged since\n";
+        if (editAgain) {
+            check(session->stage(std::make_unique<LineChange>(std::vector<std::string>{pathToUtf8(own)}, false, Again,
+                                                              QStringLiteral("test:22-again"))),
+                  what + ": an edit of that file staged");
+        }
         const QString carried = carryOn(session).value("error").toString();
         check(carried.isEmpty() && session->pendingCount() == 0 && read(stick.standIns[0]) == Before + Line,
               what + ": Carry On saves the second half: " + carried.toStdString());
+        const std::string ownNow = read(own);
         const QString error = undo(session).value("error").toString();
         if (!playerWrote) {
             check(error.isEmpty() && read(own) == Before && read(db) == dbBefore && stick.asBefore(),
                   what + ": Undo Last Save takes back the click: " + error.toStdString());
         } else {
             check(error.contains(QStringLiteral("the rekordbox library on USB Stick S5 has changed since that save"))
-                      && read(own) == Before + Line + "a play written by a player\n",
+                      && read(own) == ownNow && ownNow.find("a play written by a player\n") != std::string::npos
+                      && (!editAgain || ownNow.find(Again) != std::string::npos),
                   what + ": the first half's file changed while the stick was out: refused: " + error.toStdString());
         }
         std::cout << what << " (Undo after Carry On, halves with other files) done\n";

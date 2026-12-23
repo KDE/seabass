@@ -342,6 +342,9 @@ UndoFingerprintVerdict compareUndoFingerprintWithFile(const UndoFingerprint &aft
     if (!now.readable) {
         return V::Unreadable;
     }
+    if (after.changedSince) {
+        return V::Changed;
+    }
     if (!after.readable) {
         return V::CannotTell;
     }

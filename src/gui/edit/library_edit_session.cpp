@@ -1185,6 +1185,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     }
     const bool undoing = m_savingUndo;
     const bool secondHalf = m_savingHalf == SaveHalf::Second;
+    // Carry On's save: the first half's fingerprints, compared with each
+    // file before the save first writes it (#413). The stick was out since
+    // the first half, and Carry On compares only the cut-off half's files.
+    const UndoFingerprints checkFirst = m_carryOn == CarryOn::Saving ? m_undoFingerprints : UndoFingerprints{};
     // Never "nothing was changed" in the second half: the first is on the stick.
     const QString nothingChanged = secondHalf ? QStringLiteral("nothing more was changed") : QStringLiteral("nothing was changed");
     const QString NothingChanged = "N" + nothingChanged.mid(1);
@@ -1211,6 +1215,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            nothingChanged,
                                            NothingChanged,
                                            wroteNothing,
+                                           checkFirst,
                                            held = m_heldStickLocks]() {
         qCInfo(lcSave) << "worker: started";
         // What this save is doing, and a watchdog that says so when it stops (#144).
@@ -1261,6 +1266,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 ctx.emplace(cancel, *bridge, status, rekordboxPath, enginePath);
                 ctx->spareBackupsOfThisClick(spare);
                 ctx->setBackupsUndoMayNeed(undoMayNeed);
+                ctx->checkBeforeWriting(checkFirst);
                 if (writeCosts) {
                     ctx->setStickWriteCosts(*writeCosts);
                 }
@@ -1717,7 +1723,20 @@ void LibraryEditSession::onSaveFinished()
         for (const std::string &file : result.recordFiles) {
             const std::string key = application::normalizedPathKey(file);
             const auto it = result.afterFingerprints.find(key);
-            if (finished && it != result.afterFingerprints.end()) {
+            const auto had = m_undoFingerprints.find(key);
+            if (result.changedBeforeWriting.contains(key) || (had != m_undoFingerprints.end() && had->second.changedSince)) {
+                // Changed by something else before this save wrote it (a
+                // player, while the stick was out before Carry On): Undo
+                // Last Save never puts anything back over it, through any
+                // later cut-off or Carry On.
+                infrastructure::UndoFingerprint marked =
+                    had != m_undoFingerprints.end() ? had->second : infrastructure::undoFingerprintUnknown();
+                marked.changedSince = true;
+                m_undoFingerprints.insert_or_assign(key, marked);
+                if (cutOffSave) {
+                    cutOffSave->fingerprints.insert_or_assign(key, marked);
+                }
+            } else if (finished && it != result.afterFingerprints.end()) {
                 m_undoFingerprints.insert_or_assign(key, it->second);
             } else {
                 // Nothing vouches for it: the undo refuses as "cannot tell".
@@ -1736,8 +1755,13 @@ void LibraryEditSession::onSaveFinished()
     // wrote the file before this save) stays, and refuses as it should.
     for (const SaveContext::PutBackTime &time : result.putBackTimes) {
         const auto it = m_undoFingerprints.find(application::normalizedPathKey(time.path));
+        // The zone rule for a database only, as its comparison uses it; a
+        // song or another file takes the exact time, or its whole hash
+        // decides at the press.
         if (it != m_undoFingerprints.end() && it->second.present
-            && (it->second.modified == time.before || infrastructure::onlyAZoneShift(it->second.modified, time.before))) {
+            && (it->second.modified == time.before
+                || (it->second.kind == infrastructure::UndoFingerprintKind::FirstPage
+                    && infrastructure::onlyAZoneShift(it->second.modified, time.before)))) {
             it->second.modified = time.after;
         }
     }

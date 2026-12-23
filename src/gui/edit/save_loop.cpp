@@ -810,6 +810,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // The files from memory, never from the records on the stick.
     result.recordFiles = ctx.recordFiles();
     result.putBackTimes = ctx.putBackTimes();
+    result.changedBeforeWriting = ctx.changedBeforeWriting();
     if (ctx.keepsWrittenTimes()) {
         result.writtenTimes = ctx.writtenTimes();
     }

@@ -277,12 +277,15 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
                               .isRestorable(backup.id.toStdString());
     }
     std::error_code ec;
-    if (!recordsThere || (!stickRoot.empty() && !std::filesystem::is_directory(pathFromUtf8(stickRoot), ec))) {
-        ctx.log().record("undo: refused, the stick is not there to compare its files");
+    // The save's own pull signal too: a cache may still answer for the
+    // records a moment after a pull.
+    if (!recordsThere || ctx.stickWentAway()
+        || (!stickRoot.empty() && !std::filesystem::is_directory(pathFromUtf8(stickRoot), ec))) {
+        ctx.log().record("undo: refused, the stick or its backups folder is not there to compare its files");
         ctx.setUndoRefusal(SaveContext::UndoRefusal::StickGone);
         return ChangeOutcome::failure(QStringLiteral(
-            "The stick is not there, so Undo Last Save could not read its backups. Nothing was restored: plug the "
-            "stick back in and press Undo Last Save again."));
+            "The stick, or its backups folder, is not there, so Undo Last Save could not check it. Nothing was "
+            "restored: check that the stick is plugged in and press Undo Last Save again."));
     }
     std::string joined;
     for (const std::string &line : log) {
@@ -505,8 +508,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             ctx.log().record("undo: refused, the stick or its backups folder is not there");
             ctx.setUndoRefusal(SaveContext::UndoRefusal::StickGone);
             return ChangeOutcome::failure(QStringLiteral(
-                "The stick is not there, so Undo Last Save could not read its backups. Nothing was restored: plug the "
-                "stick back in and press Undo Last Save again."));
+                "The stick, or its backups folder, is not there, so Undo Last Save could not read its backups. "
+                "Nothing was restored: check that the stick is plugged in and press Undo Last Save again."));
         }
     }
     if (!missing.isEmpty() || !replaced.isEmpty() || !unrecognised.isEmpty()) {
