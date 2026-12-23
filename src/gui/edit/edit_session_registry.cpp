@@ -2021,8 +2021,7 @@ QString EditSessionRegistry::librarySourceRefusal(const QStringList &paths, cons
     const QString own = ownRoot.isEmpty() || !anyWrite ? QString() : libraryIdForPath(ownRoot);
     for (const QString &id : anyWrite ? librariesAt(paths) : std::set<QString>{}) {
         const auto it = m_directHolds.find(id);
-        if (id.isEmpty() || id == own || it == m_directHolds.end() || it->second.writes == 0
-            || it->second.writeKind == HoldKind::ExclusiveOfWrites || m_pulledWrites.count(id) == 0) {
+        if (id.isEmpty() || id == own || it == m_directHolds.end() || !it->second.writesLibrary) {
             continue;
         }
         QString name = stickNameFor(id, it->second.jobLabel);
@@ -2258,6 +2257,7 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     }
     ++holds.writes;
     holds.writeKind = kind;
+    holds.writesLibrary = holds.writesLibrary || (writesStick && kind != HoldKind::ExclusiveOfWrites);
     if (!purpose.isEmpty()) {
         holds.purpose = purpose;
         holds.jobRoot = jobRoot;
@@ -2290,6 +2290,7 @@ void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryI
     }
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
+        it->second.writesLibrary = false;
         it->second.purpose.clear();
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();
@@ -2325,6 +2326,7 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
     }
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
+        it->second.writesLibrary = false;
         it->second.purpose.clear();
         it->second.jobRoot.clear();
         it->second.jobLabel.clear();

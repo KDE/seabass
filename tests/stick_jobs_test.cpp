@@ -2617,6 +2617,19 @@ void aDirectWriteAndASaveCopyingFromItsStickKeepOffEachOther()
                                    "half-written library. Nothing was written: save again when that task is done."),
            "B's save is refused, saying why", error.toStdString());
     expect(!b->writing() && b->pendingCount() == 1, "nothing of B is written, the export stays staged");
+    // Still so once the repair has mounted A again, or the notice of a
+    // pulled write is dismissed: the task goes on writing.
+    registry->onStickReturned(idA, QStringLiteral("hardware"), pathToQString(f.stickA));
+    b->save();
+    const QString remounted = lastSaveSummary(finished, 2).value("error").toString();
+    expect(remounted == error, "A mounted again while the task has it: refused as before", remounted.toStdString());
+    repair.release();
+    expect(!repair.acquire({idA}, QStringLiteral("STICKA"), {}).has_value(), "a task writes to A again");
+    registry->dismissPulledWrite(idA);
+    b->save();
+    const QString dismissed = lastSaveSummary(finished, 3).value("error").toString();
+    expect(dismissed == error, "the notice dismissed while the task has it: refused as before",
+           dismissed.toStdString());
     repair.release();
 
     Hold listen;
@@ -2640,7 +2653,7 @@ void aDirectWriteAndASaveCopyingFromItsStickKeepOffEachOther()
     repair.release();
 
     gate->go = true;
-    const QVariantMap saved = lastSaveSummary(finished, 2);
+    const QVariantMap saved = lastSaveSummary(finished, 4);
     expect(saved.value("error").toString().isEmpty() && saved.value("written").toInt() == 1, "B's save is whole",
            saved.value("error").toString().toStdString());
     expect(!repair.acquire({idA}, QStringLiteral("STICKA"), {}).has_value(), "then A may be written");

@@ -690,6 +690,11 @@ private:
         int writes = 0;
         bool anyFailed = false;  // a write on this library ended unwell since writes was last 0
         HoldKind writeKind = HoldKind::Plain;
+        // Whether one of the writes changes the stick's library: until
+        // writes is back at 0, also once the pulled-write mark is gone
+        // (the stick mounted again by the task itself, the notice
+        // dismissed).
+        bool writesLibrary = false;
         int readers = 0;
         // A backup or a restore holding the library (#402): "backup" or
         // "restore", the stick it has, and its name as the job gave it.
