@@ -1248,6 +1248,79 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
               tag + "settled");
         fs::remove_all(stick.root);
     }
+    // v. #412: only the Pioneer folder moved in Browse, onto the path of the
+    //    Engine playlist it is paired with: the pairing goes along, and no
+    //    twin of its tracks is offered. In one library, then the other.
+    //    With the name first (Engine's is "A/Box"), then the place. Put
+    //    back where it was. Moved elsewhere, it is dropped as before.
+    for (const std::string way : {"both at once", "one library first", "name first", "put back", "elsewhere"}) {
+        const std::string tag = "v (" + way + "): ";
+        CrateStick stick(pdbFixtures, olFixture, "lands", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        stick.makeBoth("", "A", true);
+        (void)stick.save(stick.follow(crate));
+        check(stick.pairs().size() == 2, tag + "paired");
+        const auto put = [&](const std::shared_ptr<PendingChange> &change, const std::string &what) {
+            const auto result = stick.save(change);
+            check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + what + ": " + result.error.toStdString());
+        };
+        const auto moveIn = [&](const std::vector<std::string> &from, const std::vector<std::string> &into,
+                                const QStringList &libraries) {
+            put(std::make_shared<MovePlaylistChange>(pathToQString(stick.pioneer), pathToQString(stick.engine), from, into,
+                                                     std::string(), libraries),
+                "moved");
+        };
+        std::vector<std::string> ends = {"A", "Crate"};
+        std::string enginePath = "A/Crate";
+        if (way == "put back") {
+            // Moved by rekordbox, where no pairing is kept or dropped.
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto tree = rows.playlistTree();
+            assert(rows.movePlaylist(CrateStick::idIn(tree, 0, "Crate"), CrateStick::idIn(tree, 0, "A")));
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(stick.pioneer));
+            const auto olTree = w.playlistTree();
+            assert(w.movePlaylistUnder(CrateStick::idIn(olTree, 0, "Crate"), CrateStick::idIn(olTree, 0, "A")));
+            ends = crate;
+            enginePath = "Crate";
+        } else if (way != "elsewhere") {
+            stick.moveInEngine("Crate", "A");
+        }
+        if (way == "put back") {
+            moveIn({"A", "Crate"}, {}, stick.pioneerFormats());
+        } else if (way == "one library first") {
+            moveIn(crate, {"A"}, {QStringLiteral("rekordbox")});
+            check(stick.pairs().size() == 2, tag + "both pairings after the first");
+            moveIn(crate, {"A"}, {QStringLiteral("onelibrary")});
+        } else if (way == "name first") {
+            {
+                auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+                db.root_playlist_by_name("A")->sub_playlist_by_name("Crate")->set_name("Box");
+            }
+            put(std::make_shared<RenameFolderChange>(pathToQString(stick.pioneer), pathToQString(stick.engine), crate, "Box",
+                                                     stick.pioneerFormats()),
+                "renamed");
+            moveIn({"Box"}, {"A"}, stick.pioneerFormats());
+            ends = {"A", "Box"};
+            enginePath = "A/Box";
+        } else {
+            moveIn(crate, {"A"}, stick.pioneerFormats());
+        }
+        const auto pairs = stick.pairs();
+        if (way == "elsewhere") {
+            check(pairs.empty(), tag + "no longer paired");
+        } else {
+            check(pairs.size() == 2 && std::all_of(pairs.begin(), pairs.end(),
+                                                   [&](const auto &p) { return p.enginePath == enginePath; }),
+                  tag + "both paired with " + enginePath);
+            auto twin = ends;
+            twin.push_back(ends.back() + " tracks");
+            check(!stick.followFrom(twin, "rekordbox") && !stick.followFrom(twin, "onelibrary"), tag + "no twin offered");
+            check(!stick.followFrom(ends, "engine") && !stick.followFrom(ends, "rekordbox"), tag + "no difference");
+            check(stick.conflicts().empty(), tag + "no conflict");
+        }
+        fs::remove_all(stick.root);
+    }
     // u. #411: Engine has a playlist at the child's own path. Its
     //    difference has no row, so the conflict names it, and says so when
     //    its tracks are not the child's.
