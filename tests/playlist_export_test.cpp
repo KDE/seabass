@@ -1348,13 +1348,32 @@ int main(int argc, char **argv)
     //     export is refused, the library named as the page names it. The
     //     catalogs come from the cache (warmed by a first prepare); m.db
     //     then gives way to a folder of the same mtime, so only the
-    //     playlist read meets it. Put back after.
+    //     playlist read meets it. The cache's stamp also reads the file's
+    //     size and head (#422), which a folder cannot keep, so this block's
+    //     cache answers m.db's first stamp throughout. Put back after.
     {
+        const fs::path db = b.engine / "Database2" / "m.db";
+        const fs::path away = b.engine / "Database2" / "m.db away";
+        std::optional<LibraryCatalogCache::CatalogStamp> pinnedEngine;
+        LibraryCatalogCache pinning(
+            LibraryCatalogCache::realStageForTesting(),
+            [&, real = LibraryCatalogCache::realMtimeForTesting()](const std::string &format,
+                                                                   const std::string &path) {
+                if (format != "engine"
+                    || LibraryCatalogCache::catalogFile(format, path).lexically_normal() != db.lexically_normal()) {
+                    return real(format, path);
+                }
+                if (!pinnedEngine) {
+                    pinnedEngine = real(format, path);
+                }
+                return *pinnedEngine;
+            });
+        LibraryCatalogCache::setInstanceForTesting(&pinning);
+        const auto unpin = qScopeGuard([] { LibraryCatalogCache::setInstanceForTesting(nullptr); });
         PlaylistExportRequest request = requestFor(a, b, seed, probe, tags);
         PreparedPlaylistExport warm = prepare(request, b);
         require(warm.refusal.empty(), "B reads at first: " + warm.refusal);
-        const fs::path db = b.engine / "Database2" / "m.db";
-        const fs::path away = b.engine / "Database2" / "m.db away";
+        require(pinnedEngine.has_value(), "B's Engine catalog came through this block's cache");
         const fs::file_time_type stamp = fs::last_write_time(db);
         fs::rename(db, away);
         // m.db put back however this block is left.

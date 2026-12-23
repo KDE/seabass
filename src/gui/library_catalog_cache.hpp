@@ -23,6 +23,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
 #include "domain/track_scope.hpp"
+#include "infrastructure/database_read_copy.hpp"
 
 namespace seabass::application
 {
@@ -51,8 +52,10 @@ namespace seabass::gui
 // is already scanning waits for that scan to finish rather than triggering
 // a redundant one.
 //
-// Freshness is checked by comparing the catalog's own database file's
-// mtime against what was cached and, for an entry that holds cues read
+// Freshness is checked by comparing the catalog's own database file
+// against what was cached (CatalogStamp: its mtime and, for the real
+// cache, its size, time and header and those of its -wal and -journal)
+// and, for an entry that holds cues read
 // from analysis files (rekordbox and OneLibrary), the state of those
 // files: a player that stores a pad writes the track's ANLZ .DAT/.EXT and
 // leaves both catalog files alone. A write elsewhere (Sync's apply(),
@@ -72,8 +75,8 @@ class LibraryCatalogCache
 public:
     // The file a catalog is read from: export.pdb under the PIONEER
     // folder, Database2/m.db under the Engine Library folder, or
-    // OneLibrary's exportLibrary.db. Its mtime says whether the catalog
-    // changed; whether it opens says whether it can be read at all.
+    // OneLibrary's exportLibrary.db. Its CatalogStamp says whether the
+    // catalog changed; whether it opens says whether it can be read at all.
     static std::filesystem::path catalogFile(const std::string &format, const std::string &path);
 
     // How much of a library a caller needs, in the order the cache reads
@@ -137,8 +140,34 @@ public:
     using ScanFn = std::function<std::vector<domain::Track>(const std::string &format, const std::string &path,
                                                               application::ProgressReporter &progress,
                                                               application::CancellationToken cancel)>;
-    using MtimeFn =
-        std::function<std::chrono::system_clock::time_point(const std::string &format, const std::string &path)>;
+    // What a catalog file looked like when it was read, for telling
+    // whether the cache still holds what it says. The real cache takes
+    // the file's mtime and its StickDatabaseStamp: a commit a player left
+    // in the -wal alone (pulled without ejecting, #422) changes neither
+    // the database's mtime nor its header, only the -wal beside it, and
+    // every reader reads it. A test's fake stamps carry the mtime alone.
+    struct CatalogStamp
+    {
+        std::chrono::system_clock::time_point mtime;
+        std::optional<infrastructure::StickDatabaseStamp> files;
+
+        CatalogStamp() = default;
+        // Implicit, so a test's MtimeFn can still answer a time alone.
+        CatalogStamp(std::chrono::system_clock::time_point time) : mtime(time) {}
+        CatalogStamp(std::chrono::system_clock::time_point time, infrastructure::StickDatabaseStamp stamp)
+            : mtime(time), files(std::move(stamp))
+        {
+        }
+
+        // A head another program held unreadable is left out, as
+        // sameAsFarAsRead() says: size and time decide for that file.
+        bool operator==(const CatalogStamp &other) const
+        {
+            return mtime == other.mtime && files.has_value() == other.files.has_value()
+                && (!files || files->sameAsFarAsRead(*other.files));
+        }
+    };
+    using MtimeFn = std::function<CatalogStamp(const std::string &format, const std::string &path)>;
 
     // One shared, process-wide instance -- controllers are QML-instantiated
     // (e.g. `SyncController { id: syncController }`), so there's no single
@@ -317,7 +346,7 @@ public:
     struct HeldStamp
     {
         bool held = false;
-        std::chrono::system_clock::time_point mtime;
+        CatalogStamp mtime;
         std::uint64_t generation = 0;
         std::uint64_t revision = 0;
         int readSettings = 0;
@@ -419,7 +448,7 @@ private:
         // Holds everything up to and including `stage`.
         std::vector<domain::Track> tracks;
         StageNotes notes;
-        std::chrono::system_clock::time_point mtime;
+        CatalogStamp mtime;
         // The analysis files the cue pass read (each row's .DAT and .EXT),
         // and their state just before it read them. Null until the entry
         // holds cues from analysis files; Engine never has them.
@@ -455,7 +484,7 @@ private:
     // `mtime` and nothing invalidated the key since (`generation`).
     struct RememberedCount
     {
-        std::chrono::system_clock::time_point mtime;
+        CatalogStamp mtime;
         std::uint64_t generation = 0;
         std::optional<size_t> rows;
     };

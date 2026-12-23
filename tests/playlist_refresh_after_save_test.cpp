@@ -355,7 +355,7 @@ int main(int argc, char **argv)
     // the timing falls that way, and on ext4 or tmpfs scratch too, whose
     // dates move by the nanosecond.
     const auto realMtime = LibraryCatalogCache::realMtimeForTesting();
-    std::map<std::string, std::chrono::system_clock::time_point> pinnedMtime;
+    std::map<std::string, LibraryCatalogCache::CatalogStamp> pinnedMtime;
     std::mutex pinning;
     LibraryCatalogCache counted(
         [&](Detail stage, const std::string &format, const std::string &path, std::vector<domain::Track> &tracks,

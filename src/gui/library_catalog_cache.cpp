@@ -86,9 +86,12 @@ private:
 
 namespace fs = std::filesystem;
 
-std::chrono::system_clock::time_point realMtime(const std::string &format, const std::string &path)
+// Throws when the catalog file is not there, like the time alone did.
+LibraryCatalogCache::CatalogStamp realMtime(const std::string &format, const std::string &path)
 {
-    return infrastructure::toSystemClock(seabass::infrastructure::lastWriteTime(LibraryCatalogCache::catalogFile(format, path)));
+    const fs::path file = LibraryCatalogCache::catalogFile(format, path);
+    const auto time = infrastructure::toSystemClock(seabass::infrastructure::lastWriteTime(file));
+    return {time, infrastructure::StickDatabaseStamp::of(file)};
 }
 
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and
@@ -530,7 +533,7 @@ void LibraryCatalogCache::setCountFnForTesting(CountFn countFn)
 std::optional<size_t> LibraryCatalogCache::heldInScope(const std::string &format, const std::string &path,
                                                        const domain::TrackScope &scope)
 {
-    std::chrono::system_clock::time_point currentMtime;
+    CatalogStamp currentMtime;
     try {
         currentMtime = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -553,7 +556,7 @@ std::optional<size_t> LibraryCatalogCache::countTracks(const std::string &format
                                                        application::CancellationToken cancel)
 {
     const std::string key = keyFor(format, path);
-    std::optional<std::chrono::system_clock::time_point> mtime;
+    std::optional<CatalogStamp> mtime;
     try {
         mtime = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -593,7 +596,7 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
 {
     const int wanted = stageNumber(detail);
     const std::string key = keyFor(format, path);
-    std::chrono::system_clock::time_point currentMtime;
+    CatalogStamp currentMtime;
     try {
         currentMtime = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -1185,7 +1188,7 @@ std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> playlis
 LibraryCatalogCache::HeldStamp LibraryCatalogCache::heldStamp(const std::string &format, const std::string &path)
 {
     HeldStamp stamp;
-    std::chrono::system_clock::time_point fileNow;
+    CatalogStamp fileNow;
     try {
         fileNow = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -1352,7 +1355,7 @@ void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::
         std::lock_guard<std::mutex> lock(m_mutex);
         membershipsFn = m_membershipsFn;
     }
-    std::chrono::system_clock::time_point mtime;
+    CatalogStamp mtime;
     Memberships memberships;
     std::string failure;
     // A read like a pass's: the end of the process has to know it runs,
