@@ -659,7 +659,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 for (const TracksChildConflict &conflict : tracksChildConflicts(unsure)) {
                     for (const auto &path : conflict.holds) {
                         heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "
-                                                      "\"%1\" is about the folder \"%2\" too. Settle that one first, "
+                                                      "\"%1\" is about \"%2\" too. Settle that one first, "
                                                       "then check the library again.")
                                            .arg(QString::fromStdString(conflict.enginePath), QString::fromStdString(path));
                     }

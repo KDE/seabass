@@ -1075,7 +1075,14 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
     }
     const QString own = QStringLiteral("If it is a playlist of your own, move it out of the folder in Browse.");
     QString next;
-    if (child.why == domain::TracksChildUnsure::EngineGone) {
+    if (!child.engineMaybe.empty()) {
+        const QString maybe = QString::fromStdString(child.engineMaybe);
+        why += QStringLiteral(" \"%1\" in %2 may be the playlist it was made for, renamed since, or another one.").arg(maybe, engine);
+        next = QStringLiteral("If \"%1\" is that playlist, first give the folder \"%2\" and \"%1\" the same name and place in "
+                              "Browse, and then \"%3\" the folder's name with \" tracks\" after it. If \"%1\" is another one, "
+                              "rename \"%3\" to \"%4\" in Browse. %5")
+                   .arg(maybe, folder, name, given, own);
+    } else if (child.why == domain::TracksChildUnsure::EngineGone) {
         next = QStringLiteral("If you want \"%1\" in %2, rename \"%3\" to \"%4\" in Browse. %5 If you want neither, "
                               "delete it in Browse.")
                    .arg(list, engine, name, given, own);
@@ -1145,7 +1152,7 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
             const domain::UnsureTracksChild &other = unsure[j];
             if (other.enginePath == child.enginePath && other.childPath == child.childPath
                 && other.folderPath == child.folderPath && other.why == child.why
-                && other.engineAtChildDiffers == child.engineAtChildDiffers) {
+                && other.engineAtChildDiffers == child.engineAtChildDiffers && other.engineMaybe == child.engineMaybe) {
                 said[j] = true;
                 libraries << pioneerLibraryName(other.format);
             }
@@ -1160,6 +1167,10 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
         conflict->covers.insert(covers.begin(), covers.end());
         if (child.anotherAtFolder) {
             conflict->holds.insert(child.folderPath);
+        }
+        // Perhaps another playlist: its row stays, held (#420).
+        if (!child.engineMaybe.empty()) {
+            conflict->holds.insert(child.engineMaybe);
         }
         conflict->text += (conflict->text.isEmpty() ? QString() : QStringLiteral("\n\n"))
                           + unsureTracksChildConflictText(libraries.join(QStringLiteral(" and ")), child,
@@ -1270,7 +1281,8 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     JudgedTracksChild judged;
     judged.verdict = domain::judgeRenamedTracksChild(renamed);
     judged.child = {pair.format, folderPath, folder->name, childPath, child->name, pair.enginePath, judged.verdict.why,
-                    renamed.engineNow, renamed.anotherAtFolder, renamed.engineAtChild, renamed.engineAtChildDiffers};
+                    renamed.engineNow, renamed.anotherAtFolder, renamed.engineAtChild, renamed.engineAtChildDiffers,
+                    renamed.engineMaybe};
     for (const auto &list : lists) {
         judged.pairedIdAt = list.id == pair.engineId ? list.path : judged.pairedIdAt;
     }
@@ -1411,7 +1423,8 @@ RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pione
         // The folder's own path always: following a playlist of Engine's
         // there would make a second child, and drop this pairing.
         if (judged->verdict.is == domain::TracksChildIs::Unsure && found.refusal.isEmpty()
-            && (judged->child.folderPath == path || coveredBy(judged->child).contains(path))) {
+            && (judged->child.folderPath == path || judged->child.engineMaybe == path
+                || coveredBy(judged->child).contains(path))) {
             found.refusal = unsureTracksChildConflictText(pioneerLibraryName(format), judged->child,
                                                           QStringLiteral("nothing was changed"));
         }

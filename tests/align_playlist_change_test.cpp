@@ -1111,9 +1111,19 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                  engineDb(s).root_playlist_by_name("Crate")->set_name("House");
                  s.engineHolds("House", {A03});
              },
-             QStringLiteral("\"Crate\" is not in Engine DJ, so there is nothing to compare it with."), {"Crate", "Mine"},
-             QStringLiteral("If you want \"Crate\" in Engine DJ, rename \"Mine\" to \"Crate tracks\" in Browse."),
+             QStringLiteral("\"House\" in Engine DJ may be the playlist it was made for, renamed since, or another one."), {"Crate", "Mine"},
+             QStringLiteral("If \"House\" is another one, rename \"Mine\" to \"Crate tracks\" in Browse."),
              {}, {"House"}},
+            // So too, but Crate is there again with the child's tracks: that
+            // one is it, and nobody is asked about House (#420).
+            {"id_on_another_known", [&](const CrateStick &s) {
+                 mine(s);
+                 s.addToChild("Mine", "a03.mp3", A03);
+                 engineDb(s).root_playlist_by_name("Crate")->set_name("House");
+                 s.engineHolds("House", {A03});
+                 s.engineHolds("Crate", {A01, A02});
+             },
+             QStringLiteral("it holds tracks that \"Crate\" in Engine DJ does not."), {"Crate", "Mine"}, asked},
             {"folder_renamed", [&](const CrateStick &s) { mine(s); s.renameFolder("Box"); },
              QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, sameName.arg("Box", "Crate", "Mine")},
             {"another_at_folder", [&](const CrateStick &s) { mine(s); s.renameFolder("Box"); s.engineHolds("Box", {A03}); },
@@ -1183,6 +1193,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                           tag + "under another name only when it is");
                     check(conflicts.front().covers == covers,
                           tag + "in place of the rows for Crate, wherever Engine has it now, the folder and Mine");
+                    check(conflicts.front().holds == state.notFor, tag + "Engine's other playlist is held until it is settled");
                 }
             }
             if (!state.child.empty()) {
@@ -1635,10 +1646,9 @@ struct ChildState
 
 // With a second copy in both Pioneer libraries: how many playlists hold
 // Crate's two tracks then (rekordbox's own Q1 is one). The child holds them
-// itself, holds nothing, or does while Engine's A/Crate has them too.
+// itself, or holds nothing.
 const std::map<std::string, int> OneMore{{"engine", 1}, {"onelibrary", 2}, {"rekordbox", 3}};
 const std::map<std::string, int> OneMoreOfNothing{{"engine", 1}, {"onelibrary", 1}, {"rekordbox", 2}};
-const std::map<std::string, int> OneMoreBesideA{{"engine", 2}, {"onelibrary", 2}, {"rekordbox", 3}};
 
 const std::vector<ChildState> ChildStates = {
     // The child has the name Seabass gave it.
@@ -1698,28 +1708,19 @@ const std::vector<ChildState> ChildStates = {
     {"same", "rekordbox", "one more", "gone, its id now House", "A/Crate", "Case"},
     {"same", "rekordbox", "one more", "gone, another there", "A/Crate", "Case"},
     {"same", "rekordbox", "one more", "gone, another where the folder goes", "A/Crate", "Case"},
-    {"same", "renamed", "three more", "same", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMore}}},
-    {"same", "renamed", "three more", "moved", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for A/Crate", OneMore},
-      {"rename the folder, Engine's too, then follow engine for A/Crate", OneMore}}},
+    {"same", "renamed", "three more", "same", "A/Crate", "Case"},
+    {"same", "renamed", "three more", "moved", "A/Crate", "Case"},
     {"same", "renamed", "three more", "gone", "A/Crate", "Case"},
-    {"same", "rekordbox", "three more", "same", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMore}}},
-    {"same", "renamed", "nothing", "same", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMoreOfNothing}}},
+    {"same", "rekordbox", "three more", "same", "A/Crate", "Case"},
+    {"same", "renamed", "nothing", "same", "A/Crate", "Case"},
     {"same", "renamed", "nothing", "gone", "A/Crate", "Case"},
-    {"same", "rekordbox", "nothing", "same", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMoreOfNothing}}},
+    {"same", "rekordbox", "nothing", "same", "A/Crate", "Case"},
     // As these, with a second copy that is known. Less than half of the child
     // is in Engine's list of that name, so nothing says that list is the
     // paired one, and it has a row of its own. The copy comes only from
     // following that row. To refuse the move until the question is answered
     // gains nothing: once it is, the pairing goes with the move, as every
-    // clear one does (#361), and the same row makes the same copy. The states
-    // above with less than half make it only once the folder was renamed in
-    // the Pioneer libraries and not in Engine: with the name gone too, nothing
-    // says any more that Engine's Crate is the paired one.
+    // clear one does (#361), and the same row makes the same copy.
     {"same", "renamed", "three more", "made anew", "A/Crate", "Case",
      {{"move the folder, then follow engine for Crate", OneMore},
       {"rename the folder, then follow engine for Crate", OneMore}}},
@@ -1735,21 +1736,23 @@ const std::vector<ChildState> ChildStates = {
     {"same", "renamed", "nothing", "made anew", "A/Crate", "Case",
      {{"move the folder, then follow engine for Crate", OneMoreOfNothing},
       {"rename the folder, then follow engine for Crate", OneMoreOfNothing}}},
-    // Without any move: the paired playlist by its id, under another name.
-    // An id alone is not believed, a new Engine library gives it anew (#420).
-    {"same", "renamed", "three more", "renamed", "A/Crate", "Case",
-     {{"follow engine for Box", OneMore}}},
-    {"same", "renamed", "three more", "another there", "A/Crate", "Case",
-     {{"follow engine for Old", OneMore}}},
+    // Without any move: the paired playlist by its id alone, under another
+    // name. Not believed, a new Engine library gives an id anew, and not
+    // offered as a playlist of its own either (#420).
+    {"same", "renamed", "three more", "renamed", "A/Crate", "Case"},
+    {"same", "rekordbox", "three more", "renamed", "A/Crate", "Case"},
+    {"same", "renamed", "nothing", "renamed", "A/Crate", "Case"},
+    {"same", "rekordbox", "nothing", "renamed", "A/Crate", "Case"},
+    {"same", "renamed", "three more", "another there", "A/Crate", "Case"},
+    {"same", "rekordbox", "three more", "another there", "A/Crate", "Case"},
+    {"same", "renamed", "nothing", "another there", "A/Crate", "Case"},
     // All of the child's tracks are in the playlist where the folder goes:
     // there it passes for that one's.
     {"same", "renamed", "one more", "gone, another with all where the folder goes", "A/Crate", "Case"},
     // The paired playlist is where it was, and the one where the folder goes
     // is another, with all of the child's tracks among many more.
-    {"same", "renamed", "three more", "same, another with all where the folder goes", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMoreBesideA}}},
-    {"same", "rekordbox", "three more", "same, another with all where the folder goes", "A/Crate", "Case",
-     {{"rename the folder, then follow engine for Crate", OneMoreBesideA}}},
+    {"same", "renamed", "three more", "same, another with all where the folder goes", "A/Crate", "Case"},
+    {"same", "rekordbox", "three more", "same, another with all where the folder goes", "A/Crate", "Case"},
 };
 
 std::string nameOf(const ChildState &state)

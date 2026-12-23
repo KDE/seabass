@@ -1231,7 +1231,7 @@ TestCase {
         verify(rowOf("Holder") !== undefined && rowOf("Holder").conflict.length > 0, "Holder is the conflict");
         const bag = rowOf("Bag");
         verify(bag !== undefined && bag.conflict === "", "Bag keeps its row");
-        verify(bag.heldBy.indexOf("the conflict for \"Holder\" is about the folder \"Bag\" too") > 0, bag.heldBy);
+        verify(bag.heldBy.indexOf("the conflict for \"Holder\" is about \"Bag\" too") > 0, bag.heldBy);
         controller.alignPlaylist("Bag", "engine");
         compare(controller.errorMessage, bag.heldBy, "it says why");
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
