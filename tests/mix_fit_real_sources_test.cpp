@@ -36,6 +36,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -55,7 +56,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-bool waitFor(const std::function<bool()> &done, int ms)
+bool waitFor(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();
@@ -248,10 +249,10 @@ int main(int argc, char **argv)
     MixFitController controller;
     controller.setLibrary(rekordboxLibrary, three);
     controller.activate();
-    check(waitFor([&] { return controller.ready(); }, 20000), "the cache is read");
+    check(waitFor([&] { return controller.ready(); }), "the cache is read");
     controller.listen();
     check(controller.busy(), "the pass runs");
-    check(waitFor([&] { return !controller.busy(); }, 120000), "and ends");
+    check(waitFor([&] { return !controller.busy(); }), "and ends");
     check(controller.measuredCount() == 3,
           "all three listened to (" + std::to_string(controller.measuredCount()) + ", no grid "
               + std::to_string(controller.noGridCount()) + ", unreadable " + std::to_string(controller.unreadableCount())

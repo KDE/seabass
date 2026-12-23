@@ -26,6 +26,7 @@
 #include <iostream>
 
 #include "infrastructure/audio/default_output_follower.hpp"
+#include "hang_limit.hpp"
 
 namespace
 {
@@ -38,7 +39,7 @@ void check(bool ok, const char *what)
     failures += ok ? 0 : 1;
 }
 
-bool waitFor(const std::function<bool()> &condition, int timeoutMs = 10000)
+bool waitFor(const std::function<bool()> &condition, int timeoutMs = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();

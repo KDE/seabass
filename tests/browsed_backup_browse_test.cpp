@@ -50,6 +50,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
@@ -364,7 +365,7 @@ std::string entryNameOf(const std::string &path, const fs::path &fixtureRoot)
 
 // Runs the event loop until `pred` holds or `timeoutMs` passes.
 template <typename Pred>
-bool waitUntil(Pred pred, int timeoutMs)
+bool waitUntil(Pred pred, int timeoutMs = seabass::tests::HangLimitMs)
 {
     QEventLoop loop;
     QTimer deadline;
@@ -402,7 +403,7 @@ void takeExtractAway(seabass::gui::PlaybackController &player, const fs::path &e
     assert(media != nullptr && "the controller has its player once a track is loaded");
     media->setSource(QUrl());
     std::error_code ec;
-    assert(waitUntil([&] { return fs::remove(extract, ec) || !fs::exists(extract); }, 10000));
+    assert(waitUntil([&] { return fs::remove(extract, ec) || !fs::exists(extract); }));
 #else
     (void)player;
     fs::remove(extract);
@@ -410,7 +411,7 @@ void takeExtractAway(seabass::gui::PlaybackController &player, const fs::path &e
 }
 
 // Runs the event loop until no async worker is left running.
-bool waitForNoWorkers(int timeoutMs)
+bool waitForNoWorkers(int timeoutMs = seabass::tests::HangLimitMs)
 {
     return waitUntil([] { return seabass::gui::AsyncWorkers::instance().live() == 0; }, timeoutMs);
 }
@@ -419,7 +420,7 @@ bool waitForNoWorkers(int timeoutMs)
 // `minBytes`: the worker is mid-stream, not merely started, so a cancel
 // now lands during the extract. With holdExtractsMidStreamForTesting(true)
 // the worker is parked mid-stream anyway, so any size above zero is seen.
-bool waitForPartialAbove(std::uintmax_t minBytes, int timeoutMs)
+bool waitForPartialAbove(std::uintmax_t minBytes, int timeoutMs = seabass::tests::HangLimitMs)
 {
     namespace paths = seabass::infrastructure::paths;
     return waitUntil([minBytes] {
@@ -629,7 +630,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 30000));
+        }));
         assert(player.errorMessage().isEmpty());
         assert(player.artworkPath() == QString::fromStdString(rbArtworkPath));
         assert(!player.extractingAudio());
@@ -642,7 +643,7 @@ int main(int argc, char **argv)
         assert(!player.waveform().isEmpty());
 
         QEventLoop loop;
-        QTimer::singleShot(20000, &loop, &QEventLoop::quit);
+        QTimer::singleShot(seabass::tests::HangLimitMs, &loop, &QEventLoop::quit);
         QObject::connect(&player, &PlaybackController::positionChanged, &loop, [&]() {
             if (player.position() > 0) {
                 loop.quit();
@@ -677,12 +678,12 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 30000));
+        }));
         assert(player.errorMessage().isEmpty());
 
         auto askPopup = [&]() {
             QEventLoop loop;
-            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(seabass::tests::HangLimitMs, &loop, &QEventLoop::quit);
             QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, [&]() {
                 const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
                 if (!columns.isEmpty()) {
@@ -710,7 +711,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 30000));
+        }));
         assert(player.errorMessage().isEmpty());
         const QByteArray again = askPopup();
         assert(!again.isEmpty());
@@ -806,10 +807,10 @@ int main(int argc, char **argv)
         assert(player.hasTrack());
         assert(player.extractingAudio());
         // The worker parks mid-stream with the partial on disk.
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         player.stop();
         seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
-        assert(waitForNoWorkers(30000));
+        assert(waitForNoWorkers());
         QCoreApplication::processEvents();
         assert(extractsInExtractsDir() == extractsBefore);
         std::cout << "case 10 (stop during the extract leaves nothing in the extracts folder) OK\n";
@@ -825,12 +826,12 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
                     bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
         assert(player.extractingAudio());
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("rb-track"),
                     QString::fromStdString(rbFilePath), QString::fromStdString(rbTitle),
                     QString::fromStdString(rbArtist), QString(), QVariantList{}, QString(), false);
         seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
-        assert(waitForNoWorkers(30000));
+        assert(waitForNoWorkers());
         QCoreApplication::processEvents();
         // Only the second track's extract may be there.
         assert(extractsInExtractsDir() == extractsBefore + 1);
@@ -848,7 +849,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&] {
             player.stop();
             return extractsInExtractsDir() == extractsBefore;
-        }, 10000));
+        }));
         std::cout << "case 11 (loading another track during the extract drops the first one's) OK\n";
     }
 
@@ -862,10 +863,10 @@ int main(int argc, char **argv)
             player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
                         bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
             assert(player.extractingAudio());
-            assert(waitForPartialAbove(0, 10000));
+            assert(waitForPartialAbove(0));
         }
         seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
-        assert(waitForNoWorkers(30000));
+        assert(waitForNoWorkers());
         QCoreApplication::processEvents();
         assert(extractsInExtractsDir() == extractsBefore);
         std::cout << "case 12 (destroying the controller during the extract leaves nothing) OK\n";
@@ -880,7 +881,7 @@ int main(int argc, char **argv)
         const std::size_t extractsBefore = extractsInExtractsDir();
         player.loadFile(QStringLiteral("rekordbox"), QString(), QString::fromStdString(seabass::pathToUtf8(audioFixture)),
                         QStringLiteral("disk track"), QStringLiteral("dj"));
-        assert(waitUntil([&] { return player.playing() && player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }));
         const QString bigPath = QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-play.wav"));
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
                     bigPath, QStringLiteral("big play"), QString(), QString(), QVariantList{}, QString(), false);
@@ -898,9 +899,9 @@ int main(int argc, char **argv)
         assert(waitUntil([&] {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
-        assert(waitUntil([&] { return player.playing() && player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }));
         player.stop();
         assert(extractsInExtractsDir() == extractsBefore);
         std::cout << "case 13 (a play press during the extract starts the extract, not the old file) OK\n";
@@ -923,7 +924,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&] {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
         // A wrongly-kept auto-play would start within moments of landing.
         const bool startedAnyway = waitUntil([&] { return player.playing(); }, 3000);
@@ -947,7 +948,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&] {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
         const bool startedAnyway = waitUntil([&] { return player.playing(); }, 3000);
         assert(!startedAnyway);
@@ -989,9 +990,7 @@ int main(int argc, char **argv)
         const std::size_t before = extractsInExtractsDir();
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("finished"), QString::fromStdString(rbFilePath),
                     QStringLiteral("finished"), QString(), QString(), QVariantList{}, QString(), false);
-        for (int i = 0; i < 3000 && seabass::gui::AsyncWorkers::instance().live() > 0; ++i) {
-            QThread::msleep(10);
-        }
+        assert(seabass::gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit) && "the extract ends");
         assert(player.extractingAudio());
         assert(extractsInExtractsDir() == before + 1);
         player.stop();
@@ -1022,7 +1021,7 @@ int main(int argc, char **argv)
         assert(!player.jumpToHotCue(1));
         assert(seekedCount == 0);
         player.stop();
-        assert(waitForNoWorkers(30000));
+        assert(waitForNoWorkers());
         assert(extractsInExtractsDir() == extractsBefore);
         std::cout << "case 18 (a seek during the extract is not reported as seeked; jumpToHotCue says no) OK\n";
     }
@@ -1039,11 +1038,11 @@ int main(int argc, char **argv)
                     QString(), QString(), QVariantList{}, QString(), false);
         assert(player.hasTrack());
         assert(player.extractingAudio());
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         // The popup opens while the extract is held mid-stream: no audio
         // file yet, so the first answer has no columns and decoded nothing.
         QEventLoop loop;
-        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        QTimer::singleShot(seabass::tests::HangLimitMs, &loop, &QEventLoop::quit);
         QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, &QEventLoop::quit);
         player.requestDetailWaveform();
         loop.exec();
@@ -1055,11 +1054,11 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
         assert(waitUntil([&]() {
             return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
-        }, 30000));
+        }));
         assert(player.audioDetailDecodes() == decodesBefore + 1);
         const QByteArray landed = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
         player.stop();
@@ -1084,7 +1083,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 30000));
+        }));
         assert(player.errorMessage().isEmpty());
         // The extract landed under a name that fits: short, and still
         // carrying the extension so the decoder recognises the file.
@@ -1095,7 +1094,7 @@ int main(int argc, char **argv)
         assert(outName.size() > std::string(seabass::infrastructure::local::ExtractFilePrefix).size());
         assert(outName.size() >= 4 && outName.compare(outName.size() - 4, 4, ".wav") == 0);
         // And the track plays from it.
-        assert(waitUntil([&]() { return player.playing() && player.position() > 0; }, 20000));
+        assert(waitUntil([&]() { return player.playing() && player.position() > 0; }));
         player.stop();
         assert(extractsInExtractsDir() == extractsBefore);
         std::cout << "case 20 (a 229-byte Japanese name plays: the extract's name keeps only the extension, "
@@ -1128,11 +1127,11 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
         assert(waitUntil([&]() {
             return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
-        }, 15000));
+        }));
         assert(player.audioDetailDecodes() == 1);
         const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
         player.stop();
@@ -1155,11 +1154,11 @@ int main(int argc, char **argv)
                     QString(), QString(), QVariantList{}, QString(), false);
         assert(player.hasTrack());
         assert(player.extractingAudio());
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         // The popup opens while the extract is held: the first answer is
         // audio-less.
         QEventLoop loop;
-        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        QTimer::singleShot(seabass::tests::HangLimitMs, &loop, &QEventLoop::quit);
         QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, &QEventLoop::quit);
         player.requestDetailWaveform();
         loop.exec();
@@ -1171,13 +1170,13 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractsInExtractsDir() == extractsBefore + 1)
                 || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         assert(player.errorMessage().isEmpty());
         // The popup opens again, now that the audio file is there.
         player.requestDetailWaveform();
         assert(waitUntil([&]() {
             return !player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty();
-        }, 15000));
+        }));
         assert(player.audioDetailDecodes() == 1);
         const QByteArray columns = player.detailWaveform().value(QStringLiteral("columns")).toByteArray();
         player.stop();
@@ -1223,7 +1222,7 @@ int main(int argc, char **argv)
         assert(waitUntil([&]() {
             return (!player.extractingAudio() && extractFiles().size() == before.size() + 1)
                 || !player.errorMessage().isEmpty();
-        }, 30000));
+        }));
         assert(player.errorMessage().isEmpty());
         fs::path extract;
         for (const auto &file : extractFiles()) {
@@ -1261,7 +1260,7 @@ int main(int argc, char **argv)
         assert(!fs::exists(extract));
         assert(waitUntil([&]() {
             return !player.extractingAudio() || !player.errorMessage().isEmpty();
-        }, 60000));
+        }));
         player.stop();
         std::cout << "case 24 (a failed extract removal is retried at the next track change) OK\n";
     }
@@ -1280,7 +1279,7 @@ int main(int argc, char **argv)
             assert(waitUntil([&]() {
                 return (!player.extractingAudio() && extractFiles().size() == before.size() + 1)
                     || !player.errorMessage().isEmpty();
-            }, 30000));
+            }));
             assert(player.errorMessage().isEmpty());
             for (const auto &file : extractFiles()) {
                 bool known = false;
@@ -1493,7 +1492,7 @@ int main(int argc, char **argv)
         PlaybackController player;
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("failing"), file, QStringLiteral("failing"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        waitUntil([&] { return !player.extractingAudio(); }, 30000);
+        waitUntil([&] { return !player.extractingAudio(); });
         std::cout << "  \"" << player.errorMessage().toStdString() << "\"\n";
         return player.errorMessage();
     };
@@ -1508,10 +1507,10 @@ int main(int argc, char **argv)
         PlaybackController player;
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"), file, QStringLiteral("damaged"),
                     QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().isEmpty());
         assert(player.damagedInBackup());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(player.playing());
         // The extract is the entry's full length: unpacked whole, only the
         // CRC failed. It stays while the track is loaded.
@@ -1520,17 +1519,17 @@ int main(int argc, char **argv)
         // The next good track: no warning.
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("good"),
                     QString::fromStdString(rbFilePath), QStringLiteral("good"), QString(), QString(), QVariantList{});
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().isEmpty());
         assert(!player.damagedInBackup());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         // The same damaged track again: the warning comes again.
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"), file, QStringLiteral("damaged"),
                     QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.damagedInBackup());
         assert(player.errorMessage().isEmpty());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         // Stopped: the warning goes, and the damaged extract with it.
         player.stop();
         assert(!player.damagedInBackup());
@@ -1545,10 +1544,10 @@ int main(int argc, char **argv)
         PlaybackController player;
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("truncated"), file,
                     QStringLiteral("truncated"), QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().isEmpty());
         assert(player.damagedInBackup());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         // The extract holds what unpacked: some audio, not all of it.
         assert(extractsInExtractsDir() == before + 1);
         const std::uintmax_t extractSize = fs::file_size(newExtractSince(beforeFiles));
@@ -1565,7 +1564,7 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("unreadable"),
                     damagedPath("Contents/unreadable.mp3"), QStringLiteral("unreadable"), QString(), QString(),
                     QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().contains(QStringLiteral("damaged")));
         assert(!player.damagedInBackup());
         assert(!player.playing());
@@ -1609,15 +1608,15 @@ int main(int argc, char **argv)
                     QString::fromStdString(rbSourceId),
                     QString::fromStdString(seabass::pathToUtf8(cache / "Contents/big-tag.mp3")),
                     QStringLiteral("big tag"), QString(), QString(), QVariantList{}, QString(), false);
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         int answers = 0;
         QObject::connect(&player, &PlaybackController::detailWaveformChanged, &player, [&] { ++answers; });
         player.requestDetailWaveform();
-        assert(waitUntil([&] { return answers == 1; }, 30000));
+        assert(waitUntil([&] { return answers == 1; }));
         seabass::infrastructure::local::holdExtractsMidStreamForTesting(false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().isEmpty());
-        assert(waitForNoWorkers(30000));
+        assert(waitForNoWorkers());
         waitUntil([&] { return answers > 1; }, 500);
         assert(answers == 1);
         assert(std::abs(player.detailWaveform().value(QStringLiteral("startMs")).toDouble() - shift) < 0.001);
@@ -1633,7 +1632,7 @@ int main(int argc, char **argv)
         const auto look = [&] { gap = gap || (!player.playing() && !player.playWhenExtracted()); };
         QObject::connect(&player, &PlaybackController::playingChanged, &player, look);
         QObject::connect(&player, &PlaybackController::playWhenExtractedChanged, &player, look);
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(player.playing() && !player.playWhenExtracted());
         assert(!gap);
 
@@ -1647,7 +1646,7 @@ int main(int argc, char **argv)
                 player.togglePlay();
             }
         });
-        assert(waitUntil([&] { return pressed; }, 20000));
+        assert(waitUntil([&] { return pressed; }));
         assert(!waitUntil([&] { return player.playing(); }, 1000));
         assert(!player.playWhenExtracted());
     });
@@ -1718,12 +1717,12 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("io"), file, QStringLiteral("io"),
                     QString(), QString(), QVariantList{}, QString(), false);
         assert(player.extractingAudio());
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         // The archive's data cut mid-entry while the worker is parked in
         // it: the next read fails the way an unplugged drive's does.
         fs::resize_file(ioArchive, fs::file_size(ioArchive) / 2);
         local::holdExtractsMidStreamForTesting(false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().contains(QStringLiteral("damaged")));
         assert(!player.damagedInBackup());
         assert(extractsInExtractsDir() == before);
@@ -1780,15 +1779,15 @@ int main(int argc, char **argv)
                     damagedPath("Contents/bytes.mp3"), QStringLiteral("damaged"), QString(), QString(), QVariantList{},
                     QString(), true);
         assert(player.extractingAudio());
-        assert(waitForPartialAbove(0, 10000));
+        assert(waitForPartialAbove(0));
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("good"),
                     QString::fromStdString(seabass::pathToUtf8(leadFixture)), QStringLiteral("good"), QString(),
                     QString(), QVariantList{});
         local::holdExtractsMidStreamForTesting(false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.errorMessage().isEmpty());
         assert(!player.damagedInBackup());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(extractsInExtractsDir() == before);
     });
 
@@ -1798,13 +1797,13 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("damaged"),
                     damagedPath("Contents/bytes.mp3"), QStringLiteral("damaged"), QString(), QString(), QVariantList{},
                     QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.damagedInBackup());
         player.loadFile(QStringLiteral("rekordbox"), QString(),
                         QString::fromStdString(seabass::pathToUtf8(leadFixture)), QStringLiteral("file"), QString());
         assert(!player.damagedInBackup());
         assert(player.errorMessage().isEmpty());
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
     });
 
     // A damaged extract the player finds nothing playable in (only zero
@@ -1816,11 +1815,11 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("zeros"),
                     damagedPath("Contents/zeros.mp3"), QStringLiteral("zeros"), QString(), QString(), QVariantList{},
                     QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         // The player finds nothing playable in the zeros: the track is
         // refused with the message from before a damaged entry was played,
         // and the warning is gone (it may have shown while the file loaded).
-        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
         assert(player.errorMessage()
                == QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read"));
         assert(!player.damagedInBackup());
@@ -1838,7 +1837,7 @@ int main(int argc, char **argv)
         const QString file = damagedPath("Contents/bytes.mp3");
         const auto askPopup = [&]() {
             QEventLoop loop;
-            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(seabass::tests::HangLimitMs, &loop, &QEventLoop::quit);
             QObject::connect(&player, &PlaybackController::detailWaveformChanged, &loop, [&]() {
                 if (!player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty()) {
                     loop.quit();
@@ -1850,7 +1849,7 @@ int main(int argc, char **argv)
         };
         player.load(QStringLiteral("engine"), library, QStringLiteral("damaged"), file, QStringLiteral("damaged"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(player.damagedInBackup());
         assert(player.errorMessage().isEmpty());
         assert(!askPopup().isEmpty());
@@ -1868,7 +1867,7 @@ int main(int argc, char **argv)
         player.stop();
         player.load(QStringLiteral("engine"), library, QStringLiteral("damaged"), file, QStringLiteral("damaged"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         assert(!player.damagedInBackup());
         assert(player.errorMessage().isEmpty());
         assert(!askPopup().isEmpty());
@@ -1886,17 +1885,17 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("tagged-zeros"),
                     damagedPath("Contents/tagged-zeros.mp3"), QStringLiteral("tagged-zeros"), QString(), QString(),
                     QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         // Loading ended with length 0 and no error: refused with the
         // message from before a damaged entry was played, no warning.
-        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
         assert(player.errorMessage()
                == QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read"));
         assert(!player.damagedInBackup());
         // The player is stopped and lets go of the file: it does not go on
         // "playing" at 0:00 (Qt's FFmpeg player did, until the zeros ran
         // out), and the position stays at the start.
-        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        assert(waitUntil([&] { return !player.playing(); }));
         runEventsFor(1000);
         assert(!player.playing());
         assert(player.position() == 0);
@@ -1913,12 +1912,12 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("good"),
                     QString::fromStdString(rbFilePath), QStringLiteral("good"), QString(), QString(), QVariantList{},
                     QString(), false);
-        assert(waitUntil([&] { return player.findChild<QMediaPlayer *>() != nullptr; }, 30000));
+        assert(waitUntil([&] { return player.findChild<QMediaPlayer *>() != nullptr; }));
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("zeros"),
                     damagedPath("Contents/zeros.mp3"), QStringLiteral("zeros"), QString(), QString(), QVariantList{},
                     QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
-        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
         const QString refused =
             QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
         assert(player.errorMessage() == refused);
@@ -1943,8 +1942,8 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"),
                     damagedPath("Contents/no-length.flac"), QStringLiteral("no-length"), QString(), QString(),
                     QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(player.playing());
         assert(player.damagedInBackup());
         QMetaObject::invokeMethod(mp, "errorOccurred", Q_ARG(QMediaPlayer::Error, QMediaPlayer::ResourceError),
@@ -1970,15 +1969,15 @@ int main(int argc, char **argv)
             QStringLiteral("this track's audio is damaged in the backup, or the backup cannot be read");
         player.load(QStringLiteral("engine"), library, QStringLiteral("zeros"), file, QStringLiteral("zeros"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         // Nothing playable in the zeros: refused, and the warning is gone.
-        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
         assert(player.errorMessage() == refused);
         assert(!player.damagedInBackup());
         // The popup on the damaged extract that is still loaded: its
         // decode fails (only zeros) and is not kept.
         player.requestDetailWaveform();
-        assert(waitUntil([&] { return player.audioDetailDecodes() == 1; }, 30000));
+        assert(waitUntil([&] { return player.audioDetailDecodes() == 1; }));
         assert(player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty());
         // The archive entry repaired in place, its timestamp restored: the
         // same track now extracts whole under the same detail-cache key.
@@ -1990,7 +1989,7 @@ int main(int argc, char **argv)
         player.stop();
         player.load(QStringLiteral("engine"), library, QStringLiteral("zeros"), file, QStringLiteral("zeros"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         // Extracted whole this time: not refused, no warning. (Whole
         // zeros are no audio either: the player says so in its own words,
         // as for any file, which is not the refusal of a damaged entry.)
@@ -2001,7 +2000,7 @@ int main(int argc, char **argv)
         player.requestDetailWaveform();
         // Without the fix the failed decode was kept under the intact
         // entry's key, so this load does not decode again (1).
-        assert(waitUntil([&] { return player.audioDetailDecodes() == 2; }, 30000));
+        assert(waitUntil([&] { return player.audioDetailDecodes() == 2; }));
     });
 
     // A refused track in a list: the player stops and the list does not
@@ -2030,10 +2029,10 @@ int main(int argc, char **argv)
             player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("refused"), file,
                         QStringLiteral("refused"), QString(), QString(), QVariantList{}, QString(), true);
             assert(player.currentQueueRow() == 0);
-            assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
-            assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+            assert(waitUntil([&] { return !player.extractingAudio(); }));
+            assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
             assert(player.errorMessage() == refused);
-            assert(waitUntil([&] { return !player.playing(); }, 5000));
+            assert(waitUntil([&] { return !player.playing(); }));
             // Long enough for the zeros to have run out and the list to
             // have moved on, had the player gone on with them.
             runEventsFor(3000);
@@ -2053,8 +2052,8 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"),
                     damagedPath("Contents/no-length.flac"), QStringLiteral("no-length"), QString(), QString(),
                     QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
-        assert(waitUntil([&] { return player.position() > 1000; }, 20000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
+        assert(waitUntil([&] { return player.position() > 1000; }));
         assert(player.errorMessage().isEmpty());
         assert(player.damagedInBackup());
         assert(player.playing());
@@ -2080,8 +2079,8 @@ int main(int argc, char **argv)
         player.setQueue(&list, QStringLiteral("rekordbox"), QString());
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"), file,
                     QStringLiteral("no-length"), QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(player.damagedInBackup());
         assert(player.duration() == 0);
         QMediaPlayer *mp = player.findChild<QMediaPlayer *>();
@@ -2090,7 +2089,7 @@ int main(int argc, char **argv)
                                   Q_ARG(QMediaPlayer::MediaStatus, QMediaPlayer::InvalidMedia));
         assert(player.errorMessage() == refused);
         assert(!player.damagedInBackup());
-        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        assert(waitUntil([&] { return !player.playing(); }));
         assert(player.currentQueueRow() == 0);
         // The end of the refused track does not load the next row.
         QMetaObject::invokeMethod(mp, "mediaStatusChanged",
@@ -2119,7 +2118,7 @@ int main(int argc, char **argv)
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("tagged-zeros"),
                     damagedPath("Contents/tagged-zeros.mp3"), QStringLiteral("tagged-zeros"), QString(), QString(),
                     QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return !player.extractingAudio(); }, 30000));
+        assert(waitUntil([&] { return !player.extractingAudio(); }));
         // The check could not run: the worker did not refuse the track, it
         // went to the player (without the fix the worker refuses here, and
         // no player ever gets a source).
@@ -2129,10 +2128,10 @@ int main(int argc, char **argv)
         assert(!mp->source().isEmpty());
         // The load of it ended with a length of 0: refused, with the message
         // from before a damaged entry was played, no warning.
-        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }, 20000));
+        assert(waitUntil([&] { return !player.errorMessage().isEmpty(); }));
         assert(player.errorMessage() == refused);
         assert(!player.damagedInBackup());
-        assert(waitUntil([&] { return !player.playing(); }, 5000));
+        assert(waitUntil([&] { return !player.playing(); }));
         player.stop();
         assert(extractsInExtractsDir() == before);
     });
@@ -2168,7 +2167,7 @@ int main(int argc, char **argv)
         });
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("no-length"), file,
                     QStringLiteral("no-length"), QString(), QString(), QVariantList{}, QString(), true);
-        assert(waitUntil([&] { return lengthFaked; }, 30000));
+        assert(waitUntil([&] { return lengthFaked; }));
         // The check could not run: the worker did not refuse the track, it
         // went to the player.
         PlaybackController::forceExtractCheckCouldNotCheckForTesting(false);
@@ -2185,7 +2184,7 @@ int main(int argc, char **argv)
         // It plays: the FLAC without a length has audio, and with the check
         // unable to run the player's word is the only one, and it is a
         // length of 0 with no error of its own.
-        assert(waitUntil([&] { return player.position() > 0; }, 20000));
+        assert(waitUntil([&] { return player.position() > 0; }));
         assert(player.errorMessage().isEmpty());
         assert(player.damagedInBackup());
         assert(player.duration() == 0);

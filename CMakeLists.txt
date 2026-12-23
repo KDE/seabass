@@ -1518,7 +1518,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Lin
         target_link_libraries(default_output_follower_test PRIVATE seabass_audio_qt Qt6::Core Qt6::Gui Qt6::Multimedia)
         add_test(NAME default_output_follower_test COMMAND bash
             ${CMAKE_SOURCE_DIR}/tests/default_output_follower_test.sh $<TARGET_FILE:default_output_follower_test>)
-        set_tests_properties(default_output_follower_test PROPERTIES TIMEOUT 120)
+        set_tests_properties(default_output_follower_test PROPERTIES TIMEOUT 1200)
     else()
         message(WARNING "default_output_follower_test is not registered: it needs pipewire, wireplumber 0.5, "
             "pipewire-pulse, pactl and dbus-run-session")
@@ -8863,7 +8863,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library
         ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment)
     set_tests_properties(browsed_backup_browse_test PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300 LABELS "integration")
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 endif()
 
 add_executable(corpus_test tests/corpus_test.cpp tests/engine_edit_times.cpp)

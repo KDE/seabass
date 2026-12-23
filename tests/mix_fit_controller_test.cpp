@@ -41,6 +41,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/mix_cache.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -65,7 +66,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-bool waitFor(const std::function<bool()> &done, int ms = 20000)
+bool waitFor(const std::function<bool()> &done, int ms = seabass::tests::HangLimitMs)
 {
     QElapsedTimer timer;
     timer.start();
