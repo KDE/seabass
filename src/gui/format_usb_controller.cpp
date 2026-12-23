@@ -139,12 +139,12 @@ FormatUsbTaskResult runFormatTask(QString wholeDiskPath, application::StickIdent
             // A throw once the formatter had begun is as half formatted as a
             // failure it reported (#232).
             result.errorMessage = QString::fromStdString(e.what());
-            result.startedWriting = useCase.startedWriting();
+            result.formatState = useCase.formatState();
             return result;
         }
         if (!ok) {
             result.errorMessage = QString::fromStdString(errorMessage);
-            result.startedWriting = useCase.startedWriting();
+            result.formatState = useCase.formatState();
             result.driveGone = useCase.driveGone();
         }
     } catch (const std::exception &e) {
@@ -437,17 +437,25 @@ void FormatUsbController::onFormatFinished()
     m_writeHold.release(result.errorMessage.isEmpty());
     setBusy(false);
     const QStringList formatted = std::exchange(m_formattingStrongIds, {});
-    if (!result.errorMessage.isEmpty() && result.startedWriting) {
-        // Half formatted (#232). Nothing carries on by itself, and the drive
-        // is picked again: after a pull it may come back with no label or at
-        // another device, and the old list may name what is there now.
-        const QString said = result.driveGone
-            ? QStringLiteral("The USB Stick was disconnected while it was being formatted, so it is left half "
-                             "formatted and may not work until it is formatted again. Plug it in, pick it in "
-                             "the list again and format it again.")
-            : QStringLiteral("The format did not finish (%1), so the drive is left half formatted and may not "
-                             "work until it is formatted again. Pick it in the list again and format it again.")
-                  .arg(result.errorMessage);
+    if (!result.errorMessage.isEmpty() && result.formatState != application::FormatState::Untouched) {
+        // Half formatted, or busy and maybe half formatted (#232). Nothing
+        // carries on by itself, and the drive is picked again: after a pull
+        // it may come back with no label or at another device, and the old
+        // list may name what is there now.
+        QString said;
+        if (result.driveGone) {
+            said = QStringLiteral("The USB Stick was disconnected while it was being formatted, so it is left half "
+                                  "formatted and may not work until it is formatted again. Plug it in, pick it in "
+                                  "the list again and format it again.");
+        } else if (result.formatState == application::FormatState::Busy) {
+            said = QStringLiteral("The USB Stick was busy, so formatting stopped. If its files are still there, "
+                                  "nothing was changed; otherwise it is half formatted, and you can pick it in the "
+                                  "list again and format it again.");
+        } else {
+            said = QStringLiteral("The format did not finish (%1), so the drive is left half formatted and may not "
+                                  "work until it is formatted again. Pick it in the list again and format it again.")
+                       .arg(result.errorMessage);
+        }
         m_chosenPath.clear();
         m_chosenIdentity = {};
         m_identities.clear();

@@ -56,6 +56,17 @@ std::string formatTypeName(domain::UsbFilesystem fs)
 
 }  // namespace
 
+application::FormatState stateAfterWipeFailed(const std::string &gdbusOutput)
+{
+    if (gdbusOutput.find("org.freedesktop.UDisks2.Error.NotAuthorized") != std::string::npos) {
+        return application::FormatState::Untouched;
+    }
+    if (gdbusOutput.find("org.freedesktop.UDisks2.Error.DeviceBusy") != std::string::npos) {
+        return application::FormatState::Busy;
+    }
+    return application::FormatState::Begun;
+}
+
 // The MBR partition-type byte to stamp on the partition itself.
 //
 // This used to be left empty, on the documented understanding that udisks2
@@ -85,8 +96,8 @@ std::optional<std::uint64_t> LinuxUsbFormatter::maxSizeFor(domain::UsbFilesystem
 }
 
 bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
-                                const std::string &volumeLabel, std::string &errorMessage, bool &startedWriting,
-                                application::ProgressReporter &progress)
+                                const std::string &volumeLabel, std::string &errorMessage,
+                                application::FormatState &state, application::ProgressReporter &progress)
 {
     progress.start("Formatting " + wholeDiskPath, 0);
 
@@ -97,7 +108,7 @@ bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFile
     // options), verified against this D-Bus method's real signature via
     // `gdbus introspect` (see the plan). Every DJ hardware target this
     // project cares about requires MBR, never GPT.
-    startedWriting = true;
+    state = application::FormatState::Begun;
     auto tableResult = runCommand({
         "gdbus",
         "call",
@@ -112,14 +123,7 @@ bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFile
         "{}",
     });
     if (tableResult.exitCode != 0) {
-        // udisks refuses before it touches the disk when polkit says no
-        // (NotAuthorized, NotAuthorizedCanObtain, NotAuthorizedDismissed)
-        // or the device is busy. Any other failure may have come after the
-        // old table was wiped, so it still counts as begun.
-        if (tableResult.output.find("org.freedesktop.UDisks2.Error.NotAuthorized") != std::string::npos
-            || tableResult.output.find("org.freedesktop.UDisks2.Error.DeviceBusy") != std::string::npos) {
-            startedWriting = false;
-        }
+        state = stateAfterWipeFailed(tableResult.output);
         errorMessage = tableResult.output.empty() ? "Failed to create a partition table" : tableResult.output;
         progress.finish();
         return false;

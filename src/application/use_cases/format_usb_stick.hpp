@@ -55,7 +55,7 @@ public:
     bool execute(const std::string &wholeDiskPath, const StickIdentity &chosen, domain::UsbFilesystem fs,
                  const std::string &volumeLabel, std::string &errorMessage, ProgressReporter &progress)
     {
-        m_startedWriting = false;
+        m_formatState = FormatState::Untouched;
         m_driveGone = false;
         auto disks = m_locator.detect();
 
@@ -119,7 +119,7 @@ public:
         // The formatter says when it reaches a step that changes the disk;
         // a failure after that may leave the drive half formatted (#232),
         // and the caller says so and makes the drive be picked again.
-        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, m_startedWriting, progress)) {
+        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, m_formatState, progress)) {
             // Known gone only when the system no longer lists the disk at
             // all; a disk still listed may have failed for any reason.
             m_driveGone = true;
@@ -133,7 +133,7 @@ public:
         }
         // The format worked: whatever goes wrong while mounting below, the
         // drive is not half formatted.
-        m_startedWriting = false;
+        m_formatState = FormatState::Untouched;
 
         // Mount what we just made. Until now this returned as soon as the
         // formatter did and left the mounting to the desktop, which is
@@ -172,9 +172,10 @@ public:
         return true;
     }
 
-    // The last execute() failed after the formatter had begun to change the
-    // disk: the drive may be left half formatted.
-    bool startedWriting() const { return m_startedWriting; }
+    // How far the formatter got when the last execute() failed: Begun means
+    // the drive may be left half formatted, Busy that it was busy and may or
+    // may not be. Untouched after a success, too.
+    FormatState formatState() const { return m_formatState; }
     // The last execute() failed in the formatter and the disk was no longer
     // listed afterwards: it was pulled out or lost its connection.
     bool driveGone() const { return m_driveGone; }
@@ -221,7 +222,7 @@ private:
     RemovableMediaLocator &m_locator;
     RemovableMediaMounter &m_mounter;
     UsbFormatter &m_formatter;
-    bool m_startedWriting = false;
+    FormatState m_formatState = FormatState::Untouched;
     bool m_driveGone = false;
 };
 

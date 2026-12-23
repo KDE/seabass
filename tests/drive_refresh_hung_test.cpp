@@ -305,18 +305,22 @@ void checkHalfFormatted()
         disk.identity.capacityBytes = disk.capacityBytes;
         return std::vector<DetectedStick>{disk};
     });
+    using seabass::application::FormatState;
     struct Row
     {
-        bool started;
+        FormatState state;
         bool gone;
     };
     static std::atomic<int> runs{0};
-    for (const Row row : {Row{true, true}, Row{true, false}, Row{false, false}}) {
+    for (const Row row : {Row{FormatState::Begun, true}, Row{FormatState::Begun, false},
+                          Row{FormatState::Busy, false}, Row{FormatState::Untouched, false}}) {
+        const bool started = row.state != FormatState::Untouched;
+        const bool busy = row.state == FormatState::Busy;
         FormatUsbController::setFormatTaskForTesting([row] {
             ++runs;
             seabass::gui::FormatUsbTaskResult result;
             result.errorMessage = QStringLiteral("udisks said no");
-            result.startedWriting = row.started;
+            result.formatState = row.state;
             result.driveGone = row.gone;
             return result;
         });
@@ -329,31 +333,35 @@ void checkHalfFormatted()
         controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
         assert(waitUntil([&] { return !controller.busy(); }, 8000));
         const QString said = controller.errorMessage();
-        std::cout << "  format cut (started " << row.started << ", gone " << row.gone << "): " << said.toStdString()
+        std::cout << "  format cut (state " << int(row.state) << ", gone " << row.gone << "): " << said.toStdString()
                   << "\n";
         const bool half = said.contains(QStringLiteral("half formatted"))
             && said.contains(QStringLiteral("format it again"))
             && said.contains(QStringLiteral("pick it"), Qt::CaseInsensitive);
-        assert(half == row.started && "half formatted, and what to do next, only once the format had begun");
+        assert(half == started && "half formatted, and what to do next, only once the format had begun");
         assert(said.contains(QStringLiteral("disconnected")) == row.gone && "a pull named only when known");
-        assert(!said.contains(QStringLiteral("files")) && "no promise about the files");
-        if (row.started && !row.gone) {
+        // Busy: the drive may or may not have been wiped, so the files are
+        // what tells the person which; otherwise no promise about them.
+        assert(said.contains(QStringLiteral("busy")) == busy && "busy named only when the system said so");
+        assert(said.contains(QStringLiteral("If its files are still there, nothing was changed")) == busy
+               && "only a busy drive points at its files");
+        if (row.state == FormatState::Begun && !row.gone) {
             assert(said.contains(QStringLiteral("udisks said no")) && "the formatter's own words stay");
         }
-        if (!row.started) {
+        if (!started) {
             assert(said == QStringLiteral("udisks said no") && "a refusal keeps its own words");
         }
-        assert((wentAway > 0) == row.started && "the pick is dropped once the format had begun");
+        assert((wentAway > 0) == started && "the pick is dropped once the format had begun or found it busy");
         // Formatting again at once, with the old path: refused once the format
         // had begun, and nothing runs by itself.
         controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
-        if (row.started) {
+        if (started) {
             assert(!controller.busy() && controller.errorMessage().startsWith(QStringLiteral("Pick the drive again"))
                    && "the old device is not formatted again without a new pick");
         } else {
             assert(waitUntil([&] { return !controller.busy(); }, 8000));
         }
-        assert(runs == (row.started ? 1 : 2));
+        assert(runs == (started ? 1 : 2));
     }
     FormatUsbController::setFormatTaskForTesting({});
     seabass::infrastructure::media::setStandInSticksForTesting({});

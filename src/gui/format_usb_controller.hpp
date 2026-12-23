@@ -17,6 +17,7 @@
 
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
+#include "application/ports/usb_formatter.hpp"
 #include "application/stick_identity.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/latest_answer.hpp"
@@ -30,9 +31,9 @@ namespace seabass::gui
 struct FormatUsbTaskResult
 {
     QString errorMessage;  // empty on success
-    // The formatter had begun when it failed: the drive may be half
-    // formatted (#232), so it has to be picked again.
-    bool startedWriting = false;
+    // How far the formatter got when it failed: past Untouched the drive
+    // may be half formatted (#232), so it has to be picked again.
+    application::FormatState formatState = application::FormatState::Untouched;
     // ...and afterwards the disk was no longer listed.
     bool driveGone = false;
 };

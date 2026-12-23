@@ -19,8 +19,10 @@
 #include "domain/usb_filesystem.hpp"
 #include "infrastructure/media/linux_usb_formatter.hpp"
 
+using seabass::application::FormatState;
 using seabass::domain::UsbFilesystem;
 using seabass::infrastructure::media::mbrPartitionType;
+using seabass::infrastructure::media::stateAfterWipeFailed;
 
 int main()
 {
@@ -39,6 +41,22 @@ int main()
         assert(type != "0x83");
         assert(type.rfind("0x", 0) == 0);  // udisks2 wants it hex-prefixed
     }
+
+    // #232: what a failed wipe left, from gdbus's words. polkit's refusals
+    // wrote nothing; a busy drive (a file manager or a player has it open)
+    // is told apart, since it may or may not have been wiped; anything else
+    // may have come after the wipe.
+    assert(stateAfterWipeFailed("GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain: Not authorized "
+                                "to perform operation")
+           == FormatState::Untouched);
+    assert(stateAfterWipeFailed("GDBus.Error:org.freedesktop.UDisks2.Error.NotAuthorizedDismissed: Dismissed")
+           == FormatState::Untouched);
+    assert(stateAfterWipeFailed("GDBus.Error:org.freedesktop.UDisks2.Error.DeviceBusy: Error wiping device: "
+                                "Device or resource busy")
+           == FormatState::Busy);
+    assert(stateAfterWipeFailed("GDBus.Error:org.freedesktop.UDisks2.Error.Failed: Error wiping device")
+           == FormatState::Begun);
+    assert(stateAfterWipeFailed("") == FormatState::Begun);
 
     std::cout << "linux_usb_formatter_test passed\n";
     return 0;

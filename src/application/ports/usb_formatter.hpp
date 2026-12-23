@@ -14,6 +14,16 @@
 namespace seabass::application
 {
 
+// How far a format() that failed got (#232). The caller starts it at
+// Untouched; a formatter sets Begun just before the first step that may
+// change the disk.
+enum class FormatState {
+    Untouched,  // nothing was written: a refused permission prompt, a check
+    Busy,       // the system said the drive was busy at the first step; it
+                // may or may not have wiped it before saying so
+    Begun,      // the disk may be changed: the drive may be half formatted
+};
+
 // Port for formatting a whole removable disk with a fresh MBR partition
 // table and a single primary partition -- the only partitioning scheme
 // this project ever creates, since GPT is a documented "formats fine,
@@ -40,12 +50,12 @@ public:
     // partition spanning the whole disk, formatted as `fs` with
     // `volumeLabel`. On failure, returns false and fills errorMessage.
     //
-    // startedWriting is set to true just before the first step that may
-    // change the disk, and left alone by a failure that comes before it
-    // (a refused permission prompt, a check of the drive): only then may
-    // the caller say the drive was left half formatted (#232).
+    // state comes in as Untouched and is set to Begun just before the first
+    // step that may change the disk. A formatter may set it back for a
+    // refusal of that step it recognises: Untouched when nothing was
+    // written, Busy when the drive was busy (#232).
     virtual bool format(const std::string &wholeDiskPath, domain::UsbFilesystem fs, const std::string &volumeLabel,
-                         std::string &errorMessage, bool &startedWriting, ProgressReporter &progress) = 0;
+                         std::string &errorMessage, FormatState &state, ProgressReporter &progress) = 0;
 };
 
 }  // namespace seabass::application

@@ -23,13 +23,21 @@ namespace seabass::infrastructure::media
 // stick on a second operating system revealed.
 std::string mbrPartitionType(domain::UsbFilesystem fs);
 
+// What a failed first step (Block.Format, which wipes the old table) left,
+// from gdbus's words (#232). polkit's refusals (NotAuthorized,
+// NotAuthorizedCanObtain, NotAuthorizedDismissed) come before udisks touches
+// the disk; DeviceBusy is the everyday case of a file manager or a player
+// holding the stick; anything else may have come after the wipe.
+application::FormatState stateAfterWipeFailed(const std::string &gdbusOutput);
+
 class LinuxUsbFormatter : public application::UsbFormatter
 {
 public:
     std::optional<std::uint64_t> maxSizeFor(domain::UsbFilesystem fs) const override;
 
     bool format(const std::string &wholeDiskPath, domain::UsbFilesystem fs, const std::string &volumeLabel,
-                std::string &errorMessage, bool &startedWriting, application::ProgressReporter &progress) override;
+                std::string &errorMessage, application::FormatState &state,
+                application::ProgressReporter &progress) override;
 };
 
 }  // namespace seabass::infrastructure::media

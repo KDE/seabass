@@ -20,8 +20,8 @@ std::optional<std::uint64_t> MacUsbFormatter::maxSizeFor(domain::UsbFilesystem) 
 }
 
 bool MacUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
-                             const std::string &volumeLabel, std::string &errorMessage, bool &startedWriting,
-                             application::ProgressReporter &progress)
+                             const std::string &volumeLabel, std::string &errorMessage,
+                             application::FormatState &state, application::ProgressReporter &progress)
 {
     // FormatUsbStick has already matched wholeDiskPath against a fresh
     // detect(). This checks again, against the drive itself, that it is a
@@ -42,7 +42,7 @@ bool MacUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesy
         label = "UNTITLED";
     }
     // MBR, never GPT: CDJ/XDJ/Engine OS hardware refuses GPT sticks.
-    startedWriting = true;
+    state = application::FormatState::Begun;
     auto result = runCommand({
         "diskutil",
         "eraseDisk",
