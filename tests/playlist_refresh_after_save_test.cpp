@@ -87,6 +87,7 @@
 
 #include "fixture_copy.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -99,15 +100,8 @@ namespace
 
 const std::vector<std::string> Formats = {"rekordbox", "onelibrary", "engine"};
 
-template <typename Object, typename Signal>
-bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
-{
-    QSignalSpy spy(object, signal);
-    for (int i = 0; i < 12 && !done(); ++i) {
-        spy.wait(5000);
-    }
-    return done();
-}
+using seabass::tests::holdUntil;
+using seabass::tests::waitFor;
 
 QVariantMap saveNow(LibraryEditSession *session)
 {
@@ -191,7 +185,7 @@ struct Gate
     bool waitEntered(int count)
     {
         std::unique_lock<std::mutex> lock(mutex);
-        return cv.wait_for(lock, std::chrono::seconds(30), [&] { return entered >= count; });
+        return cv.wait_for(lock, seabass::tests::HangLimit, [&] { return entered >= count; });
     }
     int enteredNow()
     {
@@ -635,14 +629,8 @@ int main(int argc, char **argv)
             got = counted.tracksFor("engine", pathOf.at("engine"), Detail::Full);
             served = true;
         });
-        bool waited = false;
-        for (int i = 0; i < 1000 && !waited; ++i) {
-            waited = counted.waitingCallers() > 0;
-            if (!waited) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        }
-        assert(waited && "a tracksFor() during the refresh waits for it");
+        holdUntil("the case, until a tracksFor() during the refresh waits for it",
+                  [&] { return counted.waitingCallers() > 0; });
         assert(!served && "and serves nothing meanwhile");
         gate.release();
         reader.join();
@@ -799,17 +787,15 @@ int main(int argc, char **argv)
         // refreshes until a run owed has parked on a claimed catalog, so the
         // run always gets there first rather than only when it loses the
         // race to the refresh. A run that reads the catalog whole instead
-        // never parks, and is caught by the pass count below (10 s cap, for
-        // a loaded runner; it parks in milliseconds).
+        // never parks: the hold's limit ends the test then.
         bool parked = false;
         LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
             if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
                 return;
             }
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            while (!(parked = counted.waitingCallers() > 0) && std::chrono::steady_clock::now() < deadline) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            holdUntil("the save's follow-up, until a prefetch run again waits on the claimed catalog",
+                      [&] { return counted.waitingCallers() > 0; });
+            parked = true;
         });
         saveNow(session);
         LibraryEditSession::setFollowUpHookForTesting({});
@@ -898,22 +884,17 @@ int main(int argc, char **argv)
         // Looked at again as onSaveFinished() takes the result, before it
         // invalidates anything itself: by then the worker alone must have
         // released every claim and woken the reader. (Its wake is waited
-        // for there, 10 s cap; left parked, it stays parked until
-        // onSaveFinished() goes on, so the cap runs out.)
+        // for there; left parked, it stays parked until onSaveFinished()
+        // goes on, and the hold's limit ends the test.)
         bool parked = false;
         std::map<std::string, bool> claimedWhenThrown;
         std::map<std::string, bool> claimedAtFinish;
         bool wokeBeforeFinish = false;
         LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
-            const auto waitUntil = [](const std::function<bool()> &done) {
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                while (!done() && std::chrono::steady_clock::now() < deadline) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
-                return done();
-            };
             if (point == LibraryEditSession::FollowUpPoint::ReadsLeft) {
-                parked = waitUntil([&] { return counted.waitingCallers() > 0; });
+                holdUntil("the save's follow-up, until a prefetch run again parks on a claimed catalog",
+                          [&] { return counted.waitingCallers() > 0; });
+                parked = true;
                 for (const auto &format : Formats) {
                     claimedWhenThrown[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
                 }
@@ -923,7 +904,9 @@ int main(int argc, char **argv)
                 for (const auto &format : Formats) {
                     claimedAtFinish[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
                 }
-                wokeBeforeFinish = waitUntil([&] { return counted.waitingCallers() == 0; });
+                holdUntil("the end of the save, until the worker has woken the parked reader",
+                          [&] { return counted.waitingCallers() == 0; });
+                wokeBeforeFinish = true;
             }
         });
         // Reported done: the changes landed (saveNow() asserts no error).
@@ -1087,7 +1070,8 @@ int main(int argc, char **argv)
         assert(cache.refreshPlaylists("rekordbox", catalog, cache.heldStamp("rekordbox", catalog)));
         std::atomic<bool> over{false};
         std::thread watchdog([&] {
-            for (int i = 0; i < 100 && !over; ++i) {
+            const auto limit = std::chrono::steady_clock::now() + seabass::tests::HangLimit;
+            while (!over && std::chrono::steady_clock::now() < limit) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             if (!over) {

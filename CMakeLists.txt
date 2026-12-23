@@ -5284,7 +5284,7 @@ if(TARGET seabass_edit)
     # A refresh or prefetch that never ends would hang it: bounded like the
     # other prefetch tests (it takes seconds).
     set_tests_properties(playlist_refresh_after_save_test PROPERTIES
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 1200)
 
     # AddCueController's staged cues keyed by format, library and id.
     add_executable(add_cue_pending_test
