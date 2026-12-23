@@ -182,8 +182,15 @@ public:
     ChangeOutcome apply(SaveContext &) override
     {
         m_entered->store(true);
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (!m_release->load() && std::chrono::steady_clock::now() < until) {
+        // Held until the case lets go. The limit only ends a hang, and says
+        // so: 30 s that let go by itself was less than an analysis took on a
+        // busy machine, and the case then met a save that was already over.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+        while (!m_release->load()) {
+            if (std::chrono::steady_clock::now() >= until) {
+                std::cerr << "HoldingChange: the case never let go of the save it held" << std::endl;
+                std::abort();
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         return m_fails ? ChangeOutcome::failure(QStringLiteral("fails (test)")) : ChangeOutcome::success();
