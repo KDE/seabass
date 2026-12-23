@@ -4802,7 +4802,8 @@ public:
     // running one, as a run that ended so would (#342): `kind` "failed"
     // (the archive could not be written), "removed" (the stick went, what
     // was copied is kept), "removedUnchanged" (it went, the backup is as
-    // it was), "unread" (finished, 3 files not read this time) or
+    // it was), "unread" (finished, 3 files not read this time), "filesUnread"
+    // (finished, a first backup with a file not read) or
     // "partNotRead" (finished, part of the stick not read). False for
     // anything else.
     Q_INVOKABLE bool finishBackupWith(QObject *controller, const QString &kind)
@@ -4822,6 +4823,10 @@ public:
         } else if (kind == QLatin1String("unread")) {
             outcome.status = seabass::application::BackupOutcomeStatus::Complete;
             outcome.keptOld = 3;
+            outcome.filesNotRead = true;
+            outcome.notAllRead = true;
+        } else if (kind == QLatin1String("filesUnread")) {
+            outcome.status = seabass::application::BackupOutcomeStatus::Complete;
             outcome.filesNotRead = true;
             outcome.notAllRead = true;
         } else if (kind == QLatin1String("partNotRead")) {

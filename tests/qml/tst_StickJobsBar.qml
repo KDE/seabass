@@ -421,6 +421,10 @@ TestCase {
                    + "for details, and back up again.", 5000);
         compare(actionKeys(row), "open,close");
         compare(button(row, "open").text, "Open Full Stick Backup");
+        verify(controllerFixture.finishBackupWith(opened.controller, "filesUnread"));
+        tryCompare(row, "summary", "Backup of USB Stick BARN finished, but some files could not be read. "
+                   + "Open Full Stick Backup for details, and back up again.", 5000);
+        compare(actionKeys(row), "open,close");
         verify(controllerFixture.finishBackupWith(opened.controller, "partNotRead"));
         tryCompare(row, "summary", "Backup of USB Stick BARN finished, but part of the stick could not be read. "
                    + "Open Full Stick Backup for details, and back up again.", 5000);

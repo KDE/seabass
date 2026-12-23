@@ -1318,7 +1318,8 @@ void StickBackupController::finishOutcome(const BackupStickOutcome &outcome)
                              + (outcome.keptUnseen > 0
                                     ? QStringLiteral(". The rest is backed up, and what the backup already had from that "
                                                      "part is kept.")
-                                    : QStringLiteral(". The rest is backed up.")));
+                                    : QStringLiteral(". The rest is backed up."))
+                             + QStringLiteral(" Check the stick, then back up again."));
             emit actionFeedback(m_statusMessage, true);
             break;
         }
@@ -1666,7 +1667,10 @@ QString StickBackupController::outcomeKind(const QString &activity, const Backup
     switch (outcome.status) {
     case BackupOutcomeStatus::Complete:
         // Finished, with holes: not "done" (finishOutcome says it as an error).
-        return outcome.keptOld > 0 || outcome.notAllRead ? QStringLiteral("unread") : QStringLiteral("done");
+        if (outcome.keptOld > 0 || outcome.partOfStickNotRead) {
+            return QStringLiteral("unread");
+        }
+        return outcome.notAllRead ? QStringLiteral("filesUnread") : QStringLiteral("done");
     case BackupOutcomeStatus::NothingToDo:
         return QStringLiteral("done");
     case BackupOutcomeStatus::Cancelled:

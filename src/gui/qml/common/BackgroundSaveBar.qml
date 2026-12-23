@@ -320,6 +320,9 @@ ColumnLayout {
                         : " finished, but part of the stick could not be read. ")
                         + "Open Full Stick Backup for details, and back up again.";
                 }
+                case "filesUnread":
+                    return "Backup of " + jobRow.nameInLine + " finished, but some files could not be read. "
+                        + "Open Full Stick Backup for details, and back up again.";
                 case "kept": return "Cancelled. What was copied is kept.";
                 case "discarded": return "Cancelled. What was copied is discarded.";
                 case "cancelled": return said.length > 0 ? said : "Cancelled.";

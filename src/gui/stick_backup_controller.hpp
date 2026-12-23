@@ -232,7 +232,8 @@ signals:
     // How a run ended, once it has, for the bar a job shows on every page
     // (StickJobs, #342): `kind` is "done", "unread" (it finished, but
     // `unread` files, or with 0 a part of the stick, could not be read),
-    // "cancelled", "kept", "discarded", "removed" (the stick went and what
+    // "filesUnread" (it finished, but some files could not be read, none of
+    // them with an earlier copy to keep), "cancelled", "kept", "discarded", "removed" (the stick went and what
     // was copied is kept), "removedUnchanged" (it went and the backup is as
     // it was) or "failed"; `message` is what actionFeedback said last, or
     // the status line. Not raised for a run that stopped to ask keep or

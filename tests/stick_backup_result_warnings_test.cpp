@@ -240,6 +240,7 @@ void partOfStickNotReadPlusWarningsKeepsItsOwnWords()
     expect(message.startsWith(QStringLiteral("Part of the stick could not be read")),
            "part-not-read case: the result keeps the part-not-read words", message.toStdString());
     expect(has(message, "Contents/Album"), "part-not-read case: the folder is named", message.toStdString());
+    expect(has(message, "back up again"), "part-not-read case: the next step is said", message.toStdString());
     expect(!has(message, "warning"),
            "part-not-read case: the other warnings are not counted a second time on top of it", message.toStdString());
     expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
@@ -257,10 +258,12 @@ void aPartialFirstBackupIsNotDone()
                      [&kind](const QString &k, const QString &, int) { kind = k; });
     BackupStickOutcome outcome;
     outcome.status = BackupOutcomeStatus::Complete;
+    outcome.filesNotRead = true;
     outcome.notAllRead = true;
     outcome.warnings = {"Contents/a.mp3: could not be read"};
     f.page->finishBackupForTesting(QStringLiteral("backup"), outcome);
-    expect(kind == QStringLiteral("unread"), "partial first backup: the job bar says unread, not done", kind.toStdString());
+    expect(kind == QStringLiteral("filesUnread"), "partial first backup: the job bar says files, not done",
+           kind.toStdString());
 }
 
 }  // namespace
