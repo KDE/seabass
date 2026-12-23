@@ -74,6 +74,7 @@
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "nothing_else_running.hpp"
+#include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -314,7 +315,8 @@ int main(int argc, char **argv)
     }
     const fs::path fixture = pathFromUtf8(argv[1]);
     const fs::path scratch = pathFromUtf8(argv[2]);
-    fs::remove_all(scratch);
+    const std::string cleared = seabass::testing::removeWithSticks(scratch);
+    check(cleared.empty(), cleared);
     fs::create_directories(scratch);
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
@@ -322,6 +324,10 @@ int main(int argc, char **argv)
 
     // The stick: the anonymised library's rekordbox and Engine folders.
     const fs::path root = scratch / "stick";
+    // Pulled in some cases, on Windows with files below it open.
+    const std::string pullable = seabass::testing::makePullable(root);
+    check(pullable.empty(), pullable);
+    const auto mustHappen = [](const std::string &which, const std::string &why) { check(why.empty(), which + ": " + why); };
     std::error_code ec;
     testing::copyPioneerFixture(fixture / "rekordbox", root / "PIONEER", ec);
     check(!ec, "the rekordbox fixture copied");
@@ -893,14 +899,11 @@ int main(int argc, char **argv)
         controller.discardStagingAndSelectStick(libraryPath, id, label);
         settle();
         const fs::path away = scratch / "stick-away";
-        std::error_code pullEc;
-        fs::rename(root, away, pullEc);
-        check(!pullEc, "8f: the stick taken away: " + pullEc.message());
+        mustHappen("8f", seabass::testing::pullStick(root, away));
         letTheSaveGo();
         waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
         check(!controller.hasScanned() && controller.scanCancelled(), "8f: nothing read from a stick that is gone");
-        fs::rename(away, root, pullEc);
-        check(!pullEc, "8f: and put back");
+        mustHappen("8f", seabass::testing::putStickBack(away, root));
 
         // 8g. The Save reads the stick again: it waits too.
         {
@@ -1081,14 +1084,11 @@ int main(int argc, char **argv)
         check(stageOne(controller), "9f: a row to back up");
         check(startHeldStore(controller, false), "9f: the Save reads the stick");
         const fs::path away = scratch / "stick-away-9";
-        std::error_code pullEc;
-        fs::rename(root, away, pullEc);
-        check(!pullEc, "9f: the stick taken away");
+        mustHappen("9f", seabass::testing::pullStick(root, away));
         storeGo = true;
         waitFor([&] { return !controller.busy(); }, 900, "the Save on a stick that went");
         check(markGone(), "9f: the mark goes");
-        fs::rename(away, root, pullEc);
-        check(!pullEc, "9f: and put back");
+        mustHappen("9f", seabass::testing::putStickBack(away, root));
 
         // 9g. The page closes during the Save: the mark lasts until the
         //     worker is done, which the page's going waits for.
@@ -1115,7 +1115,7 @@ int main(int argc, char **argv)
         controller.save();
         settle();
         check(controller.busy(), "9h: the Save waits");
-        fs::rename(root, away, pullEc);
+        mustHappen("9h", seabass::testing::pullStick(root, away));
         letTheSaveGo();
         waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
         check(controller.errorMessage()
@@ -1124,8 +1124,7 @@ int main(int argc, char **argv)
                                     "Save again."),
               "9h: the page says what happened and what next: " + controller.errorMessage().toStdString());
         check(controller.pendingCount() == picked, "9h: what was picked stays picked");
-        fs::rename(away, root, pullEc);
-        check(!pullEc, "9h: the stick put back");
+        mustHappen("9h", seabass::testing::putStickBack(away, root));
 
         // 9k. The same when the Save waits for its second read: the save it
         //     waited for is over, the stick is read again, a second save of
@@ -1141,15 +1140,14 @@ int main(int argc, char **argv)
         check(holdASave(false), "9k: a second save of the stick starts meanwhile");
         settle();
         check(controller.busy() && !controller.hasScanned(), "9k: the read waits, and the Save with it");
-        fs::rename(root, away, pullEc);
+        mustHappen("9k", seabass::testing::pullStick(root, away));
         letTheSaveGo();
         waitFor([&] { return !controller.busy(); }, 60, "the wait to end");
         check(controller.errorMessage()
                   == QStringLiteral("Nothing was backed up: USB Stick FIX149 was taken out while the Save waited for a "
                                     "save of it to finish. Put the stick back, pick it again and press Save."),
               "9k: the page says the Save did not run: \"" + controller.errorMessage().toStdString() + "\"");
-        fs::rename(away, root, pullEc);
-        check(!pullEc, "9k: the stick put back");
+        mustHappen("9k", seabass::testing::putStickBack(away, root));
 
         // 9i. A Save waiting while another stick is picked says so; and
         //     while the backups on this computer are opened (9j).
@@ -1248,7 +1246,7 @@ int main(int argc, char **argv)
         std::cerr << failures << " check(s) failed" << std::endl;
         return 1;
     }
-    fs::remove_all(scratch, ec);
+    seabass::testing::removeWithSticks(scratch);
     std::cout << "metadata_backup_controller_test: all cases passed" << std::endl;
     return 0;
 }
