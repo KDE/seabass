@@ -1182,4 +1182,121 @@ TestCase {
         compare(s.job.status, "failed");
         compare(s.job.ring, null);
     }
+
+    // Suspending: a copy through JSON text, as the store keeps it, must play on exactly like the original.
+    function suspendCopy(s) {
+        const saved = JSON.parse(JSON.stringify(Logic.serialize(s)));
+        const target = Logic.savedLevel(saved);
+        verify(target !== null);
+        const t = Logic.newState(target.levelIndex, 0, 5, target.difficulty);
+        verify(Logic.restore(t, saved), "restore accepts what serialize made");
+        return t;
+    }
+
+    function playBoth(a, b, ticks, inputs) {
+        for (let i = 0; i < ticks; ++i) {
+            const input = inputs(i);
+            const ea = Logic.step(a, input);
+            const eb = Logic.step(b, input);
+            compare(JSON.stringify(eb), JSON.stringify(ea), "events of tick " + i);
+        }
+        compare(JSON.stringify(Logic.serialize(b)), JSON.stringify(Logic.serialize(a)));
+    }
+
+    function test_aSuspendedGameWithEnemiesPlaysOnIdentically() {
+        for (const difficulty of ["easy", "normal", "hard"]) {
+            const a = Logic.newState(1, 0, 9, difficulty);
+            a.air = 9999;
+            const run = i => ({ ax: 1, ay: Math.sin(i / 20), fire: i % 7 === 0 });
+            for (let i = 0; i < 400; ++i) {
+                Logic.step(a, run(i));
+            }
+            compare(a.status, "playing");
+            compare(a.dying, 0);
+            verify(a.enemies.some(e => e.x > a.cam - 50 && e.x < a.cam + 400), "enemies are near");
+            const b = suspendCopy(a);
+            playBoth(a, b, 300, i => run(i + 400));
+        }
+    }
+
+    function test_aSuspendedBossFightPlaysOnIdentically() {
+        for (let level = 0; level < Levels.levels.length; ++level) {
+            const a = bossState("normal", level);
+            verify(a.boss !== null);
+            const run = i => ({ ax: i % 40 < 20 ? 1 : -1, ay: i % 60 < 30 ? 0.5 : -0.5, fire: true });
+            for (let i = 0; i < 90; ++i) {
+                Logic.step(a, run(i));
+            }
+            const b = suspendCopy(a);
+            playBoth(a, b, 200, i => run(i + 90));
+        }
+    }
+
+    function test_aSuspendedCavePlaysOnIdentically() {
+        const a = Logic.newState(0, 0, 9, "normal");
+        clearField(a);
+        Logic.enterCave(a);
+        verify(a.cave !== null);
+        for (let i = 0; i < 50; ++i) {
+            Logic.step(a, { ax: 1, ay: 0, fire: false });
+        }
+        const b = suspendCopy(a);
+        playBoth(a, b, 100, i => ({ ax: 0.5, ay: 0, fire: false }));
+    }
+
+    function test_suspendKeepsScoreLivesAndCheat() {
+        const a = fresh();
+        a.cheat = true;
+        a.score = 1234;
+        a.air = 3;
+        a.harpoons = 4;
+        a.timers.fin = 77;
+        const b = suspendCopy(a);
+        compare(b.cheat, true);
+        compare(b.score, 1234);
+        compare(b.air, 3);
+        compare(b.harpoons, 4);
+        compare(b.timers.fin, 77);
+        verify(b.level === Levels.levels[b.levelIndex], "the level is the shared one, not a copy");
+    }
+
+    function test_restoreRefusesWhatItDoesNotKnow() {
+        const a = fresh();
+        const good = JSON.parse(JSON.stringify(Logic.serialize(a)));
+        const wrongVersion = JSON.parse(JSON.stringify(good));
+        wrongVersion.version = 2;
+        const noVersion = JSON.parse(JSON.stringify(good));
+        delete noVersion.version;
+        const badFish = JSON.parse(JSON.stringify(good));
+        badFish.state.fish.x = "far";
+        const badEnemies = JSON.parse(JSON.stringify(good));
+        badEnemies.state.enemies = "none";
+        const missing = JSON.parse(JSON.stringify(good));
+        delete missing.state.pearls;
+        const wrongLevel = JSON.parse(JSON.stringify(good));
+        wrongLevel.state.levelIndex = 2;
+        const ended = JSON.parse(JSON.stringify(good));
+        ended.state.status = "over";
+        const short = JSON.parse(JSON.stringify(good));
+        short.state.items = [5];
+        const junk = [null, undefined, 5, "text", [], {}, { version: 1 }, { version: 1, state: 7 },
+                      wrongVersion, noVersion, badFish, badEnemies, missing, wrongLevel, ended, short];
+        for (let i = 0; i < junk.length; ++i) {
+            const s = fresh();
+            const before = JSON.stringify(Logic.serialize(s));
+            compare(Logic.restore(s, junk[i]), false, "junk " + i);
+            compare(JSON.stringify(Logic.serialize(s)), before, "junk " + i + " changed the state");
+        }
+        compare(Logic.restore(fresh(), good), true);
+    }
+
+    function test_savedLevelRefusesGarbage() {
+        const good = Logic.serialize(fresh());
+        verify(Logic.savedLevel(good) !== null);
+        compare(Logic.savedLevel(null), null);
+        compare(Logic.savedLevel("x"), null);
+        compare(Logic.savedLevel({ version: 2, state: good.state }), null);
+        compare(Logic.savedLevel({ version: 1, state: { levelIndex: 99 } }), null);
+        compare(Logic.savedLevel({ version: 1, state: { levelIndex: 0.5 } }), null);
+    }
 }

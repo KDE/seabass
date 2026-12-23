@@ -1351,3 +1351,119 @@ function activeTimers(state) {
 function hasNextLevel(state) {
     return state.levelIndex + 1 < Levels.levels.length
 }
+
+// Suspending a game: serialize() makes a plain object that survives
+// JSON.stringify, restore() puts it back into a state that newState() made
+// for the same level. Not carried: the level itself (it is found again from
+// levelIndex), the popups (a text that was fading anyway), the job (the view
+// asks the application for it again), and the death effects (shades and
+// deathBubbles: a dying game is never suspended).
+const suspendVersion = 1
+const suspendSkipped = ["level", "popups", "job", "shades", "deathBubbles"]
+
+function serialize(state) {
+    const copy = {}
+    for (const k of Object.keys(state)) {
+        if (suspendSkipped.indexOf(k) < 0) {
+            copy[k] = state[k]
+        }
+    }
+    return { version: suspendVersion, state: JSON.parse(JSON.stringify(copy)) }
+}
+
+function sameKind(a, b) {
+    if (a === null || b === null) {
+        return a === b
+    }
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) && Array.isArray(b)
+    }
+    return typeof a === typeof b
+}
+
+// Whether the saved state fits the fresh one: same keys, same kinds of
+// values, same number of pearls, powerups and so on.
+function fitsState(fresh, saved) {
+    for (const k of Object.keys(fresh)) {
+        if (suspendSkipped.indexOf(k) >= 0) {
+            continue
+        }
+        if (!(k in saved)) {
+            return false
+        }
+        const f = fresh[k]
+        const s = saved[k]
+        if (f === null && k !== "boss" && k !== "cave" && k !== "sonar") {
+            continue
+        }
+        if (f === null || s === null) {
+            // boss, cave and sonar may be there or not
+            if (s !== null && (typeof s !== "object" || Array.isArray(s))) {
+                return false
+            }
+            continue
+        }
+        if (!sameKind(f, s)) {
+            return false
+        }
+        if (typeof f === "number" && !isFinite(s)) {
+            return false
+        }
+        if (Array.isArray(s)) {
+            for (const e of s) {
+                if (e === null || typeof e !== "object" || (typeof e.x !== "number" && k !== "warns")) {
+                    return false
+                }
+            }
+        } else if (typeof f === "object") {
+            for (const kk of Object.keys(f)) {
+                if (!(kk in s) || !sameKind(f[kk], s[kk])) {
+                    return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+// Puts a suspended game into state, which newState() made for the same
+// level and difficulty (see savedLevel). Returns false and leaves state
+// alone when the data is of another version or does not fit.
+function restore(state, saved) {
+    try {
+        if (!saved || typeof saved !== "object" || saved.version !== suspendVersion
+                || !saved.state || typeof saved.state !== "object") {
+            return false
+        }
+        const data = saved.state
+        if (data.levelIndex !== state.levelIndex || data.difficulty !== state.difficulty
+                || data.status !== "playing" || !fitsState(state, data)) {
+            return false
+        }
+        for (const k of Object.keys(state)) {
+            if (suspendSkipped.indexOf(k) < 0) {
+                state[k] = data[k]
+            }
+        }
+        state.popups = []
+        state.shades = null
+        state.deathBubbles = []
+        return true
+    } catch (e) {
+        return false
+    }
+}
+
+// The level and difficulty a suspended game is of, or null if it is not one:
+// what the view needs to make the state restore() fills.
+function savedLevel(saved) {
+    if (!saved || typeof saved !== "object" || saved.version !== suspendVersion
+            || !saved.state || typeof saved.state !== "object") {
+        return null
+    }
+    const i = saved.state.levelIndex
+    if (!Number.isInteger(i) || i < 0 || i >= Levels.levels.length) {
+        return null
+    }
+    return { levelIndex: i, difficulty: saved.state.difficulty }
+}
