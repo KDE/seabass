@@ -46,6 +46,7 @@
 #include "fixture_copy.hpp"
 #include "read_stops.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using seabass::domain::CuePoint;
@@ -506,6 +507,18 @@ int main(int argc, char **argv)
             check(now == before, "the analysis file is left as it was");
         }
         std::cout << "writer: the analysis file first, the table in step\n";
+    }
+
+    // #415: an analysis file that cannot be looked at is still one of the
+    // row's files.
+    {
+        const std::string ext = rekordbox::extAnlzPath(root, ownRow.analysisFile);
+        if (seabass::testing::makeUnlookable(seabass::pathFromUtf8(ext))) {
+            onelibrary::OneLibraryCueWriter writer(root);
+            const std::vector<std::string> files = writer.cueFilesForContent(std::stoll(ownRow.sourceId));
+            check(std::find(files.begin(), files.end(), ext) != files.end(),
+                  "the .EXT that will not say is listed, " + std::to_string(files.size()) + " files");
+        }
     }
 
     fs::remove_all(scratch, ec);

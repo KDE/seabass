@@ -1343,8 +1343,10 @@ std::vector<std::string> OneLibraryCueWriter::cueFilesOfRows(SqlCipherDb &db, co
     std::vector<std::string> files;
     for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
         for (std::string &file : rekordbox::rekordboxCueFilesFor(m_anlzRoot, analysisFile)) {
-            std::error_code ec;
-            if (fs::is_regular_file(pathFromUtf8(file), ec)) {
+            // One that will not say stays in the list (#415): left out, it
+            // counts as absent to the backup and to "are all written".
+            const Looked looked = lookAt(pathFromUtf8(file));
+            if (looked.isFile() || looked.cannotTell()) {
                 files.push_back(std::move(file));
             }
         }
