@@ -2929,8 +2929,13 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         if (othersChangedIt && (!m_restored.contains(key) || m_changedByOthers.contains(key))) {
             continue;
         }
-        // One that cannot be looked at may well be there.
-        if (infrastructure::lookAt(side).notThere()) {
+        // One that cannot be looked at may well be there. Left where it is
+        // beside a database that is as it was before the save, when the save
+        // wrote a copy of it: no log on the stick is of Seabass's making then.
+        const infrastructure::Looked looked = infrastructure::lookAt(side);
+        if (looked.notThere()
+            || (looked.cannotTell() && m_scratchSources.contains(application::normalizedPathKey(dbPath))
+                && !notPutBack.contains(application::normalizedPathKey(dbPath)))) {
             continue;
         }
         std::error_code ec;
