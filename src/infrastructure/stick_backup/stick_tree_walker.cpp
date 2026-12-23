@@ -26,8 +26,10 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr std::array<std::string_view, 5> ExcludedRootDirectories = {
-    "System Volume Information", "$RECYCLE.BIN", ".Trashes", ".Spotlight-V100", ".fseventsd",
+// macOS lets nobody list .DocumentRevisions-V100 (d--x--x--x, root's).
+constexpr std::array<std::string_view, 6> ExcludedRootDirectories = {
+    "System Volume Information", "$RECYCLE.BIN",    ".Trashes",
+    ".Spotlight-V100",           ".fseventsd",      ".DocumentRevisions-V100",
 };
 constexpr std::string_view WriteLockPath = "Seabass/backups/.write.lock";
 // The browse cache's own marker. A backup taken from one must not carry
@@ -57,6 +59,14 @@ struct WalkLevel
     fs::path folder;
     bool empty = true;
 };
+
+void notRead(TreeWalk &walk, const std::string &place, const std::error_code &ec)
+{
+    walk.unreadable.push_back(place);
+    if (ec != std::errc::permission_denied && ec != std::errc::operation_not_permitted) {
+        walk.broken.insert(place);
+    }
+}
 
 void meetTestError(WalkStep step, const std::string &relativePath, std::error_code &ec)
 {
@@ -103,7 +113,7 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory)
     return engine::isSqliteShmFile(lastComponent(relativePath)) || isRestoreLeftover(relativePath);
 }
 
-bool isUnreadableOnAHealthyStick(std::string_view place)
+bool isUnreadableOnAHealthyStick(std::string_view place, bool broken)
 {
     if (place.ends_with('/')) {
         place.remove_suffix(1);
@@ -111,9 +121,15 @@ bool isUnreadableOnAHealthyStick(std::string_view place)
     if (isExcludedFromBackup(place, true) || isExcludedFromBackup(place, false)) {
         return true;
     }
+    if (broken) {
+        return false;
+    }
     const std::string_view first = firstComponent(place);
-    return first == "lost+found" || first == ".TemporaryItems" || first.starts_with("FOUND.")
-        || first.starts_with(".Trash-");
+    // chkdsk writes FOUND.000 on FAT, found.000 on NTFS.
+    std::string found(first.substr(0, 6));
+    std::transform(found.begin(), found.end(), found.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+    return first == "lost+found" || first == ".TemporaryItems" || found == "FOUND." || first.starts_with(".Trash-");
 }
 
 std::int64_t toUnixSeconds(fs::file_time_type time)
@@ -204,7 +220,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
                 if (stack.back().prefix.empty()) {
                     walk.rootListedInPart = true;
                 } else {
-                    walk.unreadable.push_back(stack.back().prefix);
+                    notRead(walk, stack.back().prefix, ec);
                 }
                 walk.skipped.push_back(stack.back().prefix + ": " + ec.message());
                 ec.clear();
@@ -212,7 +228,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
                 // Not in `skipped`: a healthy stick has such folders too
                 // (lost+found), with nothing of theirs in the backup.
                 if (!folderReadable(stack.back().folder, stack.back().prefix, ec)) {
-                    walk.unreadable.push_back(stack.back().prefix);
+                    notRead(walk, stack.back().prefix, ec);
                     ec.clear();
                 }
             }
@@ -243,8 +259,11 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         fs::file_status linkStatus = fs::symlink_status(full, statusEc);
         meetTestError(WalkStep::Look, relative, statusEc);
         const auto couldNotLook = [&walk, &relative, &statusEc] {
-            if (statusEc != std::errc::no_such_file_or_directory) {
-                walk.unreadable.push_back(relative);
+            // Windows lists a name ending in a dot or a space and then does
+            // not find it.
+            const bool oddName = relative.ends_with('.') || relative.ends_with(' ');
+            if (statusEc != std::errc::no_such_file_or_directory || oddName) {
+                notRead(walk, relative, statusEc);
             }
         };
         if (statusEc) {
@@ -294,7 +313,7 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
             auto child = std::make_unique<DirectoryReader>(full, openEc);
             meetTestError(WalkStep::Open, relative, openEc);
             if (openEc) {
-                walk.unreadable.push_back(relative + "/");
+                notRead(walk, relative + "/", openEc);
                 walk.skipped.push_back(relative + ": " + openEc.message());
                 continue;
             }

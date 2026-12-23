@@ -217,6 +217,10 @@ struct SalvagedFile
     std::string reason;
 };
 
+// "Contents/Album and 2 more", for a message about what could not be read;
+// empty for no places.
+std::string namedPlaces(const std::vector<std::string> &places);
+
 struct BackupStickOutcome
 {
     BackupOutcomeStatus status = BackupOutcomeStatus::Failed;
@@ -239,8 +243,12 @@ struct BackupStickOutcome
     // That, or a root that listed only in part, or a folder or entry that
     // could not be looked at.
     bool partOfStickNotRead = false;
-    // Something on the stick is not in this backup as it is now: that, or a
-    // file that could not be read.
+    // The folders and entries behind that, stick-relative, for the message.
+    std::vector<std::string> placesNotRead;
+    // A file could not be read, or changed while it was.
+    bool filesNotRead = false;
+    // Something on the stick is not in this backup as it is now: either of
+    // those.
     bool notAllRead = false;
     // The stick went while the run read it (pulled, or unmounted): a
     // KeptPartial kept what was copied, a Failed left the backup as it was.

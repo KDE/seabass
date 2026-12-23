@@ -872,6 +872,14 @@ std::string anotherSticksMessage(const BackupStickOptions &options, const Backup
 
 }  // namespace
 
+std::string namedPlaces(const std::vector<std::string> &places)
+{
+    if (places.empty()) {
+        return {};
+    }
+    return places.front() + (places.size() == 1 ? std::string() : " and " + std::to_string(places.size() - 1) + " more");
+}
+
 // ---- PendingBackup ----
 
 struct PendingBackup::Impl
@@ -1463,9 +1471,16 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     outcome.keptUnseen = plan.keptUnseen.size();
     // With nothing earlier to carry it from, what could not be looked at is
     // not in keptUnseen, and is missing all the same.
-    const bool placeNotRead = !std::all_of(plan.walk.unreadable.begin(), plan.walk.unreadable.end(),
-                                           isUnreadableOnAHealthyStick);
-    outcome.partOfStickNotRead = outcome.keptUnseen > 0 || plan.walk.rootListedInPart || placeNotRead;
+    for (const std::string &place : plan.walk.unreadable) {
+        if (!isUnreadableOnAHealthyStick(place, plan.walk.broken.count(place) != 0)) {
+            outcome.placesNotRead.push_back(place.ends_with('/') ? place.substr(0, place.size() - 1) : place);
+        }
+    }
+    outcome.partOfStickNotRead =
+        outcome.keptUnseen > 0 || plan.walk.rootListedInPart || !outcome.placesNotRead.empty();
+    std::sort(outcome.placesNotRead.begin(), outcome.placesNotRead.end());
+    outcome.placesNotRead.erase(std::unique(outcome.placesNotRead.begin(), outcome.placesNotRead.end()),
+                                outcome.placesNotRead.end());
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
@@ -1997,7 +2012,8 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     // must not present itself as complete: the restore page would call it
     // VERIFIED and the advisor would stop asking for a new one.
     // Nor is one holding files the stick could not show this time.
-    outcome.notAllRead = outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead;
+    outcome.filesNotRead = outcome.warnings.size() > walkWarnings;
+    outcome.notAllRead = outcome.filesNotRead || outcome.partOfStickNotRead;
     if (status == BackupStatus::Complete && outcome.notAllRead) {
         status = BackupStatus::PartialSkipped;
     }

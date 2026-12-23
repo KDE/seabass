@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -42,6 +43,8 @@ struct TreeWalk
     // is not known to be gone: "Contents/Album/" for what is below a folder,
     // "Contents/a.mp3" for that entry and what is below it.
     std::vector<std::string> unreadable;
+    // Of those, where something other than a refused permission stopped it.
+    std::set<std::string> broken;
     // Whether `relativePath` is in one of those places.
     bool couldNotLookAt(std::string_view relativePath) const;
     // A restore's leftover transient files (isRestoreLeftover): never in
@@ -79,9 +82,9 @@ bool isRestoreLeftover(std::string_view relativePath);
 bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory);
 
 // Whether not being able to read `place` (a TreeWalk::unreadable entry) takes
-// nothing from a backup: what no backup takes, and the system's own folders
-// that a healthy stick may not let anyone read.
-bool isUnreadableOnAHealthyStick(std::string_view place);
+// nothing from a backup: what no backup takes, and, when it is only refused
+// (`broken` false), the system's folders that a healthy stick may keep closed.
+bool isUnreadableOnAHealthyStick(std::string_view place, bool broken);
 
 // One stat-only pass over the stick: what is there, how big, when last
 // written. Never opens a file. Symlinks are skipped and reported (a

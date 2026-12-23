@@ -239,10 +239,28 @@ void partOfStickNotReadPlusWarningsKeepsItsOwnWords()
            f.page->errorMessage().toStdString());
     expect(message.startsWith(QStringLiteral("Part of the stick could not be read")),
            "part-not-read case: the result keeps the part-not-read words", message.toStdString());
+    expect(has(message, "Contents/Album"), "part-not-read case: the folder is named", message.toStdString());
     expect(!has(message, "warning"),
            "part-not-read case: the other warnings are not counted a second time on top of it", message.toStdString());
     expect(!f.feedback.empty() && f.feedback.back().first == message && f.feedback.back().second,
            "part-not-read case: the popup is shown the same words, as something to read rather than a done toast");
+}
+
+// A first backup with a file that could not be opened is partial, with
+// nothing kept from an earlier one: the job bar does not say "done".
+void aPartialFirstBackupIsNotDone()
+{
+    Fixture f;
+    f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
+    QString kind;
+    QObject::connect(f.page.get(), &StickBackupController::outcome,
+                     [&kind](const QString &k, const QString &, int) { kind = k; });
+    BackupStickOutcome outcome;
+    outcome.status = BackupOutcomeStatus::Complete;
+    outcome.notAllRead = true;
+    outcome.warnings = {"Contents/a.mp3: could not be read"};
+    f.page->finishBackupForTesting(QStringLiteral("backup"), outcome);
+    expect(kind == QStringLiteral("unread"), "partial first backup: the job bar says unread, not done", kind.toStdString());
 }
 
 }  // namespace
@@ -262,6 +280,7 @@ int main(int argc, char **argv)
     cleanRunStillSaysDone();
     nothingToDoStillSaysWarnings();
     partOfStickNotReadPlusWarningsKeepsItsOwnWords();
+    aPartialFirstBackupIsNotDone();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {

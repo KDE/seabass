@@ -236,7 +236,9 @@ void theRootMayNotBeRead()
 void aHealthyStick(WalkStep at)
 {
     const std::set<std::string> systemFolders = {"System Volume Information", ".Trashes", ".Spotlight-V100", "lost+found",
-                                                 "FOUND.000", ".Trash-0", ".TemporaryItems"};
+                                                 "found.000", "FOUND.001", ".Trash-0", ".TemporaryItems",
+                                                 // HFS+ and APFS: d--x--x--x, root's alone.
+                                                 ".DocumentRevisions-V100"};
     Fixture f;
     for (const std::string &folder : systemFolders) {
         fs::create_directories(f.stick / folder);
@@ -262,6 +264,111 @@ void aHealthyStick(WalkStep at)
                    && !outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::Complete,
                "a healthy stick, run " + std::to_string(run) + (copies ? ": complete" : ": nothing changed"));
     }
+}
+
+// The system's folders are let off for being closed, not for being broken:
+// what chkdsk recovered, or what waits in a trash, may be the user's music.
+void aBrokenSystemFolderIsNotHealthy()
+{
+    for (const std::string folder : {"FOUND.000", "found.000", ".Trash-0", "lost+found", ".TemporaryItems"}) {
+        Fixture f;
+        fs::create_directories(f.stick / folder);
+        failAt(WalkStep::Open, folder);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+               "an input/output error in " + folder + ": not complete");
+        expect(outcome.placesNotRead == std::vector<std::string>{folder}, "and " + folder + " is named");
+    }
+}
+
+#if !defined(_WIN32)
+// Windows lists a name ending in a dot or a space and then cannot look it
+// up: listed, so it is there.
+void aListedNameThatCannotBeLookedUpIsNotGone()
+{
+    for (const std::string name : {"Contents/Dot.", "Contents/Space "}) {
+        Fixture f;
+        writeFile(f.stick / name / "d.mp3", "music");
+        walkErrorForTesting = [name](WalkStep step, const std::string &path) {
+            return step == WalkStep::Look && path == name ? std::make_error_code(std::errc::no_such_file_or_directory)
+                                                          : std::error_code();
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        walkErrorForTesting = nullptr;
+        expect(outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+               "'" + name + "' listed but not found: not complete");
+    }
+}
+#endif
+
+// The same folder still unread at the next clone, and what an earlier backup
+// kept from it: the target's own files stay both times.
+void aSecondExactCloneStillRemovesNothing()
+{
+    for (const bool backedUpBefore : {false, true}) {
+        Fixture f;
+        if (backedUpBefore) {
+            f.backUp();
+        }
+        CloneStickOptions options;
+        options.backup = f.options;
+        options.targetRoot = f.root / "target";
+        options.exact = true;
+        writeFile(options.targetRoot / "Contents" / "extra.mp3", "only here");
+        writeFile(options.targetRoot / "Contents" / "Album" / "theirs.mp3", "only here too");
+        for (int run = 1; run <= 2; ++run) {
+            failAt(WalkStep::Open, "Contents/Album");
+            const CloneStickOutcome outcome = CloneStick::execute(options);
+            walkErrorForTesting = nullptr;
+            const std::string name = std::string(backedUpBefore ? "with files kept from a backup" : "a new backup")
+                + ", clone " + std::to_string(run) + " with the folder unread: ";
+            expect(fs::exists(options.targetRoot / "Contents" / "extra.mp3")
+                       && fs::exists(options.targetRoot / "Contents" / "Album" / "theirs.mp3"),
+                   name + "nothing removed from the target");
+            expect(outcome.status == CloneStickOutcome::Status::ClonedWithProblems, name + "says so");
+            bool named = false;
+            for (const std::string &warning : outcome.restore.warnings) {
+                named = named || warning.find("Contents/Album") != std::string::npos;
+            }
+            expect(named, name + "names the folder");
+            expect(fs::exists(options.targetRoot / "Contents" / "Album" / "a.mp3") == backedUpBefore,
+                   name + (backedUpBefore ? "the backup's copy is there" : "nothing of it to copy"));
+        }
+    }
+}
+
+// What the clone says about what it could not read.
+void aCloneSaysWhatIsTrue()
+{
+    Fixture f;
+    f.backUp();
+    writeFile(f.stick / "Contents" / "Album" / "newer.mp3", "since the backup");
+    writeFile(f.stick / "Contents" / "New" / "n.mp3", "a folder no backup has");
+    writeFile(f.stick / "Contents" / "locked.mp3", std::string(9'000, 'l'));
+    CloneStickOptions options;
+    options.backup = f.options;
+    options.targetRoot = f.root / "target";
+    fs::create_directories(options.targetRoot);
+    options.backup.readLimitForTesting = [](const std::string &path) {
+        return path == "Contents/locked.mp3" ? std::optional<std::uint64_t>(100) : std::nullopt;
+    };
+    walkErrorForTesting = [](WalkStep step, const std::string &path) {
+        return step == WalkStep::Open && (path == "Contents/Album" || path == "Contents/New")
+            ? std::make_error_code(std::errc::io_error)
+            : std::error_code();
+    };
+    const CloneStickOutcome outcome = CloneStick::execute(options);
+    walkErrorForTesting = nullptr;
+    std::string said;
+    for (const std::string &warning : outcome.restore.warnings) {
+        said += warning + "\n";
+    }
+    expect(said.find("Contents/Album and 1 more") != std::string::npos, "the unread folders are named: " + said);
+    expect(said.find("only what its last backup had from there was copied") != std::string::npos,
+           "not all of it came from the backup: " + said);
+    expect(said.find("Some files on the source stick could not be read") != std::string::npos,
+           "the unread file is mentioned beside the folders: " + said);
+    expect(said.find("so they were not copied") == std::string::npos, "no claim that a changed file was not copied: " + said);
 }
 
 // Pulled while the files are read: before the new track, between it and the
@@ -572,6 +679,12 @@ int main()
     theRootMayNotBeRead();
     aHealthyStick(WalkStep::Open);
     aHealthyStick(WalkStep::MayRead);
+    aBrokenSystemFolderIsNotHealthy();
+#if !defined(_WIN32)
+    aListedNameThatCannotBeLookedUpIsNotGone();
+#endif
+    aSecondExactCloneStillRemovesNothing();
+    aCloneSaysWhatIsTrue();
     theStickGoesDuringTheReading();
     theIdentifierIsAskedAgain();
     aFolderCannotBeRead();

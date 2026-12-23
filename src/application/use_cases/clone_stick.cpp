@@ -213,13 +213,16 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         }
     }
     if (backup.partOfStickNotRead) {
+        const std::string places = namedPlaces(backup.placesNotRead);
         outcome.restore.warnings.push_back(
-            backup.keptUnseen > 0
-                ? "Part of the source stick could not be read, so what is there was copied from its last backup."
-                : "Part of the source stick could not be read, so what is there was not copied.");
-    } else if (backup.notAllRead && backup.keptOld == 0) {
+            "Part of the source stick could not be read" + (places.empty() ? std::string() : " (" + places + ")")
+            + (backup.keptUnseen > 0 ? ", so only what its last backup had from there was copied."
+                                     : ", so what is there was not copied."));
+    }
+    if (backup.filesNotRead && backup.keptOld == 0) {
         outcome.restore.warnings.push_back(
-            "Some files on the source stick could not be read, or changed while they were, so they were not copied.");
+            "Some files on the source stick could not be read, or changed while being copied, so the target may not "
+            "have them as they are now.");
     }
     if (backup.notAllRead) {
         if (options.exact) {
