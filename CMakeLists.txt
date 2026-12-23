@@ -2202,6 +2202,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
             # that: twice the figure, and alone, as the seven above (#214).
             list(APPEND _seabass_qml_slow_files tst_OwnRecordings=1500 tst_OwnRecordingsEdits=1500
                 tst_OwnRecordingsPlaylist=1500 tst_OwnRecordingsSaves=1500)
+            # tst_QuitWaitsForSaves: stopped at 600 s on this laptop
+            # (RelWithDebInfo, ctest -j2, 2026-12-23) with every case passed,
+            # while it deleted its 39 stick copies.
+            list(APPEND _seabass_qml_slow_files tst_QuitWaitsForSaves=1200)
             # These wait a fixed time for a cover to load or a scan to end
             # and lost that wait beside five other tests in the same round
             # ("property showing", "property visible", "the scan must
