@@ -22,6 +22,7 @@
 //   samesave   two changes on one track in one save: both write
 //   unreadable a track whose analysis file cannot be read again: left alone
 //   twin       Clean Up whose doomed twin got a cue: the group is left alone
+//   consistency Library Consistency's repair (RepairIssueChange), rekordbox
 //   exportsync Sync after Rekordbox Export, driven through
 //              RekordboxExportSyncController on the anonymized_library stick
 //              (argv[2] is that fixture folder); the player writes Engine.
@@ -48,11 +49,13 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/engine_update_planning.hpp"
+#include "domain/library_consistency.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -538,6 +541,23 @@ void twinCase()
     expectLeftAlone(caseName, result, QStringLiteral("cues"));
 }
 
+void consistencyCase()
+{
+    runRekordboxCase("consistency", [](const Stick &stick, const Track &row) {
+        // Another real row of the stick stands in for the broken copy.
+        const auto broken = rekordboxRowOf(stick, "beats-A-notag-44100.mp3");
+        assert(broken && "the fixture has a second track");
+        domain::LibraryConsistencyIssue issue;
+        issue.kind = domain::LibraryConsistencyIssue::Kind::Repairable;
+        issue.survivor = row;
+        issue.survivor->format = "rekordbox";
+        issue.brokenGroup = {*broken};
+        issue.brokenGroup.front().format = "rekordbox";
+        issue.survivorCues = withExtra(row);
+        return std::make_shared<RepairIssueChange>(stick.pioneerQ(), issue, 1);
+    });
+}
+
 // ---- Sync after Rekordbox Export, through its controller ----
 
 using Section = RekordboxExportSyncListModel::Section;
@@ -667,7 +687,7 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|twin|exportsync [fixture]\n";
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|twin|consistency|exportsync [fixture]\n";
         return 2;
     }
     const std::string which = argv[1];
@@ -687,6 +707,8 @@ int main(int argc, char **argv)
         unreadableCase();
     } else if (which == "twin") {
         twinCase();
+    } else if (which == "consistency") {
+        consistencyCase();
     } else if (which == "exportsync" && argc >= 3) {
         exportSyncCase(pathFromUtf8(argv[2]));
     } else {
