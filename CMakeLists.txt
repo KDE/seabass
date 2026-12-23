@@ -2979,6 +2979,12 @@ target_include_directories(track_file_presence_test PRIVATE src tests)
 target_link_libraries(track_file_presence_test PRIVATE seabass_core)
 add_test(NAME track_file_presence_test COMMAND track_file_presence_test)
 
+# Three answers about a path: there, not there, cannot tell.
+add_executable(presence_test tests/presence_test.cpp)
+target_include_directories(presence_test PRIVATE src tests)
+target_link_libraries(presence_test PRIVATE seabass_core)
+add_test(NAME presence_test COMMAND presence_test)
+
 add_executable(unused_files_scan_test tests/unused_files_scan_test.cpp)
 target_include_directories(unused_files_scan_test PRIVATE src tests)
 target_link_libraries(unused_files_scan_test PRIVATE seabass_core)
