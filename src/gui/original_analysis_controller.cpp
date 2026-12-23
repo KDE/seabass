@@ -685,9 +685,29 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
         return name.substr(0, name.find('.'));
     };
     std::set<std::string> analysedAgain;
+    // Entries of which the track cannot be told: in no group, so never removed.
+    int unchecked = 0;
+    std::string firstUnchecked;
+    // The group of one entry, or none when its track cannot be told.
+    const auto goneOrNot = [&](const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info)
+        -> std::optional<bool> {
+        std::string why;
+        const infrastructure::Presence track = keptAnalysisTrack(kind, info, root, engineLibrary, &why);
+        if (track == infrastructure::Presence::CannotTell) {
+            if (unchecked++ == 0) {
+                firstUnchecked = why;
+            }
+            return std::nullopt;
+        }
+        return track == infrastructure::Presence::NotThere;
+    };
     for (auto &info : infrastructure::local::listKeptRekordboxAnalyses(root, &error)) {
         analysedAgain.insert(stemOf(info.file));
-        const bool gone = keptAnalysisTrackGone(QStringLiteral("rekordbox"), info, root, engineLibrary);
+        const std::optional<bool> known = goneOrNot(QStringLiteral("rekordbox"), info);
+        if (!known) {
+            continue;
+        }
+        const bool gone = *known;
         (info.originKnown ? (gone ? rekordboxGone : rekordbox) : (gone ? earlierGone : earlier))
             .files.push_back(std::move(info));
     }
@@ -704,8 +724,21 @@ KeptAnalysisSpaceController::Listing KeptAnalysisSpaceController::listKept(const
     for (auto &info : analysedAgain.empty() ? std::vector<infrastructure::local::KeptAnalysisFileInfo>{}
                                             : infrastructure::local::listKeptEngineAnalyses(root, &engineError,
                                                                                             ofAnalysedAgain)) {
-        (keptAnalysisTrackGone(QStringLiteral("engine"), info, root, engineLibrary) ? engineGone : engine)
-            .files.push_back(std::move(info));
+        if (const std::optional<bool> gone = goneOrNot(QStringLiteral("engine"), info)) {
+            (*gone ? engineGone : engine).files.push_back(std::move(info));
+        }
+    }
+    if (unchecked == 1) {
+        listing.unchecked = QStringLiteral("One kept original analysis is not offered for removal: whether its track "
+                                           "is on the stick cannot be told (%1). Check the stick, then open Free Up "
+                                           "Space again.")
+                                .arg(QString::fromStdString(firstUnchecked));
+    } else if (unchecked > 1) {
+        listing.unchecked = QStringLiteral("%1 kept original analyses are not offered for removal: whether their "
+                                           "tracks are on the stick cannot be told (the first: %2). Check the stick, "
+                                           "then open Free Up Space again.")
+                                .arg(unchecked)
+                                .arg(QString::fromStdString(firstUnchecked));
     }
     const std::string both = error.empty() ? engineError : engineError.empty() ? error : error + "; " + engineError;
     listing.error = QString::fromStdString(both);
@@ -800,6 +833,7 @@ void KeptAnalysisSpaceController::onListed()
     m_listing = false;
     m_groups = std::move(listing.groups);
     m_error = thrown.isEmpty() ? listing.error : thrown;
+    m_uncheckedNote = listing.unchecked;
     attachSession();
     syncTicksFromSession();
     emit busyChanged();

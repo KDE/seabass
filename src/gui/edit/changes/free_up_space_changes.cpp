@@ -117,20 +117,32 @@ std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<s
     return keep;
 }
 
-bool keptAnalysisTrackGone(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
-                           const fs::path &stickRoot, const fs::path &engineLibrary)
+infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
+                                           const fs::path &stickRoot, const fs::path &engineLibrary, std::string *why)
 {
-    std::error_code ec;
+    using infrastructure::Presence;
+    if (!info.readable) {
+        *why = pathToUtf8(pathFromUtf8(info.file).filename()) + " could not be read";
+        return Presence::CannotTell;
+    }
+    fs::path track;
     if (kind == QLatin1String("engine")) {
-        if (!info.readable || info.trackFile.empty()) {
-            return true;
+        if (info.trackFile.empty()) {
+            return Presence::NotThere;
         }
-        return !fs::is_regular_file((engineLibrary / pathFromUtf8(info.trackFile)).lexically_normal(), ec);
+        track = (engineLibrary / pathFromUtf8(info.trackFile)).lexically_normal();
+    } else {
+        if (info.trackFile.size() < 2 || info.trackFile.front() != '/') {
+            return Presence::NotThere;
+        }
+        track = stickRoot / pathFromUtf8(info.trackFile.substr(1));
     }
-    if (!info.readable || info.trackFile.size() < 2 || info.trackFile.front() != '/') {
-        return true;
+    const infrastructure::Looked looked = infrastructure::lookAt(track);
+    if (looked.cannotTell()) {
+        *why = pathToUtf8(track) + ": " + looked.error.message();
+        return Presence::CannotTell;
     }
-    return !fs::is_regular_file(stickRoot / pathFromUtf8(info.trackFile.substr(1)), ec);
+    return looked.isFile() ? Presence::There : Presence::NotThere;
 }
 
 QStringList freeUpSpaceCannotBeUndone(int files, std::uint64_t fileBytes, int backups, std::uint64_t backupBytes,
@@ -634,6 +646,8 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     const fs::path engineLibrary = m_enginePath.isEmpty() ? root / "Engine Library" : pathFromUtf8(m_enginePath.toStdString());
     int removed = 0;
     int back = 0;
+    int unknown = 0;
+    std::string firstUnknown;
     int failed = 0;
     int notReached = 0;
     int pulledLeft = 0;
@@ -655,11 +669,23 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         }
         // A track gone when the page listed it may be back: its kept
         // analysis is then one to restore from, not to lose.
-        if (entry.gone && !keptAnalysisTrackGone(entry.kind, entry.info, root, engineLibrary)) {
-            ++back;
-            ctx.log().record("free up space: kept analysis left alone, its track is on the stick again -> "
-                             + entry.info.file);
-            continue;
+        if (entry.gone) {
+            std::string why;
+            const infrastructure::Presence track =
+                keptAnalysisTrack(entry.kind, entry.info, root, engineLibrary, &why);
+            if (track == infrastructure::Presence::There) {
+                ++back;
+                ctx.log().record("free up space: kept analysis left alone, its track is on the stick again -> "
+                                 + entry.info.file);
+                continue;
+            }
+            if (track == infrastructure::Presence::CannotTell) {
+                if (unknown++ == 0) {
+                    firstUnknown = why;
+                }
+                ctx.log().record("free up space: kept analysis left alone, " + why + " -> " + entry.info.file);
+                continue;
+            }
         }
         ctx.status(QStringLiteral("Removing kept analysis %1 of %2").arg(i + 1).arg(total));
         // The entry first, then its record: an entry is never left with a
@@ -717,7 +743,7 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
     }
     // The playlist and row menus go by the kept folders' names and records.
     noteKeptAnalysisFilesChanged(root, touched);
-    m_skipped = back + failed + notReached + pulledLeft;
+    m_skipped = back + unknown + failed + notReached + pulledLeft;
     if (removed > 0) {
         for (const QString &sentence : freeUpSpaceCannotBeUndone(0, 0, 0, 0, removed, freed)) {
             ctx.addSummaryNote(sentence);
@@ -727,6 +753,14 @@ ChangeOutcome RemoveKeptAnalysisChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(QStringLiteral("%1 kept, because %2 on the stick again under the name it was kept for.")
                                .arg(count(back, "original analysis was", "original analyses were"),
                                     back == 1 ? QStringLiteral("its track is") : QStringLiteral("their tracks are")));
+    }
+    if (unknown > 0) {
+        ctx.addSummaryNote(QStringLiteral("%1 left alone: whether %2 on the stick cannot be told (%3%4). Check the "
+                                          "stick, then open Free Up Space again.")
+                               .arg(count(unknown, "kept original analysis was", "kept original analyses were"),
+                                    unknown == 1 ? QStringLiteral("its track is") : QStringLiteral("their tracks are"),
+                                    unknown == 1 ? QString() : QStringLiteral("the first: "),
+                                    QString::fromStdString(firstUnknown)));
     }
     if (failed > 0) {
         ctx.addSummaryNote(QStringLiteral("%1 could not be removed (%2) and %3 still on the stick. Check the stick, "

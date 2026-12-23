@@ -931,6 +931,44 @@ int main(int argc, char **argv)
         registry->closeSession(libraryId);
     }
 
+    // Case 16: a kept analysis listed as "track not on the stick", when the
+    // track cannot be looked at, or the kept file could not be read: the
+    // only copy stays.
+    for (const bool readable : {true, false}) {
+        const std::string what = std::string("16 ") + (readable ? "track" : "kept file") + ": ";
+        const Stick stick = freshStick(scratch, readable ? "STICK16t" : "STICK16k");
+        const fs::path keptDir = seabass::infrastructure::paths::stickKeptRekordboxAnalysisDir(stick.root);
+        const fs::path entry = keptDir / "k1.tsv.gz";
+        const fs::path record = keptDir / "k1.seabass.tsv";
+        writeText(entry, "entry k1");
+        writeText(record, "record k1");
+        seabass::gui::KeptAnalysisToRemove remove;
+        remove.kind = QStringLiteral("rekordbox");
+        remove.gone = true;
+        remove.info.file = seabass::pathToUtf8(entry);
+        remove.info.record = seabass::pathToUtf8(record);
+        remove.info.bytes = 100;
+        remove.info.readable = readable;
+        remove.info.trackFile = readable ? "/Contents/looped.mp3" : "";
+        if (readable && !seabass::testing::makeUnlookable(stick.root / "Contents" / "looped.mp3")) {
+            continue;
+        }
+        const QString pioneer = pathToQString(stick.pioneer);
+        auto change = std::make_shared<seabass::gui::RemoveKeptAnalysisChange>(
+            pioneer, QString(), std::vector<seabass::gui::KeptAnalysisToRemove>{remove});
+        seabass::application::CancellationToken token;
+        seabass::application::NullProgressReporter quiet;
+        seabass::gui::SaveContext ctx(token, quiet, [](const QString &) {}, pioneer, QString());
+        const auto result = seabass::gui::runSaveLoop({change}, ctx);
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        check(result.error.isEmpty(), what + "no error: " + result.error.toStdString());
+        check(fs::exists(entry) && fs::exists(record), what + "the kept analysis stays: " + notes.toStdString());
+        check(change->unitsSkipped() == 1, what + "counted skipped");
+        check(notes.contains(QStringLiteral("1 kept original analysis was left alone"))
+                  && notes.contains(readable ? QStringLiteral("looped.mp3") : QStringLiteral("k1.tsv.gz")),
+              what + "the summary names the file: " + notes.toStdString());
+    }
+
     fs::remove_all(scratch);
     std::cout << "free_up_space_save_test: "
               << (failures > 0 ? std::to_string(failures) + " FAILED" : std::string("all passed")) << "\n";

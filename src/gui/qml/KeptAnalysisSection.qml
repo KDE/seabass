@@ -32,7 +32,7 @@ ColumnLayout {
     // No room taken and nothing shown unless something is kept, while it
     // is first listed too: most sticks have nothing kept, and the page's
     // other lists keep their height.
-    visible: keptController.totalCount > 0
+    visible: keptController.totalCount > 0 || keptController.uncheckedNote.length > 0
     // The tracks of the ticked groups that are on the stick: what the
     // page's confirmation warns about.
     readonly property int includedOnStick: includedWhere(group => !group.gone)
@@ -106,6 +106,7 @@ ColumnLayout {
     }
 
     RowLayout {
+        visible: keptController.totalCount > 0
         Layout.fillWidth: true
         Layout.topMargin: 8
         spacing: 12
@@ -129,6 +130,7 @@ ColumnLayout {
         }
     }
     Label {
+        visible: keptController.totalCount > 0
         text: qsTr("Before Seabass analyses a track again, it keeps the beat grid, waveforms and tempo rekordbox or "
                    + "the player made, so that \"Restore original analysis\" can put them back. Removing them deletes "
                    + "them for good: Seabass's analysis stays on the stick and the tracks play as they do now, but "
@@ -142,6 +144,14 @@ ColumnLayout {
     Label {
         visible: keptController.errorMessage.length > 0
         text: keptController.errorMessage
+        color: Theme.danger
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+    }
+    Label {
+        objectName: "keptAnalysisUncheckedLabel"
+        visible: keptController.uncheckedNote.length > 0
+        text: keptController.uncheckedNote
         color: Theme.danger
         wrapMode: Text.WordWrap
         Layout.fillWidth: true

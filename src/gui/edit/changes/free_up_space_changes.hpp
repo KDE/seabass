@@ -16,6 +16,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/paths/presence.hpp"
 
 namespace seabass::gui
 {
@@ -62,11 +63,14 @@ std::vector<BackupTarget> freeUpSpaceBackupSet(const std::string &stickRoot,
 // interrupted save's note names.
 std::set<std::string> undoableBackupIds(const std::string &backupDir, std::set<std::string> keep);
 
-// Whether the track a kept analysis was kept for is not on the stick under
+// Whether the track a kept analysis was kept for is on the stick under
 // that name (`kind` "engine" for the player's analysis, any other for
-// rekordbox's).
-bool keptAnalysisTrackGone(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
-                           const std::filesystem::path &stickRoot, const std::filesystem::path &engineLibrary);
+// rekordbox's). CannotTell when the track cannot be looked at or the kept
+// file cannot be read: such an analysis is never removed. `why` then says
+// which file, and why.
+infrastructure::Presence keptAnalysisTrack(const QString &kind, const infrastructure::local::KeptAnalysisFileInfo &info,
+                                           const std::filesystem::path &stickRoot,
+                                           const std::filesystem::path &engineLibrary, std::string *why);
 
 // The orphaned audio files ticked on the page, deleted for good. At Save,
 // every catalog on the stick is read again and only a file none of them

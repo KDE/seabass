@@ -211,6 +211,7 @@ class KeptAnalysisSpaceController : public QObject
     Q_PROPERTY(qlonglong includedBytes READ includedBytes NOTIFY groupsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY groupsChanged)
+    Q_PROPERTY(QString uncheckedNote READ uncheckedNote NOTIFY groupsChanged)
 
 public:
     explicit KeptAnalysisSpaceController(QObject *parent = nullptr);
@@ -228,6 +229,8 @@ public:
     {
         std::vector<Group> groups;
         QString error;
+        // Which entries are left out of `groups`, and why; empty for none.
+        QString unchecked;
     };
     // The listing as a worker makes it; public for a test.
     static Listing listKept(const std::string &stickRoot, const std::string &enginePath);
@@ -240,6 +243,7 @@ public:
     qlonglong includedBytes() const;
     bool busy() const { return m_listing; }
     QString errorMessage() const { return m_error; }
+    QString uncheckedNote() const { return m_uncheckedNote; }
 
     Q_INVOKABLE void refresh(const QString &rekordboxPath, const QString &enginePath);
     // Ticks or unticks a group, which stages or unstages its removal.
@@ -267,6 +271,7 @@ private:
     QPointer<LibraryEditSession> m_session;
     std::vector<Group> m_groups;
     QString m_error;
+    QString m_uncheckedNote;
     QString m_rekordboxPath;
     QString m_enginePath;
     // The strong id of the stick refresh() listed (empty when it had

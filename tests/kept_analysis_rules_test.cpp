@@ -158,6 +158,7 @@
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -2421,6 +2422,24 @@ int main(int argc, char **argv)
             require(!g.toMap().value("included").toBool(), "12: every group starts unticked");
         }
         require(sawGone && space.includedCount() == 0, "12: a group of a track not on the stick, unticked");
+        // A track that cannot be looked at: in no group, and said.
+        const int listedBefore = space.totalCount();
+        local::KeptRekordboxAnalysis looped = gone;
+        looped.pathKey = "contents/unknownartist/unknownalbum/looped.wav";
+        looped.stickPath = "/Contents/looped.wav";
+        local::StickKeptRekordboxAnalysisStore(stick.root).keep(looped, plainRecord(looped.pathKey));
+        if (seabass::testing::makeUnlookable(stick.root / "Contents" / "looped.wav")) {
+            const auto listing = KeptAnalysisSpaceController::listKept(stickRoot, stick.engineUtf8());
+            int inGroups = 0;
+            for (const auto &group : listing.groups) {
+                inGroups += static_cast<int>(group.files.size());
+            }
+            require(inGroups == listedBefore, "12: a track that cannot be looked at is in no group");
+            require(listing.unchecked.contains(QStringLiteral("looped.wav")),
+                    "12: and it is said: " + listing.unchecked.toStdString());
+            fs::remove(stick.root / "Contents" / "looped.wav");
+        }
+        local::StickKeptRekordboxAnalysisStore(stick.root).drop(looped.pathKey);
         // Another instance holds the stick's lock: a tick stages in the
         // stick's session (#388), which takes the lock with its first
         // change, so the tick is refused and the session says who holds it.
