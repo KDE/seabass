@@ -282,6 +282,28 @@ TestCase {
         compare(findByObjectName(summary, "countLabel").text, "0 of 1 undo step written.");
         findByObjectName(summary, "okButton").clicked();
         tryCompare(summary, "opened", false);
+
+        // Went back whole: it was no save, and nothing is staged (#418).
+        const why = "Undo Last Save stopped: the Engine library could not be put back: the stick is full. "
+                  + "Nothing it had restored was kept.";
+        t.session.saveFinished({written: 0, total: 1, unit: "undo steps", verb: "written", undo: true,
+                                cancelled: false, rolledBack: true, error: why});
+        tryCompare(summary, "opened", true);
+        compare(summary.title, "Nothing was changed");
+        compare(findByObjectName(summary, "countLabel").text, "Nothing was undone. The stick is as it was before.");
+        compare(findByObjectName(summary, "detailLabel").text, why);
+        findByObjectName(summary, "okButton").clicked();
+        tryCompare(summary, "opened", false);
+
+        // A save that did still says that its changes are staged.
+        t.session.saveFinished({written: 0, total: 1, unit: "settings", verb: "written", undo: false,
+                                cancelled: false, rolledBack: true, error: "no room"});
+        tryCompare(summary, "opened", true);
+        compare(findByObjectName(summary, "countLabel").text, "Nothing was saved. The stick is as it was before.");
+        compare(findByObjectName(summary, "detailLabel").text, "The save stopped because: no room. Your changes are "
+                + "still staged, so you can save again once that is fixed.");
+        findByObjectName(summary, "okButton").clicked();
+        tryCompare(summary, "opened", false);
     }
 
     // Undo Last Save after a cut-off run asks about what it cannot prove

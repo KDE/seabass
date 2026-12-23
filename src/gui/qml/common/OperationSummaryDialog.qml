@@ -125,7 +125,8 @@ SeabassDialog {
     // there is one makes the two outcomes different shapes.
     readonly property string countSentence: {
         if (dialog.rolledBack) {
-            return "Nothing was saved. The stick is as it was before.";
+            return SaveSummary.isUndo(dialog.summary) ? "Nothing was undone. The stick is as it was before."
+                : "Nothing was saved. The stick is as it was before.";
         }
         // Undo Last Save that landed whole says what every page says
         // after one, with no count (SaveSummary.js); one that did not
@@ -277,7 +278,10 @@ SeabassDialog {
             color: dialog.error.length > 0 ? Theme.danger : Theme.textMuted
             // The notes under what is said of the whole save, one to a line.
             text: [[dialog.skippedSentence,
-                   dialog.rolledBack ? "The save stopped because: " + dialog.error
+                   // Its own words say what stopped an undo, and what to do;
+                   // nothing is staged after one.
+                   dialog.rolledBack && SaveSummary.isUndo(dialog.summary) ? dialog.error
+                   : dialog.rolledBack ? "The save stopped because: " + dialog.error
                        + (/[.!?]$/.test(dialog.error) ? "" : ".")
                        + " Your changes are still staged, so you can save again once that is fixed."
                    : dialog.error.length > 0 ? "Then: " + dialog.error
