@@ -5,6 +5,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <filesystem>
 #include <set>
@@ -235,6 +236,15 @@ ChangeOutcome cancelledWhileChecking(SaveContext &ctx)
     return ChangeOutcome::failure(QStringLiteral(
         "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
         "Last Save again to undo that save."));
+}
+
+// What is needed rounded up and what is free down, so the two never read
+// the same.
+QString tenthsOfMegabytes(std::uint64_t bytes, bool up)
+{
+    constexpr std::uint64_t Tenth = 1024 * 1024 / 10;
+    const std::uint64_t tenths = bytes / Tenth + (up ? 1 : 0);
+    return QStringLiteral("%1.%2").arg(tenths / 10).arg(tenths % 10);
 }
 }  // namespace
 
@@ -1131,6 +1141,27 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                      "from before that save in Manage Backups.");
                 return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped: that save moved %1 to %2, and now %3%4")
                                                   .arg(place(stuck->from), place(stuck->to), now, keptNothing));
+            }
+            const auto &room = store.lastRestoreShortOfRoom();
+            if (!m_keepWrittenTimes && (room || store.lastRestoreBackupUnreadable())) {
+                ctx.log().record("undo: refused at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                // A pull reads as a backup that is not whole.
+                if (auto pull = restored == 0 ? refusalForAPull(ctx, root) : std::nullopt) {
+                    return std::move(*pull);
+                }
+                // With one put back before it, the save loop takes that back.
+                const QString nothing = restored == 0 ? QStringLiteral(" Nothing was changed.") : keptNothing;
+                if (room) {
+                    return ChangeOutcome::failure(
+                        QStringLiteral("Undo Last Save needs about %1 MB free on the stick, and %2 MB are free.%3 Remove "
+                                       "files from the stick that aren't part of your music library, then press Undo Last "
+                                       "Save again.")
+                            .arg(tenthsOfMegabytes(room->needed, true), tenthsOfMegabytes(room->available, false), nothing));
+                }
+                return ChangeOutcome::failure(
+                    (restored == 0 ? QStringLiteral("Seabass can't read the backup of that save, so nothing was changed.")
+                                   : QStringLiteral("Seabass can't read the backup of that save.") + keptNothing)
+                    + QStringLiteral(" If you have a full backup of this stick, press Restore\u2026 in Manage Backups."));
             }
             return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
                                               .arg(it->id, QString::fromStdString(store.lastRestoreError()), keptNothing));

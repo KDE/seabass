@@ -209,6 +209,20 @@ public:
     // True when the last restore() failed and could not move every file
     // it had moved back where it was; lastRestoreError() names them.
     bool lastRestoreLeftFilesMoved() const { return m_lastRestoreLeftMoves; }
+    // Set when the last restore() refused, before it wrote anything, because
+    // the stick has not the room it needs.
+    struct ShortOfRoom
+    {
+        std::uint64_t needed = 0;
+        std::uint64_t available = 0;
+    };
+    const std::optional<ShortOfRoom> &lastRestoreShortOfRoom() const { return m_lastRestoreShortOfRoom; }
+    // True when it refused, before it wrote anything, because the backup
+    // itself does not read whole: its manifest or its archive.
+    bool lastRestoreBackupUnreadable() const { return m_lastRestoreBackupUnreadable; }
+    // Test seam: what restore() takes for the room on the stick; none (the
+    // default) has it measured.
+    static void setRoomForTesting(std::optional<std::uint64_t> available);
     // Files the record says the save made new, left by the last restore():
     // the one each took the place of is no longer where it was set aside.
     const std::vector<std::string> &lastRestoreKept() const { return m_lastRestoreKept; }
@@ -356,6 +370,8 @@ private:
     std::string m_lastRestoreError;
     std::optional<Unwritten> m_lastRestoreUnwritten;
     std::optional<StuckMove> m_lastRestoreStuckMove;
+    std::optional<ShortOfRoom> m_lastRestoreShortOfRoom;
+    bool m_lastRestoreBackupUnreadable = false;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;
     std::optional<std::string> m_lastPreRestoreId;

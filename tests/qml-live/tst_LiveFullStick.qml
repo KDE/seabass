@@ -211,7 +211,7 @@ TestCase {
         console.log("  catalogs still read: " + readBack.tracks.trackCount() + " tracks");
 
         if (undo.error.length > 0) {
-            verify(undo.error.indexOf("not enough space") >= 0 || undo.error.indexOf("could not write") >= 0
+            verify(undo.error.indexOf("MB free on the stick") >= 0 || undo.error.indexOf("could not write") >= 0
                    || undo.error.indexOf("could not keep a copy") >= 0,
                    "an undo that fails on a full stick says the stick is the problem: " + undo.error);
             verify(undo.error.indexOf("could not read") < 0 && undo.error.indexOf("damaged") < 0,

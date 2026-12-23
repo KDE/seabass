@@ -692,6 +692,12 @@ std::function<void(const std::string &, std::size_t)> &beforeRestoreMoveHook()
     return hook;
 }
 
+std::optional<std::uint64_t> &roomForTesting()
+{
+    static std::optional<std::uint64_t> room;
+    return room;
+}
+
 std::function<void(const std::string &)> &beforeRemovalHook()
 {
     static std::function<void(const std::string &)> hook;
@@ -773,6 +779,11 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
 }
 
 }  // namespace
+
+void FilesystemBackupStore::setRoomForTesting(std::optional<std::uint64_t> available)
+{
+    roomForTesting() = available;
+}
 
 void FilesystemBackupStore::setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook)
 {
@@ -1809,6 +1820,8 @@ bool FilesystemBackupStore::restore(const std::string &id)
     m_lastRestoreError.clear();
     m_lastRestoreUnwritten.reset();
     m_lastRestoreStuckMove.reset();
+    m_lastRestoreShortOfRoom.reset();
+    m_lastRestoreBackupUnreadable = false;
     m_lastArchiveRepair.clear();
     m_lastPreRestoreId.reset();
     m_lastRestoreMoves.clear();
@@ -1850,6 +1863,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // Restoring from the lines that did parse would put back fewer
         // files than were backed up, or put one back under a cut name.
         m_lastRestoreError = "the manifest of backup " + id + " is damaged";
+        m_lastRestoreBackupUnreadable = true;
         return false;
     }
 
@@ -1860,6 +1874,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // were never touched.
     OpenedArchive opened;
     if (!openArchive(dir, manifest.entries, &m_lastRestoreError, opened)) {
+        m_lastRestoreBackupUnreadable = true;
         return false;
     }
     m_lastArchiveRepair = opened.repair;
@@ -2011,7 +2026,11 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     for (const std::string &path : currentPaths) {
         measure(pathFromUtf8(path).parent_path());
     }
+    if (roomForTesting()) {
+        available = roomForTesting();
+    }
     if (available && *available < needed) {
+        m_lastRestoreShortOfRoom = {needed, *available};
         m_lastRestoreError = "not enough space on the stick to put " + std::to_string(manifest.entries.size()) +
                              " file(s) back: needs about " + megabytes(needed) + " MB, " + megabytes(*available) +
                              " MB free";
@@ -2020,6 +2039,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // Only now inflate every entry to check it: a record refused for space
     // (a large sync, on a USB 2 stick) is refused without that wait.
     if (!verifyArchive(manifest.entries, &m_lastRestoreError, opened)) {
+        m_lastRestoreBackupUnreadable = true;
         return false;
     }
     if (!currentPaths.empty() || !moves.empty()) {

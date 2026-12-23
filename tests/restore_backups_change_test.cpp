@@ -717,6 +717,46 @@ int main()
     }
     std::cout << "case 19 (a damaged list of pending deletions refuses the undo before it writes) OK\n";
 
+    // 20. No room for the undo: nothing is written, and the person is told
+    //     how much is needed and what to do about it (#428).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_no_room");
+        const SavedStick saved(scratch.path);
+        FilesystemBackupStore::setRoomForTesting(100 * 1024);
+        const SaveLoopResult result = runUndo(saved);
+        FilesystemBackupStore::setRoomForTesting(std::nullopt);
+        // 256 KB and 64 KB for the one file, and a few bytes.
+        if (result.error
+                != QStringLiteral("Undo Last Save needs about 0.4 MB free on the stick, and 0.0 MB are free. Nothing was "
+                                  "changed. Remove files from the stick that aren't part of your music library, then press "
+                                  "Undo Last Save again.")
+            || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after") {
+            std::cerr << "FAILED: an undo with no room: " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 20 (no room for the undo: how much, and what to do) OK\n";
+
+    // 21. The backup itself is damaged: the one restored first, and the one
+    //     after it, when what was put back is taken back.
+    for (const bool first : {true, false}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_backup");
+        const SavedStick saved(scratch.path);
+        const fs::path archive =
+            scratch.path / "Seabass" / "backups" / pathFromUtf8(first ? saved.anlzRecord : saved.pdbRecord) / "backup.zip";
+        write(archive, std::string(read(archive).size(), 'x'));
+        const SaveLoopResult result = runUndo(saved);
+        const QString expected =
+            (first ? QStringLiteral("Seabass can't read the backup of that save, so nothing was changed.")
+                   : QStringLiteral("Seabass can't read the backup of that save. Nothing it had restored was kept."))
+            + QStringLiteral(" If you have a full backup of this stick, press Restore\u2026 in Manage Backups.");
+        if (result.error != expected || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after") {
+            std::cerr << "FAILED: an undo from a damaged backup: " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 21 (a damaged backup: nothing changed, and what is left to do) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }
