@@ -115,8 +115,6 @@ int main(int argc, char **argv)
         LibraryEditSession *session = openOn(stick);
         assert(session->canUndo() && "an interrupted save offers Undo on the replug");
         assert(session->interruptedSave() && "and says it is one that did not finish");
-        assert(!session->interruptedUndoChecked()
-               && "found on the stick, nothing to compare it with: the page says so before the press (#413)");
         const auto &records = session->lastSaveBackups();
         assert(records.size() == 2);
         for (const UndoableBackup &record : records) {
@@ -126,7 +124,16 @@ int main(int argc, char **argv)
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->undoLastSave();
         assert(finished.wait(60000) && "the undo finishes");
-        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        QVariantMap summary = finished.takeFirst().at(0).toMap();
+        // Found on the stick, nothing proves the files are Seabass's own
+        // except those already as the undo ends on them: one question,
+        // then the undo (#413).
+        if (!summary.value("undoQuestion").toString().isEmpty()) {
+            assert(summary.value("undoQuestion").toString().contains("Seabass cannot tell whether a player or another program changed"));
+            session->undoLastSaveOverAsked();
+            assert(finished.wait(60000) && "the undo after the yes finishes");
+            summary = finished.takeFirst().at(0).toMap();
+        }
         assert(summary.value("error").toString().isEmpty());
         assert(read(stick.pdb) == "pdb before the save" && read(stick.anlz) == "anlz before the save");
         assert(!session->canUndo() && "the offer is gone once it is undone");

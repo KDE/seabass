@@ -211,6 +211,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalForAPull(SaveContext &
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContext &ctx) const
 {
     namespace fs = std::filesystem;
+    using infrastructure::UndoFingerprintKind;
     using infrastructure::UndoFingerprintVerdict;
     std::string stickRoot;
     for (const UndoableBackup &backup : m_backups) {
@@ -221,60 +222,86 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
             break;
         }
     }
-    // What the records say: the files the save backed up, those it noted
-    // absent before it (the only ones that may be absent now, besides one
-    // a move took away), and the records themselves, newest first.
+    // What the records say, oldest first: the files the save backed up,
+    // those it noted absent before it, and for each file the record the
+    // undo ends on (the oldest that names it).
     std::set<std::string> absentBefore;
-    std::vector<std::pair<std::string, std::string>> recordsNewestFirst;  // backupDir, id
-    for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
-        recordsNewestFirst.emplace_back(it->backupDir.toStdString(), it->id.toStdString());
-        infrastructure::backup::FilesystemBackupStore store(it->backupDir.toStdString());
+    std::map<std::string, std::size_t> endsOn;  // key -> index into m_backups
+    std::vector<std::string> files;
+    std::set<std::string> listed;
+    const auto take = [&](const std::string &file) {
+        if (!file.empty() && !file.ends_with("-shm") && listed.insert(application::normalizedPathKey(file)).second) {
+            files.push_back(file);
+        }
+    };
+    for (std::size_t r = 0; r < m_backups.size(); ++r) {
+        infrastructure::backup::FilesystemBackupStore store(m_backups[r].backupDir.toStdString());
         for (const application::BackupRecord &record : store.list()) {
-            if (record.id == it->id.toStdString()) {
-                for (const std::string &file : record.absentPaths) {
-                    absentBefore.insert(application::normalizedPathKey(file));
-                }
+            if (record.id != m_backups[r].id.toStdString()) {
+                continue;
+            }
+            for (const std::string &file : record.filePaths) {
+                endsOn.try_emplace(application::normalizedPathKey(file), r);
+                take(file);
+            }
+            for (const std::string &file : record.absentPaths) {
+                absentBefore.insert(application::normalizedPathKey(file));
+                take(file);
+            }
+            for (const auto &[from, to] : record.movedPaths) {
+                take(from);
+                take(to);
             }
         }
     }
-    std::map<std::string, infrastructure::StickDatabaseStamp::File> stamps;
-    for (const auto &[file, stamp] : m_cutOffStamps) {
-        stamps.emplace(application::normalizedPathKey(file), stamp);
+    // A database is its -wal and -journal too, whether a record names them
+    // or not: a player's commits may sit just there.
+    for (std::size_t i = 0, n = files.size(); i < n; ++i) {
+        if (!files[i].ends_with("-wal") && !files[i].ends_with("-journal")) {
+            take(files[i] + "-wal");
+            take(files[i] + "-journal");
+        }
     }
-    std::set<std::string> unknown;
-    for (const std::string &file : m_unknown) {
-        unknown.insert(application::normalizedPathKey(file));
-    }
-    const auto firstState = [&](const std::string &key, const fs::path &file) -> std::optional<UndoFingerprintVerdict> {
-        if (!m_after) {
+    // Each record opened once for the whole check.
+    std::vector<std::optional<infrastructure::backup::FilesystemBackupStore::BackedUpReader>> readers(m_backups.size());
+    const auto endBytesHash = [&](const std::string &key, const std::string &file) -> std::optional<std::string> {
+        const auto at = endsOn.find(key);
+        if (at == endsOn.end()) {
             return std::nullopt;
         }
-        const auto known = m_after->find(key);
-        if (known == m_after->end()) {
+        auto &reader = readers[at->second];
+        if (!reader) {
+            reader = infrastructure::backup::FilesystemBackupStore(m_backups[at->second].backupDir.toStdString())
+                         .backedUpReader(m_backups[at->second].id.toStdString());
+        }
+        const auto bytes = (*reader)(file);
+        if (!bytes) {
             return std::nullopt;
         }
-        return infrastructure::compareUndoFingerprintWithFile(known->second, file);
+        infrastructure::hashing::Sha256 sha;
+        sha.update(*bytes);
+        return infrastructure::hashing::toHex(sha.finish());
     };
-    const auto contains = [](const std::vector<std::string> *list, const std::string &whole) {
-        return list && std::find(list->begin(), list->end(), whole) != list->end();
-    };
-    const auto writesTo = [&](const std::string &key) -> const std::vector<std::string> * {
+    const auto wroteWhole = [&](const std::string &key, const std::string &whole) {
         const auto it = m_writes.wholes.find(key);
-        return it == m_writes.wholes.end() ? nullptr : &it->second;
+        return it != m_writes.wholes.end() && std::find(it->second.begin(), it->second.end(), whole) != it->second.end();
+    };
+    // A full fingerprint: of every byte, or of a song's ends with its time
+    // (and its whole hash once the time moved). A database's first page
+    // with its time proves nothing here.
+    const auto fullySame = [](const infrastructure::UndoFingerprint &known, const fs::path &file) {
+        return known.kind != UndoFingerprintKind::FirstPage && !known.changedSince
+               && infrastructure::compareUndoFingerprintWithFile(known, file) == UndoFingerprintVerdict::Same;
     };
 
-    QStringList changed;
     QStringList unreadable;
-    std::vector<std::string> ask;
+    UndoAsked ask;
+    std::set<std::string> knownChanged;  // asked keys marked changed for good
     std::vector<std::string> log;
-    const std::vector<std::string> files = recordFilesOf(m_backups);
     QElapsedTimer sinceSaid;
     sinceSaid.start();
     for (std::size_t i = 0; i < files.size(); ++i) {
         const std::string &file = files[i];
-        if (file.ends_with("-shm")) {
-            continue;
-        }
         if (ctx.cancel().cancelled()) {
             ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
             ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
@@ -289,159 +316,186 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
             sinceSaid.restart();
         }
         const std::string key = application::normalizedPathKey(file);
-        if (m_allowedOver.contains(key)) {
-            continue;
-        }
         const fs::path path = pathFromUtf8(file);
-        // As the last finished save, or the first half, left it.
-        const auto first = firstState(key, path);
-        if (first == UndoFingerprintVerdict::Same) {
-            continue;
+        const bool log_ = file.ends_with("-wal") || file.ends_with("-journal");
+        const infrastructure::UndoFingerprint *known = nullptr;
+        if (m_after) {
+            if (const auto it = m_after->find(key); it != m_after->end()) {
+                known = &it->second;
+            }
         }
-        if (first == UndoFingerprintVerdict::Unreadable) {
-            unreadable << whatTheFileIs(file, stickRoot);
-            log.push_back("unreadable " + file);
-            continue;
-        }
+        const bool marked = known && known->changedSince;
         std::error_code ec;
         const bool there = infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(path), ec);
-        if (ec) {
+        if (ec || infrastructure::unreadableForTesting(file)) {
             unreadable << whatTheFileIs(file, stickRoot);
             log.push_back("unreadable " + file);
             continue;
         }
-        bool own = false;
+        UndoAskedFile now;
+        now.present = there;
+        bool proven = false;
         if (!there) {
-            // Absent only where it can be: absent before the save (not
-            // made yet, or removed by the undo), or moved away.
-            own = absentBefore.contains(key);
+            // Absent where the records noted it absent before the save, or
+            // a move of Seabass's took it away; no log is no log.
+            proven = log_ || absentBefore.contains(key);
             for (const auto &[from, to] : m_writes.moves) {
-                own = own || application::normalizedPathKey(from) == key;
+                proven = proven || application::normalizedPathKey(from) == key;
             }
+        } else if (log_ && !infrastructure::sidecarHasContent(path)) {
+            proven = true;  // an empty log is none
         } else {
-            const std::optional<std::string> whole = infrastructure::undoWholeHashOfFile(path);
+            now.size = fs::file_size(infrastructure::longPathSafe(path), ec);
+            if (!ec) {
+                now.modified = fs::last_write_time(infrastructure::longPathSafe(path), ec);
+            }
+            if (ec) {
+                unreadable << whatTheFileIs(file, stickRoot);
+                log.push_back("unreadable " + file);
+                continue;
+            }
+            // As the last finished save left it, or a song a cut-off run
+            // copied, while its time stands: no read of the whole.
+            proven = known && fullySame(*known, path);
+            if (const auto it = m_writes.landed.find(key); !proven && it != m_writes.landed.end()) {
+                for (const auto &landed : it->second) {
+                    proven = proven || fullySame(landed, path);
+                }
+            }
+            if (!proven || marked) {
+                const auto whole = infrastructure::undoWholeHashOfFile(path);
+                if (!whole) {
+                    unreadable << whatTheFileIs(file, stickRoot);
+                    log.push_back("unreadable " + file);
+                    continue;
+                }
+                now.whole = *whole;
+                // Something Seabass wrote, whole; what the undo ends on
+                // (putting the same back loses nothing); moved there by a
+                // run from a name it wrote, or left there by the last
+                // finished save.
+                proven = proven || wroteWhole(key, *whole) || endBytesHash(key, file) == *whole;
+                for (const auto &[from, to] : m_writes.moves) {
+                    if (proven || application::normalizedPathKey(to) != key) {
+                        continue;
+                    }
+                    const std::string fromKey = application::normalizedPathKey(from);
+                    proven = wroteWhole(fromKey, *whole);
+                    if (!proven && m_after) {
+                        if (const auto atFrom = m_after->find(fromKey); atFrom != m_after->end()) {
+                            proven = fullySame(atFrom->second, path);
+                        }
+                    }
+                }
+            }
+        }
+        // A file known to have changed since is never proven, whatever it
+        // matches: the player's work may be in what it matches.
+        if (proven && !marked) {
+            continue;
+        }
+        if (marked) {
+            knownChanged.insert(key);
+        }
+        if (there && now.whole.empty()) {
+            const auto whole = infrastructure::undoWholeHashOfFile(path);
             if (!whole) {
                 unreadable << whatTheFileIs(file, stickRoot);
                 log.push_back("unreadable " + file);
                 continue;
             }
-            // Anything a cut-off run began to write there.
-            own = contains(writesTo(key), *whole);
-            // Moved there by a run: what was at the other end.
-            for (const auto &[from, to] : m_writes.moves) {
-                if (own || application::normalizedPathKey(to) != key) {
-                    continue;
-                }
-                const std::string fromKey = application::normalizedPathKey(from);
-                own = contains(writesTo(fromKey), *whole);
-                if (!own && m_after) {
-                    if (const auto atFrom = m_after->find(fromKey); atFrom != m_after->end()) {
-                        own = infrastructure::compareUndoFingerprintWithFile(atFrom->second, path)
-                              == UndoFingerprintVerdict::Same;
-                    }
-                }
-            }
-            // As one of the backups holds it: before a change of the save
-            // wrote it, or as the undo puts it back.
-            for (const auto &[dir, id] : recordsNewestFirst) {
-                if (own) {
-                    break;
-                }
-                const auto bytes = infrastructure::backup::FilesystemBackupStore(dir).backedUpBytes(id, file);
-                if (bytes) {
-                    infrastructure::hashing::Sha256 sha;
-                    sha.update(*bytes);
-                    own = infrastructure::hashing::toHex(sha.finish()) == *whole;
-                }
-            }
-            // A database SQLite wrote in place matches no write noted (one
-            // noted may be a put-back the pull stopped): Carry On's stamp
-            // of it, whose first 100 bytes hold its change counter.
-            if (!own && infrastructure::undoReadsBack(path)) {
-                if (const auto stamp = stamps.find(key); stamp != stamps.end()) {
-                    const auto now = infrastructure::StickDatabaseStamp::fileStamp(path, 100);
-                    own = now.headRead && now.present == stamp->second.present && now.size == stamp->second.size
-                          && now.head == stamp->second.head;
-                }
-            }
+            now.whole = *whole;
         }
-        // An empty log is none.
-        if (!own && there && (file.ends_with("-wal") || file.ends_with("-journal"))) {
-            std::error_code sizeEc;
-            own = fs::file_size(infrastructure::longPathSafe(path), sizeEc) == 0 && !sizeEc;
-        }
-        if (own) {
-            continue;
-        }
-        if (m_writes.inProgress.contains(key) || unknown.contains(key)) {
-            ask.push_back(file);
-            log.push_back("ask " + file);
-        } else {
-            changed << whatTheFileIs(file, stickRoot);
-            log.push_back("changed " + file);
-        }
+        ask.emplace(key, now);
+        log.push_back((marked ? "changed since " : "not proven ") + file);
     }
-    if (changed.isEmpty() && unreadable.isEmpty() && ask.empty()) {
+    if (unreadable.isEmpty() && ask.empty()) {
         return std::nullopt;
     }
     if (auto pull = refusalForAPull(ctx, stickRoot)) {
         return pull;
     }
+    const QString on = m_stickName.isEmpty() ? QStringLiteral("the stick") : m_stickName;
+    if (!unreadable.isEmpty()) {
+        std::string joined;
+        for (const std::string &line : log) {
+            joined += (joined.empty() ? "" : "; ") + line;
+        }
+        ctx.log().record("undo: refused after a cut-off run, a file could not be read: " + joined);
+        // The offer stays: nothing tells the stick changed.
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        return ChangeOutcome::failure(
+            QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2. Close any "
+                           "program that may have it open, then press Undo Last Save again. A file the stick's "
+                           "removal damaged may stay unreadable: if you have a full backup of this stick from "
+                           "before the save, you can restore it in Manage Backups.")
+                .arg(named(unreadable), on));
+    }
+    // The yes counts for the content it was given to, and only if nothing
+    // else came up since: asked again otherwise.
+    bool allAllowed = true;
+    for (const auto &[key, state] : ask) {
+        const auto allowed = m_allowedOver.find(key);
+        allAllowed = allAllowed && allowed != m_allowedOver.end() && allowed->second == state;
+    }
+    if (allAllowed) {
+        ctx.log().record("undo: after a cut-off run, goes on over " + std::to_string(ask.size())
+                         + " file(s) the person said yes to");
+        return std::nullopt;
+    }
     std::string joined;
     for (const std::string &line : log) {
         joined += (joined.empty() ? "" : "; ") + line;
     }
-    ctx.log().record("undo: refused after a cut-off run, the stick holds what is not Seabass's: " + joined);
-    const QString on = m_stickName.isEmpty() ? QStringLiteral("the stick") : m_stickName;
-    const QString backupHelp = QStringLiteral(
-        "If you have a full backup of this stick from before the save, you can restore it in Manage Backups.");
-    // The offer stays in every case: the stick holds part of a save or of
-    // an undo, and taking the offer away would leave no way back in
-    // Seabass.
-    ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
-    if (!changed.isEmpty()) {
-        bool plural = false;
-        const QString what = named(changed, &plural);
-        return ChangeOutcome::failure(
-            (m_undoCutOff
-                 ? QStringLiteral("Undo Last Save did not restore anything more: it stopped halfway before, so the "
-                                  "stick is partly undone, and since then %1 on %2 %3 changed. Undoing would throw "
-                                  "that away. %4")
-                 : QStringLiteral("Undo Last Save did not restore anything: the save that did not finish is only "
-                                  "partly on the stick, and since then %1 on %2 %3 changed. Undoing would throw that "
-                                  "away. %4"))
-                .arg(what, on, plural ? QStringLiteral("have") : QStringLiteral("has"), backupHelp));
+    ctx.log().record("undo: asks after a cut-off run: " + joined);
+    // What is shown: a library once, however many of its files; songs and
+    // other files by name.
+    QStringList changedThings;
+    QStringList unknownThings;
+    for (const std::string &file : files) {
+        const std::string key = application::normalizedPathKey(file);
+        if (!ask.contains(key)) {
+            continue;
+        }
+        const QString thing = whatTheFileIs(file, stickRoot);
+        QStringList &into = knownChanged.contains(key) ? changedThings : unknownThings;
+        if (!changedThings.contains(thing) && !into.contains(thing)) {
+            into << thing;
+        }
+        if (knownChanged.contains(key)) {
+            unknownThings.removeAll(thing);
+        }
     }
-    if (!unreadable.isEmpty()) {
-        return ChangeOutcome::failure(
-            QStringLiteral("Undo Last Save did not restore anything: Seabass could not read %1 on %2 to check that "
-                           "nothing was written to it since that save. Close any program that may have it open, then "
-                           "press Undo Last Save again.")
-                .arg(named(unreadable), on));
+    const auto list = [](const QStringList &things) {
+        if (things.size() == 1) {
+            return things.first();
+        }
+        if (things.size() <= 3) {
+            return QStringLiteral("%1 and %2").arg(things.mid(0, things.size() - 1).join(QStringLiteral(", ")), things.last());
+        }
+        return QStringLiteral("%1, %2, %3 and %4 more").arg(things[0], things[1], things[2]).arg(things.size() - 3);
+    };
+    const QString since = m_undoCutOff ? QStringLiteral("Undo Last Save stopped halfway")
+                                       : QStringLiteral("the save that did not finish");
+    QStringList sentences;
+    if (!changedThings.isEmpty()) {
+        QString sentence = QStringLiteral("%1 on %2 %3 changed since %4, by a player or another program.")
+                               .arg(list(changedThings), on,
+                                    changedThings.size() == 1 ? QStringLiteral("has") : QStringLiteral("have"), since);
+        sentence[0] = sentence[0].toUpper();
+        sentences << sentence;
     }
-    // The question: the files by their place on the stick, a few of them.
-    QStringList shown;
-    for (std::size_t i = 0; i < ask.size() && i < 3; ++i) {
-        shown << whatTheFileIs(ask[i], stickRoot, true).mid(QStringLiteral("the file ").size());
+    if (!unknownThings.isEmpty()) {
+        sentences << QStringLiteral("Seabass cannot tell whether a player or another program changed %1 on %2 since %3.")
+                         .arg(list(unknownThings), on, since);
     }
-    QString which = ask.size() == 1 ? QStringLiteral("The file %1").arg(shown.first())
-                    : ask.size() <= 3
-                        ? QStringLiteral("The files %1 and %2").arg(shown.mid(0, shown.size() - 1).join(QStringLiteral(", ")), shown.last())
-                        : QStringLiteral("%1 files, among them %2,").arg(ask.size()).arg(shown.join(QStringLiteral(", ")));
-    std::vector<std::string> keys;
-    for (const std::string &file : ask) {
-        keys.push_back(application::normalizedPathKey(file));
-    }
-    ctx.setUndoAsk(std::move(keys));
+    const bool one = changedThings.size() + unknownThings.size() == 1;
+    sentences << QStringLiteral("Undo Last Save puts %1 back as %2 before that save, and such changes would be lost.")
+                     .arg(one ? QStringLiteral("it") : QStringLiteral("them"),
+                          one ? QStringLiteral("it was") : QStringLiteral("they were"));
+    ctx.setUndoAsk(std::move(ask));
     ctx.setUndoRefusal(SaveContext::UndoRefusal::AskFirst);
-    return ChangeOutcome::failure(
-        QStringLiteral("%1 on %2 %3 being written when the stick was taken out, and Seabass cannot match what %4 now "
-                       "with what it wrote. Undo Last Save can put %5 back as %6 before the save, with the rest of "
-                       "it. Anything else written to %5 since is then lost.")
-            .arg(which, on, ask.size() == 1 ? QStringLiteral("was") : QStringLiteral("were"),
-                 ask.size() == 1 ? QStringLiteral("it holds") : QStringLiteral("they hold"),
-                 ask.size() == 1 ? QStringLiteral("it") : QStringLiteral("them"),
-                 ask.size() == 1 ? QStringLiteral("it was") : QStringLiteral("they were")));
+    return ChangeOutcome::failure(sentences.join(QLatin1Char(' ')));
 }
 
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveContext &ctx) const
@@ -449,7 +503,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     if (m_cutOffMode) {
         return refusalAfterCutOff(ctx);
     }
-    if (!m_after && m_cutOffStamps.empty()) {
+    if (!m_after) {
         return std::nullopt;
     }
     std::string stickRoot;
@@ -468,8 +522,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     // Every file the undo would restore, remove or move back, as the
     // records name it. One the save left no fingerprint for refuses as
     // "cannot tell". Analysis files are read whole: cues live in them.
-    // Not for the undo of a save that did not finish (no `m_after`).
-    const std::vector<std::string> files = m_after ? recordFilesOf(m_backups) : std::vector<std::string>{};
+    const std::vector<std::string> files = recordFilesOf(m_backups);
     QElapsedTimer sinceSaid;
     sinceSaid.start();
     for (std::size_t i = 0; i < files.size(); ++i) {
@@ -508,25 +561,6 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
             unreadable << whatTheFileIs(file, stickRoot);
             log.push_back("unreadable " + file);
             break;
-        }
-    }
-    // A save that did not finish has no fingerprints: the stamps Carry On
-    // took of its files as the save last saw them stand in (present, size
-    // and first 100 bytes). Their time is not compared: a time zone shift
-    // must not refuse, and with the rest the same, whether the content
-    // changed cannot be told from a stamp.
-    for (const auto &[file, then] : m_cutOffStamps) {
-        auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
-        // An empty log is none, as Carry On stamps it.
-        if (now.present && now.size == 0 && (file.ends_with("-wal") || file.ends_with("-journal"))) {
-            now = {};
-        }
-        if (!now.headRead || infrastructure::unreadableForTesting(file)) {
-            unreadable << whatTheFileIs(file, stickRoot);
-            log.push_back("unreadable " + file);
-        } else if (now.present != then.present || now.size != then.size || now.head != then.head) {
-            changed << whatTheFileIs(file, stickRoot);
-            log.push_back("changed " + file);
         }
     }
     if (changed.isEmpty() && cannotTell.isEmpty() && unreadable.isEmpty()) {

@@ -44,7 +44,6 @@ TestCase {
             signal lockRefused(var holder)
             property bool interruptedSave: false
             property bool saveFinishesInterruptedFirst: false
-            property bool interruptedUndoChecked: false
             function save() { calls.push("save"); }
             function confirmCarryOn() { calls.push("confirmCarryOn"); }
             function saveInBackground() { calls.push("saveInBackground"); }
@@ -285,15 +284,16 @@ TestCase {
         tryCompare(summary, "opened", false);
     }
 
-    // Undo Last Save after a cut-off run asks about a file it cannot match
-    // (#413): the question, not the summary; No puts nothing back, yes
-    // undoes over it.
+    // Undo Last Save after a cut-off run asks about what it cannot prove
+    // is Seabass's own (#413): the question, not the summary; No puts
+    // nothing back, yes undoes over it.
     function test_theUndoQuestionPutsBackOnlyAfterAYes() {
         const t = makeHost();
-        const question = "The file PIONEER/rekordbox/export.pdb on USB Stick A3 was being written when the stick was "
-                         + "taken out, and Seabass cannot match what it holds now with what it wrote. Undo Last Save "
-                         + "can put it back as it was before the save, with the rest of it. Anything else written to "
-                         + "it since is then lost.";
+        const question = "The rekordbox library on USB Stick A3 has changed since the save that did not finish, by a "
+                         + "player or another program. Seabass cannot tell whether a player or another program changed "
+                         + "the Engine library, the file Contents/Artist/Track one.mp3, the file Contents/Artist/Track "
+                         + "two.mp3 and 2 more on USB Stick A3 since the save that did not finish. Undo Last Save puts "
+                         + "them back as they were before that save, and such changes would be lost.";
         const asked = {written: 0, total: 1, unit: "undo steps", verb: "written", undo: true, cancelled: false,
                        error: question, undoQuestion: question};
         t.session.saveFinished(asked);
@@ -718,16 +718,10 @@ TestCase {
         compare(banner.visible, false);
         session.interruptedSave = true;
         tryCompare(banner, "visible", true);
-        // Found on the stick, nothing tells whether a player wrote to it
-        // since (#413): said before the press. Seen cut off here, the undo
-        // checks, and the sentence goes.
+        // No warning before the press any more (#413): the undo asks
+        // about whatever it cannot prove is Seabass's own.
         const words = findByObjectName(host, "interruptedSaveText");
-        const warning = "If the stick was used in a player or another program since, undoing also takes back what "
-            + "they wrote to these files.";
-        verify(words.text.indexOf(warning) >= 0, words.text);
-        session.interruptedUndoChecked = true;
-        verify(words.text.indexOf(warning) < 0, words.text);
-        session.interruptedUndoChecked = false;
+        verify(words.text.indexOf("If the stick was used in a player") < 0, words.text);
         var button = findByObjectName(host, "undoInterruptedSaveButton");
         compare(button.text, "Undo Last Save");
         button.clicked();

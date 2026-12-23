@@ -231,8 +231,8 @@ public:
     // stick would take both. Empty (the default) does nothing.
     static void setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook);
     // Test seams around settling a database's sidecars before its restored
-    // bytes take its name (#413): `during` runs once the database is
-    // noted as changing, before SQLite opens it (a pull then); `after`
+    // bytes take its name (#413): `during` runs before SQLite opens it
+    // (a pull then); `after`
     // once it is settled, before the restored bytes are written; with
     // `fails` the settling refuses, as SQLite or a missing SQLCipher would.
     static void setSettleHooksForTesting(std::function<void(const std::string &db)> during,
@@ -256,11 +256,13 @@ public:
     // For an undo that restores several records and must not start on the
     // first unless every one of them is there.
     bool isRestorable(const std::string &id) const;
-    // The bytes record `id` holds of `file` (a path as restore() would put
-    // it back), read without writing anything; nullopt when it holds none
-    // or cannot be read (#413: a file still as it was backed up is one of
-    // the states a save cut off can have left it in).
-    std::optional<std::string> backedUpBytes(const std::string &id, const std::string &file) const;
+    // Record `id`, opened once (#413): the reader answers the bytes it
+    // holds of a file (a path as restore() would put it back), nullopt
+    // when it holds none or cannot be read. Nothing is written.
+    using BackedUpReader = std::function<std::optional<std::string>(const std::string &file)>;
+    BackedUpReader backedUpReader(const std::string &id) const;
+    // How many records backedUpReader() opened in this process (tests).
+    static std::size_t backedUpOpeningsForTesting();
     // The identity written into the record `id` when it was made
     // (BackupRecord::identity); empty when it has none (made before 1.1)
     // or is not there.

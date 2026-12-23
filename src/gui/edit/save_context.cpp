@@ -112,15 +112,9 @@ public:
         }
         return kept;
     }
-    void replacing(const std::string &path) override { m_ctx.noteWriteReplacing(path); }
-    void settled(const std::string &path, const std::string &whole) override
-    {
-        m_ctx.noteWriteBegun(path, whole);
-        m_ctx.noteWriteLanded(path);
-    }
+    void settled(const std::string &path, const std::string &whole) override { m_ctx.noteWriteBegun(path, whole); }
     void landed(const std::string &path, const std::string &digest) override
     {
-        m_ctx.noteWriteLanded(path);
         const std::size_t bar = digest.find('|');
         if (bar != std::string::npos) {
             m_ctx.noteWrittenFile(path, digest.substr(0, bar), digest.substr(bar + 1));
@@ -147,6 +141,22 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
     }
     const std::string key = application::normalizedPathKey(path);
     const std::lock_guard<std::mutex> guard(m_writtenLock);
+    // A song copied (or any file written) is content of Seabass's own for
+    // an undo after a cut-off run (#413); not what a rollback puts back,
+    // which may be anyone's.
+    if (!infrastructure::puttingBackOnThisThread()) {
+        m_cutOffWrites.wholes[key].push_back(whole);
+        if (!ec && !ends.empty()) {
+            infrastructure::UndoFingerprint landed;
+            landed.present = true;
+            landed.kind = infrastructure::UndoFingerprintKind::Ends;
+            landed.size = written.size;
+            landed.modified = written.modified;
+            landed.content = ends;
+            landed.whole = whole;
+            m_cutOffWrites.landed[key].push_back(std::move(landed));
+        }
+    }
     if (ec) {
         m_written.erase(key);
         return;
@@ -156,22 +166,14 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
 
 void SaveContext::noteWriteBegun(const std::string &path, const std::string &whole)
 {
+    // What a rollback puts back may be anyone's bytes (after a yes to the
+    // undo's question): never noted as Seabass's own (#413).
+    if (infrastructure::puttingBackOnThisThread()) {
+        return;
+    }
     const std::string key = application::normalizedPathKey(path);
     const std::lock_guard<std::mutex> guard(m_writtenLock);
     m_cutOffWrites.wholes[key].push_back(whole);
-    m_cutOffWrites.paths.emplace(key, path);
-}
-
-void SaveContext::noteWriteReplacing(const std::string &path)
-{
-    const std::lock_guard<std::mutex> guard(m_writtenLock);
-    m_cutOffWrites.inProgress.insert(application::normalizedPathKey(path));
-}
-
-void SaveContext::noteWriteLanded(const std::string &path)
-{
-    const std::lock_guard<std::mutex> guard(m_writtenLock);
-    m_cutOffWrites.inProgress.erase(application::normalizedPathKey(path));
 }
 
 CutOffWrites SaveContext::cutOffWrites() const
@@ -1563,12 +1565,25 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
 void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label)
 {
     joinUndoCopy();
-    forgetWrittenFile(from);
-    forgetWrittenFile(to);
     {
+        // What this save wrote at the old name goes along to the new one.
         const std::lock_guard<std::mutex> guard(m_writtenLock);
         m_cutOffWrites.moves.emplace_back(from, to);
+        const std::string fromKey = application::normalizedPathKey(from);
+        const std::string toKey = application::normalizedPathKey(to);
+        if (const auto it = m_cutOffWrites.wholes.find(fromKey); it != m_cutOffWrites.wholes.end()) {
+            const std::vector<std::string> wholes = it->second;
+            auto &into = m_cutOffWrites.wholes[toKey];
+            into.insert(into.end(), wholes.begin(), wholes.end());
+        }
+        if (const auto it = m_cutOffWrites.landed.find(fromKey); it != m_cutOffWrites.landed.end()) {
+            const std::vector<infrastructure::UndoFingerprint> landed = it->second;
+            auto &into = m_cutOffWrites.landed[toKey];
+            into.insert(into.end(), landed.begin(), landed.end());
+        }
     }
+    forgetWrittenFile(from);
+    forgetWrittenFile(to);
     std::error_code sizeEc;
     const std::uintmax_t size = fs::file_size(pathFromUtf8(from), sizeEc);
     if (sizeEc) {
@@ -1978,8 +1993,10 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
             if (it == m_checkBeforeWriting.end()) {
                 continue;
             }
+            // Only a change marks it: a file that cannot be read just now,
+            // or one nothing vouches for, is no proof of anyone's work.
             if (infrastructure::compareUndoFingerprintWithFile(it->second, pathFromUtf8(name))
-                != infrastructure::UndoFingerprintVerdict::Same) {
+                == infrastructure::UndoFingerprintVerdict::Changed) {
                 m_changedBeforeWriting.insert(it->first);
                 if (hasStick()) {
                     log().record("save: " + name + " changed since the save Carry On finishes; Undo Last Save will "

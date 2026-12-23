@@ -2178,7 +2178,15 @@ int main(int argc, char **argv)
             later->undoLastSave();
             waitForSave(undone, later);
             assert(undone.count() == 1);
-            const QVariantMap summary = undone.takeFirst().at(0).toMap();
+            QVariantMap summary = undone.takeFirst().at(0).toMap();
+            // Found after a restart, nothing proves the files are
+            // Seabass's own: one question, answered yes (#413).
+            if (!summary.value("undoQuestion").toString().isEmpty()) {
+                later->undoLastSaveOverAsked();
+                waitForSave(undone, later);
+                assert(undone.count() == 1);
+                summary = undone.takeFirst().at(0).toMap();
+            }
             if (!summary.value("error").toString().isEmpty()) {
                 std::cerr << "case 28: the undo failed: " << summary.value("error").toString().toStdString() << "\n";
                 return 1;
@@ -2248,7 +2256,15 @@ int main(int argc, char **argv)
             QSignalSpy undone(again, &LibraryEditSession::saveFinished);
             again->undoLastSave();
             waitForSave(undone, again);
-            assert(undone.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+            QVariantMap summary = undone.takeFirst().at(0).toMap();
+            // The file the cut-off save wrote, changed since ("half"):
+            // asked about, answered yes (#413).
+            if (!summary.value("undoQuestion").toString().isEmpty()) {
+                again->undoLastSaveOverAsked();
+                waitForSave(undone, again);
+                summary = undone.takeFirst().at(0).toMap();
+            }
+            assert(summary.value("error").toString().isEmpty());
             assert(!again->canUndo() && !again->interruptedSave());
         }
         std::ifstream in(file, std::ios::binary);
@@ -2292,6 +2308,13 @@ int main(int argc, char **argv)
         }
         session->undoLastSave();
         waitForSave(finished, session);
+        // The change wrote its file outside Seabass's durable writes, so
+        // nothing proves it is Seabass's own: asked, answered yes (#413).
+        if (!finished.isEmpty() && !finished.first().at(0).toMap().value("undoQuestion").toString().isEmpty()) {
+            finished.clear();
+            session->undoLastSaveOverAsked();
+            waitForSave(finished, session);
+        }
         std::ifstream in(file, std::ios::binary);
         assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
         std::cout << "case 30 (an exception out of the save loop keeps the undo) OK\n";

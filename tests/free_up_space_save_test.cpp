@@ -507,7 +507,13 @@ int main(int argc, char **argv)
         check(session->canUndo(), "6: the earlier save can be undone");
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->undoLastSave();
-        const QVariantMap undone = waitForSave(finished);
+        QVariantMap undone = waitForSave(finished);
+        // Found after a restart, nothing proves the files are Seabass's
+        // own: one question, answered yes (#413).
+        if (!undone.value("undoQuestion").toString().isEmpty()) {
+            session->undoLastSaveOverAsked();
+            undone = waitForSave(finished);
+        }
         check(undone.value("error").toString().isEmpty(), "6: the undo ran: " + undone.value("error").toString().toStdString());
         check(readText(other) == "the other file, as backed up", "6: the other file comes back byte for byte");
         check(readText(stayRecord) == "record bb, as backed up" && fs::exists(stayEntry),

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -1412,8 +1413,6 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
     if (pulled()) {
         return false;
     }
-    // From here SQLite writes into the database in place: a pull may tear it.
-    infrastructure::noteChangingInPlace(pathToUtf8(target));
     if (settleHooks().during) {
         settleHooks().during(pathToUtf8(target));
     }
@@ -1819,29 +1818,56 @@ bool FilesystemBackupStore::isRestorable(const std::string &id) const
            && fs::is_regular_file(dir / ArchiveFileName, ec);
 }
 
-std::optional<std::string> FilesystemBackupStore::backedUpBytes(const std::string &id, const std::string &file) const
+namespace
 {
+std::atomic<std::size_t> backedUpOpenings{0};
+}
+
+std::size_t FilesystemBackupStore::backedUpOpeningsForTesting()
+{
+    return backedUpOpenings.load();
+}
+
+FilesystemBackupStore::BackedUpReader FilesystemBackupStore::backedUpReader(const std::string &id) const
+{
+    struct Opened
+    {
+        Manifest manifest;
+        OpenedArchive archive;
+        std::map<std::string, std::size_t> byKey;  // normalized path key -> manifest index
+        bool open = false;
+    };
+    auto opened = std::make_shared<Opened>();
+    ++backedUpOpenings;
     try {
         const fs::path dir = recordDirFor(m_baseDirectory, id);
-        const Manifest manifest = readManifest(dir);
-        if (!manifest.readable || !isKnownManifestVersion(manifest.version)) {
-            return std::nullopt;
-        }
-        const std::string wanted = application::normalizedPathKey(file);
-        for (std::size_t i = 0; i < manifest.entries.size(); ++i) {
-            if (application::normalizedPathKey(pathToUtf8(resolveRecordedPath(manifest.entries[i].second))) != wanted) {
-                continue;
+        opened->manifest = readManifest(dir);
+        std::string failure;
+        if (opened->manifest.readable && isKnownManifestVersion(opened->manifest.version)
+            && openArchive(dir, opened->manifest.entries, &failure, opened->archive)) {
+            for (std::size_t i = 0; i < opened->manifest.entries.size(); ++i) {
+                opened->byKey.emplace(
+                    application::normalizedPathKey(pathToUtf8(resolveRecordedPath(opened->manifest.entries[i].second))), i);
             }
-            OpenedArchive opened;
-            std::string failure;
-            if (!openArchive(dir, manifest.entries, &failure, opened)) {
-                return std::nullopt;
-            }
-            return opened.reader->readEntryToString(opened.indexes[i]);
+            opened->open = true;
         }
     } catch (const std::exception &) {
+        opened->open = false;
     }
-    return std::nullopt;
+    return [opened](const std::string &file) -> std::optional<std::string> {
+        if (!opened->open) {
+            return std::nullopt;
+        }
+        const auto it = opened->byKey.find(application::normalizedPathKey(file));
+        if (it == opened->byKey.end()) {
+            return std::nullopt;
+        }
+        try {
+            return opened->archive.reader->readEntryToString(opened->archive.indexes[it->second]);
+        } catch (const std::exception &) {
+            return std::nullopt;
+        }
+    };
 }
 
 bool FilesystemBackupStore::restore(const std::string &id)

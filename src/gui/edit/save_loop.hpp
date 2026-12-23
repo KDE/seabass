@@ -33,7 +33,7 @@ struct SaveLoopResult
     bool undoCannotCheck = false;
     // SaveContext::undoAsk(): the undo asks before it goes on over these
     // files (their keys); its error is the question.
-    std::vector<std::string> undoAsk;
+    UndoAsked undoAsk;
     // A finished save: every file its records name (backed up, created,
     // moved), as the save left it (#413).
     gui::UndoFingerprints afterFingerprints;

@@ -171,8 +171,6 @@ public:
     // The write observer's: `path` is about to get bytes of this whole
     // SHA-256, and has got them (CutOffWrites, #413).
     void noteWriteBegun(const std::string &path, const std::string &whole);
-    void noteWriteLanded(const std::string &path);
-    void noteWriteReplacing(const std::string &path);
     CutOffWrites cutOffWrites() const;
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
     std::optional<WrittenFile> writtenFile(const std::string &path) const;
@@ -583,8 +581,8 @@ public:
     // only after a yes (#413).
     enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
-    void setUndoAsk(std::vector<std::string> keys) { m_undoAsk = std::move(keys); }
-    const std::vector<std::string> &undoAsk() const { return m_undoAsk; }
+    void setUndoAsk(UndoAsked asked) { m_undoAsk = std::move(asked); }
+    const UndoAsked &undoAsk() const { return m_undoAsk; }
     UndoRefusal undoRefusal() const { return m_undoRefusal; }
     // Closes every writer, then puts every file this save wrote back as it
     // was before the save: the copy the first change to protect it took. A
@@ -956,7 +954,7 @@ private:
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
-    std::vector<std::string> m_undoAsk;
+    UndoAsked m_undoAsk;
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
     // Engine databases this save may write in place. Noted when the save

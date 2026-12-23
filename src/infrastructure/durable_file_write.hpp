@@ -76,9 +76,7 @@ void noteDeviceWriteError(const std::filesystem::path &path, const std::error_co
 void noteDurableWriteLanded(const std::string &path) noexcept;
 
 // Tests: the errno a write or a flush of `path` fails with, 0 for none.
-// Replace: the written temp about to take the file's name (its path the
-// file's), the one step that touches the file itself.
-enum class DurableStep { Write, Flush, Replace };
+enum class DurableStep { Write, Flush };
 using DurableStepFailureForTests = std::function<int(const std::string &path, DurableStep step)>;
 void setDurableStepFailureForTests(DurableStepFailureForTests failure);
 
@@ -256,9 +254,6 @@ public:
     virtual std::string digest(const std::string &path, std::string_view data) = 0;
     // Once `path` holds those bytes at its name.
     virtual void landed(const std::string &path, const std::string &digest) = 0;
-    // As the written temp is about to take `path`'s name: from here until
-    // landed(), a pull may leave the file in neither state.
-    virtual void replacing(const std::string &path) { (void)path; }
     // `path` was changed in place, not through a durable write (SQLite
     // settling a database's sidecars into it), and now holds bytes of
     // this whole SHA-256 (hex).
@@ -270,11 +265,10 @@ public:
 };
 
 // For a change made in place, outside the durable writes: tells this
-// thread's observer, if any, that `path` is about to change and may be
-// torn by a pull, and then what it holds. observingDurableWrites() says
-// whether anyone listens (the hash is not worth reading otherwise).
+// thread's observer, if any, what `path` holds now.
+// observingDurableWrites() says whether anyone listens (the hash is not
+// worth reading otherwise).
 bool observingDurableWrites();
-void noteChangingInPlace(const std::string &path);
 void noteSettledInPlace(const std::string &path, const std::string &whole);
 
 // While it lives, `observer` is told this thread's durable writes.

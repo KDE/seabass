@@ -444,6 +444,13 @@ void interruptedCase(const fs::path &fixture)
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSave();
     waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    // Found after a restart, nothing proves the files are Seabass's own:
+    // one question, answered yes (#413).
+    if (!session->lastSummary().value("undoQuestion").toString().isEmpty()) {
+        finished.clear();
+        session->undoLastSaveOverAsked();
+        waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    }
     assert(session->lastSummary().value("error").toString().isEmpty());
     invalidate(stick);
 

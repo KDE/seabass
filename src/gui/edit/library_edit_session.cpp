@@ -203,7 +203,6 @@ void LibraryEditSession::adoptInterruptedSave()
     }
     m_lastBackups = std::move(found);
     m_undoFingerprints.clear();
-    m_cutOffStampsKept.reset();
     m_cutOffWrites = {};
     m_interruptedSave = true;
     emit canUndoChanged();
@@ -228,7 +227,6 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
     }
     m_lastBackups = std::move(kept->backups);
     m_undoFingerprints = std::move(kept->fingerprints);
-    m_cutOffStampsKept.reset();
     m_cutOffWrites = {};
     m_interruptedSave = kept->interrupted;
     emit canUndoChanged();
@@ -1853,14 +1851,6 @@ void LibraryEditSession::onSaveFinished()
         m_cutOff.reset();
         m_carryOnKept.clear();
     }
-    // The kept stamps describe the stick only until something more is
-    // written to it, or the undo they were for is no longer on offer. An
-    // undo of that save cut off keeps them: a file it did not get to is
-    // still as the save left it, one of the states that undo compares
-    // with (#413).
-    if (!m_interruptedSave || m_cutOff || ((madeBackups || result.unfinished) && !m_savingUndo)) {
-        m_cutOffStampsKept.reset();
-    }
     emit canUndoChanged();
 
     // The undo asks before it goes on over files it cannot match (#413):
@@ -2312,7 +2302,6 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_carryOnKept.clear();
         m_lastBackups.clear();
         m_undoFingerprints.clear();
-        m_cutOffStampsKept.reset();
         m_interruptedSave = false;
         emit canUndoChanged();
         m_carryOnNote = QStringLiteral("The save that did not finish had already been dealt with elsewhere, so "
@@ -2334,7 +2323,6 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         m_carryOnKept.clear();
         m_lastBackups.clear();
         m_undoFingerprints.clear();
-        m_cutOffStampsKept.reset();
         m_interruptedSave = false;
         emit canUndoChanged();
         endCarryOn(changedSinceText(), false, false);
@@ -2615,11 +2603,8 @@ void LibraryEditSession::discard()
     bool hadChanges = !m_changes.empty();
     m_changes.clear();
     // Nothing left to carry on with: what the cut-off save wrote stays,
-    // and Undo Last Save takes it back, compared with its stamps.
+    // and Undo Last Save takes it back.
     if (m_cutOff) {
-        if (m_interruptedSave) {
-            m_cutOffStampsKept = std::move(m_cutOff->stamps);
-        }
         m_cutOff.reset();
         m_carryOnKept.clear();
         emit canUndoChanged();
@@ -2661,7 +2646,7 @@ void LibraryEditSession::undoLastSaveOverAsked()
     if (m_undoAsked.empty()) {
         return;
     }
-    m_undoAllowedOver = std::set<std::string>(m_undoAsked.begin(), m_undoAsked.end());
+    m_undoAllowedOver = m_undoAsked;
     undoLastSave();
 }
 
@@ -2674,7 +2659,7 @@ void LibraryEditSession::declineUndoQuestion()
 void LibraryEditSession::undoLastSave()
 {
     // A yes to the question counts for this press only.
-    std::set<std::string> allowedOver = std::exchange(m_undoAllowedOver, {});
+    UndoAsked allowedOver = std::exchange(m_undoAllowedOver, {});
     if (m_writing || m_lastBackups.empty()) {
         return;
     }
@@ -2685,27 +2670,15 @@ void LibraryEditSession::undoLastSave()
     if (dirty()) {
         return;
     }
-    // A save that did not finish has no fingerprints (nothing vouches
-    // for how it left the stick): one this session saw cut off is
-    // compared with the stamps Carry On took of its files as it last saw
-    // them. One found on the stick, after a restart, is not compared: the
-    // page says so before the press (interruptedUndoChecked()).
-    //
-    // After a run cut off in this session (a save, or this undo pulled
-    // halfway), every file is compared with all the states that are
-    // Seabass's own (RestoreBackupsChange::compareAfterCutOff()).
-    const bool checked = interruptedUndoChecked();
+    // After a run cut off by a pull (a save, this undo, or a save found
+    // interrupted on the stick after a restart), nothing refuses for a
+    // file's content: what is proven Seabass's own passes, the rest is
+    // asked about in one question (RestoreBackupsChange::compareAfterCutOff()).
     auto restore = std::make_unique<RestoreBackupsChange>(
-        m_lastBackups,
-        !m_interruptedSave || checked ? std::optional<UndoFingerprints>(m_undoFingerprints) : std::nullopt,
+        m_lastBackups, std::optional<UndoFingerprints>(m_undoFingerprints),
         m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel);
-    if (m_interruptedSave && checked) {
-        const CarryOnStamps *stamps = m_cutOff ? &m_cutOff->stamps : m_cutOffStampsKept ? &*m_cutOffStampsKept : nullptr;
-        if (stamps) {
-            restore->compareWithCutOffStamps(stamps->known);
-        }
-        restore->compareAfterCutOff(m_cutOffWrites, stamps ? stamps->unknown : std::vector<std::string>{},
-                                    m_undoWasCutOff);
+    if (m_interruptedSave) {
+        restore->compareAfterCutOff(m_cutOffWrites, m_undoWasCutOff);
         restore->allowOver(std::move(allowedOver));
     }
     m_undoAsked.clear();
