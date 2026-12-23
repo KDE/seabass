@@ -27,6 +27,7 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/log_bytes.hpp"
 #include "domain/import_field_checks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -3809,16 +3810,7 @@ std::optional<std::uint64_t> OneLibraryCueWriter::foldLogOf(const std::string &d
     } catch (const std::exception &) {
         // Cannot even open it: the measurement below still says what is left.
     }
-    const fs::path wal = pathFromUtf8(dbPath + "-wal");
-    const Looked log = lookAt(wal);
-    if (log.notThere()) {
-        return 0;  // one file again
-    }
-    if (!log.isFile()) {
-        return std::nullopt;  // a folder in its place has a size of 0 on Windows (#415)
-    }
-    const std::uintmax_t left = fs::file_size(wal, ec);
-    return ec ? std::optional<std::uint64_t>{} : std::optional<std::uint64_t>{left};
+    return logBytes(pathFromUtf8(dbPath + "-wal"));
 }
 
 void OneLibraryCueWriter::finishWriting()
@@ -3874,18 +3866,9 @@ void OneLibraryCueWriter::finishWriting()
     // on a device that is gone.
     std::error_code dbEc;
     const bool dbThere = fs::is_regular_file(m_dbFile, dbEc) && !dbEc;
-    // Known only when it is cleanly gone or a file that gives its size:
-    // Windows gives a folder in its place a size of 0 (#415).
-    const Looked log = lookAt(wal);
-    bool known = log.notThere();
-    std::uintmax_t remaining = 0;
-    if (log.isFile()) {
-        remaining = fs::file_size(wal, ec);
-        known = !ec;
-        if (ec) {
-            remaining = 0;  // file_size's failure value is uintmax_t(-1), not a byte count
-        }
-    }
+    const std::optional<std::uintmax_t> left = logBytes(wal);
+    const bool known = left.has_value();
+    const std::uintmax_t remaining = left.value_or(0);
     if (dbThere && known && remaining == 0) {
         // The library is one file again. A -wal that is simply gone is the
         // ordinary outcome, not a fault: the close folded it.

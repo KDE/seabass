@@ -14,6 +14,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/own_folder.hpp"
+#include "infrastructure/paths/log_bytes.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -169,18 +170,7 @@ void FormatWriteSession::noteItemApplied()
 
 std::optional<std::uintmax_t> FormatWriteSession::walBytesOf(const std::string &dbFile)
 {
-    const fs::path wal = pathFromUtf8(dbFile + "-wal");
-    const infrastructure::Looked looked = infrastructure::lookAt(wal);
-    if (looked.notThere()) {
-        return std::optional<std::uintmax_t>(0);
-    }
-    // A folder in its place is no log, and Windows gives it a size of 0 (#415).
-    if (!looked.isFile()) {
-        return std::nullopt;
-    }
-    std::error_code ec;
-    const auto size = fs::file_size(wal, ec);
-    return ec ? std::nullopt : std::optional<std::uintmax_t>(size);
+    return infrastructure::logBytes(pathFromUtf8(dbFile + "-wal"));
 }
 
 bool FormatWriteSession::isOneFile(const std::string &format, const std::string &dbFile)
@@ -267,7 +257,15 @@ void FormatWriteSession::commit(bool ok)
         }
         // Nothing may have written the live database meanwhile; a log
         // beside it now is rows the copy would bury.
-        if (walBytesOf(m_dbFile) != std::optional<std::uintmax_t>(0)) {
+        const auto live = walBytesOf(m_dbFile);
+        if (!live) {
+            m_ctx.log().record(m_label + ": could not look at the log beside the stick's exportLibrary.db; not "
+                                         "committing the onelibrary scratch copy over it");
+            throw std::runtime_error(m_label + ": Seabass could not tell whether the OneLibrary database on the stick "
+                                               "has a write-ahead log (" + m_dbFile + "-wal), so the scratch-built "
+                                               "copy was not put over it. Check the stick, then save again.");
+        }
+        if (*live != 0) {
             m_ctx.log().record(m_label + ": the stick's exportLibrary.db has a log beside it; not committing the "
                                          "onelibrary scratch copy over it");
             throw std::runtime_error(m_label + ": the OneLibrary database on the stick changed during the save, so "

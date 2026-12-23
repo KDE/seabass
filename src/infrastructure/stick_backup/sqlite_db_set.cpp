@@ -7,6 +7,7 @@
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 #include "infrastructure/stick_backup/file_entry_source.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/log_bytes.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -163,37 +164,9 @@ bool absenceIsCertain(const std::error_code &ec)
 namespace
 {
 
-// Asks about a -wal or -journal, and asks again while the answer is
-// "access denied". On Windows a file deleted while somebody still has it
-// open stays in the directory until the last handle closes, and until
-// then every stat and open of it is refused with access denied rather
-// than "not there". A rollback journal is deleted by every commit, so a
-// set being written answers that way for a moment, over and over, and
-// the moment ends in one of the two answers the callers know: gone, or
-// the next transaction's journal. Asked once, it read as a set that
-// could not be read: 9 to 20 of 400 captures of a database being written
-// (backup_database_capture_test case 4c on Windows, 2026-11-18).
-// A sidecar that is refused for longer than this is refused for real,
-// and the answer stays the error it was. 63 ms in all.
-template <typename Ask>
-auto askSidecar(std::error_code &ec, Ask ask)
-{
-    auto answer = ask(ec);
-    for (const int waitMs : {1, 2, 4, 8, 16, 32}) {
-        // Refused, or (MinGW) seen by Windows after the library said gone:
-        // a name in the middle of changing, so asked again (#217).
-        if (ec != std::errc::permission_denied && ec != std::errc::resource_unavailable_try_again) {
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
-        answer = ask(ec);
-    }
-    return answer;
-}
-
 bool sidecarIsThere(const fs::path &sidecar, std::error_code &ec)
 {
-    return askSidecar(ec, [&sidecar](std::error_code &asked) {
+    return askAgainWhileRefused(ec, [&sidecar](std::error_code &asked) {
         const bool there = fs::is_regular_file(sidecar, asked);
         absenceAsWindowsSaysIt(sidecar, asked);
         return there;
@@ -202,7 +175,7 @@ bool sidecarIsThere(const fs::path &sidecar, std::error_code &ec)
 
 std::uintmax_t sidecarSize(const fs::path &sidecar, std::error_code &ec)
 {
-    return askSidecar(ec, [&sidecar](std::error_code &asked) {
+    return askAgainWhileRefused(ec, [&sidecar](std::error_code &asked) {
         const std::uintmax_t size = fs::file_size(sidecar, asked);
         absenceAsWindowsSaysIt(sidecar, asked);
         return size;
@@ -211,7 +184,7 @@ std::uintmax_t sidecarSize(const fs::path &sidecar, std::error_code &ec)
 
 // What listing a set learned about its sidecars.
 //
-// Refused is "access denied" that outlasted askSidecar's waiting. On
+// Refused is "access denied" that outlasted askAgainWhileRefused's waiting. On
 // Windows that is still a file on its way out, held open a little longer
 // by whoever else has a handle on it -- a virus scanner, an indexer, a
 // slow machine -- and so still the writer. It is not a set that cannot
