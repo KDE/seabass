@@ -15,9 +15,11 @@
 // (writeProgressChanged, progressChanged, stateChanged, ...) starts the
 // quiet clock again, and the wait fails only after the object has said
 // nothing for the whole quiet window, five minutes (twenty on Windows),
-// well past any disk stall seen. A total cap of four quiet windows ends
-// a job that keeps talking but never finishes. A real hang still fails
-// within the quiet window.
+// well past any disk stall seen. A total cap of three quiet windows (two
+// on Windows) ends a job that keeps talking but never finishes. A real hang
+// still fails within the quiet window. ctest's TIMEOUT for the tests that
+// wait here has to be longer than the cap, or the test is ended before it
+// can say what it waited for (CMakeLists.txt, the TIMEOUT block).
 
 #include "wait_until.hpp"
 
@@ -57,10 +59,11 @@ bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
     // A Windows Debug build imports and analyses several times slower
     // than Linux (#208).
     constexpr qint64 quietMs = 20 * 60 * 1000;
+    constexpr qint64 totalMs = 2 * quietMs;
 #else
     constexpr qint64 quietMs = 5 * 60 * 1000;
+    constexpr qint64 totalMs = 3 * quietMs;
 #endif
-    constexpr qint64 totalMs = 4 * quietMs;
     QElapsedTimer sinceStart;
     QElapsedTimer sinceHeard;
     sinceStart.start();

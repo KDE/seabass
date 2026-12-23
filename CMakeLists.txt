@@ -5281,10 +5281,10 @@ if(TARGET seabass_edit)
         Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     add_test(NAME playlist_refresh_after_save_test COMMAND playlist_refresh_after_save_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
-    # A refresh or prefetch that never ends would hang it: bounded like the
-    # other prefetch tests (it takes seconds).
+    # A refresh or prefetch that never ends would hang it; its TIMEOUT is with
+    # the other users of tests/progress_wait.hpp, near the end of this file.
     set_tests_properties(playlist_refresh_after_save_test PROPERTIES
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 1200)
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
     # AddCueController's staged cues keyed by format, library and id.
     add_executable(add_cue_pending_test
@@ -5728,11 +5728,12 @@ if(TARGET seabass_edit)
         # 1004, 1868 and 1178 s in this order, so 3600 s there (#208). On
         # miro (Linux, no optimization, 2026-12-17) under ctest -j8 they took
         # 525, 345, past 600 and 351 s; the third takes 421 to 428 s alone.
-        # 600 s left too little room, so 1200 s.
+        # 600 s left too little room, and a wait that never ends says so
+        # after fifteen minutes (tests/progress_wait.hpp), so 1500 s.
         if(WIN32)
             set(_seabass_kept_rules_timeout 3600)
         else()
-            set(_seabass_kept_rules_timeout 1200)
+            set(_seabass_kept_rules_timeout 1500)
         endif()
         foreach(_kept_group "1" "2,3,4,5,6,7,8,9,10,11" "13,14,19,20,25,27" "15,16,17,18,21,22,23,24,26,12")
             string(REPLACE "," "_" _kept_name "${_kept_group}")
@@ -9177,8 +9178,8 @@ foreach(_seabass_test IN ITEMS
         async_request_exit_test backup_advisor_controller_test backup_restore_test
         cleanup_prune_stale_backups_test cover_cache_test cue_alignment_locked_test
         damaged_analysis_view_test damaged_audio_view_test drive_refresh_hung_test
-        edit_session_registry_test engine_update_role_test export_sync_seabass_analysis_again_test
-        export_sync_seabass_analysis_test health_unchecked_file_test health_unreadable_entry_test
+        edit_session_registry_test engine_update_role_test health_unchecked_file_test
+        health_unreadable_entry_test
         latest_answer_test library_catalog_cache_test library_edit_lock_store_test
         main_thread_shared_test media_controller_hung_stick_test metadata_backup_controller_test
         metadata_restore_controller_test metadata_restore_lost_files_test mix_fit_controller_test
@@ -9188,12 +9189,29 @@ foreach(_seabass_test IN ITEMS
         restore_carry_on_test save_activity_test stick_backup_interrupted_test
         stick_backup_name_test stick_backup_result_warnings_test stick_backup_same_library_test
         stick_backup_swapped_test stick_jobs_test stick_write_errors_test
-        sync_unsupported_schema_test track_edit_controller_test)
+        sync_unsupported_schema_test)
     if(TEST ${_seabass_test})
         set_tests_properties(${_seabass_test} PROPERTIES TIMEOUT 1200)
     endif()
 endforeach()
-# The same for the programs that run one ctest per case.
+# waitFor() of tests/progress_wait.hpp gives a job that goes on telling of
+# itself fifteen minutes in all, forty on Windows: longer for its users.
+# (track_import_controller_test and kept_analysis_rules_test have theirs where
+# they are registered.)
+if(WIN32)
+    set(_seabass_progress_wait_timeout 3600)
+else()
+    set(_seabass_progress_wait_timeout 1500)
+endif()
+foreach(_seabass_test IN ITEMS
+        export_sync_seabass_analysis_again_test export_sync_seabass_analysis_test
+        original_analysis_restore_test original_analysis_track_restore_test
+        playlist_refresh_after_save_test track_edit_controller_test)
+    if(TEST ${_seabass_test})
+        set_tests_properties(${_seabass_test} PROPERTIES TIMEOUT ${_seabass_progress_wait_timeout})
+    endif()
+endforeach()
+# The same as the first list for the programs that run one ctest per case.
 foreach(_seabass_test IN LISTS _seabass_all_tests)
     if(_seabass_test MATCHES "^(analysis_workflows_|cue_alignment_placement_|cue_offset_repair_|cue_origins_|onelibrary_row_writes_|session_reattach_|sync_scan_progress_|testshark_t73_)")
         set_tests_properties(${_seabass_test} PROPERTIES TIMEOUT 1200)
