@@ -1179,13 +1179,31 @@ struct JudgedTracksChild
     domain::UnsureTracksChild child;
 };
 
+// A playlist of Engine's this save gives other titles, what it holds along.
+struct EngineTitlesChange
+{
+    std::vector<std::string> from;
+    std::vector<std::string> to;
+    // `titles` as they are once it is done.
+    std::vector<std::string> after(std::vector<std::string> titles) const
+    {
+        if (titles.size() >= from.size() && std::equal(from.begin(), from.end(), titles.begin())) {
+            titles.erase(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(from.size()));
+            titles.insert(titles.begin(), to.begin(), to.end());
+        }
+        return titles;
+    }
+};
+
 // The paired child of `pair`'s folder under another name, judged by the
 // scan's rule from the save's files; nothing when it has its name, or is
-// not in its folder.
+// not in its folder. With `engineEdit`, Engine's playlists as that leaves
+// them.
 std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std::string &engine,
                                                     const domain::PlaylistTracksChild &pair,
                                                     const std::vector<PioneerPlaylistNode> &tree,
-                                                    const std::function<std::vector<std::string>(std::int64_t)> &filesOf)
+                                                    const std::function<std::vector<std::string>(std::int64_t)> &filesOf,
+                                                    const EngineTitlesChange *engineEdit = nullptr)
 {
     const auto nodeOf = [&](std::int64_t id) -> const PioneerPlaylistNode * {
         const auto n = std::find_if(tree.begin(), tree.end(), [id](const auto &t) { return t.id == id; });
@@ -1210,7 +1228,12 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     const auto readFor = session ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading;
     std::vector<domain::EngineListAt> lists;
     for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
-        lists.push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
+        if (engineEdit && !list.titles.empty()) {
+            const auto titles = engineEdit->after(list.titles);
+            lists.push_back({list.id, joinedTitles(titles), titles.back()});
+        } else {
+            lists.push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
+        }
     }
     infrastructure::engine::EngineTrackFileIndex index(root, engine, readFor);
     // Each file once, as the scan counts them.
@@ -1246,6 +1269,85 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     judged.child = {pair.format, folderPath, folder->name, childPath, child->name, pair.enginePath, judged.verdict.why,
                     renamed.engineNow, renamed.anotherAtFolder, renamed.engineAtChild, renamed.engineAtChildDiffers};
     return judged;
+}
+
+// A folder of one Pioneer library that this save moves or renames: that
+// library's tree as it is and as it will be, and the folder's id with those
+// of the folders in it.
+struct FolderEdit
+{
+    std::string format;
+    std::vector<PioneerPlaylistNode> before;
+    std::vector<PioneerPlaylistNode> after;
+    std::set<std::int64_t> folders;
+    std::function<std::vector<std::string>(std::int64_t)> filesOf;
+};
+
+// #411: of the pairings of those folders, the ones whose child Seabass
+// cannot tell, and the Engine path each is to name afterwards. Dropping
+// one would settle that unasked, and the child would then pass for a
+// playlist of its own. A child is judged where its folder will be, with the
+// path the pairing has: not to be told there either, it keeps that path.
+// Where nothing would speak for it any more, it would pass for a playlist
+// of the user's, so the path is the folder's new one.
+std::map<std::pair<std::string, std::int64_t>, std::string>
+unclearTracksChildren(SaveContext &ctx, const std::string &engine, const domain::PlaylistTracksChildren &pairs,
+                      const std::vector<FolderEdit> &edits, const EngineTitlesChange *engineEdit = nullptr)
+{
+    const auto editOf = [&](const domain::PlaylistTracksChild &pair) -> const FolderEdit * {
+        const auto edit = std::find_if(edits.begin(), edits.end(), [&](const FolderEdit &e) {
+            return e.format == pair.format && e.folders.contains(pair.folderId);
+        });
+        return edit == edits.end() ? nullptr : &*edit;
+    };
+    const auto pathIn = [](const std::vector<PioneerPlaylistNode> &tree, std::int64_t folderId) {
+        for (const auto &[node, path] : spelledPaths(tree)) {
+            if (node.id == folderId) {
+                return path;
+            }
+        }
+        return std::string();
+    };
+    // With the path it is to name, empty where that stays.
+    std::vector<std::pair<const domain::PlaylistTracksChild *, std::string>> found;
+    std::map<std::pair<std::string, std::int64_t>, std::string> unclear;
+    for (const auto &pair : pairs) {
+        const FolderEdit *edit = editOf(pair);
+        if (!edit) {
+            continue;
+        }
+        const auto now = judgeTracksChildOf(ctx, engine, pair, edit->before, edit->filesOf);
+        if (now && now->verdict.is == domain::TracksChildIs::NotOurs) {
+            continue;
+        }
+        // Own by its name now, it may be left with the folder's old one.
+        const auto there = judgeTracksChildOf(ctx, engine, pair, edit->after, edit->filesOf, engineEdit);
+        const bool nothingSaysSo = there && there->verdict.is == domain::TracksChildIs::NotOurs;
+        if (nothingSaysSo || (now && now->verdict.is == domain::TracksChildIs::Unsure)) {
+            const std::string to = nothingSaysSo ? pathIn(edit->after, pair.folderId) : std::string();
+            found.emplace_back(&pair, to);
+            unclear.emplace(std::pair{pair.format, pair.folderId}, to.empty() ? pair.enginePath : to);
+        }
+    }
+    // The folder's child in the other Pioneer library keeps its pairing too,
+    // with the same path. Alone without one it would pass for a playlist of
+    // its own, and be made a second time beside the unclear child. It is the
+    // one paired with the same path. One with only the same id may be another
+    // folder's (the two get a new Engine library's ids one by one): it keeps
+    // the path it has.
+    for (const auto &pair : pairs) {
+        if (!editOf(pair) || unclear.contains({pair.format, pair.folderId})) {
+            continue;
+        }
+        for (const auto &[other, to] : found) {
+            const bool samePath = other->enginePath == pair.enginePath;
+            if (samePath || other->engineId == pair.engineId) {
+                std::string &path = unclear.try_emplace({pair.format, pair.folderId}, pair.enginePath).first->second;
+                path = samePath && !to.empty() ? to : path;
+            }
+        }
+    }
+    return unclear;
 }
 
 bool hasEngineDatabase(const std::string &engine)
@@ -4216,9 +4318,10 @@ QStringList RenamePlaylistChange::formatsTouched() const
 std::vector<BackupTarget> RenamePlaylistChange::filesToBackup(SaveContext &) const
 {
     auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RenameLabel, /*writesMarks=*/true);
-    // #361: a pairing's Engine path follows Engine's rename; the file is
-    // only ever changed then, never made.
-    if (m_libraries.contains(QStringLiteral("engine")) && !m_pioneerRoot.isEmpty()
+    // #361: a pairing's Engine path follows Engine's rename, and a folder's
+    // where its child cannot be told (#411); the file is only ever changed
+    // then, never made.
+    if ((m_folder || m_libraries.contains(QStringLiteral("engine"))) && !m_pioneerRoot.isEmpty()
         && std::filesystem::exists(
             infrastructure::paths::stickPlaylistTracksChildren(pathFromUtf8(stickRootOfPioneer(m_pioneerRoot))))) {
         targets.push_back(tracksChildrenBackup(m_pioneerRoot, RenameLabel));
@@ -4254,7 +4357,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     {
         bool write = false;
         std::string renamed;
-        std::vector<std::string> titles;  // OneLibrary: which playlist it is
+        std::vector<std::string> titles;  // OneLibrary, Engine: which playlist it is
         // Engine: `renamed` as titles, top level first (#324).
         std::vector<std::string> renamedTitles;
         uint32_t pdbId = 0;
@@ -4370,6 +4473,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 // guessed from the string (#324).
             } else if (atOld == 1) {
                 engineTitles = infrastructure::engine::enginePlaylistTitlesOfId(root, engineIds.front());
+                enginePlan.titles = engineTitles;
                 enginePlan.renamedTitles = engineTitles;
                 enginePlan.renamedTitles.back() = m_newName;
                 enginePlan.id = engineIds.front();
@@ -4462,6 +4566,51 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             oneLibraryPlan.tracksChildId =
                 tracksChildToRename("onelibrary", sharedOneLibraryWriter(ctx, pioneer).playlistTree(), oneLibraryPlan.id);
         }
+        // #411: as for a folder moved: the pairings whose child cannot be told
+        // once the folder has its new name take that path. Asked before the
+        // first write.
+        bool childrenFollow = false;
+        if (m_folder && children && hasEngineDatabase(m_enginePath.toStdString())) {
+            const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
+            std::vector<FolderEdit> edits;
+            const auto edit = [&](const char *format, std::int64_t folderId, std::int64_t childId,
+                                  std::vector<PioneerPlaylistNode> tree,
+                                  std::function<std::vector<std::string>(std::int64_t)> filesOf) {
+                FolderEdit made{format, tree, std::move(tree), {folderId}, std::move(filesOf)};
+                for (auto &node : made.after) {
+                    node.name = node.id == folderId ? m_newName : childId != 0 && node.id == childId ? newChildName : node.name;
+                }
+                for (bool more = true; more;) {
+                    more = false;
+                    for (const auto &node : made.before) {
+                        more = (made.folders.contains(node.parentId) && made.folders.insert(node.id).second) || more;
+                    }
+                }
+                edits.push_back(std::move(made));
+            };
+            if (pdbPlan.write) {
+                const auto &rows =
+                    sharedPdbRows(ctx, sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel));
+                edit("rekordbox", pdbPlan.pdbId, pdbPlan.tracksChildId, pioneerTreeOf(rows.playlistTree()),
+                     [&rows, stickRoot](std::int64_t id) {
+                         return pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(id));
+                     });
+            }
+            if (oneLibraryPlan.write) {
+                auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+                edit("onelibrary", oneLibraryPlan.id, oneLibraryPlan.tracksChildId, pioneerTreeOf(writer.playlistTree()),
+                     [&writer, stickRoot](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); });
+            }
+            const EngineTitlesChange engineEdit{enginePlan.titles, enginePlan.renamedTitles};
+            const auto unclear = unclearTracksChildren(ctx, m_enginePath.toStdString(), children->pairs, edits,
+                                                       enginePlan.write ? &engineEdit : nullptr);
+            for (auto &p : children->pairs) {
+                if (const auto to = unclear.find({p.format, p.folderId}); to != unclear.end() && p.enginePath != to->second) {
+                    p.enginePath = to->second;
+                    childrenFollow = true;
+                }
+            }
+        }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -4523,7 +4672,6 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                     // By the Engine playlist each pairing names: the one
                     // renamed, or one in it, takes its path now. Never by
                     // spelling: a top-level "Box/x" is not in "Box" (#324).
-                    bool followed = false;
                     for (auto &p : children->pairs) {
                         std::vector<std::string> now;
                         try {
@@ -4535,16 +4683,15 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                             && std::equal(enginePlan.renamedTitles.begin(), enginePlan.renamedTitles.end(), now.begin())
                             && p.enginePath != joinedTitles(now)) {
                             p.enginePath = joinedTitles(now);
-                            followed = true;
+                            childrenFollow = true;
                         }
-                    }
-                    if (followed) {
-                        ctx.log().record("playlist-rename: \"" + m_playlist
-                                         + "\" pairing with its Engine playlist follows it");
-                        stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
                     }
                 }
             }
+        }
+        if (childrenFollow) {
+            ctx.log().record("playlist-rename: \"" + m_playlist + "\" pairing with its Engine playlist follows it");
+            stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
@@ -5164,21 +5311,14 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        // #411: the folders moved whose child Seabass cannot tell. Dropping
-        // their pairing would settle that unasked, and the child would
-        // then pass for a playlist of its own: they keep it.
-        std::set<std::pair<std::string, std::int64_t>> unclear;
+        // #411: the folders moved whose child Seabass cannot tell keep their
+        // pairing, with the path here.
+        std::map<std::pair<std::string, std::int64_t>, std::string> unclear;
         // #412: the folders that land where Engine has the playlist they are
         // paired with, and that path: they stand for it still, and the
         // pairing goes along. By the id AND the place, or by the path the
         // pairing was made for (a folder put back).
         std::map<std::pair<std::string, std::int64_t>, std::string> landed;
-        // #411: of the unclear ones, those whose pairing's path goes along,
-        // and where to. A child is judged where its folder will be, with the
-        // path the pairing has: not to be told there either, it keeps that
-        // path. Where nothing would speak for it any more, it would pass for
-        // a playlist of the user's, so the path is the folder's new one.
-        std::map<std::pair<std::string, std::int64_t>, std::string> along;
         std::string oldPath;
         for (const auto &t : m_playlist) {
             oldPath += (oldPath.empty() ? "" : "/") + t;
@@ -5234,63 +5374,30 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                     }
                 }
             };
-            const auto ask = [&](const char *format, const MovePlan &plan, const std::vector<PioneerPlaylistNode> &tree,
-                                 const std::function<std::vector<std::string>(std::int64_t)> &filesOf) {
+            std::vector<FolderEdit> edits;
+            const auto edit = [&](const char *format, const MovePlan &plan, const std::vector<PioneerPlaylistNode> &tree,
+                                  std::function<std::vector<std::string>(std::int64_t)> filesOf) {
                 std::vector<PioneerPlaylistNode> after = tree;
                 for (auto &node : after) {
                     node.parentId = node.id == plan.id ? plan.parentId : node.parentId;
                 }
-                for (const auto &pair : children->pairs) {
-                    if (pair.format != format || plan.subtree.count(pair.folderId) == 0) {
-                        continue;
-                    }
-                    const auto now = judgeTracksChildOf(ctx, engine, pair, tree, filesOf);
-                    if (!now || now->verdict.is != domain::TracksChildIs::Unsure) {
-                        continue;
-                    }
-                    unclear.insert({pair.format, pair.folderId});
-                    const auto there = judgeTracksChildOf(ctx, engine, pair, after, filesOf);
-                    if (there && there->verdict.is == domain::TracksChildIs::NotOurs) {
-                        along.emplace(std::pair{pair.format, pair.folderId}, newPathOf(tree, pair.folderId));
-                    }
-                }
+                edits.push_back({format, tree, std::move(after), plan.subtree, std::move(filesOf)});
             };
             if (pdbPlan.write) {
                 const auto &rows =
                     sharedPdbRows(ctx, sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel));
                 land("rekordbox", pdbPlan, pioneerTreeOf(rows.playlistTree()));
-                ask("rekordbox", pdbPlan, pioneerTreeOf(rows.playlistTree()), [&](std::int64_t id) {
+                edit("rekordbox", pdbPlan, pioneerTreeOf(rows.playlistTree()), [&rows, stickRoot](std::int64_t id) {
                     return pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(id));
                 });
             }
             if (oneLibraryPlan.write) {
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
                 land("onelibrary", oneLibraryPlan, pioneerTreeOf(writer.playlistTree()));
-                ask("onelibrary", oneLibraryPlan, pioneerTreeOf(writer.playlistTree()),
-                    [&](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); });
+                edit("onelibrary", oneLibraryPlan, pioneerTreeOf(writer.playlistTree()),
+                     [&writer, stickRoot](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); });
             }
-            // #411: the folder's child in the other Pioneer library keeps its
-            // pairing too, with the same path. Alone without one it would
-            // pass for a playlist of its own, and be made a second time beside
-            // the unclear child. The other's is the one with Engine's id or
-            // its path: the two get a new Engine library's ids one by one.
-            const auto unclearNow = unclear;
-            for (const auto &pair : children->pairs) {
-                const MovePlan &plan = pair.format == "rekordbox" ? pdbPlan : oneLibraryPlan;
-                if (unclearNow.contains({pair.format, pair.folderId}) || !plan.write || plan.subtree.count(pair.folderId) == 0) {
-                    continue;
-                }
-                for (const auto &other : children->pairs) {
-                    if (!unclearNow.contains({other.format, other.folderId})
-                        || (other.engineId != pair.engineId && other.enginePath != pair.enginePath)) {
-                        continue;
-                    }
-                    unclear.insert({pair.format, pair.folderId});
-                    if (const auto to = along.find({other.format, other.folderId}); to != along.end()) {
-                        along.emplace(std::pair{pair.format, pair.folderId}, to->second);
-                    }
-                }
-            }
+            unclear = unclearTracksChildren(ctx, engine, children->pairs, edits);
         }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
@@ -5364,8 +5471,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             for (auto &p : children->pairs) {
                 if (const auto at = landed.find({p.format, p.folderId}); at != landed.end()) {
                     p.enginePath = at->second;
-                } else if (const auto to = along.find({p.format, p.folderId});
-                           to != along.end()) {
+                } else if (const auto to = unclear.find({p.format, p.folderId}); to != unclear.end()) {
                     p.enginePath = to->second;
                 }
             }

@@ -200,11 +200,13 @@ inline TracksChildVerdict judgeRenamedTracksChild(const RenamedTracksChild &chil
     if (!child.engineAtPath) {
         return {TracksChildIs::Unsure, child.engineNow.empty() ? TracksChildUnsure::EngineGone : TracksChildUnsure::Moved};
     }
-    if (child.tracks > 0 && child.inEngineAtPath == child.tracks) {
-        return {TracksChildIs::Own};
-    }
+    // Before its tracks: while the paired playlist is somewhere else, the one
+    // at the path is another, however many of them it holds.
     if (child.engineElsewhere) {
         return {TracksChildIs::Unsure, TracksChildUnsure::Moved};
+    }
+    if (child.tracks > 0 && child.inEngineAtPath == child.tracks) {
+        return {TracksChildIs::Own};
     }
     return {TracksChildIs::Unsure, child.tracks == 0 ? TracksChildUnsure::NoTracks : TracksChildUnsure::ForeignTracks};
 }
