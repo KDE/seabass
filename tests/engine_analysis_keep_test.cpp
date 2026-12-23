@@ -46,6 +46,8 @@
 //    overview file or beat data that does not decode is still unreadable.
 // 14. An overview file that cannot be looked at is not taken for absent:
 //    a copy and a restore fail naming it, the row and the entry left alone.
+// 15. A kept entry that cannot be read now is not a damaged one to clear:
+//    Let the Player Analyse Again marks the row and leaves the file.
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
@@ -1311,6 +1313,21 @@ int main(int argc, char **argv)
         check(fs::is_symlink(file), what + "the file is left as it is");
         check(store.find("k13").status == (atRestore ? Status::Found : Status::None), what + "the entry as it was");
         check(columns() == columnsBefore, what + "the row as it was");
+    }
+
+    // 15. A kept entry that cannot be looked at, at Let the Player Analyse Again.
+    {
+        const Stick stick = freshStick("unlookable-entry");
+        StickKeptEngineAnalysisStore store(stick.root);
+        auto writer = writerFor(stick, store);
+        const fs::path file = infrastructure::local::keptEngineAnalysisFile(stick.root, "k13");
+        fs::create_directories(file.parent_path());
+        if (testing::makeUnlookable(file)) {
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13", false);
+            check(r.outcome == LetPlayerAnalyseResult::Outcome::Marked && !r.clearedDamagedEntry,
+                  "15. the row is marked, nothing called cleared");
+            check(fs::is_symlink(file), "15. what is under the entry's name is left");
+        }
     }
 
     if (failures > 0) {

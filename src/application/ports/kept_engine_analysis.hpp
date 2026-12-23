@@ -116,6 +116,9 @@ struct KeptEngineAnalysisLookup
     Status status = Status::None;
     KeptEngineAnalysis entry;
     std::string error;
+    // Damaged only because the file could not be read now: it may be whole,
+    // so it is never cleared away.
+    bool unread = false;
 };
 
 // Where the kept analyses live (infrastructure/local/kept_engine_analysis_file.hpp

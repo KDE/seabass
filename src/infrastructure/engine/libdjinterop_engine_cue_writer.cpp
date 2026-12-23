@@ -2576,8 +2576,11 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
     // whether or not the row is analysed: on a row whose flag is down over
     // the player's waveform it is what keeps a completion from keeping it.
     const auto dropDamaged = [&]() {
-        if (m_keptStore && !keepKey.empty()
-            && m_keptStore->find(keepKey).status == application::KeptEngineAnalysisLookup::Status::Damaged) {
+        if (!m_keptStore || keepKey.empty()) {
+            return;
+        }
+        const application::KeptEngineAnalysisLookup found = m_keptStore->find(keepKey);
+        if (found.status == application::KeptEngineAnalysisLookup::Status::Damaged && !found.unread) {
             result.clearedDamagedEntry = true;
             if (!previewOnly) {
                 m_keptStore->drop(keepKey);

@@ -9,8 +9,6 @@
 #include <charconv>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -24,6 +22,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -463,30 +462,32 @@ KeptEngineAnalysisLookup StickKeptEngineAnalysisStore::find(const std::string &p
         out.error = name + ": " + why;
         return out;
     };
+    const auto unread = [&](const std::string &why) {
+        damaged(why);
+        out.unread = true;
+        return out;
+    };
     std::error_code ec;
     const bool exists = fs::exists(file, ec);
     if (ec) {
-        return damaged("cannot be looked at (" + ec.message() + ")");
+        return unread("cannot be looked at (" + ec.message() + ")");
     }
     if (!exists) {
         return out;
     }
     const std::uintmax_t size = fs::file_size(file, ec);
     if (ec) {
-        return damaged("cannot be read (" + ec.message() + ")");
+        return unread("cannot be read (" + ec.message() + ")");
     }
     if (size > MaxBytes) {
         return damaged("is " + std::to_string(size) + " bytes, far more than an entry holds");
     }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return damaged("cannot be opened");
+    std::string problem;
+    const std::optional<std::string> text = readWholeFile(file, &problem);
+    if (!text) {
+        return unread(problem);
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return damaged("cannot be read");
-    }
-    out = parseKeptEngineAnalysis(text);
+    out = parseKeptEngineAnalysis(*text);
     if (out.status == KeptEngineAnalysisLookup::Status::Damaged) {
         out.error = name + ": " + out.error;
         return out;
