@@ -314,6 +314,9 @@ int main(int argc, char **argv)
         wal += "-wal";
         fs::create_symlink(wal.filename(), wal);
         check(verdictOf(after, file) == Verdict::Unreadable, "13: a -wal that does not answer: unreadable");
+        fs::remove(wal);
+        fs::create_directory(wal);
+        check(verdictOf(after, file) == Verdict::Unreadable, "13: a folder where the -wal goes is not an empty log");
         std::cout << "case 13 (a file that does not answer: unreadable) OK\n";
     }
 

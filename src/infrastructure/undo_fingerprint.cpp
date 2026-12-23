@@ -157,7 +157,12 @@ std::string companionHash(const fs::path &file, bool &readable)
         return {};
     }
     const auto status = ec ? fs::file_status{} : fs::status(file, ec);
-    const std::uintmax_t size = !ec && status.type() == fs::file_type::regular ? fs::file_size(file, ec) : 0;
+    // A folder or anything else in the log's place is not an empty log (#415).
+    if (!ec && status.type() != fs::file_type::regular) {
+        readable = false;
+        return {};
+    }
+    const std::uintmax_t size = !ec ? fs::file_size(file, ec) : 0;
     if (ec) {
         readable = false;
         return {};
