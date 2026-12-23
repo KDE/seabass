@@ -356,6 +356,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     std::set<std::string> knownChanged;  // asked keys marked changed for good
     std::set<std::string> damagedKeys;   // asked keys that do not read (#428)
     QStringList damaged;                 // what they are
+    int analysisFiles = 0;               // and how many analysis files, not among them yet
     bool addedDamaged = false;           // one of them is a file that save made
     std::vector<std::string> log;
     QElapsedTimer sinceSaid;
@@ -412,8 +413,13 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                 knownChanged.insert(key);
             }
             damagedKeys.insert(key);
-            damaged << thing;
-            addedDamaged = addedDamaged || (added && thing.startsWith(QStringLiteral("the file ")));
+            // One analysis file is not the library.
+            const bool analysis = infrastructure::isAnalysisFilePath(file) && file.find("USBANLZ") != std::string::npos;
+            analysisFiles += analysis ? 1 : 0;
+            if (!analysis) {
+                damaged << thing;
+            }
+            addedDamaged = addedDamaged || (added && (analysis || thing.startsWith(QStringLiteral("the file "))));
             log.push_back("damaged " + file + " (" + damage + ")");
         };
         bool proven = false;
@@ -492,6 +498,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     if (unreadable.isEmpty() && ask.empty()) {
         return std::nullopt;
     }
+    if (analysisFiles > 0) {
+        damaged << (analysisFiles == 1 ? QStringLiteral("an analysis file")
+                                       : QStringLiteral("%1 analysis files").arg(analysisFiles));
+    }
     if (auto pull = refusalForAPull(ctx, stickRoot)) {
         return pull;
     }
@@ -569,8 +579,11 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         const bool changed = knownChanged.contains(key);
         const QString thing = whatTheFileIs(file, stickRoot);
         const bool library = !thing.startsWith(QStringLiteral("the file "));
-        if (!changed && damaged.contains(thing)) {
-            continue;  // said as damaged
+        const bool log_ = file.ends_with("-wal") || file.ends_with("-journal");
+        if (!changed
+            && (damagedKeys.contains(key)
+                || (log_ && damagedKeys.contains(application::normalizedPathKey(file.substr(0, file.rfind('-'))))))) {
+            continue;  // said as damaged, itself or as the log of a database that is
         }
         const auto same = std::find_if(shown.begin(), shown.end(), [&](const Shown &s) { return s.thing == thing; });
         if (same != shown.end()) {
@@ -625,7 +638,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
     if (!damaged.isEmpty()) {
         bool plural = false;
         const QString what = named(damaged, &plural);
-        const QString them = plural ? QStringLiteral("them") : QStringLiteral("it");
+        const QString them = plural || analysisFiles > 1 ? QStringLiteral("them") : QStringLiteral("it");
         paragraphs << QStringLiteral("Seabass can't read %1 any more. %2 may have damaged %3. Seabass can replace %3 from "
                                      "the backup%4, but can't keep a copy of what is there now.")
                           .arg(what,
@@ -647,7 +660,8 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
                                changedThings.isEmpty() ? QString() : QStringLiteral(" too"), list(unknownThings));
     }
     paragraphs << QStringLiteral("Put back: everything goes back to how it was before that save, and %1 are lost.")
-                      .arg(shown.empty() ? QStringLiteral("changes made since") : QStringLiteral("such changes"));
+                      .arg(shown.empty() || !damaged.isEmpty() ? QStringLiteral("changes made since")
+                                                               : QStringLiteral("such changes"));
     ctx.setUndoAsk(std::move(ask));
     ctx.setUndoRefusal(SaveContext::UndoRefusal::AskFirst);
     return ChangeOutcome::failure(paragraphs.join(QStringLiteral("\n\n")));

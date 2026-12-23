@@ -4208,6 +4208,87 @@ int main(int argc, char **argv)
             session->discard();
             std::cout << "case 35g (two libraries do not read: the stick) done\n";
         }
+        // 35h. Analysis files do not read: named as that, not as the rekordbox
+        //      library, whose doubt is said beside them.
+        for (const int damagedFiles : {1, 2}) {
+            const std::string what = "case 35h, " + std::to_string(damagedFiles);
+            Stick stick(scratch / ("thirty-five-h-" + std::to_string(damagedFiles)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35h-%1").arg(damagedFiles), stick);
+            std::vector<fs::path> analysis;
+            std::vector<std::string> files = stick.files();
+            for (int i = 0; i < damagedFiles; ++i) {
+                analysis.push_back(stick.pioneer / "USBANLZ" / "P001" / ("0000000" + std::to_string(i)) / "ANLZ0000.DAT");
+                write(analysis.back(), "analysis\n");
+                files.push_back(pathToUtf8(analysis.back()));
+            }
+            cutOff(session, std::make_unique<LineChange>(files, false), "stand-in-onelibrary", what);
+            write(stick.standIns[0], "another program's\n");
+            const testing::ReadStops stops([&analysis](const fs::path &asked) -> std::optional<std::size_t> {
+                std::error_code ec;
+                const bool bad = std::any_of(analysis.begin(), analysis.end(),
+                                             [&](const fs::path &file) { return fs::equivalent(asked, file, ec); });
+                return bad ? std::optional<std::size_t>(3) : std::nullopt;
+            });
+            const QString asked = undo(session).value("undoQuestion").toString();
+            const QString them = damagedFiles == 1 ? QStringLiteral("it") : QStringLiteral("them");
+            check(asked
+                      == QStringLiteral("Seabass can't read %1 any more. The interrupted save may have damaged %2. Seabass can "
+                                        "replace %2 from the backup, but can't keep a copy of what is there now.\n\nSeabass "
+                                        "can't tell whether this was changed: the rekordbox library.")
+                                 .arg(damagedFiles == 1 ? QStringLiteral("an analysis file") : QStringLiteral("2 analysis files"), them)
+                             + LosesSince,
+                  what + ": " + asked.toStdString());
+            std::cout << what << " (damaged analysis files: named as that) done\n";
+        }
+        // 35i. A log with content beside the database: the database does not
+        //      read, or the log does not. One question, and neither log is left
+        //      beside what is put back.
+        for (const std::string log : {"-wal", "-journal"}) {
+            for (const bool logDamaged : {false, true}) {
+                const std::string what = "case 35i, " + log + (logDamaged ? ", the log" : ", the database");
+                const std::string id = "35i" + log + (logDamaged ? "-log" : "");
+                Stick stick(scratch / ("thirty-five-" + id));
+                LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromStdString(id), stick);
+                const fs::path db = withDatabase(session, stick, what);
+                const fs::path beside = pathFromUtf8(pathToUtf8(db) + log);
+                // A -journal counts only when it starts as SQLite writes it.
+                write(beside, "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + std::string(4088, 'j'));
+                const std::string cut = read(db);
+                const testing::ReadStops stops(damage(logDamaged ? beside : db));
+                const QVariantMap first = undo(session);
+                const QString asked = first.value("undoQuestion").toString();
+                check(logDamaged ? asked.startsWith(EngineDamaged) && asked.endsWith(LosesSince) : asked == EngineDamaged + LosesSince,
+                      what + ": asked: " + asked.toStdString() + " / " + first.value("error").toString().toStdString());
+                check(read(db) == cut && fs::exists(beside), what + ": nothing is written before the yes");
+                QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                session->undoLastSaveOverAsked();
+                const QString error = finishOne(finished).value("error").toString();
+                check(error.isEmpty() && !fs::exists(beside) && rowsOf(db) == "before " && stick.asBefore(),
+                      what + ": yes: undone (" + rowsOf(db) + "): " + error.toStdString());
+                std::cout << what << " (a database and its log) done\n";
+            }
+        }
+        // 35j. It reads again after the yes: that yes was for a file that did
+        //      not, so nothing is replaced on it, and it is asked about anew.
+        {
+            Stick stick(scratch / "thirty-five-j");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35j"), stick);
+            const fs::path db = withDatabase(session, stick, "case 35j");
+            const std::string cut = read(db);
+            std::optional<testing::ReadStops> stops;
+            stops.emplace(damage(db));
+            check(undo(session).value("undoQuestion").toString() == EngineDamaged + LosesSince, "case 35j: asked");
+            stops.reset();
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->undoLastSaveOverAsked();
+            const QVariantMap again = finishOne(finished);
+            const QString asked = again.value("undoQuestion").toString();
+            check(!asked.isEmpty() && !asked.contains(QStringLiteral("can't read")) && read(db) == cut
+                      && stick.lines() == std::vector<int>{1, 0, 0},
+                  "case 35j: asked again, nothing written: " + asked.toStdString() + " / "
+                      + again.value("error").toString().toStdString());
+            std::cout << "case 35j (readable again after the yes: asked again) done\n";
+        }
         // 35c. A guard, green without #428 too: Undo refused with the same
         //      words before.
         //      Held open by another program is not damaged: refused as ever.
