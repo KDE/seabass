@@ -191,7 +191,13 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     }
 
     outcome.restoreStarted = true;
-    outcome.restore = RestoreStickBackup::execute(restoreOptionsFor(options), reporter);
+    RestoreOptions restore = restoreOptionsFor(options);
+    // What the source could not show, it may well have: nothing on the
+    // target counts as extra then.
+    if (backup.notAllRead) {
+        restore.exact = false;
+    }
+    outcome.restore = RestoreStickBackup::execute(restore, reporter);
     outcome.message = outcome.restore.message;
     switch (outcome.restore.status) {
     case RestoreSummary::Status::Restored: outcome.status = CloneStickOutcome::Status::Cloned; break;
@@ -211,6 +217,15 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
             backup.keptUnseen > 0
                 ? "Part of the source stick could not be read, so what is there was copied from its last backup."
                 : "Part of the source stick could not be read, so what is there was not copied.");
+    } else if (backup.notAllRead && backup.keptOld == 0) {
+        outcome.restore.warnings.push_back(
+            "Some files on the source stick could not be read, or changed while they were, so they were not copied.");
+    }
+    if (backup.notAllRead) {
+        if (options.exact) {
+            outcome.restore.warnings.push_back(
+                "Nothing was removed from the target, because the source stick could not be read in full.");
+        }
         if (outcome.status == CloneStickOutcome::Status::Cloned) {
             outcome.status = CloneStickOutcome::Status::ClonedWithProblems;
         }

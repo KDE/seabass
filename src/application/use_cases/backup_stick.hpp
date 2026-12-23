@@ -236,8 +236,12 @@ struct BackupStickOutcome
     std::size_t keptOld = 0;
     // There was a backup before this run, and it still holds what it did.
     bool updatedBackup = false;
-    // That, or a first backup of a root that listed only in part.
+    // That, or a root that listed only in part, or a folder or entry that
+    // could not be looked at.
     bool partOfStickNotRead = false;
+    // Something on the stick is not in this backup as it is now: that, or a
+    // file that could not be read.
+    bool notAllRead = false;
     // The stick went while the run read it (pulled, or unmounted): a
     // KeptPartial kept what was copied, a Failed left the backup as it was.
     bool stickGone = false;

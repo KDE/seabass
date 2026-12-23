@@ -103,6 +103,19 @@ bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory)
     return engine::isSqliteShmFile(lastComponent(relativePath)) || isRestoreLeftover(relativePath);
 }
 
+bool isUnreadableOnAHealthyStick(std::string_view place)
+{
+    if (place.ends_with('/')) {
+        place.remove_suffix(1);
+    }
+    if (isExcludedFromBackup(place, true) || isExcludedFromBackup(place, false)) {
+        return true;
+    }
+    const std::string_view first = firstComponent(place);
+    return first == "lost+found" || first == ".TemporaryItems" || first.starts_with("FOUND.")
+        || first.starts_with(".Trash-");
+}
+
 std::int64_t toUnixSeconds(fs::file_time_type time)
 {
     using namespace std::chrono;

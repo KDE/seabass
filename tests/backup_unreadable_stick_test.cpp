@@ -488,6 +488,79 @@ void aCloneSaysSo()
            "a clone of a stick that is gone: refused, the target is not touched");
 }
 
+// Only the first time: the target's walk asks the same hook afterwards.
+void failOnce(WalkStep step, const std::string &path)
+{
+    walkErrorForTesting = [step, path, done = false](WalkStep s, const std::string &p) mutable {
+        if (done || s != step || p != path) {
+            return std::error_code();
+        }
+        done = true;
+        return std::make_error_code(std::errc::io_error);
+    };
+}
+
+// With nothing earlier to carry it from, what could not be read is missing
+// from the backup, and the backup says so.
+void whatWasNotReadIsNotComplete()
+{
+    for (const auto &[step, path] : {std::pair{WalkStep::Open, "Contents/Album"}, std::pair{WalkStep::List, "Contents/Album/"},
+                                     std::pair{WalkStep::Look, "Contents/Album"}}) {
+        Fixture f;
+        failAt(step, path);
+        const BackupStickOutcome outcome = BackupStick::execute(f.options);
+        expect(outcome.partOfStickNotRead && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+               std::string("first backup, not read: ") + path + ": not complete");
+    }
+    Fixture f;
+    f.backUp();
+    writeFile(f.stick / "Contents" / "New" / "n.mp3", "new");
+    failAt(WalkStep::Open, "Contents/New");
+    const BackupStickOutcome outcome = BackupStick::execute(f.options);
+    expect(outcome.status != BackupOutcomeStatus::NothingToDo && outcome.partOfStickNotRead
+               && manifestOf(f.archive).status == BackupStatus::PartialSkipped,
+           "a new folder that cannot be read: not nothing to do, not complete");
+}
+
+// An exact clone removes what the source does not have. What the source
+// could not show, it may well have.
+void anExactCloneRemovesNothingItCouldNotCompare()
+{
+    enum class What { Folder, Root, File };
+    for (const What what : {What::Folder, What::Root, What::File}) {
+        Fixture f;
+        CloneStickOptions options;
+        options.backup = f.options;
+        options.targetRoot = f.root / "target";
+        options.exact = true;
+        writeFile(options.targetRoot / "Contents" / "Album" / "a.mp3", "the target's own copy");
+        writeFile(options.targetRoot / "Contents" / "extra.mp3", "only here");
+        int listed = 0;
+        if (what == What::Folder) {
+            failOnce(WalkStep::Open, "Contents/Album");
+        } else if (what == What::Root) {
+            walkErrorForTesting = [&listed](WalkStep step, const std::string &path) {
+                return step == WalkStep::List && path.empty() && ++listed == 2 ? std::make_error_code(std::errc::io_error)
+                                                                             : std::error_code();
+            };
+        } else {
+            options.backup.readLimitForTesting = [](const std::string &path) {
+                return path == "Contents/Album/a.mp3" ? std::optional<std::uint64_t>(100) : std::nullopt;
+            };
+        }
+        const CloneStickOutcome outcome = CloneStick::execute(options);
+        walkErrorForTesting = nullptr;
+        const std::string name = what == What::Folder ? "a folder" : what == What::Root ? "part of the root" : "a file";
+        expect(fs::exists(options.targetRoot / "Contents" / "extra.mp3"),
+               name + " was not read: the exact clone removes nothing");
+        // Listed in part, the root may have shown the folder or not.
+        expect(fs::exists(options.targetRoot / "Contents" / "Album" / "a.mp3"),
+               name + " was not read: the target keeps its copy");
+        expect(outcome.status == CloneStickOutcome::Status::ClonedWithProblems && !outcome.restore.warnings.empty(),
+               name + " was not read: the clone says so");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -504,6 +577,8 @@ int main()
     aFolderCannotBeRead();
     oneFileOfADatabaseCannotBeRead();
     aCloneSaysSo();
+    whatWasNotReadIsNotComplete();
+    anExactCloneRemovesNothingItCouldNotCompare();
     assert(failures == 0);
     std::cout << "backup_unreadable_stick_test: ok\n";
     return failures == 0 ? 0 : 1;

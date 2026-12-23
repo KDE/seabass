@@ -1461,12 +1461,16 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     outcome.removed = plan.diff.removed.size();
     outcome.carried = plan.carried.size() + plan.keptUnseen.size();
     outcome.keptUnseen = plan.keptUnseen.size();
-    outcome.partOfStickNotRead = outcome.keptUnseen > 0 || plan.walk.rootListedInPart;
+    // With nothing earlier to carry it from, what could not be looked at is
+    // not in keptUnseen, and is missing all the same.
+    const bool placeNotRead = !std::all_of(plan.walk.unreadable.begin(), plan.walk.unreadable.end(),
+                                           isUnreadableOnAHealthyStick);
+    outcome.partOfStickNotRead = outcome.keptUnseen > 0 || plan.walk.rootListedInPart || placeNotRead;
 
     const bool previousComplete = opened.manifest && opened.manifest->status == BackupStatus::Complete;
     if (opened.existedBefore && previousComplete && plan.filesToRead.empty() && plan.directoriesToAdd.empty()
         && plan.independentDirectories.empty() && plan.dbSetsToCapture.empty() && plan.diff.removed.empty()
-        && plan.keptUnseen.empty()) {
+        && !outcome.partOfStickNotRead) {
         outcome.status = BackupOutcomeStatus::NothingToDo;
         outcome.archiveBytes = opened.archive->size();
         outcome.deadBytes = deadSpace(*opened.reader).deadBytes;
@@ -1993,7 +1997,8 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     // must not present itself as complete: the restore page would call it
     // VERIFIED and the advisor would stop asking for a new one.
     // Nor is one holding files the stick could not show this time.
-    if (status == BackupStatus::Complete && (outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead)) {
+    outcome.notAllRead = outcome.warnings.size() > walkWarnings || outcome.partOfStickNotRead;
+    if (status == BackupStatus::Complete && outcome.notAllRead) {
         status = BackupStatus::PartialSkipped;
     }
     manifest.status = status;

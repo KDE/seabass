@@ -78,6 +78,11 @@ bool isRestoreLeftover(std::string_view relativePath);
 // onto this stick (restored_databases.hpp).
 bool isExcludedFromBackup(std::string_view relativePath, bool isDirectory);
 
+// Whether not being able to read `place` (a TreeWalk::unreadable entry) takes
+// nothing from a backup: what no backup takes, and the system's own folders
+// that a healthy stick may not let anyone read.
+bool isUnreadableOnAHealthyStick(std::string_view place);
+
 // One stat-only pass over the stick: what is there, how big, when last
 // written. Never opens a file. Symlinks are skipped and reported (a
 // backup stores files, never links); errors on individual entries are
