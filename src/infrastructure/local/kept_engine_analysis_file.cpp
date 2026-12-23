@@ -288,6 +288,21 @@ KeptEngineAnalysisLookup parseKeptEngineAnalysis(const std::string &text)
         out.error = why;
         return out;
     };
+    // Before anything else is asked of it: how a newer format ends is not
+    // known here.
+    const std::string_view first = std::string_view(text).substr(0, text.find('\n'));
+    const std::string prefix = std::string(Magic) + '\t';
+    if (first.size() > prefix.size() && first.substr(0, prefix.size()) == prefix) {
+        const std::string_view number = first.substr(prefix.size());
+        int newer = 0;
+        const auto [end, problem] = std::from_chars(number.data(), number.data() + number.size(), newer);
+        if (problem == std::errc() && end == number.data() + number.size() && newer > KeptEngineAnalysisFormatVersion) {
+            refuse("format version " + std::string(number) + ", this Seabass reads 1 to "
+                   + std::to_string(KeptEngineAnalysisFormatVersion));
+            out.foreign = true;
+            return out;
+        }
+    }
     if (text.empty() || text.back() != '\n') {
         return refuse("does not end with a newline: it was cut short");
     }
@@ -480,7 +495,9 @@ KeptEngineAnalysisLookup StickKeptEngineAnalysisStore::find(const std::string &p
         return unread("cannot be read (" + ec.message() + ")");
     }
     if (size > MaxBytes) {
-        return damaged("is " + std::to_string(size) + " bytes, far more than an entry holds");
+        damaged("is " + std::to_string(size) + " bytes, far more than an entry holds");
+        out.foreign = true;
+        return out;
     }
     std::string problem;
     const std::optional<std::string> text = readWholeFile(file, &problem);

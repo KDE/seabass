@@ -767,6 +767,15 @@ QString cannotKeepTip(const BeatGridTrackState &s)
         return QStringLiteral("What Seabass kept of Engine's own analysis of this track before cannot be read, so it "
                               "is not replaced. \"Let the Player Analyse Again\" clears it.");
     }
+    if (s.facts.kept == application::EngineAnalysisFacts::Kept::Unread) {
+        return QStringLiteral("What Seabass kept of Engine's own analysis of this track before could not be read, so "
+                              "it is left alone and the analysis is not replaced. Check the stick, then try again.");
+    }
+    if (s.facts.kept == application::EngineAnalysisFacts::Kept::Foreign) {
+        return QStringLiteral("What Seabass kept of Engine's own analysis of this track before is in a form this "
+                              "Seabass does not read, so it is left alone and the analysis is not replaced. A newer "
+                              "Seabass may be able to read it.");
+    }
     return QStringLiteral("Its file is not under the stick's root, so Engine's own analysis of it cannot be kept on "
                           "the stick first, and it is not replaced.");
 }

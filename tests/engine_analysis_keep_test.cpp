@@ -1330,6 +1330,40 @@ int main(int argc, char **argv)
         }
     }
 
+    // 16. Entries that are not damaged: a newer Seabass's, one too large to
+    //     read, one that cannot be read now. Never cleared, never offered
+    //     to be.
+    for (const std::string what : {"newer format", "oversized", "unlookable"}) {
+        for (const bool analysed : {true, false}) {
+            const std::string tag = "16. " + what + (analysed ? ", analysed row: " : ", row with the flag down: ");
+            const Stick stick = freshStick("not-damaged-" + std::to_string(what.size()) + (analysed ? "-a" : "-f"));
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            if (!analysed) {
+                exec(stick.mdb, "UPDATE Track SET isAnalyzed = 0 WHERE id = 15");
+            }
+            const fs::path file = infrastructure::local::keptEngineAnalysisFile(stick.root, "k15");
+            fs::create_directories(file.parent_path());
+            if (what == "newer format") {
+                std::ofstream(file, std::ios::binary) << "seabass-engine-analysis\t4\nsomething newer\n";
+            } else if (what == "oversized") {
+                std::ofstream(file, std::ios::binary) << "seabass-engine-analysis\t3\n";
+                fs::resize_file(file, 17u * 1024u * 1024u);
+            } else if (!testing::makeUnlookable(file)) {
+                continue;
+            }
+            const auto facts = writer.engineAnalysisFacts("15", "k15");
+            check(facts.kept
+                      == (what == "unlookable" ? EngineAnalysisFacts::Kept::Unread : EngineAnalysisFacts::Kept::Foreign),
+                  tag + "kept, not called damaged");
+            for (const bool preview : {true, false}) {
+                check(!writer.letPlayerAnalyseAgain("15", "k15", preview).clearedDamagedEntry,
+                      tag + "nothing cleared" + (preview ? " (preview)" : ""));
+            }
+            check(fs::exists(fs::symlink_status(file)), tag + "the file is still there");
+        }
+    }
+
     if (failures > 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

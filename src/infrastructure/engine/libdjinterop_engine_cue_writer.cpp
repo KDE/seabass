@@ -2174,7 +2174,8 @@ LibdjinteropEngineCueWriter::Keep LibdjinteropEngineCueWriter::keepBeforeWrite(
         if (found.status == Status::Damaged) {
             // A row the player never analysed has nothing to keep; any
             // other is not replaced while what was kept of it before
-            // cannot be read (Let the Player Analyse Again clears it).
+            // cannot be read (Let the Player Analyse Again clears a
+            // damaged one).
             return facts.playerAnalysed ? Keep::Refused : Keep::Nothing;
         }
         const bool valid = found.status == Status::Found && found.entry.trackFile == row.trackFile
@@ -2571,7 +2572,7 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
     }
     const std::int64_t id = track->id();
     const RowNow now = readRowNow(id, false);
-    // A kept entry that cannot be read can never be put back; it would
+    // A kept entry read and found bad can never be put back; it would
     // only stand in the way of keeping the player's analysis. Cleared here
     // whether or not the row is analysed: on a row whose flag is down over
     // the player's waveform it is what keeps a completion from keeping it.
@@ -2580,7 +2581,8 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
             return;
         }
         const application::KeptEngineAnalysisLookup found = m_keptStore->find(keepKey);
-        if (found.status == application::KeptEngineAnalysisLookup::Status::Damaged && !found.unread) {
+        if (found.status == application::KeptEngineAnalysisLookup::Status::Damaged && !found.unread
+            && !found.foreign) {
             result.clearedDamagedEntry = true;
             if (!previewOnly) {
                 m_keptStore->drop(keepKey);
@@ -2623,7 +2625,9 @@ EngineAnalysisFacts LibdjinteropEngineCueWriter::engineAnalysisFacts(const std::
     }
     const application::KeptEngineAnalysisLookup found = m_keptStore->find(keepKey);
     if (found.status == Status::Damaged) {
-        facts.kept = EngineAnalysisFacts::Kept::Damaged;
+        facts.kept = found.unread ? EngineAnalysisFacts::Kept::Unread
+            : found.foreign       ? EngineAnalysisFacts::Kept::Foreign
+                                  : EngineAnalysisFacts::Kept::Damaged;
     } else if (found.status == Status::Found) {
         facts.kept = row && found.entry.trackId == id && found.entry.trackFile == row->trackFile
                 && found.entry.libraryUuid == row->libraryUuid

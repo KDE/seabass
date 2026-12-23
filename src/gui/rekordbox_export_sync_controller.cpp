@@ -125,8 +125,9 @@ struct RekordboxExportSyncAnalysis
     std::map<std::string, std::string> uncomparedAnalysis;
     // Tracks whose analysis differs but whose rekordbox answer could not be
     // carried out (Engine's own analysis cannot be kept first), rekordbox
-    // track id to title: not asked, said on the page, left alone.
-    std::map<std::string, std::string> unkeepableAnalysis;
+    // track id to title and what was kept of it before: not asked, said on
+    // the page, left alone.
+    std::map<std::string, std::pair<std::string, application::EngineAnalysisFacts::Kept>> unkeepableAnalysis;
     ReplacedAnalysis replacedAnalysis;
     // The tracks whose cues were left alone, unread (#263).
     std::vector<domain::Track> unreadCues;
@@ -269,7 +270,8 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                             const QString &enginePath, const SyncAnalysisStaging &staging,
                             const std::optional<domain::RekordboxBaseline> &baseline,
                             RememberedAnalysisAnswers &remembered, std::map<std::string, std::string> &uncompared,
-                            std::map<std::string, std::string> &unkeepable, ReplacedAnalysis &replaced,
+                            std::map<std::string, std::pair<std::string, application::EngineAnalysisFacts::Kept>> &unkeepable,
+                            ReplacedAnalysis &replaced,
                             const application::CancellationToken &cancel)
 {
     struct Pair
@@ -649,8 +651,13 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
                     keepable = false;
                 }
                 if (!keepable) {
-                    unkeepable[pair.rekordbox.sourceId] =
-                        pair.rekordbox.title.empty() ? pair.rekordbox.filename : pair.rekordbox.title;
+                    auto kept = application::EngineAnalysisFacts::Kept::None;
+                    try {
+                        kept = writer.engineAnalysisFacts(item.engineTrackId, item.ledgerKey).kept;
+                    } catch (const std::exception &) {
+                    }
+                    unkeepable[pair.rekordbox.sourceId] = {
+                        pair.rekordbox.title.empty() ? pair.rekordbox.filename : pair.rekordbox.title, kept};
                     continue;
                 }
             }
@@ -1296,15 +1303,35 @@ QString RekordboxExportSyncController::introText() const
     // asked, said here, and left alone.
     const auto &unkeepable = m_analysis->unkeepableAnalysis;
     if (!unkeepable.empty()) {
-        QStringList titles;
-        for (const auto &[id, title] : unkeepable) {
-            titles << QStringLiteral("\"%1\"").arg(QString::fromStdString(title));
+        // One sentence for each reason, in what was kept before.
+        std::map<application::EngineAnalysisFacts::Kept, QStringList> byReason;
+        for (const auto &[id, track] : unkeepable) {
+            byReason[track.second] << QStringLiteral("\"%1\"").arg(QString::fromStdString(track.first));
         }
-        text += (text.isEmpty() ? QString() : QStringLiteral(" "))
-            + QStringLiteral("Engine's own analysis of %1 differs from rekordbox's, but cannot be kept on the stick "
-                             "first (what was kept of it before cannot be read), so this sync leaves it as it is. "
-                             "Let the Player Analyse Again in Beat Grids & Waveforms clears what was kept.")
-                  .arg(titles.join(QStringLiteral(", ")));
+        for (const auto &[kept, titles] : byReason) {
+            QString why;
+            QString next;
+            switch (kept) {
+            case application::EngineAnalysisFacts::Kept::Damaged:
+                why = QStringLiteral(" (what was kept of it before cannot be read)");
+                next = QStringLiteral(" Let the Player Analyse Again in Beat Grids & Waveforms clears what was kept.");
+                break;
+            case application::EngineAnalysisFacts::Kept::Unread:
+                why = QStringLiteral(" (what was kept of it before could not be read)");
+                next = QStringLiteral(" Check the stick, then sync again.");
+                break;
+            case application::EngineAnalysisFacts::Kept::Foreign:
+                why = QStringLiteral(" (what was kept of it before is in a form this Seabass does not read)");
+                next = QStringLiteral(" A newer Seabass may be able to read it.");
+                break;
+            default:
+                break;
+            }
+            text += (text.isEmpty() ? QString() : QStringLiteral(" "))
+                + QStringLiteral("Engine's own analysis of %1 differs from rekordbox's, but cannot be kept on the "
+                                 "stick first%2, so this sync leaves it as it is.%3")
+                      .arg(titles.join(QStringLiteral(", ")), why, next);
+        }
     }
     // #236: Seabass's analysis replaced by a rekordbox Export since.
     if (const ReplacedAnalysis &replaced = m_analysis->replacedAnalysis; replaced.count > 0) {

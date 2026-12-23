@@ -251,7 +251,10 @@ struct LetPlayerAnalyseResult
 struct EngineAnalysisFacts
 {
     bool rowAnalysed = false;
-    enum class Kept { None, Kept, Stale, Damaged };
+    // Damaged: read and bad, which Let the Player Analyse Again clears.
+    // Unread (not readable now) and Foreign (a newer format, or too large)
+    // are never cleared.
+    enum class Kept { None, Kept, Stale, Damaged, Unread, Foreign };
     Kept kept = Kept::None;
 };
 
