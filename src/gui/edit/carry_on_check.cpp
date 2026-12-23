@@ -4,9 +4,12 @@
 
 #include "gui/edit/carry_on_check.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <system_error>
 
@@ -23,6 +26,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::gui
 {
@@ -123,6 +127,46 @@ bool oneLibraryPasses(const std::string &rekordboxPath, const char *pragma)
         throw std::runtime_error("a part of it could not be read");
     }
     return answer == "ok";
+}
+
+// Whether export.pdb parses, read as Carry On's check does. False only when
+// it was read whole and its content failed twice. A page size of nothing, or
+// of more than the file, is no export: a file of zeros has no tables, and
+// would parse.
+bool exportPdbPasses(const std::string &rekordboxPath, std::string &notChecked)
+{
+    const fs::path pdb = pathFromUtf8(rekordboxPath) / "rekordbox" / "export.pdb";
+    const auto readWhole = [&] {
+        std::string why;
+        auto bytes = infrastructure::readWholeFile(pdb, &why);
+        if (!bytes) {
+            notChecked = "export.pdb could not be checked (" + why + ")";
+        }
+        return bytes;
+    };
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto bytes = readWhole();
+        if (!bytes) {
+            return true;
+        }
+        std::uint32_t pageSize = 0;
+        for (std::size_t i = 0; i < 4 && bytes->size() >= 8; ++i) {
+            pageSize |= std::uint32_t{static_cast<unsigned char>((*bytes)[4 + i])} << (8 * i);
+        }
+        if (pageSize == 0 || pageSize > bytes->size()) {
+            continue;
+        }
+        try {
+            infrastructure::rekordbox::KaitaiRekordboxReader(rekordboxPath).readTracks();
+            return true;
+        } catch (const std::bad_alloc &) {
+            notChecked = "export.pdb could not be checked (there is not enough memory)";
+            return true;
+        } catch (const std::exception &) {
+        }
+    }
+    // Gone or unreadable since: that is what failed, not the content.
+    return !readWhole();
 }
 
 }  // namespace
@@ -303,19 +347,31 @@ AfterUnfinishedSave damagedByUnfinishedSave(const std::string &rekordboxPath, co
         const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
         return plainSqliteCheck(read.pathUtf8(), "PRAGMA integrity_check(1)").empty();
     });
+    look("export.pdb", "the rekordbox library", pathFromUtf8(rekordboxPath) / "rekordbox" / "export.pdb",
+         [&](std::string &notChecked) {
+        std::vector<std::string> found;
+        const bool toCheck = !rekordboxPath.empty()
+                             && thereToCheck(pathFromUtf8(rekordboxPath) / "rekordbox" / "export.pdb", found);
+        if (!found.empty()) {
+            notChecked = found.front();
+        }
+        return !toCheck || exportPdbPasses(rekordboxPath, notChecked);
+    });
     // Asked once, of all that does not read, as Undo asks it.
     std::set<std::string> keys;
+    std::set<std::string> libraries;
     for (const NotRead &part : notRead) {
         keys.insert(part.key);
+        libraries.insert(part.library);
     }
     if (!notRead.empty() && !restOfStickReads(archive, rekordboxPath, enginePath, keys)) {
-        result.stickFails = notRead.size() == 1 ? notRead.front().library : "the rekordbox and Engine libraries";
+        result.stickFails = libraries.size() == 1 ? *libraries.begin() : "the rekordbox and Engine libraries";
     } else {
         for (const NotRead &part : notRead) {
             isDamaged(part.name, part.library, part.inBackup);
         }
     }
-    // One library in two databases: one of them stays damaged.
+    // One library in two files: one of them stays damaged.
     for (const std::string &library : result.staysSo) {
         result.mended.erase(library);
     }

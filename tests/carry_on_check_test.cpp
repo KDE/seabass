@@ -253,7 +253,8 @@ int main()
         fs::create_directories(stick.pioneer / "rekordbox" / "exportLibrary.db-wal");
         looked("both do not", {oneLibrary, engine}, "", "the rekordbox and Engine libraries");
         writeJunk(stick.pioneer / "rekordbox" / "export.pdb");
-        looked("both do not, export.pdb does", {oneLibrary, engine}, "exportLibrary.db is damaged", "");
+        // Bytes come of it, so the stick reads, but it is junk.
+        looked("both do not, export.pdb does", {oneLibrary, engine}, "export.pdb is damaged", "");
         // Both are looked at, and only what that save backed up is mended.
         const auto keyOf = [](const fs::path &file) {
             return seabass::application::normalizedPathKey(seabass::pathToUtf8(file));
@@ -265,14 +266,43 @@ int main()
         };
         const std::set<std::string> rekordbox{"the rekordbox library"};
         const std::set<std::string> engineOnly{"the Engine library"};
-        const auto both = mendedWith({keyOf(oneLibrary), keyOf(engine)});
+        const auto both = mendedWith({keyOf(oneLibrary), keyOf(stick.pioneer / "rekordbox" / "export.pdb"), keyOf(engine)});
         check(both.mended.size() == 2 && both.staysSo.empty(), "both are in the backup");
+        const auto half = mendedWith({keyOf(oneLibrary), keyOf(engine)});
+        check(half.mended == engineOnly && half.staysSo == rekordbox, "export.pdb is not: the rekordbox library stays damaged");
         const auto one = mendedWith({keyOf(engine)});
         check(one.mended == engineOnly && one.staysSo == rekordbox, "m.db is, its journal does not read: mended");
         const auto log = mendedWith({keyOf(journal)});
         check(log.mended == engineOnly && log.staysSo == rekordbox, "the journal itself is: mended");
         const auto none = mendedWith({});
         check(none.mended.empty() && none.staysSo.size() == 2, "neither is");
+    }
+    // export.pdb, after a save that did not finish (#428): whole, and cut
+    // short, of zeros and junk; and one that does not read.
+    notWhole("PIONEER/rekordbox/export.pdb", "export.pdb could not be looked at (");
+    for (const std::string is : {"whole", "cut short", "zeros", "junk", "empty", "not read"}) {
+        const Stick stick;
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        const bool copied = is == "whole" || is == "cut short" || is == "not read";
+        if (copied) {
+            fs::copy_file(fs::path(SEABASS_SOURCE_DIR) / "tests/fixtures/testshark_t73/stick/PIONEER/rekordbox/export.pdb", pdb);
+            if (is == "cut short") {
+                fs::resize_file(pdb, 8192);
+            }
+        } else {
+            std::ofstream(pdb, std::ios::binary) << std::string(is == "empty" ? 0 : 8192, is == "zeros" ? '\0' : 'x');
+        }
+        std::optional<seabass::testing::ReadStops> stops;
+        if (is == "not read") {
+            stops.emplace(pdb, 100);
+        }
+        const auto found = afterUnfinished(stick);
+        const bool damaged = is != "whole" && is != "not read";
+        check(found.damaged == (damaged ? "export.pdb is damaged" : "")
+                  && (is == "not read" ? found.notChecked.rfind("export.pdb could not be checked (", 0) == 0
+                                       : found.notChecked.empty())
+                  && found.staysSo.size() == (damaged ? 1u : 0u),
+              "export.pdb " + is + ": [" + found.damaged + "] [" + found.notChecked + "]");
     }
     // What integrity_check answers for a page it could not read, and for one
     // it could.

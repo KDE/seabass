@@ -2271,10 +2271,11 @@ int main(int argc, char **argv)
 
     // Case 29: after a save that failed, Seabass started again offers Undo
     // Last Save only when the stick could not be put back (#271). A folder
-    // in the file's place keeps it from going back.
+    // in the file's place keeps it from going back. Not export.pdb: the save
+    // that follows reads that one first, and "half" is none (#428).
     for (const bool goesBack : {true, false}) {
         const fs::path stick = scratch / (goesBack ? "stick-back" : "stick-stuck");
-        const fs::path file = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const fs::path file = stick / "PIONEER" / "rekordbox" / "exportExt.pdb";
         const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
         fs::create_directories(file.parent_path());
         std::ofstream(file, std::ios::binary) << "before";

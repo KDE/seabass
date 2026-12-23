@@ -4966,6 +4966,7 @@ if(TARGET seabass_edit)
     # The look before a save carries on: not being able to look is a finding.
     add_executable(carry_on_check_test tests/carry_on_check_test.cpp)
     target_include_directories(carry_on_check_test PRIVATE src tests)
+    target_compile_definitions(carry_on_check_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     target_link_libraries(carry_on_check_test PRIVATE seabass_edit SQLite::SQLite3)
     add_test(NAME carry_on_check_test COMMAND carry_on_check_test)
     set_tests_properties(carry_on_check_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")

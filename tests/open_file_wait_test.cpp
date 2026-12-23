@@ -538,11 +538,15 @@ int main(int argc, char **argv)
     check(!session->saveFinishesInterruptedFirst() && read(db) == "before", "and Discard lets go of the cut-off save");
     // The next Save looks first whether what was cut off left a database
     // damaged (#418). An empty file is a whole one to SQLite; the text this
-    // test has for an m.db is none.
+    // test has for an m.db is none, nor is its export.pdb one (#428).
     const auto saveOverAWholeDatabase = [&] {
+        const fs::path standIn = pioneer / "rekordbox" / "export.pdb";
+        const std::string text = read(standIn);
+        fs::remove(standIn);
         write(db, "");
         start(replace());
         ended([&] { return error().empty() && read(db) == "after"; }, "and the next save goes on over a whole database");
+        write(standIn, text);
     };
     saveOverAWholeDatabase();
     // An Undo. Its sentences are its own, and one that is cancelled is

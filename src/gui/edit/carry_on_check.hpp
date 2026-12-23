@@ -53,12 +53,13 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
                                                        const std::string &enginePath);
 
 // A save about to write a stick whose last save did not finish (#418): what
-// is wrong with exportLibrary.db or m.db, both empty when they are whole.
+// is wrong with exportLibrary.db, m.db or export.pdb, both empty when they are
+// whole (export.pdb is read through, as above).
 // Written on, a damaged one stays so, and the offer to undo goes. The full
 // integrity_check: the quick one misses rows an index does not name. Copies
 // are read, as above. Damaged is only what SQLite says is damaged: a database
 // that is locked, or that cannot be read, may be whole, and an undo would be
-// the wrong advice.
+// the wrong advice. export.pdb the same: only content that does not parse.
 //
 // One that could not be checked because it does not read is damaged after all
 // when it fails to read twice, nothing holds it open and the rest of the stick

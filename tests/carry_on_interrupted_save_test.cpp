@@ -3986,6 +3986,20 @@ int main(int argc, char **argv)
             session->discard();
             std::cout << "case 32d (exportLibrary.db damaged: refused) done\n";
         }
+        // 32i. And export.pdb (#428), not in the backup of that save either.
+        {
+            Stick stick(scratch / "thirty-two-i");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32i"), stick);
+            cutOffLeaving("case 32i", stick, Left::Whole, session);
+            write(stick.pioneer / "rekordbox" / "export.pdb", std::string(8192, 'x'));
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            notInBackup("case 32i", finishOne(finished), QStringLiteral("the rekordbox library is"),
+                        QStringLiteral("can't repair it"), stick, session);
+            session->discard();
+            std::cout << "case 32i (export.pdb damaged: refused) done\n";
+        }
     }
 
     // ---- 33. A failed save settles an earlier save's log on its way back (#418) ------------------------
