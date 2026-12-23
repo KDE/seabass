@@ -193,8 +193,13 @@ QString named(const QStringList &things, bool *plural = nullptr)
     if (files.size() == 1) {
         parts << files.first();
     } else if (files.size() > 1) {
-        parts << (files.size() == 2 ? QStringLiteral("%1 and 1 other file").arg(files.first())
-                                    : QStringLiteral("%1 and %2 other files").arg(files.first()).arg(files.size() - 1));
+        // "2 analysis files" is two of them; any other begins with a word.
+        int others = 0;
+        for (const QString &file : files.mid(1)) {
+            others += std::max(1, file.section(QLatin1Char(' '), 0, 0).toInt());
+        }
+        parts << (others == 1 ? QStringLiteral("%1 and 1 other file").arg(files.first())
+                              : QStringLiteral("%1 and %2 other files").arg(files.first()).arg(others));
     }
     if (ownNotes) {
         parts << OwnNotes;

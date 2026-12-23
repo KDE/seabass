@@ -4263,17 +4263,23 @@ int main(int argc, char **argv)
             std::cout << "case 35g (two libraries do not read: the stick) done\n";
         }
         // 35h. Analysis files do not read: named as that, not as the rekordbox
-        //      library, whose doubt is said beside them.
-        for (const int damagedFiles : {1, 2}) {
-            const std::string what = "case 35h, " + std::to_string(damagedFiles);
-            Stick stick(scratch / ("thirty-five-h-" + std::to_string(damagedFiles)));
-            LibraryEditSession *session = open(QStringLiteral("lib-s5-35h-%1").arg(damagedFiles), stick);
+        //      library, whose doubt is said beside them. With a song, all of
+        //      them are counted.
+        for (const auto &[damagedFiles, song] : {std::pair{1, false}, {2, false}, {2, true}}) {
+            const std::string what = "case 35h, " + std::to_string(damagedFiles) + (song ? " and a song" : "");
+            Stick stick(scratch / ("thirty-five-h-" + std::to_string(damagedFiles) + (song ? "-song" : "")));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35h-%1-%2").arg(damagedFiles).arg(song), stick);
             std::vector<fs::path> analysis;
             std::vector<std::string> files = stick.files();
             for (int i = 0; i < damagedFiles; ++i) {
                 analysis.push_back(stick.pioneer / "USBANLZ" / "P001" / ("0000000" + std::to_string(i)) / "ANLZ0000.DAT");
                 write(analysis.back(), "analysis\n");
                 files.push_back(pathToUtf8(analysis.back()));
+            }
+            if (song) {
+                analysis.push_back(stick.root / "Contents" / "song.mp3");
+                write(analysis.back(), "a song\n");
+                files.insert(files.begin(), pathToUtf8(analysis.back()));
             }
             cutOff(session, std::make_unique<LineChange>(files, false), "stand-in-onelibrary", what);
             write(stick.standIns[0], "another program's\n");
@@ -4289,7 +4295,10 @@ int main(int argc, char **argv)
                       == QStringLiteral("Seabass can't read %1 any more. The interrupted save may have damaged %2. Seabass can "
                                         "replace %2 from the backup, but can't keep a copy of what is there now.\n\nSeabass "
                                         "can't tell whether this was changed: the rekordbox library.")
-                                 .arg(damagedFiles == 1 ? QStringLiteral("an analysis file") : QStringLiteral("2 analysis files"), them)
+                                 .arg(song                ? QStringLiteral("the file Contents/song.mp3 and 2 other files")
+                                          : damagedFiles == 1 ? QStringLiteral("an analysis file")
+                                                              : QStringLiteral("2 analysis files"),
+                                      them)
                              + LosesSince,
                   what + ": " + asked.toStdString());
             std::cout << what << " (damaged analysis files: named as that) done\n";
