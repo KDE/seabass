@@ -3245,7 +3245,8 @@ int main(int argc, char **argv)
         }
         // 31b2. The same, and a player wrote into the song since: yes moves
         //       it back as it is now (#418). Without the yes nothing moves,
-        //       and nothing goes over a file that has the old name.
+        //       and nothing goes over a file that has the old name: told
+        //       which one to move by hand, and undone after that (#428).
         for (const bool oldPlaceTaken : {false, true}) {
             const std::string name = oldPlaceTaken ? "case 31b2, old place taken" : "case 31b2";
             Stick stick(scratch / (oldPlaceTaken ? "twenty-five-b2-taken" : "twenty-five-b2"), Pullable::Yes);
@@ -3270,11 +3271,41 @@ int main(int argc, char **argv)
             if (oldPlaceTaken) {
                 check(!error.isEmpty() && read(from) == "another song" && read(to) == grown && stick.lines() == cut,
                       name + ": refused, both files as they were: " + error.toStdString());
+                check(error.contains(QStringLiteral("that save moved Contents/old-name.mp3 to Contents/new-name.mp3, and now "
+                                                    "there is a file in both places. Move the one you don't want off the "
+                                                    "stick, then press Undo Last Save again.")),
+                      name + ": told what to do: " + error.toStdString());
+                fs::remove(from);
+                const QString again = undoAnsweringYes(session).value("error").toString();
+                check(again.isEmpty() && read(from) == grown && !fs::exists(to) && stick.asBefore(),
+                      name + ": one moved away, undone: " + again.toStdString());
             } else {
                 check(error.isEmpty() && read(from) == grown && !fs::exists(to) && stick.asBefore(),
                       name + ": moved back with its new content, undone: " + error.toStdString());
             }
             std::cout << name << " (a moved song changed since: yes puts it back as it is) done\n";
+        }
+        // 31b3. The moved song is gone: told where to put it back (#428).
+        {
+            Stick stick(scratch / "twenty-five-b3", Pullable::Yes);
+            const fs::path from = stick.root / "Contents" / "old-name.mp3";
+            const fs::path to = stick.root / "Contents" / "new-name.mp3";
+            const std::string song(4096, 'm');
+            write(from, song);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-25-b3"), stick);
+            cutOffAt(session, stick, std::make_unique<MoveChange>(from, to, stick.files()), "stand-in-onelibrary", "case 31b3");
+            fs::remove(to);
+            const std::vector<int> cut = stick.lines();
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.contains(QStringLiteral("that save moved Contents/old-name.mp3 to Contents/new-name.mp3, and now the "
+                                                "file is in neither place. Put it back in one of them, then press Undo Last "
+                                                "Save again."))
+                      && stick.lines() == cut && session->canUndo(),
+                  "case 31b3: told what to do, nothing written: " + error.toStdString());
+            write(from, song);
+            const QString again = undoAnsweringYes(session).value("error").toString();
+            check(again.isEmpty() && read(from) == song && stick.asBefore(), "case 31b3: put back, undone: " + again.toStdString());
+            std::cout << "case 31b3 (a moved song gone since: told where to put it back) done\n";
         }
         // 31c. A database in WAL mode the cut-off save backed up; a player
         //      commits to it while the offer stands: in the -wal, and

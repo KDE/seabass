@@ -182,6 +182,15 @@ public:
         std::string why;
     };
     const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
+    // The file a save moved that made the last restore() fail, as it is in both
+    // places now, or in neither: somebody has to put that right by hand.
+    struct StuckMove
+    {
+        std::string from;
+        std::string to;
+        bool inBoth = false;
+    };
+    const std::optional<StuckMove> &lastRestoreStuckMove() const { return m_lastRestoreStuckMove; }
     // The pre-restore record the last restore() made, if it made one and
     // kept it.
     const std::optional<std::string> &lastPreRestoreId() const { return m_lastPreRestoreId; }
@@ -346,6 +355,7 @@ private:
     infrastructure::paths::FolderIdentity m_rootAsGiven;
     std::string m_lastRestoreError;
     std::optional<Unwritten> m_lastRestoreUnwritten;
+    std::optional<StuckMove> m_lastRestoreStuckMove;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;
     std::optional<std::string> m_lastPreRestoreId;

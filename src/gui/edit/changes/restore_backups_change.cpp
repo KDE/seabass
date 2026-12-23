@@ -1111,6 +1111,27 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                                   .arg(namedOnStick({unwritten->file}, root),
                                                        QString::fromStdString(unwritten->why), keptNothing));
             }
+            if (const auto &stuck = store.lastRestoreStuckMove(); stuck && !m_keepWrittenTimes) {
+                // What to do by hand, with the folders; the paths are in the log.
+                ctx.log().record("undo: stopped at backup " + it->id.toStdString() + ": " + store.lastRestoreError());
+                // Pulled just now, it reads as in neither.
+                if (auto pull = restored == 0 ? refusalForAPull(ctx, root) : std::nullopt) {
+                    return std::move(*pull);
+                }
+                const auto place = [&root](const std::string &file) {
+                    const std::filesystem::path path = pathFromUtf8(file);
+                    return QString::fromStdString(
+                        pathToGenericUtf8(root.empty() ? path : path.lexically_relative(pathFromUtf8(root))));
+                };
+                const QString now = stuck->inBoth
+                    ? QStringLiteral("there is a file in both places. Move the one you don't want off the stick, then press "
+                                     "Undo Last Save again.")
+                    : QStringLiteral("the file is in neither place. Put it back in one of them, then press Undo Last Save "
+                                     "again. If you don't have it any more, you can restore a full backup of this stick "
+                                     "from before that save in Manage Backups.");
+                return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped: that save moved %1 to %2, and now %3%4")
+                                                  .arg(place(stuck->from), place(stuck->to), now, keptNothing));
+            }
             return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
                                               .arg(it->id, QString::fromStdString(store.lastRestoreError()), keptNothing));
         }

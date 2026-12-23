@@ -1808,6 +1808,7 @@ bool FilesystemBackupStore::restore(const std::string &id)
 {
     m_lastRestoreError.clear();
     m_lastRestoreUnwritten.reset();
+    m_lastRestoreStuckMove.reset();
     m_lastArchiveRepair.clear();
     m_lastPreRestoreId.reset();
     m_lastRestoreMoves.clear();
@@ -1932,6 +1933,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             return false;
         }
         if (atFrom == atTo && !replaced) {
+            m_lastRestoreStuckMove = {pathToUtf8(from), pathToUtf8(to), atFrom};
             m_lastRestoreError = atFrom ? pathToUtf8(from) + " and " + pathToUtf8(to) + " are both there, so which "
                                               "is the file the save moved cannot be told"
                                         : pathToUtf8(to) + ", which the backed-up save moved there, is gone";
