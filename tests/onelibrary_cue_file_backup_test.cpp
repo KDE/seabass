@@ -45,6 +45,7 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "fixture_copy.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using seabass::domain::CuePoint;
@@ -121,14 +122,15 @@ Target findTarget(const std::string &root)
     return {};
 }
 
-seabass::gui::SaveLoopResult addCue(const fs::path &pioneer, const Target &target)
+seabass::gui::SaveLoopResult addCue(const fs::path &pioneer, const Target &target,
+                                    const QString &format = QStringLiteral("onelibrary"))
 {
     auto &noProgress = seabass::application::NullProgressReporter::instance();
     seabass::application::CancellationToken token;
     const QString root = seabass::gui::pathToQString(pioneer);
     seabass::gui::SaveContext ctx(token, noProgress, {}, root, {});
     std::vector<std::shared_ptr<seabass::gui::PendingChange>> changes = {
-        std::make_shared<seabass::gui::AddCueChange>(QStringLiteral("onelibrary"), root,
+        std::make_shared<seabass::gui::AddCueChange>(format, root,
                                                     QString::fromStdString(target.track.sourceId), 4321.0,
                                                     QStringLiteral("hot"), target.freeSlot, QString(), QString(),
                                                     false, 0.0, QString::fromStdString(target.track.title))};
@@ -230,7 +232,62 @@ int main()
         std::cout << "a OneLibrary cue write lands in the analysis file, and its undo takes it back out\n";
     }
 
+    // 3. The analysis file cannot be looked at: the players may well read
+    //    it, so the writer does not write the cue table on its own.
+    {
+        const fs::path pioneer = freshStick("seabass_onelibrary_cue_file_backup_ext_unseen");
+        const std::string root = seabass::pathToUtf8(pioneer);
+        const Target target = findTarget(root);
+        const fs::path ext = seabass::pathFromUtf8(rekordbox::extAnlzPath(root, target.track.analysisFile));
+        const fs::path oneLibrary = pioneer / "rekordbox" / "exportLibrary.db";
+        const std::string oneLibraryBefore = bytesOf(oneLibrary);
+        if (seabass::testing::makeUnlookable(ext)) {
+            std::string said;
+            try {
+                CuePoint cue;
+                cue.kind = CuePoint::Kind::Hot;
+                cue.hotCueNumber = target.freeSlot;
+                cue.positionMs = 4321.0;
+                onelibrary::OneLibraryCueWriter(root).writeCuesForPath(target.track.filePath, {cue});
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            check(said.find(seabass::pathToUtf8(ext.filename())) != std::string::npos,
+                  "an analysis file that cannot be looked at fails the write: " + said);
+            check(bytesOf(oneLibrary) == oneLibraryBefore, "and leaves exportLibrary.db as it was");
+        }
+    }
+
+    // 4. exportLibrary.db cannot be looked at: a save to Device Library does
+    //    not take the stick for one without a OneLibrary.
+    {
+        const fs::path pioneer = freshStick("seabass_onelibrary_cue_file_backup_db_unseen");
+        const std::string root = seabass::pathToUtf8(pioneer);
+        Target target;
+        for (const auto &t : rekordbox::KaitaiRekordboxReader(root).readTracks()) {
+            const bool hotCues = std::any_of(t.cues.begin(), t.cues.end(),
+                                             [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot; });
+            if (!hotCues && !t.analysisFile.empty()
+                && fs::exists(seabass::pathFromUtf8(rekordbox::extAnlzPath(root, t.analysisFile)))) {
+                target = {t, 1};
+                break;
+            }
+        }
+        check(target.freeSlot != 0, "the fixture has a Device Library track without hot cues");
+        const fs::path ext = seabass::pathFromUtf8(rekordbox::extAnlzPath(root, target.track.analysisFile));
+        const std::string extBefore = bytesOf(ext);
+        if (seabass::testing::makeUnlookable(pioneer / "rekordbox" / "exportLibrary.db")) {
+            const auto result = addCue(pioneer, target, QStringLiteral("rekordbox"));
+            check(result.error.contains(QStringLiteral("exportLibrary.db")),
+                  "a OneLibrary that cannot be looked at fails the save: " + result.error.toStdString());
+            check(bytesOf(ext) == extBefore, "and the .EXT is as it was");
+        }
+        seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(seabass::pathToUtf8(pioneer.parent_path()));
+    }
+
     std::error_code ec;
+    fs::remove_all(seabass::testing::scratchRoot() / "seabass_onelibrary_cue_file_backup_ext_unseen", ec);
+    fs::remove_all(seabass::testing::scratchRoot() / "seabass_onelibrary_cue_file_backup_db_unseen", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_onelibrary_cue_file_backup_fail", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_onelibrary_cue_file_backup_ok", ec);
     if (failures) {

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 
 #include <chrono>
@@ -428,8 +429,8 @@ std::string OneLibraryCueWriter::dbPathFor(const std::string &pioneerRoot)
 
 bool OneLibraryCueWriter::existsFor(const std::string &pioneerRoot)
 {
-    std::error_code ec;
-    return fs::is_regular_file(pathFromUtf8(dbPathFor(pioneerRoot)), ec);
+    const Looked looked = lookAt(pathFromUtf8(dbPathFor(pioneerRoot)));
+    return looked.cannotTell() || looked.isFile();
 }
 
 OneLibraryCueWriter::OneLibraryCueWriter(std::string pioneerRoot, std::optional<std::string> realStickRoot)
@@ -940,8 +941,14 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
         fileWriter.setGivesLostNamesBack(m_givesLostNamesBack);
         fileWriter.setNamesNewCues(m_namesNewCues);
         for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
-            std::error_code ec;
-            if (!fs::is_regular_file(pathFromUtf8(rekordbox::extAnlzPath(m_anlzRoot, analysisFile)), ec)) {
+            const std::string ext = rekordbox::extAnlzPath(m_anlzRoot, analysisFile);
+            const Looked looked = lookAt(pathFromUtf8(ext));
+            if (looked.cannotTell()) {
+                // The players may well read it: the table alone would leave them disagreeing.
+                throw std::runtime_error("onelibrary: " + ext + " could not be looked at before writing it: "
+                                         + looked.error.message());
+            }
+            if (!looked.isFile()) {
                 // Nothing analysed the track, or the file was lost. The
                 // table below is all there is to write, and no player is
                 // known to read it, so say so rather than pass in silence.

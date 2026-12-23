@@ -222,7 +222,8 @@ public:
     // True if exportLibrary.db exists for this stick. OneLibrary isn't
     // present on every export (only newer hardware/newer rekordbox
     // exports create it), so callers should skip the write entirely
-    // rather than treat a missing file as an error.
+    // rather than treat a missing file as an error. Also true when it cannot
+    // be looked at: opening it then fails, which is the error to report.
     static bool existsFor(const std::string &pioneerRoot);
     static std::string dbPathFor(const std::string &pioneerRoot);
 
