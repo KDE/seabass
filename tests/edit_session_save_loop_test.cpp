@@ -684,7 +684,7 @@ int main()
             seabass::infrastructure::setDurableStepFailureForTests(
                 [&identityRefused](const std::string &path, seabass::infrastructure::DurableStep step) {
                     // Written as a temporary file next to it, then renamed.
-                    const bool identity = fs::path(path).filename().string().rfind(".identity", 0) == 0;
+                    const bool identity = pathToUtf8(seabass::pathFromUtf8(path).filename()).rfind(".identity", 0) == 0;
                     if (identity && step == seabass::infrastructure::DurableStep::Write) {
                         ++identityRefused;
                         return ENOSPC;
