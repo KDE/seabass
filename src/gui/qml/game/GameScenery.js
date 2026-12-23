@@ -182,8 +182,12 @@ const fishSchools = [
     { body: "#6c4ad0", fin: "#3e2a90", stripe: "" },       // violet
 ]
 
-// Many small harmless fish in schools, behind everything that plays.
+// Many small harmless fish in schools, behind everything that plays. They are
+// half see-through and have no eye, so they sink into the water and never
+// read as something to shoot or dodge.
 function npcFish(ctx, cam, t) {
+    ctx.save()
+    ctx.globalAlpha = 0.45
     for (let s = 0; s < 14; s++) {
         const sc = fishSchools[s % fishSchools.length]
         const dir = s % 2 ? 1 : -1
@@ -208,10 +212,9 @@ function npcFish(ctx, cam, t) {
                 ctx.fillStyle = sc.stripe
                 ctx.fillRect(fx + 2, fy - 1, 1, 3)
             }
-            ctx.fillStyle = "#101820"
-            ctx.fillRect(fx + (dir > 0 ? 3 : 0), fy, 1, 1)
         }
     }
+    ctx.restore()
 }
 
 // ------------------------------------------------------------- kelp forest
