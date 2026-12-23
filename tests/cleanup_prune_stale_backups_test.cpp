@@ -182,16 +182,14 @@ std::vector<std::string> listedIds(const CleanupController &controller)
 
 void waitForListing(CleanupController &controller)
 {
-    seabass::tests::waitUntil([&] { return !controller.listingStaleBackups(); });
-    if (controller.listingStaleBackups()) {
+    if (!seabass::tests::waitUntil([&] { return !controller.listingStaleBackups(); })) {
         fail("the stale-backup listing never landed");
     }
 }
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    seabass::tests::waitUntil([&] { return finished.count() > 0; });
-    if (finished.count() != 1) {
+    if (!seabass::tests::waitUntil([&] { return finished.count() > 0; }) || finished.count() != 1) {
         fail("the save never finished");
     }
     return finished.takeFirst().at(0).toMap();

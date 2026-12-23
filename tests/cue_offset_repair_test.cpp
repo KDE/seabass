@@ -318,8 +318,7 @@ QVariantMap saveAndWait(const Stick &stick, SyncController &controller, bool und
     } else {
         session->save();
     }
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
     waitUntilIdle(controller);
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     std::cout << "  " << (undo ? "undo" : "save") << ": " << summary.value("written").toInt() << " of "
@@ -1207,8 +1206,10 @@ void testOriginsUndo()
     }
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSave();
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    if (finished.isEmpty() || !fs::exists(file) || testing::fileBytes(file) != afterFirst) {
+    if (!seabass::tests::waitUntil([&] { return !finished.isEmpty(); })) {
+        fail("origins-undo: Undo Last Save did not end");
+    }
+    if (!fs::exists(file) || testing::fileBytes(file) != afterFirst) {
         fail("origins-undo: Undo Last Save did not put the record back as the first save left it");
     }
     std::cout << "origins-undo: Undo of the second move gives the first save's record byte for byte OK\n";

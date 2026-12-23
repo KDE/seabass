@@ -238,11 +238,15 @@ Stick freshStick(const fs::path &fixture, const std::string &name, const std::ve
     return stick;
 }
 
-template<typename Sender, typename Signal, typename Done>
-void waitFor(Sender *sender, Signal signal, Done done)
+// Until `done`; a wait that runs out says what did not end.
+template<typename Done>
+void waitFor(const char *what, Done done)
 {
-    seabass::tests::waitUntil([&] { return done(); });
-    assert(done());
+    const bool ended = seabass::tests::waitUntil([&] { return done(); });
+    if (!ended) {
+        std::cerr << "did not end: " << what << std::endl;
+    }
+    assert(ended);
 }
 
 LibraryEditSession *sessionOf(const Stick &stick)
@@ -257,7 +261,7 @@ void save(LibraryEditSession *session)
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->save();
-    waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    waitFor("the save", [&] { return !finished.isEmpty(); });
     const std::string error = session->lastSummary().value("error").toString().toStdString();
     if (!error.empty()) {
         std::cerr << "save: " << error << "\n";
@@ -274,7 +278,7 @@ void stageAnalyseAgain(const Stick &stick, TrackImportController &importer)
             importer.analyseTrackAgain(stick.pioneerPath(), stick.enginePath(), pathToQString(stick.audio(file)));
         assert(started);
         (void)started;
-        waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); });
+        waitFor("the analysis", [&] { return !importer.busy(); });
         assert(importer.errorMessage().isEmpty());
         for (const QVariant &left : importer.lastReanalysis().value("leftAloneTracks").toList()) {
             std::cerr << "left alone: " << left.toMap().value("why").toString().toStdString() << "\n";
@@ -344,7 +348,7 @@ void restoreCase(const fs::path &fixture)
                                                                      pathToQString(stick.audio(file)));
         assert(started);
         (void)started;
-        waitFor(&restorer, &OriginalAnalysisController::busyChanged, [&] { return !restorer.busy(); });
+        waitFor("the restore", [&] { return !restorer.busy(); });
         assert(restorer.errorMessage().isEmpty());
         assert(restorer.lastRestore().value("staged").toInt() == 1);
         const bool back = restorer.setMoveCuesBackForAll(true);
@@ -443,13 +447,13 @@ void interruptedCase(const fs::path &fixture)
     assert(session->canUndo() && session->interruptedSave());
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSave();
-    waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+    waitFor("the undo", [&] { return !finished.isEmpty(); });
     // Found after a restart, nothing proves the files are Seabass's own:
     // one question, answered yes (#413).
     if (!session->lastSummary().value("undoQuestion").toString().isEmpty()) {
         finished.clear();
         session->undoLastSaveOverAsked();
-        waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); });
+        waitFor("the undo after the question", [&] { return !finished.isEmpty(); });
     }
     assert(session->lastSummary().value("error").toString().isEmpty());
     invalidate(stick);
@@ -556,7 +560,7 @@ void syncCase(const fs::path &fixture)
 
     SyncController controller;
     controller.analyze(stick.pioneerPath(), stick.enginePath());
-    waitFor(&controller, &SyncController::busyChanged, [&] { return !controller.busy(); });
+    waitFor("Sync's analysis", [&] { return !controller.busy(); });
     assert(controller.errorMessage().isEmpty());
     int index = -1;
     bool engineIsA = false;
@@ -628,7 +632,7 @@ void syncCase(const fs::path &fixture)
     SyncController again;
     const auto rowOfFile = [&] {
         again.analyze(stick.pioneerPath(), stick.enginePath());
-        waitFor(&again, &SyncController::busyChanged, [&] { return !again.busy(); });
+        waitFor("Sync's analysis", [&] { return !again.busy(); });
         assert(again.errorMessage().isEmpty());
         const auto &plans = again.plansModel()->plans();
         for (std::size_t i = 0; i < plans.size(); ++i) {
@@ -687,7 +691,7 @@ void plainSyncCase(const fs::path &fixture)
 
     SyncController controller;
     controller.analyze(stick.pioneerPath(), stick.enginePath());
-    waitFor(&controller, &SyncController::busyChanged, [&] { return !controller.busy(); });
+    waitFor("Sync's analysis", [&] { return !controller.busy(); });
     assert(controller.errorMessage().isEmpty());
     int index = -1;
     const auto &plans = controller.plansModel()->plans();

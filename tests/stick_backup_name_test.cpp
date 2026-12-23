@@ -173,8 +173,7 @@ int main(int argc, char **argv)
     assert(!flac.acquire({libraryId}, QString(), {}, {}, {}, Hold::Kind::Shared).has_value());
     for (const bool keep : {false, true}) {
         const auto ended = [&] {
-            seabass::tests::waitUntil([&] { return !(controller.busy() || controller.previewing()); });
-            return !controller.busy() && !controller.previewing();
+            return seabass::tests::waitUntil([&] { return !(controller.busy() || controller.previewing()); });
         };
         cancelledByScan = &controller;
         scanCount = 0;
@@ -571,8 +570,7 @@ int main(int argc, char **argv)
             settle(controller, previews);
         };
         const auto cloned = [](seabass::gui::CloneStickController &clone) {
-            seabass::tests::waitUntil([&] { return !clone.busy(); });
-            assert(!clone.busy());
+            assert(seabass::tests::waitUntil([&] { return !clone.busy(); }) && "the clone ends");
         };
         enum class Usual { WriteProtected, Link, DeadLink };
         for (const Usual kind : {Usual::WriteProtected, Usual::Link, Usual::DeadLink}) {
@@ -775,8 +773,7 @@ int main(int argc, char **argv)
             fs::create_directories(target);
             seabass::gui::CloneStickController controller;
             const auto wait = [&controller] {
-                seabass::tests::waitUntil([&] { return !controller.busy(); });
-                assert(!controller.busy());
+                assert(seabass::tests::waitUntil([&] { return !controller.busy(); }) && "the clone page is done");
             };
             controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
                                  pathToQString(target), QStringLiteral("TARGET"), pathToQString(dir));

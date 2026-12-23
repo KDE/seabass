@@ -1492,7 +1492,7 @@ int main(int argc, char **argv)
         PlaybackController player;
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("failing"), file, QStringLiteral("failing"),
                     QString(), QString(), QVariantList{}, QString(), false);
-        waitUntil([&] { return !player.extractingAudio(); });
+        assert(waitUntil([&] { return !player.extractingAudio(); }) && "the extract ends");
         std::cout << "  \"" << player.errorMessage().toStdString() << "\"\n";
         return player.errorMessage();
     };

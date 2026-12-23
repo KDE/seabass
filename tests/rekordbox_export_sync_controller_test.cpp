@@ -226,8 +226,7 @@ QVariantMap saveAndWait(LibraryEditSession *session, RekordboxExportSyncControll
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     start(session, controller);
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
     // The page is analysed again after every save of its session.
     waitUntilIdle(controller);
     return finished.takeFirst().at(0).toMap();

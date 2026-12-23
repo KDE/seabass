@@ -226,8 +226,7 @@ std::vector<Pair> addDuplicates(const fs::path &stick)
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    seabass::tests::waitUntil([&] { return finished.count() > 0; });
-    if (finished.count() != 1) {
+    if (!seabass::tests::waitUntil([&] { return finished.count() > 0; }) || finished.count() != 1) {
         fail("the save never finished");
     }
     return finished.takeFirst().at(0).toMap();
@@ -235,8 +234,7 @@ QVariantMap waitForSave(QSignalSpy &finished)
 
 void waitIdle(const CleanupController &controller)
 {
-    seabass::tests::waitUntil([&] { return !controller.busy(); });
-    if (controller.busy()) {
+    if (!seabass::tests::waitUntil([&] { return !controller.busy(); })) {
         fail("the controller never went idle");
     }
 }

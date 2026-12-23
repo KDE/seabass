@@ -191,8 +191,7 @@ std::string referencedFile(const Stick &stick)
 
 QVariantMap waitForSave(QSignalSpy &finished)
 {
-    seabass::tests::waitUntil([&] { return finished.count() > 0; });
-    if (finished.count() != 1) {
+    if (!seabass::tests::waitUntil([&] { return finished.count() > 0; }) || finished.count() != 1) {
         fail("the save never finished");
     }
     return finished.takeFirst().at(0).toMap();

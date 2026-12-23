@@ -60,6 +60,7 @@ void waitUntilDone(const AnalysisFilesController &controller, const std::functio
             meanwhile();
         }
     }
+    check(controller.busy() ? "still busy" : "done", "done", "the controller ends what it does");
 }
 
 // A save of one change that writes nothing.
@@ -155,12 +156,15 @@ int main(int argc, char **argv)
         }
         session->setLibraryPaths(pioneer, QString());
         session->save();
-        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
+        if (!seabass::tests::waitUntil([&] { return !finished.isEmpty(); })) {
+            std::cerr << "the save did not end" << std::endl;
+            return false;
+        }
         const QString error = session->lastSummary().value(QStringLiteral("error")).toString();
         if (!error.isEmpty()) {
             std::cerr << "the save: " << error.toStdString() << std::endl;
         }
-        return !finished.isEmpty() && error.isEmpty();
+        return error.isEmpty();
     };
     check(controller.outdated() ? "old" : "", "", "not old yet");
     if (!save()) {

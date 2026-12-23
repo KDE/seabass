@@ -2036,9 +2036,10 @@ int main(int argc, char **argv)
             assert(session->writing() && session->writingPassively());
 
             releaseMount->store(true);
-            seabass::tests::waitUntil([&] {
-                return !media.busy() && (unmountsRun->load() != 0 || !media.errorMessage().isEmpty());
-            });
+            assert(seabass::tests::waitUntil([&] {
+                       return !media.busy() && (unmountsRun->load() != 0 || !media.errorMessage().isEmpty());
+                   })
+                   && "the eject is answered once the mount is done");
             const QString ejectText = "USB Stick QUEUED is not ejected: Seabass is copying tracks to it. Eject it "
                                       "when the copy is done, or cancel the copy first.";
             if (unmountsRun->load() != 0 || media.errorMessage() != ejectText) {

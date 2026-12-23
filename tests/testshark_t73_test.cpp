@@ -252,8 +252,7 @@ QVariantMap waitForSave(LibraryEditSession *session, RekordboxExportSyncControll
     } else {
         session->save();
     }
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
     // The page is analysed again after every save of its session.
     waitUntilIdle(controller);
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -900,8 +899,7 @@ void testInSync()
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         controller.rememberExport();
         assert(session->writing() && "saved at once");
-        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-        assert(!finished.isEmpty() && "the save finished");
+        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
         waitUntilIdle(controller);
         assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
         std::string error;
@@ -955,8 +953,7 @@ void testInSync()
         LibraryEditSession *session = sessionOf(stick);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         controller.rememberExport();
-        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-        assert(!finished.isEmpty() && "the save finished");
+        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
         waitUntilIdle(controller);
         assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
         std::string error;
@@ -1003,8 +1000,7 @@ void testInSync()
         std::ofstream(blocker) << "not a folder";
     }
     controller.rememberExport();
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the refused save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the refused save finished");
     waitUntilIdle(controller);
     fs::remove(blocker);
     {
@@ -1023,8 +1019,7 @@ void testInSync()
 
     controller.rememberExport();
     assert(session->writing() && "saved at once, nothing left for the user to stage and save");
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
     waitUntilIdle(controller);
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     std::cout << "  remember: error \"" << summary.value("error").toString().toStdString() << "\", warning \""
@@ -1050,8 +1045,7 @@ void testInSync()
     std::cout << "insync: without a record, Remember this export records export 128 at once OK\n";
 
     controller.undoLastOperation();
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the undo finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the undo finished");
     waitUntilIdle(controller);
     assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
     assert(!fs::exists(recordOf(stick)) && "the undo takes the first record away");
@@ -2615,8 +2609,7 @@ QVariantMap waitForSyncSave(LibraryEditSession *session, SyncController &control
     } else {
         session->save();
     }
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    assert(!finished.isEmpty() && "the save finished");
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
     waitUntilIdle(controller);
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     std::cout << "  " << (undo ? "undo" : "save") << ": " << summary.value("written").toInt() << " of "
@@ -5082,8 +5075,7 @@ void testFolderDeleteHoldingEngineOwn()
         assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old Home", "T73 Mine"}) > 0);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-        assert(!finished.isEmpty());
+        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
         waitUntilIdle(controller);
         const QString saveError = finished.takeFirst().at(0).toMap().value("error").toString();
         std::cout << "  save: error \"" << saveError.toStdString() << "\"\n";

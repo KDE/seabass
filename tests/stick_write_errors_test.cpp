@@ -180,8 +180,7 @@ int main(int argc, char **argv)
         QSignalSpy finished(session, &gui::LibraryEditSession::saveFinished);
         check(session->stage(std::make_unique<WriteOne>(writesAFile ? file : std::string(), fails)), "staged");
         session->save();
-        seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-        check(!finished.isEmpty(), "the save ended");
+        check(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }), "the save ended");
         infrastructure::setDurableStepFailureForTests({});
         session->discard();
         return session->lastSummary().value(QStringLiteral("error")).toString().toStdString();

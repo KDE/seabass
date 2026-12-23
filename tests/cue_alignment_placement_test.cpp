@@ -101,8 +101,7 @@ Stick copyStick(const std::string &name)
 
 void waitIdle(CueAlignmentController &c)
 {
-    seabass::tests::waitUntil([&] { return !(c.busy() || !c.checked()); });
-    check(c.checked() && !c.busy(), "the stick is measured");
+    check(seabass::tests::waitUntil([&] { return !c.busy() && c.checked(); }), "the stick is measured");
     check(c.errorMessage().isEmpty(), "no error: " + c.errorMessage().toStdString());
 }
 
@@ -242,8 +241,7 @@ void saveAndWait(const Stick &stick, int written = 2)
     session->setLibraryPaths(stick.pioneer(), stick.engine());
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->save();
-    seabass::tests::waitUntil([&] { return !finished.isEmpty(); });
-    check(!finished.isEmpty(), "the save finished");
+    check(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }), "the save finished");
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     check(summary.value(QStringLiteral("error")).toString().isEmpty(),
           "saved without error: " + summary.value(QStringLiteral("error")).toString().toStdString());

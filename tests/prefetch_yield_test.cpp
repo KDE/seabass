@@ -1209,7 +1209,7 @@ int main(int argc, char **argv)
         assert(stand.events.waitFor("open rekordbox"));
         assert(session->stage(std::make_unique<ReplaceChange>(stand.events, [&] {
             stand.release();
-            stand.events.waitFor("page reads on");
+            assert(stand.events.waitFor("page reads on"));
             std::this_thread::sleep_for(300ms);
             cache.tracksFor("rekordbox", catalog, seabass::application::NullProgressReporter::instance());
         })));

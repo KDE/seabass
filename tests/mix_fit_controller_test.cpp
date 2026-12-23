@@ -706,7 +706,7 @@ void aBackupKeepsListeningOff(Fixture &f)
     backup.release();
     controller->listen();
     check(controller->busy() || controller->problem().isEmpty(), "the backup done, it listens");
-    waitFor([&] { return !controller->busy(); });
+    check(waitFor([&] { return !controller->busy(); }), "and ends");
     removeStick(stick.root);
 }
 

@@ -47,11 +47,10 @@ class SyncUnsupportedSchemaTest : public QObject
         fs::create_directories(engine);
         SyncController controller;
         controller.analyze(QString(), seabass::gui::pathToQString(engine), QString());
-        seabass::tests::waitUntil([&] { return !controller.busy(); });
+        const bool ended = seabass::tests::waitUntil([&] { return !controller.busy(); });
         const QString error = controller.errorMessage();
-        const bool stillBusy = controller.busy();
         LibraryCatalogCache::setInstanceForTesting(nullptr);
-        return stillBusy ? QStringLiteral("STILL BUSY") : error;
+        return ended ? error : QStringLiteral("THE ANALYSIS DID NOT END");
     }
 
 private slots:

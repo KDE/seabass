@@ -995,7 +995,7 @@ void keptCopiesAndIdentity(const QString &scratch)
         if (!controller.keep(f)) {
             return QVariantMap{{"refused", controller.errorMessage()}};
         }
-        waitUntil([&]() { return ended.count() > before; });
+        check(waitUntil([&]() { return ended.count() > before; }), "the job ends");
         return ended.count() > before ? ended.last().first().toMap() : QVariantMap{};
     };
 
