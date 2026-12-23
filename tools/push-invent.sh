@@ -15,7 +15,8 @@
 #   2. HEAD contains origin/<branch> after a fetch (no merge, no force);
 #   3. under 100 new commits (Invent's limit for one push);
 #   4. each new commit: author and committer Sebastian Kügler
-#      <sebas@kde.org>, no AI trailer, not dated in the future;
+#      <sebas@kde.org>, no AI trailer, no line KDE's server acts on (BUG:,
+#      CCBUG:), not dated in the future;
 #   5. no pipeline on the branch is running, pending or created (the push
 #      would cancel it), and manual jobs nobody pressed are named;
 #   6. the push itself, with the explicit refspec HEAD:refs/heads/<branch>.
@@ -66,6 +67,10 @@ while read -r sha; do
         || { echo "  $sha: author/committer is $who" >&2; bad=1; }
     git log -1 --format='%B' "$sha" | grep -qiE '^(co-authored-by:[[:space:]]*claude|claude-session:)' \
         && { echo "  $sha: carries an AI trailer" >&2; bad=1; }
+    # Invent acts on these lines: a comment on bugs.kde.org, or a mail. Our
+    # tickets are on GitHub, where the numbers are other ones.
+    git log -1 --format='%B' "$sha" | grep -qE '^[[:space:]]*(BUGS?|CCBUGS?|FEATURE|CCMAIL):' \
+        && { echo "  $sha: has a BUG:, CCBUG:, FEATURE: or CCMAIL: line, which KDE's server acts on" >&2; bad=1; }
     for stamp in "$(git log -1 --format='%at' "$sha")" "$(git log -1 --format='%ct' "$sha")"; do
         [ "$stamp" -le "$now" ] || { echo "  $sha: dated in the future" >&2; bad=1; }
     done
