@@ -4976,7 +4976,7 @@ if(TARGET seabass_edit)
     # In two parts: one saves and undoes a large import, the other makes many small databases.
     foreach(part 1 2)
         add_test(NAME carry_on_interrupted_save_test_${part} COMMAND carry_on_interrupted_save_test ${part})
-        set_tests_properties(carry_on_interrupted_save_test_${part} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+        set_tests_properties(carry_on_interrupted_save_test_${part} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     endforeach()
     set_tests_properties(cleanup_prune_stale_backups_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 

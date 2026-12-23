@@ -105,12 +105,15 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
+using seabass::tests::holdUntil;
+using seabass::tests::waitUntil;
 namespace fs = std::filesystem;
 
 namespace
@@ -569,9 +572,7 @@ public:
     ChangeOutcome apply(SaveContext &) override
     {
         readEntered = true;
-        while (!readGo) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        holdUntil("the save that reads another stick's library", [] { return readGo.load(); });
         return ChangeOutcome::success();
     }
 
@@ -742,7 +743,7 @@ std::string said(const std::vector<int> &counts)
 // a slow machine (case 27).
 QVariantMap finishOne(QSignalSpy &finished)
 {
-    if (finished.isEmpty() && !finished.wait(600000)) {
+    if (finished.isEmpty() && !finished.wait(seabass::tests::HangLimitMs)) {
         return {{QStringLiteral("error"), QStringLiteral("(not finished)")}};
     }
     return finished.takeFirst().at(0).toMap();
@@ -807,9 +808,9 @@ std::atomic<bool> checkReleased{false};
 std::vector<std::string> slowCheck(const std::string &, const std::string &)
 {
     checkEntered = true;
-    for (int i = 0; i < 1000 && !checkReleased; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Let go by the case alone: it looks at how soon the save goes on without
+    // the check's answer, and a check that came back by itself would give one.
+    holdUntil("the check of the stick before Carry On", [] { return checkReleased.load(); });
     return {};
 }
 
@@ -1226,11 +1227,7 @@ int main(int argc, char **argv)
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->confirmCarryOn();
         session->save();
-        QElapsedTimer waited;
-        waited.start();
-        while (!checkEntered && finished.isEmpty() && waited.elapsed() < 30000) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        }
+        waitUntil([&] { return checkEntered || !finished.isEmpty(); });
         check(checkEntered, "case 11: the check started");
         QElapsedTimer stopping;
         stopping.start();
@@ -1414,16 +1411,7 @@ int main(int argc, char **argv)
             readGo = false;
             reader->stage(std::make_unique<ReadsLibraryChange>(pathToQString(stick.pioneer)));
             reader->save();
-            // By the clock, not by turns: processEvents() returns at once
-            // when nothing is posted, so counted turns ran out in well
-            // under a second on a busy machine.
-            QElapsedTimer waited;
-            waited.start();
-            while (!readEntered && waited.elapsed() < 60000) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            }
-            return readEntered.load();
+            return waitUntil([&] { return readEntered.load(); });
         };
         const auto readerDone = [&] {
             readGo = true;
@@ -2335,17 +2323,11 @@ int main(int argc, char **argv)
             std::atomic<bool> go{false};
             RestoreBackupsChange::setBeforeRecordsCheckForTesting([&] {
                 entered = true;
-                while (!go) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                }
+                holdUntil("case 19h's look at the stick before the undo", [&] { return go.load(); });
             });
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->undoLastSave();
-            QElapsedTimer waited;
-            waited.start();
-            while (!entered && waited.elapsed() < 30000) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-            }
+            check(waitUntil([&] { return entered.load(); }), "case 19h: the undo looks at the stick first");
             session->cancelWrite();
             go = true;
             const QVariantMap result = finishOne(finished);
