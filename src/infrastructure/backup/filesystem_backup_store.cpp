@@ -1372,8 +1372,7 @@ void FilesystemBackupStore::setSettleHooksForTesting(std::function<void(const st
 }
 
 bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, const fs::path &target,
-                                                    const std::string &contents, const std::set<fs::path> &heldWithContent,
-                                                    std::string *failure, bool &written)
+                                                    const std::string &contents, std::string *failure, bool &written)
 {
     infrastructure::DatabasePutBack putBack;
     putBack.target = target;
@@ -1384,12 +1383,8 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
         sha.update(contents);
         return infrastructure::hashing::toHex(sha.finish());
     };
-    // Not settled where the record holds that sidecar with content: it is
-    // written back with the database as the state to go back to, and
-    // settling the stick's would only fold its frames into a file about
-    // to be replaced. (A pull between the two writes leaves the stick's
-    // frames beside the restored database: on the follow-up list.)
-    putBack.leaveAlone = [&](const fs::path &sidecar) { return heldWithContent.contains(sidecar); };
+    // Also where the record holds a sidecar of its own (#418): it comes
+    // after the database, and the stick's would lie beside that until then.
     const auto prepared = infrastructure::settleForPutBack(putBack, *failure);
     written = prepared == infrastructure::PutBackPrepared::Written;
     return prepared != infrastructure::PutBackPrepared::Failed;
@@ -1402,16 +1397,8 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
     *filesWritten = 0;
     std::error_code ec;
     std::set<fs::path> inArchive;
-    // Sidecars the record holds with content (#413): an empty one is no
-    // state of its own, and the stick's beside it is settled as if the
-    // record held none.
-    std::set<fs::path> heldWithContent;
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const fs::path original = resolveRecordedPath(entries[i].second);
-        inArchive.insert(original);
-        if (opened.reader->entries()[opened.indexes[i]].size > 0) {
-            heldWithContent.insert(original);
-        }
+    for (const auto &entry : entries) {
+        inArchive.insert(resolveRecordedPath(entry.second));
     }
     // A database before its -wal and -journal (#413): its sidecars on the
     // stick are settled before anything of it is written, and not first
@@ -1453,7 +1440,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         bool writtenBeside = false;
         if (target.extension() == ".db"
-            && !settleBeforePuttingBack(recordDir, target, contents, heldWithContent, failure, writtenBeside)) {
+            && !settleBeforePuttingBack(recordDir, target, contents, failure, writtenBeside)) {
             return false;
         }
         if (!writtenBeside && !writeFileDurablyAtomic(pathToUtf8(target), contents)) {

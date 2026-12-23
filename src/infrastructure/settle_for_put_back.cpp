@@ -46,12 +46,12 @@ fs::path beside(const fs::path &path, const char *suffix)
     return out;
 }
 
-std::vector<fs::path> sidecarsWithContent(const DatabasePutBack &putBack)
+std::vector<fs::path> sidecarsWithContent(const fs::path &database)
 {
     std::vector<fs::path> full;
     for (const char *sidecar : {"-wal", "-journal"}) {
-        const fs::path side = beside(putBack.target, sidecar);
-        if (!(putBack.leaveAlone && putBack.leaveAlone(side)) && sidecarHasContent(side)) {
+        const fs::path side = beside(database, sidecar);
+        if (sidecarHasContent(side)) {
             full.push_back(side);
         }
     }
@@ -80,7 +80,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
         }
     }
-    if (sidecarsWithContent(putBack).empty()) {
+    if (sidecarsWithContent(target).empty()) {
         return PutBackPrepared::Ready;
     }
     std::error_code statusEc;
@@ -246,7 +246,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
             if (ended) {
                 fsyncDirectoryContaining(pathToUtf8(target));
-                for (const fs::path &side : sidecarsWithContent(putBack)) {
+                for (const fs::path &side : sidecarsWithContent(target)) {
                     ended = ended && retryWhileOpen(pathToUtf8(side), [&] {
                         return changedMeanwhile() || removeEntry(side, copyWhy);
                     });
@@ -281,7 +281,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
         return leftAsItIs();
     }
     // Looked at again: SQLite's attempt may have removed one already.
-    for (const fs::path &side : sidecarsWithContent(putBack)) {
+    for (const fs::path &side : sidecarsWithContent(target)) {
         const fs::path aside = beside(side, SetAsideSuffix);
         std::error_code ec;
         const bool ended = retryWhileOpen(pathToUtf8(side), [&] {

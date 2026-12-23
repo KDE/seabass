@@ -29,8 +29,6 @@ struct DatabasePutBack
     // The SHA-256 (hex) of that content, for the save's notes of its own
     // writes. Empty for a rollback, which notes none.
     std::function<std::string()> contentHash;
-    // A sidecar that is left as it is, whatever it holds. Empty for none.
-    std::function<bool(const std::filesystem::path &sidecar)> leaveAlone;
 };
 
 enum class PutBackPrepared {

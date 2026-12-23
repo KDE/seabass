@@ -299,8 +299,7 @@ private:
     // (`written` then true). False and `failure` when neither could be
     // done.
     bool settleBeforePuttingBack(const std::filesystem::path &recordDir, const std::filesystem::path &target,
-                                 const std::string &contents, const std::set<std::filesystem::path> &heldWithContent,
-                                 std::string *failure, bool &written);
+                                 const std::string &contents, std::string *failure, bool &written);
     bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
                             const std::vector<std::pair<std::string, std::string>> &entries,
                             std::string *failure, std::size_t *filesWritten);

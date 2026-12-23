@@ -2891,14 +2891,18 @@ int main(int argc, char **argv)
     if (runs(2)) {
         // A save cut off with its row in the -wal; the offer of its undo,
         // the -wal still beside the database.
-        // `emptyWalFirst`: an empty -wal beside it before the save, so the
-        // record holds one.
-        const auto cutOffWithWal = [&](const char *name, bool emptyWalFirst = false) {
+        // `before`: a -wal beside it before the save, so the record holds
+        // one: an empty one, or one with a row of its own.
+        enum class Wal { None, Empty, WithARow };
+        const auto cutOffWithWal = [&](const char *name, Wal before = Wal::None) {
             auto stick = std::make_unique<Stick>(scratch / name, Pullable::Yes);
             const fs::path db = stick->engine / "Database2" / "m.db";
             check(runSql(db, "PRAGMA journal_mode=WAL; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
                   std::string(name) + ": a database in WAL mode");
-            if (emptyWalFirst) {
+            if (before == Wal::WithARow) {
+                check(runSqlLeavingWal(db, "INSERT INTO t VALUES ('earlier')"), std::string(name) + ": a row in its -wal");
+            }
+            if (before == Wal::Empty) {
                 fs::path empty = db;
                 empty += "-wal";
                 write(empty, "");
@@ -2914,7 +2918,7 @@ int main(int argc, char **argv)
             fs::path wal = db;
             wal += "-wal";
             check(!cut.isEmpty() && session->interruptedSave() && fs::file_size(wal) > 0
-                      && rowsOf(db) == "before cut ",
+                      && rowsOf(db) == (before == Wal::WithARow ? "before earlier cut " : "before cut "),
                   std::string(name) + ": cut off with the row in the -wal (" + rowsOf(db) + "): " + cut.toStdString());
             pulled = false;
             session->setStickPresent(true, QStringLiteral("hardware"));
@@ -3051,7 +3055,7 @@ int main(int argc, char **argv)
         //      save's row in it, is settled all the same before the
         //      database is put back.
         {
-            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-e", true);
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-e", Wal::Empty);
             // The database itself changed too (the row folded in), and a
             // second row left in the -wal: the database is put back, so its
             // -wal is settled first.
@@ -3067,6 +3071,42 @@ int main(int argc, char **argv)
                   "case 30e: settled before the database went back (" + rowsOf(db) + ", settled "
                       + std::to_string(settledIt) + "): " + error.toStdString());
             std::cout << "case 30e (an empty -wal in the record: the stick's settled all the same) done\n";
+        }
+        // 30f. The record holds a -wal with rows of its own (#418). Pulled
+        //      once the database is back and its -wal is not: the stick's
+        //      newer -wal must not lie beside it. It reads as the database
+        //      alone, an older state, and pressed again it is undone.
+        {
+            auto [stick, session, db, wal] = cutOffWithWal("twenty-four-f", Wal::WithARow);
+            // The row folded in and another in the -wal, so the database is
+            // one of the files to put back.
+            check(runSql(db, "PRAGMA wal_checkpoint(TRUNCATE)") && runSqlLeavingWal(db, "INSERT INTO t VALUES ('more')"),
+                  "case 30f: the rows folded in, another in the -wal");
+            const fs::path root = stick->root;
+            const fs::path database = db;
+            // Asked before anything is written too: only once the database
+            // is back, which has not the folded rows.
+            infrastructure::fileIsOpenForTesting() = [root, database, pullNow](const std::string &file) {
+                if (!pulled && file.ends_with("m.db-wal") && read(database).find("earlier") == std::string::npos) {
+                    pullNow(root);
+                }
+                return false;
+            };
+            const QString first = undoSayingYes(session);
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            const bool wasPulled = pulled;
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            plugBack(root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            const std::string walThen = read(wal);
+            check(wasPulled && !first.isEmpty() && rowsOf(db) == "before ",
+                  "case 30f: pulled between the database and its -wal, reads as the database alone (" + rowsOf(db)
+                      + ", -wal " + std::to_string(walThen.size()) + "): " + first.toStdString());
+            session->discard();
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before earlier " && stick->asBefore(),
+                  "case 30f: pressed again, undone (" + rowsOf(db) + "): " + error.toStdString());
+            std::cout << "case 30f (a -wal in the record, pulled before it went back: whole, then undone) done\n";
         }
     }
 
