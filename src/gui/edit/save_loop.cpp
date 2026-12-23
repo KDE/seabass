@@ -800,8 +800,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 result.error += QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left "
                                                "that as it is now. The other library files are back as they were "
                                                "before this save, so the libraries on the stick may not match each "
-                                               "other. Undo Last Save restores this save's backup, which can replace "
-                                               "what the other program wrote")
+                                               "other. To put them all back as they were before this save, close the "
+                                               "other program, then press Undo Last Save. It restores this save's "
+                                               "backup, which can replace what the other program wrote")
                                     .arg(left);
             } else {
                 result.error += QStringLiteral("; putting the stick back as it was before this save failed (%1), so "

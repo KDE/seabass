@@ -1222,6 +1222,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     }
     const bool undoing = m_savingUndo;
     const bool secondHalf = m_savingHalf == SaveHalf::Second;
+    const bool mayFollowUnfinished = !undoing && m_carryOn == CarryOn::None && !secondHalf;
+    const bool knowsUnfinished = m_interruptedSave;
     // Carry On's save: the first half's fingerprints, compared with each
     // file before the save first writes it (#413). The stick was out since
     // the first half, and Carry On compares only the cut-off half's files.
@@ -1249,6 +1251,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            notice,
                                            undoing,
                                            secondHalf,
+                                           mayFollowUnfinished,
+                                           knowsUnfinished,
                                            nothingChanged,
                                            NothingChanged,
                                            wroteNothing,
@@ -1498,6 +1502,29 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                                             : " was changed by another program while Seabass waited for it (")
                                    + names.join(QStringLiteral(", "))
                                    + "). " + wroteNothing + ". Open the stick again to see what is on it now.";
+                    return result;
+                }
+            }
+            // The last save did not finish, and nothing was put back since
+            // (Carry On and Undo do that): not on top of a damaged library
+            // (#418). The note also tells of one this session does not know.
+            // Only while its records are all there: without them Undo Last
+            // Save cannot mend it, and nobody could ever save again.
+            const std::vector<std::string> unfinished =
+                knowsUnfinished ? undoMayNeed : infrastructure::backup::interruptedSaveRecords(lockDir);
+            const auto thereToUndo = [&](const std::string &id) {
+                return infrastructure::backup::FilesystemBackupStore(lockDir).isRestorable(id);
+            };
+            if (mayFollowUnfinished && !unfinished.empty()
+                && std::all_of(unfinished.begin(), unfinished.end(), thereToUndo)) {
+                const std::string damaged =
+                    damagedByUnfinishedSave(rekordboxPath.toStdString(), enginePath.toStdString());
+                if (!damaged.empty()) {
+                    result.error = QStringLiteral("The last save to %1 did not finish, and %2. %3. Discard your changes, "
+                                                  "then press Undo Last Save: it puts the library back as it was before "
+                                                  "that save. If it is not offered, close Seabass and start it again, "
+                                                  "or restore the stick from a backup.")
+                                       .arg(stickName, QString::fromStdString(damaged), wroteNothing);
                     return result;
                 }
             }

@@ -712,6 +712,7 @@ add_library(seabass_core STATIC
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
+    src/infrastructure/settle_for_put_back.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/anonymization_byte_sweep.cpp
     src/infrastructure/anonymization_verifier.cpp
@@ -965,6 +966,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
+    src/infrastructure/settle_for_put_back.cpp
     src/infrastructure/engine/engine_analysis_state.cpp
     src/infrastructure/onelibrary/onelibrary_cue_writer.cpp
     # The read copies it makes are named after their process
@@ -6260,6 +6262,17 @@ endif()
         target_link_libraries(failed_change_rollback_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME failed_change_rollback_test COMMAND failed_change_rollback_test)
+
+    # The same rollback cut off after every file step, on plain and encrypted
+    # databases: no cut reads as a mix of two states (#418).
+    add_executable(rollback_cut_off_test tests/rollback_cut_off_test.cpp)
+    target_include_directories(rollback_cut_off_test PRIVATE src tests)
+    target_link_libraries(rollback_cut_off_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(rollback_cut_off_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME rollback_cut_off_test COMMAND rollback_cut_off_test)
+    set_tests_properties(rollback_cut_off_test PROPERTIES TIMEOUT 300)
 
     # Library Health's Remove of a file an interrupted import left, and
     # its Undo, through the save loop.

@@ -451,6 +451,8 @@ void settleEncryptedSidecars(const std::string &path)
     SqlCipherLibrary lib;
     SqlCipherDb db(lib, path, false);
     db.exec(oneLibraryKeyPragma(path));
+    // Alone or not at all, as settleSidecarsInPlace() has it.
+    db.exec("PRAGMA locking_mode=EXCLUSIVE;");
     db.exec("SELECT count(*) FROM sqlite_master;");
     db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 }

@@ -4,6 +4,7 @@
 
 // The look before a save carries on: a file or folder that cannot be
 // looked at is a finding, not "nothing there", and Carry On stays offered.
+// The same before a save after one that did not finish (#418).
 
 #include <cstdlib>
 #include <filesystem>
@@ -70,6 +71,18 @@ void cannotLookAt(const fs::path &relative, const std::string &says)
     check(said, seabass::pathToGenericUtf8(relative) + " is said as \"" + says + "\": " + all);
 }
 
+// Nor does a save go on past a database that cannot be looked at.
+void notWhole(const fs::path &relative, const std::string &says)
+{
+    const Stick stick;
+    if (!seabass::testing::makeUnlookable(stick.root / relative)) {
+        return;
+    }
+    const std::string found =
+        seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine));
+    check(found.rfind(says, 0) == 0, seabass::pathToGenericUtf8(relative) + " is said as \"" + says + "\": " + found);
+}
+
 }  // namespace
 
 int main()
@@ -81,6 +94,15 @@ int main()
     cannotLookAt("PIONEER/rekordbox/exportLibrary.db-journal", "exportLibrary.db-journal could not be looked at (");
     cannotLookAt("PIONEER/rekordbox", "the folder rekordbox could not be looked at (");
     cannotLookAt("Engine Library/Database2", "the folder Database2 could not be looked at (");
+
+    {
+        const Stick stick;
+        check(seabass::gui::damagedByUnfinishedSave(seabass::pathToUtf8(stick.pioneer), seabass::pathToUtf8(stick.engine))
+                  .empty(),
+              "a stick with no database has none that is damaged");
+    }
+    notWhole("Engine Library/Database2/m.db", "m.db could not be looked at (");
+    notWhole("PIONEER/rekordbox/exportLibrary.db", "exportLibrary.db could not be checked (");
 
     if (failures != 0) {
         return EXIT_FAILURE;

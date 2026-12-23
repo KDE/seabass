@@ -89,6 +89,12 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why)
                 throw failed("open");
             }
             sqlite3_busy_timeout(handle, 2000);
+            // Alone or not at all (#418): with another program reading, a
+            // checkpoint folds only the pages that reader does not need, and
+            // the database without its log is then of no one moment.
+            if (sqlite3_exec(handle, "PRAGMA locking_mode=EXCLUSIVE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+                throw failed("lock");
+            }
             // The first read rolls back a hot journal; the checkpoint folds
             // the -wal into the database and leaves it empty, and the
             // database in its journal mode.

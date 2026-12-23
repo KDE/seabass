@@ -61,6 +61,9 @@
 // - cases 23-25: a note that is there and cannot be read as one (damaged,
 //   empty, not a file) is not a note gone: refused, nothing written, Carry
 //   On kept, and carried on once the note reads again.
+// - case 32: a plain save after a cut-off one nothing was put back for (its
+//   changes discarded, or found after a restart): refused over a damaged
+//   database, saved as before over a whole one (#418).
 
 #include <sqlite3.h>
 
@@ -268,6 +271,30 @@ bool runSqlLeavingWal(const fs::path &db, const std::string &sql)
     return ok;
 }
 
+// A row its index does not name, as a torn rollback leaves one: the full
+// integrity_check finds it, the quick one does not (case 32).
+bool addRowPastItsIndex(const fs::path &db)
+{
+    for (const char *sql : {"PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql='CREATE INDEX t_x ON t(x) WHERE 0' "
+                            "WHERE name='t_x'",
+                            "INSERT INTO t VALUES ('past the index')",
+                            "PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql='CREATE INDEX t_x ON t(x)' "
+                            "WHERE name='t_x'"}) {
+        sqlite3 *handle = nullptr;
+        const bool ok = sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK
+                        && sqlite3_db_config(handle, SQLITE_DBCONFIG_DEFENSIVE, 0, nullptr) == SQLITE_OK
+                        && sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+        if (!ok) {
+            std::cerr << "past the index: " << sqlite3_errmsg(handle) << "\n";
+        }
+        sqlite3_close(handle);
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The rows of table t, in order, read as SQLite reads them (a -wal beside
 // the file replayed): "" when it cannot be read.
 std::string rowsOf(const fs::path &db)
@@ -333,6 +360,37 @@ private:
     fs::path m_root;
     fs::path m_db;
     std::vector<std::string> m_standIns;
+};
+
+// A save whose row stays in the -wal of a database in WAL mode; with
+// `fail` it folds the log and leaves another, then fails (case 33).
+class LogRowChange : public PendingChange
+{
+public:
+    LogRowChange(fs::path db, std::string row, bool fail) : m_db(std::move(db)), m_row(std::move(row)), m_fail(fail) {}
+    QString id() const override { return QStringLiteral("test:log-row:") + QString::fromStdString(m_row); }
+    QString description() const override { return QStringLiteral("add a row"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        const std::string db = pathToUtf8(m_db);
+        return {{db, "carry-on-test"}, {db + "-wal", "carry-on-test", true}, {db + "-journal", "carry-on-test", true}};
+    }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        const std::string insert = "INSERT INTO t VALUES ('" + m_row + "')";
+        // Folded, so the database itself is one of the files to put back.
+        if ((m_fail && !runSql(m_db, insert + "; PRAGMA wal_checkpoint(TRUNCATE)")) || !runSqlLeavingWal(m_db, insert)) {
+            return ChangeOutcome::failure(QStringLiteral("could not write the database"));
+        }
+        return m_fail ? ChangeOutcome::failure(QStringLiteral("the second save failed on purpose")) : ChangeOutcome::success();
+    }
+
+private:
+    fs::path m_db;
+    std::string m_row;
+    bool m_fail;
 };
 
 // A save that writes a database in place (#413): one row added, then,
@@ -761,7 +819,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     // One part of the cases, as ctest runs them side by side (1: cases 1 to
-    // 25 and 27, 2: 26 and 28 to 31), or all of them.
+    // 25 and 27, 2: 26 and 28 to 33), or all of them.
     const int part = argc > 1 ? std::atoi(argv[1]) : 0;
     if (part < 0 || part > 2 || (argc > 1 && part == 0)) {
         std::cerr << "carry_on_interrupted_save_test: no part " << argv[1] << "\n";
@@ -3410,6 +3468,205 @@ int main(int argc, char **argv)
             fs::remove_all(journal);
             std::cout << "case 31i (a -journal that cannot be read is not empty) done\n";
         }
+    }
+
+    // ---- 32. A plain save after a cut-off one, nothing put back (#418) ---------------------------------
+    // It would write on whatever the cut-off save or its rollback left, and
+    // end the offer to undo. Over a damaged database it is refused. Cut off by
+    // writes that fail: the stick's folder stays where it is.
+    if (runs(2)) {
+        enum class Left { Whole, DamagedBefore, MDbDamaged, OneLibraryDamaged };
+        const auto cutOffLeaving = [&](const std::string &name, Stick &stick, Left left, LibraryEditSession *session) {
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); CREATE INDEX t_x ON t(x); "
+                             "INSERT INTO t VALUES ('before')"),
+                  name + ": a database made");
+            if (left == Left::DamagedBefore) {
+                check(addRowPastItsIndex(db), name + ": m.db damaged before the save");
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:32"), false, db, stick.files(), true, false));
+            session->save();
+            const QString cut = finishOne(finished).value("error").toString();
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            check(!cut.isEmpty() && session->interruptedSave(), name + ": cut off: " + cut.toStdString());
+            if (left == Left::MDbDamaged) {
+                check(addRowPastItsIndex(db), name + ": m.db damaged");
+            } else if (left == Left::OneLibraryDamaged) {
+                write(stick.pioneer / "rekordbox" / "exportLibrary.db", std::string(8192, 'x'));
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            session->discard();
+        };
+        const auto stageNext = [](LibraryEditSession *session, const Stick &stick) {
+            session->stage(std::make_unique<LineChange>(stick.files(), false, "the next save\n", QStringLiteral("test:32-next")));
+        };
+        const auto refusedFor = [&](const std::string &name, const QVariantMap &summary, const std::string &database,
+                                    const Stick &stick, LibraryEditSession *session) {
+            const std::string error = summary.value("error").toString().toStdString();
+            check(error.find("did not finish, and " + database) != std::string::npos
+                      && error.find("press Undo Last Save") != std::string::npos,
+                  name + ": refused, and says what to do: " + error);
+            check(stick.lines("the next save\n") == std::vector<int>{0, 0, 0}, name + ": nothing is written");
+            check(session->pendingCount() == 1, name + ": the change stays staged");
+        };
+        // 32. The same session, the cut-off save's changes discarded: Save,
+        //     a background save and Save All. Then Undo puts it right.
+        {
+            Stick stick(scratch / "thirty-two");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32"), stick);
+            cutOffLeaving("case 32", stick, Left::MDbDamaged, session);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            const std::string damaged = read(db);
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            refusedFor("case 32, Save", finishOne(finished), "m.db is damaged", stick, session);
+            session->saveInBackground();
+            refusedFor("case 32, a background save", finishOne(finished), "m.db is damaged", stick, session);
+            registry.saveAll(false);
+            refusedFor("case 32, Save All", finishOne(finished), "m.db is damaged", stick, session);
+            check(read(db) == damaged, "case 32: the database is not touched");
+            session->discard();
+            check(session->canUndo(), "case 32: Undo Last Save is still offered");
+            const QString error = undoAnsweringYes(session).value("error").toString();
+            check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(),
+                  "case 32: and puts it back whole (" + rowsOf(db) + "): " + error.toStdString());
+            stageNext(session, stick);
+            QSignalSpy after(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(after).value("error").toString();
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  "case 32: after which the save goes through: " + saved.toStdString());
+            std::cout << "case 32 (discarded, then saved over a damaged database: refused, undone, saved) done\n";
+        }
+        // 32b. Found after a restart, the stick out and back in between.
+        {
+            Stick stick(scratch / "thirty-two-b");
+            LibraryEditSession *first = open(QStringLiteral("lib-s5-32b"), stick);
+            cutOffLeaving("case 32b", stick, Left::MDbDamaged, first);
+            registry.closeSession(QStringLiteral("lib-s5-32b"));
+            LibraryEditSession *later = open(QStringLiteral("lib-s5-32b-later"), stick);
+            later->setStickPresent(false, QStringLiteral("hardware"));
+            later->setStickPresent(true, QStringLiteral("hardware"));
+            stageNext(later, stick);
+            QSignalSpy finished(later, &LibraryEditSession::saveFinished);
+            later->save();
+            refusedFor("case 32b", finishOne(finished), "m.db is damaged", stick, later);
+            later->discard();
+            const QString error = undoAnsweringYes(later).value("error").toString();
+            check(error.isEmpty() && rowsOf(stick.engine / "Database2" / "m.db") == "before " && stick.asBefore(),
+                  "case 32b: undone: " + error.toStdString());
+            std::cout << "case 32b (the same after a restart) done\n";
+        }
+        // 32c. The databases are whole: saved, as before.
+        {
+            Stick stick(scratch / "thirty-two-c");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32c"), stick);
+            cutOffLeaving("case 32c", stick, Left::Whole, session);
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString error = finishOne(finished).value("error").toString();
+            check(error.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  "case 32c: a whole library is saved: " + error.toStdString());
+            std::cout << "case 32c (whole databases: saved) done\n";
+        }
+        // 32e. Damaged before the cut-off save already: refused only until
+        //      Undo has taken that save back, which it does.
+        {
+            Stick stick(scratch / "thirty-two-e");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32e"), stick);
+            cutOffLeaving("case 32e", stick, Left::DamagedBefore, session);
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            refusedFor("case 32e", finishOne(finished), "m.db is damaged", stick, session);
+            session->discard();
+            const QString undone = undoAnsweringYes(session).value("error").toString();
+            check(undone.isEmpty() && stick.asBefore(), "case 32e: undone: " + undone.toStdString());
+            stageNext(session, stick);
+            QSignalSpy after(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(after).value("error").toString();
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  "case 32e: saved over the damage of before, as ever: " + saved.toStdString());
+            std::cout << "case 32e (damaged before the cut-off save: undone, then saved) done\n";
+        }
+        // 32f. The cut-off save's records are gone, so no Undo could mend
+        //      it: a refusal would be for good.
+        {
+            Stick stick(scratch / "thirty-two-f");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32f"), stick);
+            cutOffLeaving("case 32f", stick, Left::MDbDamaged, session);
+            std::vector<fs::path> records;
+            for (const auto &entry : fs::directory_iterator(stick.root / "Seabass" / "backups")) {
+                if (entry.is_directory()) {
+                    records.push_back(entry.path());
+                }
+            }
+            check(!records.empty(), "case 32f: there were records");
+            for (const fs::path &record : records) {
+                fs::remove_all(record);
+            }
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = finishOne(finished).value("error").toString();
+            check(saved.isEmpty() && stick.lines("the next save\n") == std::vector<int>{1, 1, 1},
+                  "case 32f: saved: " + saved.toStdString());
+            std::cout << "case 32f (nothing left to undo from: saved) done\n";
+        }
+        // 32d. The other database.
+        {
+            Stick stick(scratch / "thirty-two-d");
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-32d"), stick);
+            cutOffLeaving("case 32d", stick, Left::OneLibraryDamaged, session);
+            stageNext(session, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            refusedFor("case 32d", finishOne(finished), "exportLibrary.db ", stick, session);
+            session->discard();
+            std::cout << "case 32d (exportLibrary.db damaged: refused) done\n";
+        }
+    }
+
+    // ---- 33. A failed save settles an earlier save's log on its way back (#418) ------------------------
+    // The earlier save's Undo still knows the files for its own: nothing is
+    // refused, and nothing asked. Nothing is pulled.
+    if (runs(2)) {
+        Stick stick(scratch / "thirty-three");
+        const fs::path db = stick.engine / "Database2" / "m.db";
+        check(runSql(db, "PRAGMA journal_mode=WAL; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+              "case 33: a database in WAL mode");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-33"), stick);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<LogRowChange>(db, "first", false));
+        session->save();
+        const QString first = finishOne(finished).value("error").toString();
+        check(first.isEmpty() && rowsOf(db) == "before first " && fs::file_size(pathToUtf8(db) + "-wal") > 0,
+              "case 33: saved, its row in the -wal: " + first.toStdString());
+        static int settled = 0;
+        settled = 0;
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, [](const std::string &) { ++settled; }, false);
+        session->stage(std::make_unique<LogRowChange>(db, "second", true));
+        session->save();
+        const QString second = finishOne(finished).value("error").toString();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        check(!second.isEmpty() && settled > 0 && rowsOf(db) == "before first ",
+              "case 33: the second save went back, its log settled first (" + rowsOf(db) + ", settled "
+                  + std::to_string(settled) + "): " + second.toStdString());
+        session->discard();
+        check(session->canUndo() && !session->interruptedSave(), "case 33: the first save's Undo is still offered");
+        const QVariantMap undone = undo(session);
+        check(undone.value("undoQuestion").toString().isEmpty() && undone.value("error").toString().isEmpty()
+                  && rowsOf(db) == "before ",
+              "case 33: undone without a question (" + rowsOf(db) + "): " + undone.value("undoQuestion").toString().toStdString()
+                  + " / " + undone.value("error").toString().toStdString());
+        std::cout << "case 33 (a failed save settled the log: the earlier save's Undo still knows it) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);

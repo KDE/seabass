@@ -535,6 +535,15 @@ int main(int argc, char **argv)
           "the session that made the save asks for Carry On before its next save");
     session->discard();
     check(!session->saveFinishesInterruptedFirst() && read(db) == "before", "and Discard lets go of the cut-off save");
+    // The next Save looks first whether what was cut off left a database
+    // damaged (#418). An empty file is a whole one to SQLite; the text this
+    // test has for an m.db is none.
+    const auto saveOverAWholeDatabase = [&] {
+        write(db, "");
+        start(replace());
+        ended([&] { return error().empty() && read(db) == "after"; }, "and the next save goes on over a whole database");
+    };
+    saveOverAWholeDatabase();
     // An Undo. Its sentences are its own, and one that is cancelled is
     // offered again, not left behind as a change to save.
     const fs::path pdb = pioneer / "rekordbox" / "export.pdb";
@@ -606,6 +615,7 @@ int main(int argc, char **argv)
         check(!openedAgain(last)->canUndo(), "and is then no longer offered");
     }
     check(!session->saveFinishesInterruptedFirst(), "an undo cut off by the quit asks for no Carry On");
+    saveOverAWholeDatabase();
 
     // The file an undo removes is in Seabass's own player, which lets go.
     {

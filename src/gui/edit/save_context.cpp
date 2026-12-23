@@ -16,6 +16,7 @@
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
 #include <chrono>
@@ -2638,10 +2639,45 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
     std::stable_partition(order.begin(), order.end(), [](const Checkpoint *checkpoint) {
         return !infrastructure::paths::isInCueOriginsDir(pathFromUtf8(checkpoint->original));
     });
+    // A database before its own -wal and -journal (#418). The other way
+    // round the older log lies beside the newer database for as long as the
+    // database takes to write, and a stick pulled then reads as a mix of the
+    // two. The older database without its log is an older state, but whole.
+    std::map<std::string, std::vector<const Checkpoint *>> logs;
+    std::set<std::string> databases;
+    for (const Checkpoint *checkpoint : order) {
+        if (checkpoint->original.ends_with(".db")) {
+            databases.insert(application::normalizedPathKey(checkpoint->original));
+        }
+    }
+    std::erase_if(order, [&](const Checkpoint *checkpoint) {
+        const std::string database = databaseOf(checkpoint->original);
+        if (database == checkpoint->original || !databases.contains(application::normalizedPathKey(database))) {
+            return false;
+        }
+        logs[application::normalizedPathKey(database)].push_back(checkpoint);
+        return true;
+    });
+    for (std::size_t i = 0; i < order.size() && !logs.empty(); ++i) {
+        const std::string &file = order[i]->original;
+        if (!file.ends_with(".db")) {
+            continue;
+        }
+        if (const auto own = logs.extract(application::normalizedPathKey(file))) {
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(i) + 1, own.mapped().begin(), own.mapped().end());
+        }
+    }
+    m_leftWhole.clear();
     for (const Checkpoint *it : order) {
         const bool mayWrite = settled();
         // A cue that is still moved keeps its record of where it was.
         if (!notPutBack.empty() && infrastructure::paths::isInCueOriginsDir(pathFromUtf8(it->original))) {
+            continue;
+        }
+        // Nor does a database that stayed get the log of another state.
+        if (const std::string database = databaseOf(it->original);
+            database != it->original && m_leftWhole.contains(application::normalizedPathKey(database))) {
+            notPutBack.insert(application::normalizedPathKey(it->original));
             continue;
         }
         try {
@@ -2732,11 +2768,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 leave(it->original);
                 continue;
             }
-            if (!infrastructure::copyFileDurablyAtomic(it->copy, it->original, infrastructure::WhenOpen::Wait,
-                                                       replaceGuard(it->original))) {
-                throw std::runtime_error("could not put back " + it->original
-                                         + infrastructure::lastReplaceNote());
-            }
+            putCopyBack(it->copy, it->original);
             noteOwnPutBack(it->original, it->copy);
             m_restored.insert(application::normalizedPathKey(it->original));
             ++putBackCount;
@@ -2748,6 +2780,13 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 continue;
             }
             notPutBack.insert(application::normalizedPathKey(it->original));
+            // Still a file, or out of sight with the stick: as it was, with
+            // its own log. Something else in its place is not.
+            std::error_code ec;
+            if (it->original.ends_with(".db")
+                && (stickWent() || fs::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(it->original)), ec))) {
+                m_leftWhole.insert(application::normalizedPathKey(it->original));
+            }
             if (!firstError) {
                 firstError = QString::fromStdString(e.what());
             }
@@ -2757,6 +2796,35 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         firstError = QStringLiteral("the stick was taken out");
     }
     return firstError;
+}
+
+void SaveContext::putCopyBack(const std::string &copy, const std::string &original)
+{
+    // Not a scratch copy, which no player opens; and not one whose guard
+    // compares its bytes (m_scratchSources): settling would change them, and
+    // the guard would take that for another program's work.
+    if (original.ends_with(".db") && !isScratchCopy(original)
+        && !m_scratchSources.contains(application::normalizedPathKey(original))) {
+        infrastructure::DatabasePutBack database;
+        database.target = pathFromUtf8(original);
+        database.stickGone = [this] { return !settled(); };
+        database.writeTo = [&](const std::string &path) { return infrastructure::copyFileDurablyAtomic(copy, path); };
+        std::string failure;
+        const auto prepared = infrastructure::settleForPutBack(database, failure);
+        forgetWrittenFile(original + infrastructure::RestoredBesideSuffix);  // renamed or removed
+        switch (prepared) {
+        case infrastructure::PutBackPrepared::Written:
+            forgetWrittenFile(original);  // what the save noted is gone
+            return;
+        case infrastructure::PutBackPrepared::Failed:
+            throw std::runtime_error(failure);
+        case infrastructure::PutBackPrepared::Ready:
+            break;
+        }
+    }
+    if (!infrastructure::copyFileDurablyAtomic(copy, original, infrastructure::WhenOpen::Wait, replaceGuard(original))) {
+        throw std::runtime_error("could not put back " + original + infrastructure::lastReplaceNote());
+    }
 }
 
 void SaveContext::removeSharedMemoryFiles(const std::vector<Checkpoint> &checkpoints)
@@ -2782,6 +2850,15 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
                        || notPutBack.contains(application::normalizedPathKey(dbPath + "-journal"));
     if (!mixed) {
         return false;
+    }
+    if (!othersChangedIt && m_leftWhole.contains(application::normalizedPathKey(dbPath))) {
+        // It could not go back, so nothing of its set did: its own log
+        // stays where SQLite looks for it (#418). Not folded either.
+        if (hasStick()) {
+            log().record("save: left " + pathToUtf8(pathFromUtf8(dbPath).filename())
+                         + " and its log as they were: the rollback could not put it back");
+        }
+        return true;
     }
     // One generation's database beside another's sidecars. Leaving
     // them in place is NOT inert: SQLite replays a valid -wal (or

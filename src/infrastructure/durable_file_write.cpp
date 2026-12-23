@@ -837,6 +837,16 @@ OpenFileWaitWatcher::~OpenFileWaitWatcher()
     waitWatcher = m_outer;
 }
 
+void noteChangedByAnother(const std::vector<std::string> &files)
+{
+    refused = Refused::FileChanged;
+    if (waitWatcher) {
+        waitWatcher->begins(files);
+        (void)waitWatcher->changed(true);
+        waitWatcher->ends(false);
+    }
+}
+
 NeverWait::NeverWait() : m_outer(std::exchange(mayWait, false)) {}
 
 NeverWait::~NeverWait()

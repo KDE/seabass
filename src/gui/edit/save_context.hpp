@@ -1048,12 +1048,16 @@ private:
     // A file put back (or found back already): PutBackTime.
     void notePutBackTime(const Checkpoint &checkpoint);
     // Puts every checkpoint in `checkpoints` back, newest first, the
-    // cue-origins files after all others: copies over, files that did not
+    // cue-origins files after all others, and a database before its -wal
+    // and -journal (#418): copies over, files that did not
     // exist removed. Fills `notPutBack` with the
     // ones that did not go back and counts in `putBack` the ones that did;
     // returns the first error.
     std::optional<QString> putBack(const std::vector<Checkpoint> &checkpoints, std::set<std::string> &notPutBack,
                                    int &putBack);
+    // Writes `copy` over `original`, a log beside a database settled into it
+    // first (settle_for_put_back.hpp). Throws when it could not.
+    void putCopyBack(const std::string &copy, const std::string &original);
     // A file a change of this save moved (noteMoved()), to move back.
     struct Move
     {
@@ -1087,8 +1091,9 @@ private:
     std::vector<Move> m_movesThisSave;
     // A database with only part of its set put back has one generation's
     // .db beside another's sidecars, which SQLite would replay into it on
-    // the next open: its sidecars are renamed out of reach. True when it
-    // was one of those.
+    // the next open: its sidecars are renamed out of reach. Not where the
+    // database itself could not go back (m_leftWhole): its sidecars were
+    // left alone then, and are its own. True when it was one of those.
     bool setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack);
     // With `damaged`, a file that is damaged on the stick is added to it
     // rather than refused.
@@ -1147,6 +1152,9 @@ private:
     // The files given their content back since the last change ended, by
     // its rollback or by the save's after it: normalizedPathKey.
     std::set<std::string> m_restored;
+    // The databases the last putBack() could not put back and left on the
+    // stick with their own -wal and -journal: normalizedPathKey.
+    std::set<std::string> m_leftWhole;
     std::vector<std::string> m_undoRecords;
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;

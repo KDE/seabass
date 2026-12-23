@@ -336,7 +336,8 @@ void settleReadCopy(const std::filesystem::path &copy);
 // stays, empty) and rolls back a hot -journal, in place, as SQLite does
 // on its next open; an encrypted OneLibrary database with its key. False,
 // and `why`, when SQLite refuses or a sidecar with content is still
-// there after it.
+// there after it. While another program has the database open nothing is
+// folded at all.
 bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why);
 // A -wal or -journal beside a database with anything in it SQLite would
 // act on: a -wal with any bytes, a -journal with its header.

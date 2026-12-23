@@ -183,6 +183,11 @@ private:
     OpenFileWaitWatcher *m_outer;
 };
 
+// For a caller that found outside a wait that another program changed
+// `files`: told to this thread's OpenFileWaitWatcher as if in one, and
+// lastReplaceNote() says it.
+void noteChangedByAnother(const std::vector<std::string> &files);
+
 // While one lives, what this thread replaces, moves or removes puts the
 // stick back as it was.
 class PuttingBack

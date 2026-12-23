@@ -756,7 +756,8 @@ int main()
     const auto leftToThem = [&](const Stick &stick, const SaveLoopResult &result, const std::string &name, const std::string &what) {
         const QString error = result.error;
         check(!result.rolledBack && error.contains("another program changed " + QString::fromStdString(name) + " while Seabass waited")
-                  && error.contains("The other library files are back") && error.contains("Undo Last Save"),
+                  && error.contains("The other library files are back")
+                  && error.contains("close the other program, then press Undo Last Save"),
               what + ", it is named: " + error.toStdString());
         check(read(stick.pdb) == "pdb before", "and export.pdb is back");
         check(recordsOn(stick) > 0, "and the undo records stay");

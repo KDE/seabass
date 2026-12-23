@@ -12,8 +12,8 @@
 namespace seabass::gui
 {
 
-// SQLite's quick_check of a plain database: its first complaint, or empty.
-std::string plainSqliteQuickCheck(const std::string &path)
+// SQLite's check of a plain database: its first complaint, or empty.
+std::string plainSqliteCheck(const std::string &path, const char *pragma)
 {
     sqlite3 *db = nullptr;
     std::string problem;
@@ -23,7 +23,7 @@ std::string plainSqliteQuickCheck(const std::string &path)
         return problem;
     }
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, "PRAGMA quick_check(1)", -1, &stmt, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, pragma, -1, &stmt, nullptr) != SQLITE_OK) {
         problem = sqlite3_errmsg(db);
     } else {
         const int rc = sqlite3_step(stmt);

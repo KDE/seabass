@@ -105,6 +105,17 @@ void leftovers(const fs::path &dir, std::vector<std::string> &found)
     }
 }
 
+// Read from a copy. Throws when it cannot be read.
+bool oneLibraryPasses(const std::string &rekordboxPath, const char *pragma)
+{
+    const infrastructure::StickDatabaseRead read = infrastructure::onelibrary::oneLibraryDatabaseRead(rekordboxPath);
+    infrastructure::onelibrary::SqlCipherLibrary lib;
+    infrastructure::onelibrary::SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
+    db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(read.pathUtf8()));
+    infrastructure::onelibrary::SqlCipherStatement check(db, pragma);
+    return check.step() && check.columnText(0) == "ok";
+}
+
 }  // namespace
 
 bool problemBlocksAnyWrite(const std::string &problem)
@@ -142,13 +153,7 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
         }
         if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)) {
             try {
-                const infrastructure::StickDatabaseRead read =
-                    infrastructure::onelibrary::oneLibraryDatabaseRead(rekordboxPath);
-                infrastructure::onelibrary::SqlCipherLibrary lib;
-                infrastructure::onelibrary::SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
-                db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(read.pathUtf8()));
-                infrastructure::onelibrary::SqlCipherStatement check(db, "PRAGMA quick_check(1)");
-                if (!check.step() || check.columnText(0) != "ok") {
+                if (!oneLibraryPasses(rekordboxPath, "PRAGMA quick_check(1)")) {
                     found.push_back("exportLibrary.db failed SQLite's quick check");
                 }
             } catch (const std::exception &e) {
@@ -162,7 +167,7 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
         if (thereToCheck(database / "m.db", found)) {
             try {
                 const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
-                if (const std::string problem = plainSqliteQuickCheck(read.pathUtf8()); !problem.empty()) {
+                if (const std::string problem = plainSqliteCheck(read.pathUtf8()); !problem.empty()) {
                     found.push_back("m.db failed SQLite's quick check (" + problem + ")");
                 }
             } catch (const std::exception &e) {
@@ -171,6 +176,30 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
         }
     }
     return found;
+}
+
+std::string damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath)
+{
+    std::string name = "exportLibrary.db";
+    try {
+        if (!rekordboxPath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(rekordboxPath)
+            && !oneLibraryPasses(rekordboxPath, "PRAGMA integrity_check(1)")) {
+            return name + " is damaged";
+        }
+        name = "m.db";
+        std::vector<std::string> found;
+        if (!enginePath.empty() && thereToCheck(pathFromUtf8(enginePath) / "Database2" / name, found)
+            && !plainSqliteCheck(infrastructure::StickDatabaseRead::engine(enginePath).pathUtf8(),
+                                 "PRAGMA integrity_check(1)").empty()) {
+            return name + " is damaged";
+        }
+        if (!found.empty()) {
+            return found.front();
+        }
+    } catch (const std::exception &e) {
+        return name + " could not be checked (" + e.what() + ")";
+    }
+    return {};
 }
 
 }  // namespace seabass::gui

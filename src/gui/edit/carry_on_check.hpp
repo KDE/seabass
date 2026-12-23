@@ -51,8 +51,15 @@ bool problemBlocksAnyWrite(const std::string &problem);
 std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekordboxPath,
                                                        const std::string &enginePath);
 
-// SQLite's quick_check of a plain (not encrypted) database file, opened
-// read-only: its first complaint, or empty when it says "ok".
-std::string plainSqliteQuickCheck(const std::string &path);
+// A save about to write a stick whose last save did not finish (#418): what
+// is wrong with exportLibrary.db or m.db, empty when both are whole. Written
+// on, a damaged one stays so, and the offer to undo goes. The full
+// integrity_check: the quick one misses rows an index does not name. Copies
+// are read, as above.
+std::string damagedByUnfinishedSave(const std::string &rekordboxPath, const std::string &enginePath);
+
+// SQLite's quick_check, or another check, of a plain (not encrypted) database
+// file, opened read-only: its first complaint, or empty when it says "ok".
+std::string plainSqliteCheck(const std::string &path, const char *pragma = "PRAGMA quick_check(1)");
 
 }  // namespace seabass::gui
