@@ -194,4 +194,37 @@ QuitTestCase {
         wait(200);
         verify(!w.quitting && !findChild(w, "quitSummaryDialog").opened, "nothing said twice, Seabass stays open");
     }
+
+    // A long save already runs in the background on STICKB, and STICKA's
+    // changes copy from STICKB: Save on quit waits for STICKB's save, then
+    // saves STICKA, and closes. STICKA is neither refused nor started
+    // while STICKB is written. Also when STICKB's save fails (its changes
+    // go back whole, so STICKB is as it was): STICKA is saved then too.
+    function test_aCopyFromAStickWithABackgroundSaveWaitsForIt_data() {
+        return [{tag: "background saved", fails: false}, {tag: "background fails", fails: true}];
+    }
+    function test_aCopyFromAStickWithABackgroundSaveWaitsForIt(data) {
+        const b = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.heldSticks.push(b);
+        verify(stickFixture.holdBackgroundSave(b, "sync", "STICKB"), "a sync saves STICKB in the background");
+        const a = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.sticks.push(a);
+        verify(stickFixture.stageForQuitReading(a, "STICKA", "ok", b), "STICKA copies from STICKB");
+        const w = openWindow();
+        findChild(w, "quitDialog").saveRequested();
+        wait(300);
+        verify(!sessionOf(a).writing && sessionOf(a).dirty, "STICKA waits for STICKB's save");
+        verify(EditSessionRegistry.savingAll, "Save All is still going");
+        verify(!findChild(w, "quitNotSavedDialog").opened && !w.quitting, "nothing refused, nothing decided");
+        stickFixture.endBackgroundSave(b, data.fails);
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.savingAll, 30000, "both saves ended");
+        verify(!sessionOf(a).dirty, "then STICKA is saved");
+        if (!data.fails) {
+            tryVerify(() => w.quitting, 5000, "and Seabass closes");
+            return;
+        }
+        const dialog = findChild(w, "quitNotSavedDialog");
+        tryVerify(() => dialog.opened, 5000, "STICKB's failure is said");
+        staysOpen(w, ["STICKB"], ["STICKA"]);
+    }
 }

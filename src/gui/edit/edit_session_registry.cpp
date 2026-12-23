@@ -1097,6 +1097,14 @@ LibraryEditSession *EditSessionRegistry::ensureSession(const QString &libraryId,
     QQmlEngine::setObjectOwnership(session, QQmlEngine::CppOwnership);
     connect(session, &LibraryEditSession::stateChanged, this, &EditSessionRegistry::stateChanged);
     connect(session, &LibraryEditSession::stateChanged, this, [this, libraryId, session] {
+        if (m_saveAllWaits && !session->writing()) {
+            // Once whoever hears of this end has: maybe what it waits for.
+            QMetaObject::invokeMethod(this, [this] {
+                if (m_saveAllWaits) {
+                    saveAllNext();
+                }
+            }, Qt::QueuedConnection);
+        }
         // Save All's save in hand was owed and is dropped without running:
         // with a reason it did not finish; without one nothing was left to
         // save, and the next starts.
@@ -1124,7 +1132,7 @@ LibraryEditSession *EditSessionRegistry::ensureSession(const QString &libraryId,
         // Save All's save in hand ended: the next starts first, so that
         // whoever hears of this end sees Save All still going.
         const bool saveAllsOwn =
-            !m_saveAllStarting && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId && !session->writing();
+            !m_saveAllStarting && !m_saveAllWaits && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId && !session->writing();
         emit saveFinished(libraryId, summary);
         if (saveAllsOwn && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId) {
             const bool ended = summary.value(QStringLiteral("error")).toString().isEmpty()
@@ -2516,12 +2524,22 @@ void EditSessionRegistry::saveAll(bool carryOnAsked)
 
 void EditSessionRegistry::saveAllNext()
 {
+    m_saveAllWaits = false;
     while (!m_saveAllQueue.empty()) {
         const QString id = m_saveAllQueue.front();
         LibraryEditSession *session = findSession(id);
         if (!session || !session->dirty() || session->writing()) {
             m_saveAllQueue.erase(m_saveAllQueue.begin());
             continue;
+        }
+        // A save already running on a stick this one copies from: it goes
+        // on when that has ended, however it ended. That one never waits
+        // for a save in this queue, so the wait is as long as its save.
+        m_saveAllWaits = std::any_of(m_sessions.begin(), m_sessions.end(), [&](const auto &other) {
+            return other.second->writing() && readsFromStick(session, other.second->stickRoot());
+        });
+        if (m_saveAllWaits) {
+            return;
         }
         if (m_saveAllCarryOn && session->saveFinishesInterruptedFirst()) {
             session->confirmCarryOn();
@@ -2547,6 +2565,7 @@ void EditSessionRegistry::saveAllNext()
 void EditSessionRegistry::endSaveAll(LibraryEditSession *after, const QString &afterName, const QString &reason)
 {
     m_saveAllOwed = false;
+    m_saveAllWaits = false;
     if (reason.isEmpty() || !after) {
         m_saveAllQueue.clear();
         emit savingAllChanged();

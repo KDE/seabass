@@ -598,7 +598,9 @@ public:
     // that fails, is refused, is cancelled or meets a pulled stick stops
     // the saves that copy from its stick (directly or through another):
     // each ends with a summary saying it was not saved and why
-    // (saveFinished). The saves of other sticks go on. quitAfterSave
+    // (saveFinished). The saves of other sticks go on. A save already
+    // running in the background on a stick that one of these copies from is
+    // waited for, however it ends. quitAfterSave
     // turning false (the window stays open) ends Save All, without a
     // summary.
     Q_INVOKABLE void saveAll(bool carryOnAsked = false);
@@ -763,6 +765,9 @@ private:
     bool m_saveAllStarting = false;
     // The save in hand is owed and not yet running (saveAllNext).
     bool m_saveAllOwed = false;
+    // The save in hand copies from a stick a save already running writes,
+    // and starts when that has ended (saveAllNext).
+    bool m_saveAllWaits = false;
     // Starts the next of Save All's saves, or ends Save All.
     void saveAllNext();
     // After `after`'s save did not finish (`reason`: "failed", "refused",

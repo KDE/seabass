@@ -1576,6 +1576,7 @@ void aBackupKeepsOnlyItsStickFromSaving()
 // that is writing, as a Sync's is (#371).
 std::atomic<bool> heldSaveEntered{false};
 std::atomic<bool> letHeldSaveGo{false};
+std::atomic<bool> failHeldSave{false};
 class HeldSaveChange : public seabass::gui::PendingChange
 {
 public:
@@ -1589,7 +1590,8 @@ public:
         while (!letHeldSaveGo) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        return seabass::gui::ChangeOutcome::success();
+        return failHeldSave ? seabass::gui::ChangeOutcome::failure(QStringLiteral("the held save failed"))
+                            : seabass::gui::ChangeOutcome::success();
     }
 };
 
@@ -2908,6 +2910,88 @@ void saveAllStopsAfterASaveThatDoesNotFinish()
     }
 }
 
+// Save All with a stick whose changes copy from one a background save is
+// writing (#371): that one waits, then every question is asked again. Also
+// when the background save fails or is cancelled, and when it copies from
+// the waiting stick in turn. Staying (Cancel) ends the wait.
+void saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom()
+{
+    for (const std::string how : {"saved", "fails", "cancelled", "each other", "stay", "discarded", "restore starts"}) {
+        Fixture f;
+        EditSessionRegistry *registry = EditSessionRegistry::instance();
+        const std::string say = " (" + how + ")";
+        auto gate = std::make_shared<ReadGate>();
+        seabass::gui::LibraryEditSession *a = nullptr;
+        if (how == "each other") {
+            a = registry->openSession(libraryIdOf(f.stickA), QStringLiteral("STICKA"), f.pioneer(f.stickA));
+            expect(a->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:a-from-b"),
+                                                                 QStringList{f.pioneer(f.stickB)}, gate)),
+                   "A copies from B" + say);
+            a->setBackgroundTag(QStringLiteral("sync"));
+            a->saveInBackground();
+            expect(spinUntil([&] { return gate->entered.load(); }), "A saves in the background" + say);
+        } else {
+            a = startHeldBackgroundSave(f.stickA, "STICKA", QStringLiteral("sync"));
+            expect(a != nullptr, "A saves in the background" + say);
+        }
+        const auto letGoOfA = [&](bool fails) {
+            failHeldSave = fails;
+            letHeldSaveGo = true;
+            gate->go = true;
+        };
+        seabass::gui::LibraryEditSession *b =
+            registry->openSession(libraryIdOf(f.stickB), QStringLiteral("STICKB"), f.pioneer(f.stickB));
+        expect(b->stage(std::make_unique<ReadsLibraryChange>(QStringLiteral("test:b-from-a"),
+                                                             QStringList{f.pioneer(f.stickA)})),
+               "B copies from A" + say);
+        std::vector<std::pair<QString, QVariantMap>> ends;
+        const auto connection = QObject::connect(registry, &EditSessionRegistry::saveFinished,
+                                                 [&](const QString &id, const QVariantMap &summary) { ends.emplace_back(id, summary); });
+        registry->setQuitAfterSave(true);
+        registry->saveAll();
+        spinABit();
+        expect(registry->savingAll() && !b->writing() && ends.empty(), "B waits for A's save" + say,
+               ends.empty() ? std::string() : ends[0].second.value("error").toString().toStdString());
+        std::optional<seabass::infrastructure::StickJobGate::Scope> restore;
+        if (how == "stay") {
+            registry->setQuitAfterSave(false);
+            expect(!registry->savingAll(), "staying ends the wait" + say);
+        } else if (how == "discarded") {
+            b->discard();
+            expect(spinUntil([&] { return !registry->savingAll(); }), "with nothing left to save the wait ends" + say);
+            expect(a->writing(), "while A still saves" + say);
+        } else if (how == "cancelled") {
+            a->cancelWrite();
+        } else if (how == "restore starts") {
+            // Something else takes stick B while its save waits.
+            restore.emplace(seabass::infrastructure::holdStickForJob(f.stickB, "restore"));
+        }
+        letGoOfA(how == "fails");
+        expect(spinUntil([&] { return !registry->savingAll() && !a->writing() && !b->writing(); }), "Save All ends" + say);
+        spinABit();
+        if (how == "stay") {
+            expect(b->dirty() && !b->writing() && ends.size() == 1, "B is not saved later" + say, std::to_string(ends.size()));
+        } else if (how == "restore starts") {
+            expect(b->dirty() && ends.size() == 2 && !ends.back().second.value("error").toString().isEmpty(),
+                   "B is asked again, and refused" + say);
+        } else if (how != "discarded") {
+            expect(ends.size() == 2 && ends[0].first == libraryIdOf(f.stickA) && ends[1].first == libraryIdOf(f.stickB),
+                   "A ends, then B" + say, std::to_string(ends.size()));
+            expect(!b->dirty(), "B is saved" + say, ends.empty() ? std::string() : ends.back().second.value("error").toString().toStdString());
+        }
+        restore.reset();
+        QObject::disconnect(connection);
+        failHeldSave = false;
+        registry->setQuitAfterSave(false);
+        a->discard();
+        b->discard();
+        for (const QVariant &l : registry->backgroundResults()) {
+            registry->dismissBackgroundResult(l.toMap().value("id").toInt());
+        }
+        closeSessions({&f.stickA, &f.stickB});
+    }
+}
+
 // A tag is for one press of Save (#371 review): the save takes it, and a
 // later save from a page that sets none (an import) runs untagged, not
 // under the name of the page that was left during its save.
@@ -3327,6 +3411,7 @@ int main(int argc, char **argv)
     saveAllSavesAStickBeforeOneCopyingFromIt();
     saveAllWithTwoCopyingFromEachOther();
     saveAllStopsAfterASaveThatDoesNotFinish();
+    saveAllWaitsForABackgroundSaveOfAStickItCopiesFrom();
 
     fs::remove_all(sandbox, ec);
     if (failures > 0) {
