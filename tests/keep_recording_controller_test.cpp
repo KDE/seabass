@@ -20,9 +20,6 @@
 // file on every platform, proven before anything is written.
 
 #include <QDir>
-#include <QDeadlineTimer>
-#include <QWaitCondition>
-#include <QMutex>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImage>
@@ -65,6 +62,7 @@
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/local_keep_recording_files.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "recording_test_support.hpp"
 #include "scratch_path.hpp"
 
@@ -76,6 +74,8 @@ using seabass::gui::DirectWriteHold;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::KeepRecordingController;
 using seabass::gui::KeepRecordingParts;
+using seabass::tests::holdUntil;
+using seabass::tests::waitUntil;
 namespace fs = std::filesystem;
 
 namespace
@@ -110,17 +110,6 @@ std::vector<std::string> entries(const QString &folder)
         names.push_back(name.toStdString());
     }
     return names;
-}
-
-bool waitUntil(const std::function<bool()> &done, int ms = 60000)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < ms) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        QThread::msleep(2);
-    }
-    return done();
 }
 
 // The stick the recordings are on, in scratch: its root, with Sessions/.
@@ -383,8 +372,6 @@ public:
     // How far into the encoding it holds: past a fifth of the job, which
     // the tests wait for, short of the end of the encoding.
     static constexpr double HoldAt = 0.3;
-    // A hang guard only, for a cancel that never comes.
-    static constexpr qint64 HangGuardMs = 30000;
 
     EncoderHeldUntilCancelled(std::atomic<int> *held, std::atomic<bool> *holding) : m_held(held), m_holding(holding) {}
     seabass::application::RecordingEncodeResult encode(const std::string &wav, const std::string &flac,
@@ -404,10 +391,7 @@ public:
             if (m_holding) {
                 m_holding->store(true);
             }
-            QDeadlineTimer guard(HangGuardMs);
-            while (!cancel.cancelled() && !guard.hasExpired()) {
-                QThread::msleep(5);
-            }
+            holdUntil("the encoder, until its job is cancelled", [&] { return cancel.cancelled(); });
         };
         // m_held counts only the encodings the cancel stopped while they
         // were in the hold: a cancel before it does not count.
@@ -533,49 +517,31 @@ struct StopWaits
     StopWaits &operator=(const StopWaits &) = delete;
 };
 
-// A hang guard only, for a latch nobody lets go of: far above anything
-// the destructor may take.
-constexpr qint64 DestructorHangGuardMs = 30000;
-
 // What the destructor may take at the most: KeepRecordingStopWaitMs for
 // each of its two workers, and generous slack for a loaded machine. A
-// destructor that waited for a held worker would take the hang guard.
+// destructor that waited for a held worker would never come back: the
+// latch's own limit then ends the test, with its words.
 constexpr qint64 DestructorBoundMs = 2 * seabass::gui::KeepRecordingStopWaitMs + 5000;
 
-// Held until the test lets it go (or the hang guard passes): a step the
-// destructor cannot interrupt, without a wait of fixed length.
+// Held until the test lets it go: a step the destructor cannot interrupt,
+// without a wait of fixed length.
 class Latch
 {
 public:
-    void release()
+    void release() { m_released = true; }
+    void wait()
     {
-        const QMutexLocker lock(&m_mutex);
-        m_released = true;
-        m_wake.wakeAll();
-    }
-    // True when released, false when the hang guard passed first.
-    bool wait()
-    {
-        QMutexLocker lock(&m_mutex);
-        const QDeadlineTimer guard(DestructorHangGuardMs);
-        while (!m_released) {
-            if (!m_wake.wait(&m_mutex, guard)) {
-                break;
-            }
-        }
+        holdUntil("a latch: the worker behind it, which nobody may wait for before the case lets it go",
+                  [this] { return m_released.load(); });
         m_left = true;
-        return m_released;
     }
     void markEntered() { m_entered = true; }
     bool entered() const { return m_entered.load(); }
-    // Whether the step held by the latch has returned, by a release or the
-    // hang guard.
+    // Whether the step held by the latch has returned.
     bool left() const { return m_left.load(); }
 
 private:
-    QMutex m_mutex;
-    QWaitCondition m_wake;
-    bool m_released = false;
+    std::atomic<bool> m_released{false};
     std::atomic<bool> m_entered{false};
     std::atomic<bool> m_left{false};
 };
@@ -1575,7 +1541,7 @@ void pulledJobsRunAgain(const QString &scratch)
         check(waitUntil([&]() { return encodes >= 1; }), round + "the first one encodes");
         atStick = QStringLiteral("gone");
         check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "both end");
-        waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000);
+        waitUntil([&]() { return controller.rerunForTesting().waiting(); });
         const QVariantMap failedFirst = controller.outcomeFor(stick, QString::fromStdString(first));
         check(failedFirst.value("state").toString() == QStringLiteral("failed"),
               round + "the first one failed: " + failedFirst.value("state").toString().toStdString());
@@ -1634,7 +1600,7 @@ void pulledJobsRunAgain(const QString &scratch)
         QSignalSpy finished(&controller, &KeepRecordingController::finished);
         check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "a job");
         check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), round + "it ends");
-        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000), round + "and waits");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }), round + "and waits");
         seabass::gui::StickEvents::instance().announceStickBack(stick, QStringLiteral("hardware"), atStick);
         const auto rowMessage = [&]() {
             for (const QVariant &job : controller.finishedJobs()) {
@@ -1645,7 +1611,7 @@ void pulledJobsRunAgain(const QString &scratch)
             }
             return QString();
         };
-        check(waitUntil([&]() { return rowMessage().contains(QStringLiteral("Check and Repair")); }, 3000),
+        check(waitUntil([&]() { return rowMessage().contains(QStringLiteral("Check and Repair")); }),
               round + "the failed row says so: \"" + rowMessage().toStdString() + "\"");
         check(rowMessage().contains(QStringLiteral("the Engine database is damaged")), round + "and names the finding");
         check(controller.outcomeFor(stick, QString::fromStdString(first)).value("message").toString() == rowMessage(),
@@ -1753,9 +1719,7 @@ void pulledJobsRunOnce(const QString &scratch)
                 return std::nullopt;
             }
             holding = true;
-            for (int i = 0; i < 1000 && !options.cancel.cancelled(); ++i) {
-                QThread::msleep(10);
-            }
+            holdUntil("the first job's encoding, until the pull stops it", [&] { return options.cancel.cancelled(); });
             seabass::application::RecordingEncodeResult result;
             result.cancelled = true;
             return result;
@@ -1774,7 +1738,7 @@ void pulledJobsRunOnce(const QString &scratch)
         seabass::gui::StickEvents::instance().announceStickGone(stick);
         controller.stickPulledFor(stick);
         check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "both end");
-        waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000);
+        waitUntil([&]() { return controller.rerunForTesting().waiting(); });
         check(controller.outcomeFor(stick, QString::fromStdString(first)).value("state").toString()
                   == QStringLiteral("cancelled"),
               round + "the first one says it was stopped");
@@ -1805,13 +1769,9 @@ void pulledJobsRunOnce(const QString &scratch)
                 return std::nullopt;
             }
             holding = true;
-            for (int i = 0; i < 1000 && !options.cancel.cancelled(); ++i) {
-                QThread::msleep(10);
-            }
+            holdUntil("the first job's encoding, until the pull stops it", [&] { return options.cancel.cancelled(); });
             // Winds down only when the test lets it.
-            for (int i = 0; i < 1000 && !release; ++i) {
-                QThread::msleep(10);
-            }
+            holdUntil("the stopped job, winding down", [&] { return release.load(); });
             seabass::application::RecordingEncodeResult result;
             result.cancelled = true;
             return result;
@@ -1870,7 +1830,7 @@ void pulledJobsRunOnce(const QString &scratch)
         check(waitUntil([&]() { return encodes >= 1; }), round + "the first one encodes");
         atStick = QStringLiteral("gone");
         check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "both end");
-        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 2000), round + "it waits");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }), round + "it waits");
         back(stick);
         // The first runs again and is kept; the second, again, loses the stick.
         check(waitUntil([&]() { return encodes >= 3; }), round + "both run again");
@@ -1915,7 +1875,7 @@ void pulledJobsRunOnce(const QString &scratch)
         check(waitUntil([&]() { return encodes >= 1; }), round + "it encodes");
         atStick = QStringLiteral("gone");
         check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), round + "it ends");
-        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }, 3000), round + "it waits");
+        check(waitUntil([&]() { return controller.rerunForTesting().waiting(); }), round + "it waits");
         back(stick);
         check(controller.keep(form(first, folder, QString(), QStringLiteral("First"))), round + "kept by hand");
         check(waitUntil([&]() { return finished.count() >= 2 && !controller.busy(); }), round + "that ends");

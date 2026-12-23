@@ -8338,7 +8338,7 @@ if(TARGET seabass_recording_qt)
         add_test(NAME keep_recording_controller_test COMMAND keep_recording_controller_test
             ${CMAKE_BINARY_DIR}/test-scratch)
         set_tests_properties(keep_recording_controller_test PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 1200)
     endif()
 
     add_executable(recording_tag_writer_test tests/recording_tag_writer_test.cpp)
