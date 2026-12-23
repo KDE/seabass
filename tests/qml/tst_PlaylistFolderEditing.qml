@@ -336,6 +336,51 @@ TestCase {
         compare(m.list.moves.length, 1);
     }
 
+    // Above the last row: in the gap that opens there, and on the upper
+    // half of that row where the gap has pushed it, past where the rows end
+    // without a gap. Its lower half is still "last", and "New Folder..."
+    // is still reached from there.
+    function test_droppedAboveTheLastRowItGoesBeforeIt() {
+        const rows = [node("Box", 0, true, false), node("Box/A", 1, false, true), node("Box/B", 1, false, true),
+                      node("Solo", 0, false, true)];
+        for (const onTheRow of [false, true]) {
+            const m = makeList();
+            m.fake.playlistTreeRows = rows;
+            waitForRendering(m.list);
+            dragStart(m.list, "Box/A");
+            const p = at(m.list, "Solo", 0.2);
+            mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
+            tryVerify(() => settled(m.list), 2000, "rows at rest");
+            compare(m.list.dropPlan.before, "Solo", "the gap opens above Solo");
+            if (onTheRow) {
+                const q = at(m.list, "Solo", 0.2);
+                verify(q.y > p.y + 1, "the gap pushed Solo down");
+                mouseMove(m.list, q.x, q.y, 20, Qt.LeftButton);
+                tryVerify(() => settled(m.list), 2000, "rows at rest");
+                compare(m.list.dropPlan.before, "Solo", "over Solo's upper half the gap stays above it");
+            }
+            drop(m.list);
+            compare(m.list.moves.join(), "Box/A >  > Solo");
+        }
+
+        const m = makeList();
+        m.fake.playlistTreeRows = rows;
+        waitForRendering(m.list);
+        dragStart(m.list, "Box/A");
+        const p = at(m.list, "Solo", 0.2);
+        mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
+        tryVerify(() => settled(m.list), 2000, "rows at rest");
+        const low = at(m.list, "Solo", 0.8);
+        mouseMove(m.list, low.x, low.y, 20, Qt.LeftButton);
+        tryVerify(() => settled(m.list), 2000, "rows at rest");
+        verify(m.list.dropPlan !== null && m.list.dropPlan.before === "", "over Solo's lower half it goes last");
+        const f = newFolderPoint(m.list);
+        mouseMove(m.list, f.x, f.y, 20, Qt.LeftButton);
+        verify(m.list.dropPlan !== null && m.list.dropPlan.intoNewFolder === true, "New Folder... is reached");
+        drop(m.list);
+        compare(m.list.folderDrops.length, 1);
+    }
+
     function test_whereItAlreadyIsOrIntoItselfAsksNothing() {
         const m = makeList();
         dragDrop(m.list, "Solo", "Solo", 0.2);

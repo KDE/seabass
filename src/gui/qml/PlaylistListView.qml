@@ -963,7 +963,12 @@ ListView {
         // stands: the plans there are made against the rows and the footer
         // as they stand without a gap.
         const rowsBottom = root.contentHeight - (root.footerItem !== null ? root.footerItem.height : 0);
-        if (plan !== null && plan.intoPath.length === 0 && plan.intoNewFolder !== true && y < rowsBottom) {
+        const gapOpen = plan !== null && plan.intoPath.length === 0 && plan.intoNewFolder !== true;
+        // A gap above the last row pushes that row a row down, past where
+        // the rows end without it: the pointer over it there is still over
+        // that row, not below the rows.
+        const shownBottom = rowsBottom + (gapOpen && plan.lineY < rowsBottom ? plan.rowHeight : 0);
+        if (gapOpen && y < shownBottom) {
             // The gap is open: the rows below it sit a row lower, so the
             // pointer there is over the row a row above; over the gap
             // itself the plan stays (the same way the track list does it).
