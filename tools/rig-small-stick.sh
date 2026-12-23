@@ -99,6 +99,20 @@ small_stick_make() {  # <folder for the image> <fixture> [MB, default 400]
     sync
 }
 
+# Unmounts the stick and mounts it again at the same place. Linux's exFAT
+# driver needs it after a write that found the stick full: until then it
+# refuses the smallest new file, with 2 MB free (measured on 7.0.0-44).
+small_stick_remount() {
+    [ "$rig_os" = "Darwin" ] && return 0
+    local said
+    sync
+    said=$(udisksctl unmount --no-user-interaction -b "$small_stick_device" 2>&1) || { small_stick_refused "$said"; return 1; }
+    said=$(udisksctl mount --no-user-interaction -b "$small_stick_device" 2>&1) || true
+    [ "$(device_mount_point "$small_stick_device")" = "$small_stick_mount" ] && return 0
+    small_stick_refused "$said"
+    return 1
+}
+
 # Takes the stick away again; does nothing when there is none.
 small_stick_remove() {  # <folder for the image>
     [ -n "$small_stick_device" ] || return 0

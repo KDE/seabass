@@ -909,6 +909,12 @@ fill_and_run() {  # <leave KB> <full test name> <records may appear: 0|1> <keep 
             fi
             filler_shrink "$step_kb"
             sync
+            if ! f4_real_stick && ! small_stick_remount; then
+                echo "no answer: the virtual stick could not be mounted again after step $tries"
+                rc=1
+                gave_up=1
+                break
+            fi
             echo "  step $tries: the backup did not fit; $(free_kb_of "$F4_STICK") KB free now, trying again"
             rc=0
             SEABASS_RIG_FULL_STICK=1 live_test "$F4_STICK" "$test" || rc=1
