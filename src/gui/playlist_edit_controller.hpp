@@ -492,6 +492,9 @@ signals:
     // keepLeftOverEdits is done: `kept` of `total` edits are staged again,
     // and `refusals` say why the others are not.
     void leftOverEditsKept(int kept, int total, const QStringList &refusals);
+    // The staged edits could not be written to this computer (`file`), so a
+    // crash would take them.
+    void stagedEditsNotKept(const QString &file);
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
@@ -886,6 +889,7 @@ private:
     QString libraryIdFor(const QString &rekordboxPath, const QString &enginePath) const;
     QString mountPointFor(const QString &rekordboxPath, const QString &enginePath) const;
     StagedEditsStore m_store;
+    bool m_toldNotKept = false;
     // This controller wrote the stick's file, or took it over by keeping
     // it: only then does an empty batch remove it. Another page's, or a
     // batch not yet answered for, is left alone.

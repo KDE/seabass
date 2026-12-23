@@ -2274,6 +2274,29 @@ TestCase {
         verify(stickFixture.fileExists(file), "the crash leaves the last batch");
     }
 
+    // The copy of unsaved edits that cannot be written is said once, to the
+    // person and not only the log (#415).
+    function test_editsThatCannotBeKeptAreSaid() {
+        const t = leftOverCopy();
+        const page = leftOverPage(t, false);
+        const browse = page.playlistEditController;
+        const file = browse.leftOverEditsFile(t.pioneer, t.engine);
+        verify(stickFixture.makeDirectory(file), "a folder where the copy goes");
+        const message = findChild(page, "playlistEditMessage");
+        staged(browse, browse.createPlaylist(t.pioneer, t.engine, "Kept Picks"));
+        tryCompare(message, "opened", true);
+        compare(message.title, "Edits not backed up");
+        verify(message.headline.indexOf(file) >= 0, message.headline);
+        wait(500);
+        saveScreenshot(message.contentItem.parent, "scan-edits-not-kept");
+        message.close();
+        tryCompare(message, "visible", false);
+        staged(browse, browse.createPlaylist(t.pioneer, t.engine, "More Picks"));
+        compare(leftOverSession(t).pendingCount, 2);
+        compare(message.opened, false, "said once");
+        verify(stickFixture.removePath(file));
+    }
+
     function cleanupLeftOvers() {
         if (testCase.leftOverStick !== null) {
             EditSessionRegistry.discardAll();

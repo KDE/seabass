@@ -655,6 +655,10 @@ Page {
             // After rescan(), which drops any reveal still pending.
             root.playlistToReveal = created;
         }
+        function onStagedEditsNotKept(file) {
+            playlistEditMessage.show(qsTr("Seabass cannot keep a copy of your unsaved playlist edits on this computer, so they would be lost if it closed unexpectedly. Save to keep them. The file is %1.").arg(file),
+                false, qsTr("Edits not backed up"), true);
+        }
         function onErrorMessageChanged() {
             if (root.playlistEditController.errorMessage.length > 0) {
                 playlistEditMessage.show(root.playlistEditController.errorMessage, true);
