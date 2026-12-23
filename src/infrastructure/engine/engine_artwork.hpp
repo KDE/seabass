@@ -87,6 +87,9 @@ enum class ArtworkStorage {
     // A row holding a value in albumArt that could not be read to see what
     // it is. Counted apart and left alone until a later check can read it.
     InDatabaseUnchecked,
+    // The row's file under Artwork/ is there, or may be, and could not be
+    // read. Counted with the above.
+    CachedFileUnchecked,
     // No art row, or Engine's own empty "no cover" row.
     None,
 };
@@ -135,8 +138,9 @@ struct ArtworkAudit
     // alone (InDatabaseLeftAlone). Apart from the faults: a library of GIF
     // covers is not a broken one.
     std::vector<ArtworkEntry> leftAlone;
-    // Tracks whose row's value could not be read to check it
-    // (InDatabaseUnchecked): neither a fault nor left alone, and said.
+    // Tracks whose stored cover could not be read to check it
+    // (InDatabaseUnchecked, CachedFileUnchecked): neither a fault nor left
+    // alone, and said.
     std::vector<ArtworkEntry> unchecked;
     // Whether the library keeps its covers in the database, by the rule a
     // repair writes by (keepsCoversInDatabase in engine_artwork.cpp).
@@ -225,7 +229,7 @@ enum class ReferenceType { Blob, Text };
 // open, for a reader that shows covers and leaves judging them to the
 // audit.
 std::string cachedArtworkFile(const std::string &artworkDirectory, std::span<const std::uint8_t> hash,
-                              bool *anyFile = nullptr, bool checkBytes = true);
+                              bool *anyFile = nullptr, bool checkBytes = true, bool *couldNotRead = nullptr);
 
 // The first bytes (up to 12) of the image an AlbumArt row keeps in the
 // database, read without loading the rest of it. Empty when there is none;

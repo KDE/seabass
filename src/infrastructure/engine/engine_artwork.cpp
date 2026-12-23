@@ -5,6 +5,7 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/whole_file.hpp"
 
@@ -66,15 +67,32 @@ fs::path artworkDirectory(const std::string &engineLibraryPath)
 
 // The first bytes only: the audit asks this of every imported entry, and
 // a full read of a thousand JPEGs to answer it would be a scan of its own.
-bool isImageARepairCanName(const fs::path &file)
+// nullopt when those bytes did not come: that says nothing about the image.
+std::optional<bool> readsAsImage(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return false;
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(file, ec);
+    if (!in || ec) {
+        return std::nullopt;
     }
     std::array<char, 8> head{};
     in.read(head.data(), head.size());
-    return !extensionForImage(std::string_view(head.data(), static_cast<size_t>(in.gcount()))).empty();
+    std::size_t came = static_cast<std::size_t>(in.gcount());
+    if (const auto &hook = readStopsAtForTesting()) {
+        if (const auto stop = hook(pathToUtf8(file)); stop && *stop < came) {
+            came = *stop;
+        }
+    }
+    if (came < std::min<std::uintmax_t>(size, head.size())) {
+        return std::nullopt;
+    }
+    return !extensionForImage(std::string_view(head.data(), came)).empty();
+}
+
+bool isImageARepairCanName(const fs::path &file)
+{
+    return readsAsImage(file).value_or(false);
 }
 
 // The text hash Engine appears to give an image it keeps in the database:
@@ -238,13 +256,16 @@ std::string artworkFileForImageBytes(const std::string &engineLibraryPath, const
 }
 
 std::string cachedArtworkFile(const std::string &artworkDirectory, std::span<const std::uint8_t> hash, bool *anyFile,
-                              bool checkBytes)
+                              bool checkBytes, bool *couldNotRead)
 {
     const std::string name = artworkFileName(hash);
-    std::error_code ec;
     for (const char *extension : {".jpg", ".jpeg", ".png"}) {
         const fs::path cached = pathFromUtf8(artworkDirectory) / pathFromUtf8(name + extension);
-        if (!fs::is_regular_file(cached, ec)) {
+        const Looked looked = lookAt(cached);
+        if (!looked.isFile()) {
+            if (looked.cannotTell() && couldNotRead != nullptr) {
+                *couldNotRead = true;
+            }
             continue;
         }
         if (anyFile != nullptr) {
@@ -256,7 +277,14 @@ std::string cachedArtworkFile(const std::string &artworkDirectory, std::span<con
         // placeholder. Counting those as "a player can read this" is how a
         // stick reports every cover art fixed while the player shows
         // blanks, so the bytes have to say JPEG or PNG.
-        if (!checkBytes || isImageARepairCanName(cached)) {
+        if (!checkBytes) {
+            return pathToUtf8(cached);
+        }
+        const std::optional<bool> image = readsAsImage(cached);
+        if (!image && couldNotRead != nullptr) {
+            *couldNotRead = true;
+        }
+        if (image.value_or(false)) {
             return pathToUtf8(cached);
         }
     }
@@ -938,10 +966,16 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
 
         const std::span<const std::uint8_t> hash(static_cast<const std::uint8_t *>(blob), static_cast<size_t>(size));
         bool anyFile = false;
-        const bool readable = !cachedArtworkFile(pathToUtf8(artwork), hash, &anyFile).empty();
+        bool couldNotRead = false;
+        const bool readable = !cachedArtworkFile(pathToUtf8(artwork), hash, &anyFile, true, &couldNotRead).empty();
         const std::string name = artworkFileName(hash);
         if (readable) {
             audit.readableByAPlayer++;
+        } else if (couldNotRead) {
+            // Not a fault: a repair would write over a cover that may be whole.
+            entry.storage = ArtworkStorage::CachedFileUnchecked;
+            entry.reference = name;
+            audit.unchecked.push_back(std::move(entry));
         } else {
             entry.storage = anyFile ? ArtworkStorage::CachedFileUnreadable : ArtworkStorage::CachedFileMissing;
             entry.reference = name;
@@ -1178,11 +1212,15 @@ bool namedByAnotherDatabase(const fs::path &liveDatabase, const fs::path &writin
         return true;
     }
     for (; it != fs::directory_iterator(); it.increment(ec)) {
-        if (ec) {
+        const fs::path file = it->path();
+        if (file.extension() != ".db") {
+            continue;
+        }
+        const Looked looked = lookAt(file);
+        if (looked.cannotTell()) {
             return true;
         }
-        const fs::path file = it->path();
-        if (file.extension() != ".db" || !it->is_regular_file(ec)) {
+        if (!looked.isFile()) {
             continue;
         }
         if (fs::equivalent(file, liveDatabase, ec) || (!writing.empty() && fs::equivalent(file, writing, ec))) {
@@ -1200,7 +1238,8 @@ bool namedByAnotherDatabase(const fs::path &liveDatabase, const fs::path &writin
             return true;
         }
     }
-    return false;
+    // An increment that fails ends the loop: the rest was not asked.
+    return static_cast<bool>(ec);
 }
 
 std::string quotedIdentifier(const std::string &name)

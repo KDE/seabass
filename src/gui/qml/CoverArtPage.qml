@@ -229,8 +229,8 @@ Page {
                 }
                 const unchecked = consistencyController?.artworkUncheckedCount;
                 if (unchecked > 0) {
-                    parts.push(unchecked + " keep a cover inside the Engine database that Seabass could not read "
-                        + "to check. Nothing is changed for those; a later check may read them.");
+                    parts.push("Seabass could not read the stored cover of " + unchecked + " to check it. "
+                        + "Nothing is changed for those; a later check may read them.");
                 }
                 if (consistencyController?.artworkUnreadableCount > 0) {
                     const backupProblem = consistencyController?.artworkBackupProblem ?? "";

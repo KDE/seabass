@@ -31,6 +31,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "read_stops.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass::infrastructure::engine;
@@ -1668,10 +1669,15 @@ int main(int argc, char **argv)
         // Named elsewhere, the file stays while the row still goes: by
         // hm.db's AlbumArt (another database beside m.db), and by a
         // Track.albumArt text in m.db itself.
-        for (const bool byHistory : {true, false}) {
+        for (const std::string named : {"hm.db", "Track.albumArt", "unlookable"}) {
             Fixture fixture(seabass::testing::scratchRoot() / "seabass_engine_artwork_left_files");
             build(fixture);
-            if (byHistory) {
+            if (named == "unlookable") {
+                // #415: a database that cannot be looked at may name it.
+                if (!seabass::testing::makeUnlookable(fixture.library / "Database2" / "hm.db")) {
+                    continue;
+                }
+            } else if (named == "hm.db") {
                 sqlite3 *hm = nullptr;
                 assert(sqlite3_open(pathToUtf8(fixture.library / "Database2" / "hm.db").c_str(), &hm) == SQLITE_OK);
                 exec(hm, "CREATE TABLE AlbumArt (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT, albumArt BLOB);");
@@ -1778,6 +1784,33 @@ int main(int argc, char **argv)
         assert(hashOf(db, 9).rfind("image://", 0) == 0 && "the track still names its own image");
         sqlite3_close(db);
         std::cout << "case 31 (an image gone since the scan is skipped quietly, as before) OK\n";
+    }
+
+    // 32. #415: a cover that could not be read is not a broken one: it is
+    //     counted apart and never offered for repair.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "seabass_engine_artwork_not_read");
+        sqlite3 *db = fixture.open();
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES (1, x'4444444444444444444444444444444444444444');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (1, 'T', 'A', 1);");
+        sqlite3_close(db);
+        const fs::path cover =
+            fixture.library / "Artwork" / (artworkFileName(std::vector<std::uint8_t>(20, 0x44)) + ".jpg");
+        write(cover, jpeg("THE-COVER"));
+        const auto unchecked = [&fixture] {
+            const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+            return audit.error.empty() && audit.unreadable.empty() && audit.readableByAPlayer == 0
+                && audit.unchecked.size() == 1 && audit.unchecked[0].storage == ArtworkStorage::CachedFileUnchecked;
+        };
+        assert(auditArtwork(pathToUtf8(fixture.library)).readableByAPlayer == 1);
+        {
+            const seabass::testing::ReadStops stops(cover, 0);
+            assert(unchecked());
+        }
+        if (seabass::testing::makeUnlookable(cover)) {
+            assert(unchecked());
+        }
+        std::cout << "case 32 (a cover that could not be read is not offered for repair) OK\n";
     }
 
     std::cout << "engine_artwork_test: all cases passed\n";
