@@ -806,6 +806,12 @@ FocusScope {
                     canvas.rects(ctx, Sprites.angler[(t >> 4) & 1], sx, e.y, 0)
                 } else if (e.type === "squid") {
                     canvas.rects(ctx, Sprites.squid[(t >> 3) & 1], sx, e.y, 0)
+                } else if (e.type === "nautilus") {
+                    if (e.state === "shell") {
+                        canvas.rects(ctx, Sprites.nautilusShell, sx, e.y, 0)
+                    } else {
+                        canvas.rects(ctx, Sprites.nautilus[(t >> 3) & 1], sx, e.y, 0)
+                    }
                 }
             }
             canvas.paintBoss(ctx, g, cam, t)
@@ -1044,7 +1050,7 @@ FocusScope {
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
-                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once.") },
+                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Nautilus: shoot it when it peeks out of its shell.") },
                     { head: qsTr("Bosses"),
                       body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest and the kraken in the Deep. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
                     { head: qsTr("Treasure cave or wreck"),

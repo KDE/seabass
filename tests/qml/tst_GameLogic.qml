@@ -519,6 +519,67 @@ TestCase {
         verify(s.inks.length > 0, "squid never shot ink");
     }
 
+    function nautilusAhead(s, state) {
+        s.fish.x = 100;
+        s.fish.y = 80;
+        const n = Logic.makeEnemy({ type: "nautilus", x: 140, y: 80 }, 0, "normal");
+        n.state = state;
+        n.timer = 100000;
+        n.homeY = 80;
+        n.y = 80;
+        s.enemies = [n];
+        s.shots = [{ x: 138, y: 84, life: 40 }];
+        return n;
+    }
+
+    function test_nautilusShellShrugsOffBubbles() {
+        const s = Logic.newState(2, 0, 9, "normal");
+        clearField(s);
+        const n = nautilusAhead(s, "shell");
+        s.shots = [{ x: n.x + 5, y: n.y + 5, life: 40 }];
+        const events = Logic.step(s, idle);
+        compare(n.hp, 2);
+        verify(!n.dead);
+        compare(s.shots.length, 0);
+        verify(events.indexOf("tink") >= 0);
+        s.shots = [{ x: n.x + 5, y: n.y + 5, life: 40, harpoon: true }];
+        Logic.step(s, idle);
+        verify(n.dead, "a harpoon must still hurt a nautilus in its shell");
+    }
+
+    function test_nautilusOutOfItsShellTakesBubbles() {
+        const s = Logic.newState(2, 0, 9, "normal");
+        clearField(s);
+        const n = nautilusAhead(s, "out");
+        s.shots = [{ x: n.x + 5, y: n.y + 5, life: 40 }];
+        Logic.step(s, idle);
+        compare(n.hp, 1);
+        s.shots = [{ x: n.x + 5, y: n.y + 5, life: 40 }];
+        Logic.step(s, idle);
+        verify(n.dead);
+    }
+
+    function test_nautilusPullsIntoItsShellAndJets() {
+        const s = Logic.newState(2, 0, 9, "normal");
+        clearField(s);
+        s.fish.x = 100;
+        s.fish.y = 140;
+        const n = Logic.makeEnemy({ type: "nautilus", x: 600, y: 60 }, 0, "normal");
+        s.enemies = [n];
+        let shell = false;
+        let jetted = false;
+        let last = n.x;
+        for (let i = 0; i < 400; ++i) {
+            s.air = 9;
+            Logic.step(s, idle);
+            shell = shell || n.state === "shell";
+            jetted = jetted || n.x > last;
+            last = n.x;
+        }
+        verify(shell, "never pulled into its shell");
+        verify(jetted, "never jetted backwards");
+    }
+
     function test_bossAppearsAndLocksTheCamera() {
         const s = bossState("normal", 0);
         verify(s.boss !== null);

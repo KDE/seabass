@@ -151,6 +151,13 @@ function makeEnemy(e, i, difficulty) {
         enemy.w = 10
         enemy.h = 12
         enemy.timer = 40 + (i * 7) % 30
+    } else if (e.type === "nautilus") {
+        enemy.hp = 2
+        enemy.w = 14
+        enemy.h = 12
+        enemy.timer = 90 + (i * 11) % 60   // ticks until the next change
+        enemy.state = "out"
+        enemy.jet = 0
     }
     enemy.hp = Math.max(enemy.hp, difficulties[normalizeDifficulty(difficulty)].minHp)
     return enemy
@@ -173,9 +180,9 @@ function enemyBox(e) {
 }
 
 // An enemy that cannot be popped right now: an eel still in its rock, a
-// puffer while it is swollen.
+// puffer while it is swollen, a nautilus pulled into its shell.
 function untouchable(e) {
-    return e.state === "hidden" || (e.type === "puffer" && e.swollen)
+    return e.state === "hidden" || e.state === "shell" || (e.type === "puffer" && e.swollen)
 }
 
 function updateEnemy(state, e) {
@@ -246,6 +253,30 @@ function updateEnemy(state, e) {
                 e.timer = 20
             }
         }
+    } else if (e.type === "nautilus") {
+        // Drifts slowly with a bob, jets backwards now and then, and
+        // pulls into its shell for a while, safe from bubbles.
+        e.timer -= 1
+        if (e.timer <= 0) {
+            if (e.state === "out") {
+                e.state = "shell"
+                e.timer = Math.round(70 / speed)
+            } else {
+                e.state = "out"
+                e.timer = Math.round(130 / speed)
+            }
+        }
+        if (e.state === "out" && e.jet <= 0 && (state.t + e.phase) % 110 === 0) {
+            e.jet = 14
+        }
+        let dx = -0.25 * speed
+        if (e.jet > 0) {
+            e.jet -= 1
+            dx = 1.8 * speed
+        }
+        e.x += dx
+        e.homeY += 0
+        e.y = e.homeY + Math.sin(t * speed / 18) * 8
     } else if (e.type === "squid") {
         // Hovers and spits ink at the fish when it is in range.
         e.x -= 0.15 * speed
@@ -648,6 +679,8 @@ function step(state, input) {
                         state.score += 50
                         events.push("pop")
                     }
+                } else if (e.state === "shell") {
+                    events.push("tink")
                 }
             }
         }

@@ -13,7 +13,7 @@
 //   length    where the level ends, in game pixels
 //   current   push on the fish each tick, negative = against it
 //   pearls    [x, y]
-//   enemies   {type: jelly | crab | eel | puffer | shark | angler | squid, x, y}
+//   enemies   {type: jelly | crab | eel | puffer | shark | angler | squid | nautilus, x, y}
 //   powerups  {type: shield | fin | magnet | air | rapid, x, y}
 //   harpoons  {x, y} pickups; at least two, they are what hurts the kraken most
 //   rocks     [x, width, height] on the sea floor (decoration, eel homes)
@@ -28,7 +28,7 @@ const width = 320
 const height = 180
 const floorTop = 164
 const powerupTypes = ["shield", "fin", "magnet", "air", "rapid"]
-const enemyTypes = ["jelly", "crab", "eel", "puffer", "shark", "angler", "squid"]
+const enemyTypes = ["jelly", "crab", "eel", "puffer", "shark", "angler", "squid", "nautilus"]
 
 function row(from, to, step, y, wobble) {
     const out = []
@@ -81,7 +81,8 @@ const levels = [
             { type: "eel", x: 2650, y: 146 },
             { type: "angler", x: 500, y: 140 }, { type: "squid", x: 760, y: 60 }, { type: "shark", x: 960, y: 100 },
             { type: "angler", x: 1350, y: 140 }, { type: "squid", x: 1700, y: 50 }, { type: "shark", x: 2100, y: 80 },
-            { type: "angler", x: 2350, y: 140 }, { type: "jelly", x: 2550, y: 70 }, { type: "squid", x: 2400, y: 90 }
+            { type: "angler", x: 2350, y: 140 }, { type: "jelly", x: 2550, y: 70 }, { type: "squid", x: 2400, y: 90 },
+            { type: "nautilus", x: 1150, y: 110 }, { type: "nautilus", x: 2200, y: 120 }
         ],
         harpoons: [{ x: 650, y: 100 }, { x: 1400, y: 70 }, { x: 2050, y: 110 }, { x: 2550, y: 60 }],
         powerups: [
@@ -111,7 +112,9 @@ const levels = [
             { type: "shark", x: 1100, y: 90 }, { type: "squid", x: 1250, y: 40 }, { type: "angler", x: 1500, y: 140 },
             { type: "shark", x: 1850, y: 110 }, { type: "squid", x: 2050, y: 70 }, { type: "angler", x: 2250, y: 140 },
             { type: "shark", x: 2450, y: 60 }, { type: "squid", x: 2600, y: 100 }, { type: "angler", x: 2800, y: 140 },
-            { type: "shark", x: 3000, y: 90 }, { type: "squid", x: 3150, y: 50 }
+            { type: "shark", x: 3000, y: 90 }, { type: "squid", x: 3150, y: 50 },
+            { type: "nautilus", x: 700, y: 100 }, { type: "nautilus", x: 1400, y: 70 }, { type: "nautilus", x: 1950, y: 120 },
+            { type: "nautilus", x: 2350, y: 90 }, { type: "nautilus", x: 2950, y: 110 }
         ],
         harpoons: [{ x: 800, y: 90 }, { x: 1450, y: 60 }, { x: 2000, y: 100 }, { x: 2650, y: 70 }, { x: 3250, y: 110 }],
         powerups: [

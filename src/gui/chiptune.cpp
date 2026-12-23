@@ -261,6 +261,11 @@ std::vector<int16_t> renderEffect(Effect effect, int sampleRate)
         }
         break;
     }
+    case Effect::Tink:
+        // A bubble bouncing off a shell: two short high pings.
+        sweep(Wave::Square, 1900, 1700, 0.03, 0.35);
+        sweep(Wave::Square, 2600, 2300, 0.03, 0.25);
+        break;
     case Effect::Blub:
         // A big bubble leaving the fish: two rising gulps.
         sweep(Wave::Triangle, 180, 420, 0.09, 0.7);
@@ -400,7 +405,7 @@ void GameAudio::playEffect(const QString &name)
         const char *name;
         Effect effect;
     } kEffects[] = {{"pop", Effect::Pop},       {"pearl", Effect::Pearl},       {"powerup", Effect::Powerup}, {"hit", Effect::Hit},
-                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}, {"blub", Effect::Blub}};
+                    {"levelend", Effect::LevelEnd}, {"shoot", Effect::Shoot}, {"select", Effect::Select},   {"gameover", Effect::GameOver}, {"blub", Effect::Blub}, {"tink", Effect::Tink}};
     ensureSink();
     if (m_mixer.muted()) {
         return;

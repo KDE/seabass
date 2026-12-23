@@ -230,6 +230,16 @@ const squidFrames = [
     ["....bb....", "...bbbb...", "..bbbbbb..", "..bwkbwkb.", "..bbbbbbb.", "...bbbbb..", "...ddddd..", "...d.d.d..", "....d.d...", "....d.d...", "...........", ".........."]
 ]
 
+// The nautilus faces left: a striped coiled shell behind, tentacles and
+// one eye in front. Shell: s cream, r rust stripe, t tentacle.
+const nautilusColours = { s: "#f2e2bc", r: "#a8501f", t: "#e8a88a", w: "#ffffff", k: "#0d1822" }
+const nautilusFrames = [
+    ["......rsss....", "....rsrssrs...", "...rssrsrsrs..", "..tsrsrssrrs..", ".twkssrsrsrs..", "tttssrsrsrs...", ".tt.rsrssrs...", "t.t..rssrs....", "......rss....."],
+    ["......rsss....", "....rsrssrs...", "...rssrsrsrs..", "..tsrsrssrrs..", ".twkssrsrsrs..", "tttssrsrsrs...", "..t.rsrssrs...", ".t.t.rssrs....", "......rss....."]
+]
+// Pulled in: just the shell, a closed spiral.
+const nautilusShellGrid = ["....rsss......", "..rsrssrs.....", ".rssrsrsrs....", ".rsrrssrsrs...", ".rsrsssrsrs...", ".rssrrsrsrs...", "..rsrsssrs....", "...rsrsrs.....", "....rrs......."]
+
 // The kraken's body, 56 x 50: a dome, two angry eyes, a beak. The
 // tentacles are drawn by the view so they can wave.
 function krakenGrid() {
@@ -409,6 +419,8 @@ function harpoonPickup() {
 const shark = sharkFrames.map(f => toRects(f, sharkColours))
 const angler = anglerFrames.map(f => toRects(f, anglerColours))
 const squid = squidFrames.map(f => toRects(f, squidColours))
+const nautilus = nautilusFrames.map(f => toRects(f, nautilusColours))
+const nautilusShell = toRects(nautilusShellGrid, nautilusColours)
 const kraken = toRects(krakenGrid().map(r => r.join("")), krakenColours)
 const krakenFlash = toRects(krakenGrid().map(r => r.join("")), krakenFlashColours)
 
