@@ -1887,6 +1887,8 @@ void LibraryEditSession::onSaveFinished()
         // from the unit (#98).
         {"undo", m_savingUndo},
         {"cancelled", result.cancelled},
+        // Cancel was pressed, whether or not it was in time to stop anything.
+        {"cancelRequested", m_cancelRequested},
         {"error", result.error},
         // Distinct from error on purpose: the save worked and the changes
         // stand; something after them did not, and the user should hear it

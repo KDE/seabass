@@ -284,13 +284,16 @@ ApplicationWindow {
                 discarded.push(label);
                 continue;
             }
-            cancelled = cancelled || summary.cancelled === true;
+            // Whoever pressed Cancel wants to stay, also when it came too
+            // late to stop anything.
+            const cancelAsked = summary.cancelled === true || summary.cancelRequested === true;
+            cancelled = cancelled || cancelAsked;
             // What a stick's save has to say, named: skipped changes leave
             // the pending list, so only their summary tells of them. A
             // stick not saved has its line; its result follows only for
             // what that line does not say (changes it skipped, a warning).
             const notSaved = unsavedIds.indexOf(id) >= 0;
-            if (!quitSummaryDialog.isClean(summary)
+            if ((cancelAsked || !quitSummaryDialog.isClean(summary))
                     && (!notSaved || (summary.skipped ?? 0) > 0 || (summary.warning ?? "").length > 0)) {
                 const named = Object.assign({}, summary);
                 named.headline = window.quitStickName(label, true) + ": "

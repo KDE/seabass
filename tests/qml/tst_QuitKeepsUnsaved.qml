@@ -371,6 +371,27 @@ TestCase {
         laterSaveStaysOpen(w, a);
     }
 
+    // Cancel during the last change is too late to stop anything: the save
+    // completes, but whoever pressed it wants to stay.
+    function test_cancelTooLateStaysOpen() {
+        const a = stick("STICKA", "held");
+        const w = openWindow();
+        const said = [];
+        findChild(w, "quitSummaryDialog").toastSink = {sayDone: text => said.push(text)};
+        findChild(w, "quitDialog").saveRequested();
+        tryVerify(() => stickFixture.quitChangeIsHeld(), 30000, "the only change is being written");
+        sessionOf(a).cancelWrite();
+        stickFixture.letQuitChangesGo(true);
+        tryVerify(() => !EditSessionRegistry.anyWriting, 30000, "the save ends");
+        wait(100);
+        verify(!sessionOf(a).dirty, "everything was saved");
+        verify(!w.quitting && !EditSessionRegistry.quitting, "Seabass stays open");
+        compare(EditSessionRegistry.quitAfterSave, false, "no later save closes the window");
+        tryVerify(() => said.length === 1, 5000, "it says what was saved: " + said);
+        verify(said[0].indexOf("USB Stick STICKA: ") === 0, said[0]);
+        laterSaveStaysOpen(w, a);
+    }
+
     function test_allSavedQuitsByItself_data() {
         return [{tag: "one stick", count: 1}, {tag: "two sticks", count: 2}];
     }
