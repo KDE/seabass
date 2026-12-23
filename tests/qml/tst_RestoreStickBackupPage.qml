@@ -391,6 +391,22 @@ TestCase {
         compare(findChild(analyzed, "openConfirmButton").enabled, true);
     }
 
+    // An exact restore from a backup that did not read the whole stick
+    // removes nothing, so its progress shows no removing step.
+    function test_removingPhaseOnlyWhenExtrasGo() {
+        const figures = {filesToWrite: 14, filesUnchanged: 1147, bytesToWrite: 500 * 1024 * 1024, extras: 3,
+                         targetHasEngineLibrary: false, freeBytes: 60 * 1024 * 1024 * 1024, enoughFreeSpace: true};
+        const removes = makePage([makeDisk({})], {preview: figures, restoring: true, busy: true, phase: "writing"},
+                                 {exact: true});
+        verify(findChild(removes, "restoreProgressFrame").phases.indexOf("removing") >= 0);
+        const partial = Object.assign({extrasStay: "the backup could not read the whole stick"}, figures);
+        const stays = makePage([makeDisk({})], {preview: partial, restoring: true, busy: true, phase: "writing"},
+                               {exact: true});
+        compare(findChild(stays, "restoreProgressFrame").phases.indexOf("removing"), -1);
+        const overlay = makePage([makeDisk({})], {preview: figures, restoring: true, busy: true, phase: "writing"});
+        compare(findChild(overlay, "restoreProgressFrame").phases.indexOf("removing"), -1);
+    }
+
     function test_restoreDisabledWithoutFreeSpace() {
         var page = makePage([makeDisk({})], {preview: {filesToWrite: 1, filesUnchanged: 0, bytesToWrite: 10, extras: 0,
                                                         targetHasEngineLibrary: false, freeBytes: 1, enoughFreeSpace: false}});

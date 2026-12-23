@@ -1269,7 +1269,7 @@ Page {
             objectName: "restoreProgressFrame"
             Layout.fillWidth: true
             visible: root.controller.restoring === true
-            phases: root.exact ? ["analyzing", "comparing", "writing", "removing", "flushing", "checking"]
+            phases: root.removesExtras ? ["analyzing", "comparing", "writing", "removing", "flushing", "checking"]
                                : ["analyzing", "comparing", "writing", "flushing", "checking"]
             // Reading what is already there and writing the rest have a
             // byte total and share the bar; the other phases sweep.
