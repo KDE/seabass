@@ -846,8 +846,9 @@ int main()
     }
     std::cout << "case 23 (a damaged file, and just enough room for every backup) OK\n";
 
-    // 24. Cancelled while the backups are checked: nothing is replaced.
-    {
+    // 24. Cancelled while the backups are checked: nothing is replaced. Carry
+    //     On's put-back is not called Undo Last Save.
+    for (const bool carryOn : {false, true}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_check_cancelled");
         const DamagedDbStick stick(scratch.path);
         CancellationToken token;
@@ -858,8 +859,13 @@ int main()
         };
         SaveContext ctx(token, application::NullProgressReporter::instance(), cancelAtTheCheck,
                         seabass::gui::pathToQString(stick.saved.pioneer), {});
-        const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(stick.backups)}, ctx);
+        const auto change = std::make_shared<RestoreBackupsChange>(stick.backups);
+        if (carryOn) {
+            change->keepWrittenTimes();
+        }
+        const SaveLoopResult result = runSaveLoop({change}, ctx);
         if (!token.cancelled() || !result.error.contains(QStringLiteral("cancelled while it checked the stick"))
+            || result.error.contains(QStringLiteral("Undo Last Save")) == carryOn
             || !stick.untouched(scratch.path)) {
             std::cerr << "FAILED: an undo cancelled while it checks the backups: \"" << read(stick.db) << "\" "
                       << result.error.toStdString() << std::endl;

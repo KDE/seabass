@@ -229,10 +229,14 @@ std::string RestoreBackupsChange::stickRootOfBackups() const
 
 namespace
 {
-ChangeOutcome cancelledWhileChecking(SaveContext &ctx)
+// `carryOn`: Carry On's put-back, whose session says the rest of the sentence.
+ChangeOutcome cancelledWhileChecking(SaveContext &ctx, bool carryOn = false)
 {
     ctx.log().record("undo: cancelled while comparing the stick, nothing restored");
     ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    if (carryOn) {
+        return ChangeOutcome::failure(QStringLiteral("it was cancelled while it checked the stick, before it changed anything"));
+    }
     return ChangeOutcome::failure(QStringLiteral(
         "Undo Last Save was cancelled while it checked the stick, before it restored anything. Press Undo "
         "Last Save again to undo that save."));
@@ -1134,7 +1138,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 ctx.noteUndoInProgress(ids);
             } else {
                 if (ctx.cancel().cancelled()) {
-                    return cancelledWhileChecking(ctx);
+                    return cancelledWhileChecking(ctx, m_keepWrittenTimes);
                 }
                 if (auto pull = m_keepWrittenTimes ? std::nullopt : refusalForAPull(ctx, root)) {
                     return std::move(*pull);
