@@ -857,4 +857,92 @@ TestCase {
         verify(caveState("easy").cave.total > caveState("normal").cave.total);
         verify(caveState("normal").cave.total > caveState("hard").cave.total);
     }
+
+    // A state with the trawler already sweeping from the left of the screen.
+    function trawlerState() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.harpoonItems = [];
+        s.cam = 400;
+        s.fish.x = 700;
+        s.fish.y = 40;
+        s.trawler.phase = "sweep";
+        s.trawler.from = 330;
+        s.trawler.x = 330;
+        return s;
+    }
+
+    function test_trawlerAnnouncesItself() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.trawler.phase = "idle";
+        s.trawler.at = 100;
+        s.fish.x = 120;
+        const events = Logic.step(s, idle);
+        compare(s.trawler.phase, "warn");
+        verify(s.popups.some(p => p.text === "Trawler!"));
+        verify(events.indexOf("blub") >= 0);
+    }
+
+    function test_trawlerSweepsEnemiesAndPearls() {
+        const s = trawlerState();
+        s.enemies = [Logic.makeEnemy({ type: "crab", x: 360, y: Levels.floorTop - 14 }, 0),
+                     Logic.makeEnemy({ type: "jelly", x: 360, y: 30 }, 1)];
+        s.items = [{ x: 350, y: Levels.floorTop - 20, got: false }, { x: 350, y: 30, got: false }];
+        for (let i = 0; i < 30; ++i) {
+            Logic.step(s, idle);
+        }
+        verify(s.enemies.every(e => e.type !== "crab"));
+        verify(s.enemies.some(e => e.type === "jelly"));
+        verify(s.items[0].got);
+        verify(!s.items[1].got);
+        compare(s.pearls, 0);
+    }
+
+    function test_trawlerNetCatchesTheFishBelowIt() {
+        const s = trawlerState();
+        s.fish.y = Levels.floorTop - 30;
+        s.fish.x = 320;
+        s.cam = 210;
+        const events = Logic.step(s, idle);
+        compare(s.status, "over");
+        verify(events.indexOf("gameover") >= 0);
+    }
+
+    function test_trawlerNetSparesTheFishAboveIt() {
+        const s = trawlerState();
+        s.fish.x = 320;
+        s.cam = 210;
+        s.fish.y = 40;
+        for (let i = 0; i < 20; ++i) {
+            Logic.step(s, idle);
+        }
+        compare(s.status, "playing");
+    }
+
+    function test_trawlerNeverStartsDuringABossFight() {
+        const s = Logic.newState(0, 0, 9, "normal");
+        clearField(s);
+        s.harpoonItems = [];
+        s.trawler.phase = "idle";
+        s.trawler.at = 10;
+        s.fish.x = s.level.length - 200;
+        s.fish.y = 80;
+        s.cam = s.level.length - Levels.width;
+        for (let i = 0; i < 5; ++i) {
+            Logic.step(s, idle);
+        }
+        verify(s.boss !== null);
+        verify(s.trawler.phase !== "warn" && s.trawler.phase !== "sweep");
+    }
+
+    function test_trawlerFinishesAndLeavesABarrenStretch() {
+        const s = trawlerState();
+        for (let i = 0; i < 200 && s.trawler.phase === "sweep"; ++i) {
+            s.cam = s.fish.x - 100;
+            Logic.step(s, idle);
+        }
+        compare(s.trawler.phase, "done");
+        verify(s.trawler.x > s.trawler.from + 200);
+    }
 }

@@ -72,6 +72,30 @@ function powerupTicksFor(name, type) {
     return Math.round(powerupTicks[type] * difficulties[normalizeDifficulty(name)].powerupScale)
 }
 
+// The trawler. Now and then (about one level in three) a fishing boat crosses
+// the surface and drags a net over the sea floor. It announces itself first.
+// The net takes the pearls and enemies in its way and the fish below its top
+// edge; the stretch it swept stays barren. Never in the cave or the boss arena.
+// phase: none (not this level) | idle | warn | sweep | done
+const trawlerChance = 0.34
+const trawlerWarnTicks = 60
+const trawlerSpeed = 4
+const trawlerHullAhead = 70     // the hull is this far in front of the net
+const trawlerNetWidth = 12
+const trawlerNetTop = Levels.floorTop - 60
+
+function newTrawler(level) {
+    const comes = Math.random() < trawlerChance
+    return {
+        phase: comes ? "idle" : "none",
+        at: Math.round(level.length * (0.3 + 0.25 * Math.random())),   // the fish passing this x calls it
+        warn: 0,
+        x: 0,                 // the net's front edge
+        from: 0,              // the swept, barren stretch is from..x
+        top: trawlerNetTop
+    }
+}
+
 function newState(levelIndex, pearls, air, difficulty) {
     const level = Levels.levels[levelIndex]
     const mode = normalizeDifficulty(difficulty)
@@ -99,6 +123,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         harpoonCooldown: 0,
         cave: null,           // the treasure cave, once the fish has found it (see enterCave)
         boss: null,           // the end of level boss, once the fish is near the end
+        trawler: newTrawler(level),
         popups: [],           // what a pickup did: {text, x, y, age in ticks}
         dying: 0,             // ticks left of the death sequence once air ran out (goes negative while it floats up)
         floating: 0,          // ticks the dead fish has lain at the surface
@@ -709,6 +734,11 @@ function step(state, input) {
         return events
     }
 
+    stepTrawler(state, box, events)
+    if (state.status === "over") {
+        return events
+    }
+
     for (const p of state.items) {
         if (p.got) {
             continue
@@ -747,6 +777,75 @@ function step(state, input) {
         state.boss = makeBoss(state)
     }
     return events
+}
+
+function stepTrawler(state, box, events) {
+    const tr = state.trawler
+    if (tr.phase === "none" || tr.phase === "done") {
+        return
+    }
+    if (state.boss) {
+        tr.phase = "done"
+        return
+    }
+    const fish = state.fish
+    if (tr.phase === "idle") {
+        if (fish.x >= tr.at) {
+            tr.phase = "warn"
+            tr.warn = trawlerWarnTicks
+            addPopup(state, "Trawler!", fish.x, fish.y - 12)
+            events.push("blub")
+        }
+        return
+    }
+    if (tr.phase === "warn") {
+        tr.x = state.cam - trawlerHullAhead + 4      // the hull shows at the left edge
+        tr.warn -= 1
+        if (tr.warn % 20 === 0) {
+            events.push("blub")
+        }
+        if (tr.warn <= 0) {
+            tr.phase = "sweep"
+            tr.from = Math.max(0, tr.x)
+        }
+        return
+    }
+    tr.x += trawlerSpeed
+    const nx = tr.x - trawlerNetWidth
+    const ny = tr.top
+    const nh = Levels.floorTop + 10 - ny
+    for (const e of state.enemies) {
+        if (!e.dead) {
+            const b = enemyBox(e)
+            if (overlaps(nx, ny, trawlerNetWidth, nh, b.x, b.y, b.w, b.h)) {
+                e.dead = true
+            }
+        }
+    }
+    state.enemies = state.enemies.filter(e => !e.dead)
+    for (const p of state.items) {
+        if (!p.got && p.y + 5 >= ny && p.x > tr.from - 20 && p.x - 5 <= tr.x) {
+            p.got = true      // swept up, nobody scores it
+        }
+    }
+    for (const p of state.powerups) {
+        if (!p.got && p.y + 6 >= ny && p.x - 6 <= tr.x && p.x > tr.from - 20) {
+            p.got = true
+        }
+    }
+    if (overlaps(nx, ny, trawlerNetWidth, nh, box.x, box.y, box.w, box.h)) {
+        events.push("hit")
+        if (state.cheat) {
+            fish.y = ny - fishHeight - 4       // hauled up and out of the net
+            state.hurt = 40
+        } else {
+            dieFish(state, events)
+            return
+        }
+    }
+    if (tr.x - nx > 0 && tr.x > state.cam + Levels.width + trawlerHullAhead) {
+        tr.phase = "done"
+    }
 }
 
 function bossBox(b) {

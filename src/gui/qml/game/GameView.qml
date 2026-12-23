@@ -420,6 +420,42 @@ FocusScope {
             }
         }
 
+        // The trawler: a hull at the top, a cable and the net on the floor. Where it
+        // has passed the sea is left barren: kelp and rocks flattened, dull colours.
+        function paintTrawler(ctx, g, cam, t) {
+            const tr = g.trawler
+            if (tr.phase === "none" || tr.phase === "idle") {
+                return
+            }
+            const hullX = tr.x + 70
+            if (tr.phase === "sweep" || tr.phase === "done") {
+                const from = Math.round(tr.from - cam)
+                const to = Math.round(Math.min(tr.x, g.level.length) - cam)
+                if (to > from) {
+                    ctx.fillStyle = "rgba(60,56,50,0.9)"
+                    ctx.fillRect(from, Levels.floorTop - 36, to - from, 36)
+                    ctx.fillStyle = "#3a3630"
+                    ctx.fillRect(from, Levels.floorTop, to - from, 3)
+                    for (let x = from; x < to; x += 6) {
+                        ctx.fillStyle = "#4a443c"
+                        ctx.fillRect(x, Levels.floorTop - 2 - (x * 7) % 4, 3, 2)
+                    }
+                }
+            }
+            if (tr.phase !== "warn" && tr.phase !== "sweep") {
+                return
+            }
+            canvas.rects(ctx, Sprites.trawlerHull, Math.round(hullX - cam), 1 + Math.round(Math.sin(t / 7)), 0)
+            if (tr.phase === "sweep") {
+                const nx = tr.x - 12 - cam
+                ctx.fillStyle = "#8a7a55"
+                for (let y = 6; y < tr.top; y += 4) {
+                    ctx.fillRect(Math.round(nx + 6 + (tr.top - y) / 8), y, 1, 2)
+                }
+                canvas.rects(ctx, Sprites.trawlerNet, nx, tr.top, 0)
+            }
+        }
+
         // The boss of the level: the orca, the ghost ship or the kraken, with
         // the warning of its attack. Flashes white when hit, blinks while dying.
         function paintBoss(ctx, g, cam, t) {
@@ -734,6 +770,9 @@ FocusScope {
                         ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
                     }
                 }
+            }
+            if (g.trawler) {
+                canvas.paintTrawler(ctx, g, cam, t)
             }
             if (!(g.cave && g.cave.done)) {
                 const hx = Math.round(level.cave.x - cam)
@@ -1050,7 +1089,7 @@ FocusScope {
                     { head: qsTr("Pick up"),
                       body: qsTr("Pearls score. Air bubbles fill your air. Shield takes one hit, Fin makes you faster, Magnet pulls pearls in, Rapid fires faster. Harpoons are kept for later.") },
                     { head: qsTr("Watch out"),
-                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Nautilus: shoot it when it peeks out of its shell.") },
+                      body: qsTr("Every touch costs air; with no air left the fish dies. Jellyfish, crabs, eels, puffers, sharks, anglers and squid: bubbles hit them all, a harpoon finishes one at once. Nautilus: shoot it when it peeks out of its shell. Now and then a trawler crosses the level and drags its net along the sea floor: stay above the net, or the sea floor is swept clean of pearls and fish, and you with them.") },
                     { head: qsTr("Bosses"),
                       body: qsTr("Every level ends with a boss: the orca in the Shallows, the haunted ship in the Kelp Forest and the kraken in the Deep. A harpoon hurts them five times as much as a bubble, so save them for the fight.") },
                     { head: qsTr("Treasure cave or wreck"),

@@ -457,3 +457,28 @@ const powerups = {}
 for (const k of ["shield", "fin", "magnet", "air", "rapid"]) {
     powerups[k] = powerupRects(k)
 }
+
+// The trawler: a hull seen from the side, 70 wide, its waterline at y 16, and
+// the net it drags. Both are plain rectangle lists, [x, y, w, h, colour].
+const trawlerHull = [
+    [0, 10, 70, 6, "#7a2b2b"],       // hull
+    [0, 8, 70, 2, "#d8d8d0"],        // rail
+    [2, 16, 66, 2, "#4a1a1a"],       // below the waterline
+    [10, 2, 22, 6, "#e4e4dc"],       // wheelhouse
+    [13, 4, 4, 2, "#2a4a60"], [20, 4, 4, 2, "#2a4a60"], [27, 4, 3, 2, "#2a4a60"],
+    [18, 0, 3, 2, "#555555"],        // funnel
+    [44, 0, 2, 8, "#555555"],        // mast
+    [44, 0, 14, 2, "#555555"],       // boom
+    [58, 2, 1, 8, "#aaaaaa"],        // cable
+    [0, 8, 6, 2, "#b03a3a"]          // bow
+]
+// The cable from the hull to the net is drawn by the view, as it changes length.
+const trawlerNet = [
+    [0, 0, 12, 2, "#8a7a55"],        // headrope
+    [0, 0, 2, 66, "#8a7a55"],        // front rope
+    [10, 0, 2, 66, "#8a7a55"],
+    [2, 2, 8, 2, "#6a5e42"], [2, 8, 8, 2, "#6a5e42"], [2, 14, 8, 2, "#6a5e42"],
+    [2, 20, 8, 2, "#6a5e42"], [2, 26, 8, 2, "#6a5e42"], [2, 32, 8, 2, "#6a5e42"],
+    [2, 38, 8, 2, "#6a5e42"], [2, 44, 8, 2, "#6a5e42"], [2, 50, 8, 2, "#6a5e42"],
+    [2, 56, 8, 2, "#6a5e42"], [0, 64, 12, 3, "#c8b070"]   // the heavy footrope
+]
