@@ -157,10 +157,40 @@ Page {
             root.controller.retryLockedAction();
         }
     }
+    // What the game shows while a backup runs ("Play while you wait"): the
+    // page's own progress report feeds it, nothing is computed twice.
+    WaitingJob {
+        id: waitJob
+        objectName: "backupWaitingJob"
+        progress: backupReport.indeterminate ? -1 : backupReport.fraction
+    }
+    readonly property bool waitingForBackup: root.controller.busy === true && root.controller.activity !== "decide"
+    onWaitingForBackupChanged: {
+        if (waitingForBackup) {
+            waitJob.begin(qsTr("Backup"));
+        }
+    }
+    Loader {
+        id: gameLoader
+        objectName: "gameLoader"
+        active: false
+        sourceComponent: GameWindow {
+            job: waitJob
+            onVisibleChanged: if (!visible) Qt.callLater(() => { gameLoader.active = false; })
+        }
+    }
     Connections {
         // A plain JS stand-in (tests) has no signals and is not a QObject.
         target: ("objectName" in root.controller) ? root.controller : null
         ignoreUnknownSignals: true
+        function onOutcome(kind, message, unread) {
+            if (kind === "done" || kind === "unread") {
+                waitJob.finish(qsTr("Backup done"));
+            } else {
+                // Cancelled, removed or failed: the wait is over, not celebrated.
+                waitJob.fail(message);
+            }
+        }
         function onLockRefused(holder, libraryId) {
             lockedDialog.openFor(libraryId, holder);
         }
@@ -914,6 +944,7 @@ Page {
                     // line, at the bottom of the progress display, like
                     // every other progress display in the app (#355).
                     ProgressReport {
+                        id: backupReport
                         objectName: "backupProgress"
                         visible: root.controller.busy === true && root.controller.activity !== "decide"
                         Layout.fillWidth: true
@@ -939,6 +970,14 @@ Page {
                         // What Cancel does, on its tooltip rather than as
                         // text beside it (#389).
                         cancelToolTip: root.controller.backingUp === true ? "Stops after the current file." : ""
+                    }
+
+                    Button {
+                        objectName: "playWhileYouWaitButton"
+                        visible: root.waitingForBackup && !gameLoader.active
+                        flat: true
+                        text: qsTr("Play while you wait")
+                        onClicked: gameLoader.active = true
                     }
 
                     Label {
