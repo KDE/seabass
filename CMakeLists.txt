@@ -4923,6 +4923,12 @@ if(TARGET seabass_edit)
     target_link_libraries(adopt_interrupted_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME adopt_interrupted_save_test COMMAND adopt_interrupted_save_test)
     set_tests_properties(adopt_interrupted_save_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+    # The look before a save carries on: not being able to look is a finding.
+    add_executable(carry_on_check_test tests/carry_on_check_test.cpp)
+    target_include_directories(carry_on_check_test PRIVATE src tests)
+    target_link_libraries(carry_on_check_test PRIVATE seabass_edit)
+    add_test(NAME carry_on_check_test COMMAND carry_on_check_test)
+    set_tests_properties(carry_on_check_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
     # A save cut off by a pulled stick, then Save again: the half-write is put back first (#232 S5).
     add_executable(carry_on_interrupted_save_test tests/carry_on_interrupted_save_test.cpp)
     target_include_directories(carry_on_interrupted_save_test PRIVATE src tests)

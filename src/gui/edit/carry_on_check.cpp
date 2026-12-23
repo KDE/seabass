@@ -14,6 +14,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -31,36 +32,76 @@ bool endsWith(const std::string &text, const std::string &end)
     return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
 }
 
+// Not being able to look is a finding of its own, never "nothing there".
+std::string notLookedAt(const std::string &what, const std::error_code &why)
+{
+    return what + " could not be looked at (" + why.message() + ")";
+}
+
+// Whether `file` is there to be checked; says so when that cannot be told.
+bool thereToCheck(const fs::path &file, std::vector<std::string> &found)
+{
+    const infrastructure::Looked looked = infrastructure::lookAt(file);
+    if (looked.cannotTell()) {
+        found.push_back(notLookedAt(pathToUtf8(file.filename()), looked.error));
+    }
+    return looked.presence == infrastructure::Presence::There;
+}
+
 // SQLite's own rule for a hot journal (pager.c, hasHotJournal()): one
 // that is there, is not empty, and whose first byte is not zero. A
 // database in journal_mode=PERSIST keeps its journal after every commit
 // with the header zeroed, and TRUNCATE leaves it empty: neither is a
 // write that did not finish.
-bool hotJournal(const fs::path &journal)
+void unfinishedWrite(const fs::path &journal, std::vector<std::string> &found)
 {
+    if (!thereToCheck(journal, found)) {
+        return;
+    }
     std::error_code ec;
-    if (!fs::is_regular_file(journal, ec) || fs::file_size(journal, ec) == 0 || ec) {
-        return false;
+    if (fs::is_directory(journal, ec)) {
+        return;
+    }
+    const std::string name = pathToUtf8(journal.filename());
+    const auto size = fs::file_size(journal, ec);
+    if (ec) {
+        found.push_back(notLookedAt(name, ec));
+        return;
+    }
+    if (size == 0) {
+        return;
     }
     std::ifstream in(journal, std::ios::binary);
     char first = 0;
-    return in.get(first) && first != 0;
+    if (!in.get(first)) {
+        found.push_back(name + " could not be read");
+    } else if (first != 0) {
+        found.push_back("an unfinished database write left " + name + " behind");
+    }
 }
 
 // What an interrupted write leaves beside the catalogs in `dir`.
 void leftovers(const fs::path &dir, std::vector<std::string> &found)
 {
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) {
+    const std::string folder = "the folder " + pathToUtf8(dir.filename());
+    const infrastructure::Looked looked = infrastructure::lookAt(dir);
+    if (looked.cannotTell()) {
+        found.push_back(notLookedAt(folder, looked.error));
+    }
+    if (!looked.isFolder()) {
         return;
     }
+    std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = pathToUtf8(it->path().filename());
         if (endsWith(name, ".tmp-seabass-write")) {
             found.push_back("an interrupted write left " + name + " behind");
-        } else if (endsWith(name, "-journal") && hotJournal(it->path())) {
-            found.push_back("an unfinished database write left " + name + " behind");
+        } else if (endsWith(name, "-journal")) {
+            unfinishedWrite(it->path(), found);
         }
+    }
+    if (ec) {
+        found.push_back(folder + " could not be listed (" + ec.message() + ")");
     }
 }
 
@@ -89,11 +130,10 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
         found.push_back(StickMountedReadOnly);
         return found;
     }
-    std::error_code ec;
     if (!rekordboxPath.empty()) {
         const fs::path pioneer = pathFromUtf8(rekordboxPath);
         leftovers(pioneer / "rekordbox", found);
-        if (fs::exists(pioneer / "rekordbox" / "export.pdb", ec)) {
+        if (thereToCheck(pioneer / "rekordbox" / "export.pdb", found)) {
             try {
                 infrastructure::rekordbox::KaitaiRekordboxReader(rekordboxPath).readTracks();
             } catch (const std::exception &e) {
@@ -119,7 +159,7 @@ std::vector<std::string> stickProblemsBeforeCarryingOn(const std::string &rekord
     if (!enginePath.empty()) {
         const fs::path database = pathFromUtf8(enginePath) / "Database2";
         leftovers(database, found);
-        if (fs::exists(database / "m.db", ec)) {
+        if (thereToCheck(database / "m.db", found)) {
             try {
                 const infrastructure::StickDatabaseRead read = infrastructure::StickDatabaseRead::engine(enginePath);
                 if (const std::string problem = plainSqliteQuickCheck(read.pathUtf8()); !problem.empty()) {
