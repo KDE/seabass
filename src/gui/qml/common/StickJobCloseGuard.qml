@@ -18,8 +18,8 @@ import SeabassGui
 // - Stop and close: the job stops; a backup keeps what it copied, a
 //   restore keeps the files it finished. "Stopping..." shows until it
 //   has, then the window closes.
-// - Keep working: nothing changes, and an earlier Close when done is
-//   forgotten.
+// - Keep working: nothing changes, and an earlier Close when done, or
+//   Save on quit, is forgotten: Seabass stays open.
 // A cancelled backup whose keep or discard question is still open on its
 // page is asked about too; both closing answers keep what it copied.
 // A cancelled backup's copied part that cannot be kept on the way out is
@@ -80,6 +80,11 @@ Item {
             + (one ? "it" : "they") + " did not write is dropped. Close when done waits for " + (one ? "it" : "them")
             + " too.";
     }
+    // Save on quit waits for one of these saves (#371): for which, and
+    // what follows.
+    readonly property string waitText: guard.registry !== null ? (guard.registry.saveAllWaitText || "") : ""
+    readonly property string keepText: guard.waitText.length > 0
+        ? "Keep working leaves what is not saved yet staged, and Seabass stays open." : ""
     // What ran when Stop and close was pressed, for the line while it stops.
     property string stoppedKind: ""
     readonly property string name: guard.saving
@@ -138,7 +143,7 @@ Item {
             : guard.restoring ? "A restore is running"
             : guard.kind === "pending" ? "A backup waits for an answer" : "A backup is running"
         headline: guard.headlineText()
-        detailText: [guard.baseDetail, guard.alsoText].filter(t => t.length > 0).join(" ")
+        detailText: [guard.waitText, guard.baseDetail, guard.alsoText, guard.keepText].filter(t => t.length > 0).join(" ")
         acceptText: "Close when done"
         acceptObjectName: "closeWhenDoneButton"
         alternateText: "Stop and close"
@@ -156,6 +161,9 @@ Item {
         onRejected: {
             guard.closeWhenEnded = false;
             guard.jobs.closeWhenDone = false;
+            if (guard.registry !== null) {
+                guard.registry.quitAfterSave = false;
+            }
         }
         onAlternateRequested: {
             guard.closeWhenEnded = true;
@@ -231,7 +239,9 @@ Item {
             return;
         }
         stoppingDialog.close();
-        if (close) {
+        // Save on quit has sticks left to save: it closes the window.
+        const saving = guard.registry !== null && guard.registry.quitAfterSave && guard.registry.savingAll;
+        if (close && !saving) {
             guard.closeRequested();
         }
     }

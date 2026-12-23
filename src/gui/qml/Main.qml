@@ -299,7 +299,7 @@ ApplicationWindow {
             // Whoever pressed Cancel wants to stay, also when it came too
             // late to stop anything.
             const cancelAsked = summary.cancelled === true || summary.cancelRequested === true;
-            cancelled = cancelled || cancelAsked;
+            cancelled = cancelled || (cancelAsked && summary.stoppedToClose !== true);
             // What a stick's save has to say, named: skipped changes leave
             // the pending list, so only their summary tells of them. A
             // stick not saved has its line; its result follows only for
@@ -677,7 +677,9 @@ ApplicationWindow {
             }
             if (EditSessionRegistry.quitAfterSave) {
                 const results = window.quitResults;
-                results[libraryId] = summary;
+                // Stopped by Stop and close: no wish to stay.
+                const stopped = stickJobCloseGuard.stoppedSaves.includes(EditSessionRegistry.sessionFor(libraryId));
+                results[libraryId] = stopped ? Object.assign({stoppedToClose: true}, summary) : summary;
                 window.quitResults = results;
                 window.quitSavesEnded();
             }

@@ -254,4 +254,70 @@ QuitTestCase {
         verify(!sessionOf(b).dirty, "then STICKB is saved: " + ends.signalArguments[1][0].error);
         controllerFixture.restoreStickIdentityProbe();
     }
+
+    // Save on quit that waits for a background save, reached as a person
+    // would: STICKC's save, first in line, is still owed by an import, and
+    // meanwhile a sync of STICKA starts. STICKB copies from both.
+    function windowWaitingForA() {
+        const a = stickFixture.stickCopy(testCase.fixtureRoot);
+        const b = stickFixture.stickCopy(testCase.fixtureRoot);
+        testCase.heldSticks.push(a);
+        testCase.sticks.push(b);
+        const c = stick("STICKC", "ok");
+        verify(stickFixture.holdSavesForQuit(c), "an import copies ahead on STICKC");
+        verify(stickFixture.stageForQuitReading(b, "STICKB", "ok", a), "STICKB copies from STICKA");
+        verify(stickFixture.stageForQuitReading(b, "STICKB", "ok too", c), "and from STICKC");
+        const w = openWindow();
+        w.show();
+        w.close();
+        const question = findChild(w, "quitDialog");
+        tryVerify(() => question.opened, 5000, "the window asks");
+        question.accept();
+        tryVerify(() => !question.opened && EditSessionRegistry.anySaveOwed, 5000, "Save: STICKC's is owed");
+        verify(stickFixture.holdBackgroundSave(a, "sync", "STICKA"), "a sync of STICKA starts");
+        stickFixture.runHeldSave(c);
+        tryVerify(() => !sessionOf(c).dirty && !sessionOf(c).writing, 30000, "STICKC is saved");
+        wait(200);
+        verify(EditSessionRegistry.savingAll && !sessionOf(b).writing && sessionOf(b).dirty, "STICKB waits for STICKA");
+        return {w: w, a: a, b: b, question: question};
+    }
+
+    // The window closed again meanwhile: it says what it waits for, and
+    // each answer does what it says.
+    function test_closeAgainWhileItWaits_data() {
+        return [{tag: "keep working", button: "keepWorkingButton"},
+                {tag: "close when done", button: "closeWhenDoneButton"},
+                {tag: "stop and close", button: "stopAndCloseButton"}];
+    }
+    function test_closeAgainWhileItWaits(data) {
+        const s = windowWaitingForA();
+        s.w.close();
+        const dialog = findChild(s.w, "stickJobCloseDialog");
+        tryVerify(() => dialog.opened, 5000, "the window asks about the sync");
+        compare(dialog.headline, "Seabass is syncing cue points on USB Stick STICKA. Close the window when the sync is "
+                + "done, or stop it now?");
+        compare(dialog.detailText, "Waiting for USB Stick STICKA to finish saving. Then USB Stick STICKB is saved and "
+                + "Seabass closes. Stop and close stops after the item in hand. What was saved is kept; the changes not "
+                + "written yet are dropped. Keep working leaves what is not saved yet staged, and Seabass stays open.");
+        const asked = createTemporaryObject(signalSpyComponent, testCase, {target: s.question, signalName: "opened"});
+        findChild(dialog, data.button).clicked();
+        const keeps = data.button === "keepWorkingButton";
+        compare(EditSessionRegistry.quitAfterSave, !keeps, "Save on quit goes on unless the person keeps working");
+        compare(EditSessionRegistry.savingAll, !keeps);
+        stickFixture.endBackgroundSave(s.a, false);
+        tryVerify(() => !EditSessionRegistry.anyWriting && !EditSessionRegistry.savingAll, 30000, "the saves end");
+        if (keeps) {
+            wait(300);
+            verify(!s.w.quitting && s.w.visible, "Seabass stays open");
+            verify(!sessionOf(s.a).dirty, "STICKA's sync went on");
+            verify(sessionOf(s.b).dirty, "STICKB is still staged");
+            verify(!findChild(s.w, "quitNotSavedDialog").opened && !findChild(s.w, "quitSummaryDialog").opened,
+                   "and nothing more is said of the quit");
+            compare(EditSessionRegistry.saveAllWaitText, "");
+        } else {
+            tryVerify(() => { pressOk(s.w); return s.w.quitting; }, 10000, "then Seabass closes");
+            verify(!sessionOf(s.b).dirty, "with STICKB saved");
+        }
+        compare(asked.count, 0, "the quit question is not asked again");
+    }
 }

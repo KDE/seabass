@@ -55,6 +55,9 @@ class EditSessionRegistry : public QObject
     // Save All has saves still to start (saveAll): between two of them
     // nothing writes, and that is no end of Save All.
     Q_PROPERTY(bool savingAll READ savingAll NOTIFY savingAllChanged)
+    // While Save on quit waits for a save already running (saveAllNext):
+    // for which stick, and what follows. Empty otherwise.
+    Q_PROPERTY(QString saveAllWaitText READ saveAllWaitText NOTIFY saveAllWaitsChanged)
     // How many writes run: each session saving, and each direct write held
     // (a hold nested on one library counted as often as it was taken). A
     // shared hold (HoldKind::Shared) is a read: it counts neither here nor
@@ -606,6 +609,7 @@ public:
     // summary.
     Q_INVOKABLE void saveAll(bool carryOnAsked = false);
     bool savingAll() const { return !m_saveAllQueue.empty(); }
+    QString saveAllWaitText() const;
     Q_INVOKABLE void discardAll();
     Q_INVOKABLE void acknowledgeStickReturned();
 
@@ -624,6 +628,7 @@ signals:
     void locksChanged();
     void sessionsChanged();
     void savingAllChanged();
+    void saveAllWaitsChanged();
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
     void backgroundResultsChanged();
@@ -769,6 +774,7 @@ private:
     // The save in hand copies from a stick a save already running writes,
     // and starts when that has ended (saveAllNext).
     bool m_saveAllWaits = false;
+    void setSaveAllWaits(bool waits);
     // Starts the next of Save All's saves, or ends Save All.
     void saveAllNext();
     // After `after`'s save did not finish (`reason`: "failed", "refused",

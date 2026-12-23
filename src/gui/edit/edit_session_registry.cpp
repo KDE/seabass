@@ -2555,9 +2555,39 @@ void EditSessionRegistry::saveAll(bool carryOnAsked)
     saveAllNext();
 }
 
+void EditSessionRegistry::setSaveAllWaits(bool waits)
+{
+    if (m_saveAllWaits != waits) {
+        m_saveAllWaits = waits;
+        emit saveAllWaitsChanged();
+    }
+}
+
+QString EditSessionRegistry::saveAllWaitText() const
+{
+    LibraryEditSession *next = m_saveAllWaits && m_quitAfterSave && !m_saveAllQueue.empty() ? findSession(m_saveAllQueue.front())
+                                                                                            : nullptr;
+    if (!next) {
+        return {};
+    }
+    const auto named = [this](const QString &id) {
+        const QString name = stickNameFor(id, QString());
+        return name.isEmpty() ? QStringLiteral("the stick") : QStringLiteral("USB Stick ") + name;
+    };
+    for (const auto &[id, session] : m_sessions) {
+        if (session->writing() && readsFromStick(next, session->stickRoot())) {
+            return QStringLiteral("Waiting for %1 to finish saving. Then %2 saved and Seabass closes.")
+                .arg(named(id), m_saveAllQueue.size() == 1
+                                    ? named(m_saveAllQueue.front()) + QStringLiteral(" is")
+                                    : QStringLiteral("%1 sticks are").arg(m_saveAllQueue.size()));
+        }
+    }
+    return {};
+}
+
 void EditSessionRegistry::saveAllNext()
 {
-    m_saveAllWaits = false;
+    setSaveAllWaits(false);
     while (!m_saveAllQueue.empty()) {
         const QString id = m_saveAllQueue.front();
         LibraryEditSession *session = findSession(id);
@@ -2568,10 +2598,10 @@ void EditSessionRegistry::saveAllNext()
         // A save already running on a stick this one copies from: it goes
         // on when that has ended, however it ended. That one never waits
         // for a save in this queue, so the wait is as long as its save.
-        m_saveAllWaits = std::any_of(m_sessions.begin(), m_sessions.end(), [&](const auto &other) {
-            return other.second->writing() && readsFromStick(session, other.second->stickRoot());
-        });
-        if (m_saveAllWaits) {
+        if (std::any_of(m_sessions.begin(), m_sessions.end(), [&](const auto &other) {
+                return other.second->writing() && readsFromStick(session, other.second->stickRoot());
+            })) {
+            setSaveAllWaits(true);
             return;
         }
         if (m_saveAllCarryOn && session->saveFinishesInterruptedFirst()) {
@@ -2598,7 +2628,7 @@ void EditSessionRegistry::saveAllNext()
 void EditSessionRegistry::endSaveAll(LibraryEditSession *after, const QString &afterName, const QString &reason)
 {
     m_saveAllOwed = false;
-    m_saveAllWaits = false;
+    setSaveAllWaits(false);
     if (reason.isEmpty() || !after) {
         m_saveAllQueue.clear();
         emit savingAllChanged();
