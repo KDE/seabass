@@ -27,6 +27,8 @@
 //    picking the lost stick offers that one's grids.
 // 9. Cues that would replace a rekordbox list that could not be read (#446)
 //    are left out of Select All, which says so; ticked by hand they go.
+// 10. So are tracks where something the stick has now would be replaced
+//    (#463); one message for both reasons, naming what else is to choose.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -659,6 +661,104 @@ int main(int argc, char **argv)
             controller.unstageAll();
             check(session->pendingCount() == pendingBefore, "9: Select None takes off what it staged");
         }
+    }
+
+    // 10. #463: tracks with a rating of their own, one with none, one with
+    //     an unread cue list, one with another beat grid too.
+    {
+        const auto tracks = tracksOf(root);
+        check(tracks.size() >= 5, "10: five tracks");
+        const int pendingBefore = session->pendingCount();
+        enum Is { Rated, Fills, Unread, GridToo };
+        const auto offered = [&](std::size_t i, Is is) {
+            domain::MetadataRestoreProposal p;
+            p.stickTrack = tracks.at(i);
+            p.storedId = "463-" + std::to_string(i);
+            p.storedFrom = "FIX149";
+            p.storedFromLibraryId = "library-149";
+            p.cuesToleranceMs = 50.0;
+            if (is == Unread) {
+                domain::CuePoint cue;
+                cue.kind = domain::CuePoint::Kind::Hot;
+                cue.hotCueNumber = 8;
+                cue.positionMs = 7'000.0;
+                p.cues = {cue};
+                p.cuesOffered = true;
+                std::erase_if(p.stickTrack.catalogRows, [](const auto &row) { return row.format != local::AnalysisLibraryRekordbox; });
+                for (auto &row : p.stickTrack.catalogRows) {
+                    row.cues.clear();
+                    row.cuesDamaged = true;
+                    p.cuesOnlyTo.insert(domain::MetadataRestoreProposal::rowKey(row));
+                }
+                return p;
+            }
+            p.ratingOffered = true;
+            p.rating = 4;
+            p.stickTrack.rating = is == Fills ? std::optional<int>() : 2;
+            p.ratingConflict = is != Fills;
+            if (is == GridToo) {
+                p.analysis.kind = Kind::Replaces;
+            }
+            return p;
+        };
+        const auto selectAll = [&](std::vector<domain::MetadataRestoreProposal> proposals) {
+            gui::MetadataRestoreTaskResult result;
+            result.libraryPath = libraryPath;
+            result.stickTrackCount = result.storedTrackCount = static_cast<int>(proposals.size());
+            result.proposals = std::move(proposals);
+            controller.applyScanResult(std::move(result));
+            QStringList said;
+            const auto feedback = QObject::connect(&controller, &MetadataRestoreController::actionFeedback, &app,
+                                                   [&](const QString &message, bool) { said << message; });
+            controller.stageAll();
+            QObject::disconnect(feedback);
+            return said.join(QStringLiteral(" | "));
+        };
+        const auto isStaged = [&](const char *id) {
+            for (int i = 0; i < model->totalCount(); ++i) {
+                if (model->proposals()[static_cast<std::size_t>(i)].storedId == id) {
+                    return model->isMetadataStaged(i);
+                }
+            }
+            check(false, std::string("10: listed: ") + id);
+            return false;
+        };
+        const auto says = [&](const QString &said, const char *want, const std::string &what) {
+            check(said == QString::fromUtf8(want), "10: " + what + ": " + said.toStdString());
+        };
+
+        says(selectAll({offered(0, Rated), offered(1, Fills)}),
+             "1 track was left as it is: restoring it would replace cues, a rating or a comment the stick has now. "
+             "Tick it by hand to restore it.",
+             "one left");
+        check(!isStaged("463-0") && isStaged("463-1"), "10: a gap is filled, the stick's own rating stays");
+        for (int i = 0; i < model->totalCount(); ++i) {
+            if (model->proposals()[static_cast<std::size_t>(i)].storedId == "463-0") {
+                controller.stage(model->rowOfSourceIndex(i));
+            }
+        }
+        check(isStaged("463-0"), "10: ticked by hand, it is staged");
+        QStringList again;
+        const auto feedback = QObject::connect(&controller, &MetadataRestoreController::actionFeedback, &app,
+                                               [&](const QString &message, bool) { again << message; });
+        controller.stageAll();
+        QObject::disconnect(feedback);
+        check(isStaged("463-0") && again.isEmpty(), "10: and stays so, with nothing left out");
+        controller.unstageAll();
+
+        says(selectAll({offered(0, Rated), offered(1, Rated)}),
+             "2 tracks were left as they are: restoring them would replace cues, ratings or comments the stick has now. "
+             "Tick them by hand to restore them.",
+             "two left");
+        check(session->pendingCount() == pendingBefore, "10: and nothing is staged");
+        says(selectAll({offered(0, Rated), offered(1, GridToo), offered(3, Unread)}),
+             "3 tracks were left as they are: 2 because restoring would replace cues, a rating or a comment the stick has "
+             "now, and 1 because the backup's cues would replace a cue list that could not be read. Tick them by hand to "
+             "restore them. Still for you to choose: the beat grid of 1 track.",
+             "every reason in one message");
+        says(selectAll({offered(1, Fills), offered(2, Fills)}), "", "nothing left, nothing said");
+        controller.unstageAll();
+        check(session->pendingCount() == pendingBefore, "10: Select None takes off what it staged");
     }
 
     registry->discardAll();

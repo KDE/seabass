@@ -980,7 +980,17 @@ TestCase {
         // paths a save needs; without a page, the test opens it the same way.
         var s = EditSessionRegistry.openSession(testCase.libraryId, stickLabel, rekordboxPath, "");
         verify(s !== null);
+        // Tracks where something on this stick would be replaced are left,
+        // and said (#463); ticked by hand here, so the round covers them.
+        var leftOut = createTemporaryObject(spyComponent, testCase, {target: restore, signalName: "actionFeedback"});
         restore.stageAll();
+        verify(leftOut.count <= 1, "one message at most");
+        if (leftOut.count === 1) {
+            console.log("  Select All: " + leftOut.signalArguments[0][0]);
+            for (var row = 0; row < restore.visibleProposalCount; ++row) {
+                restore.stage(row);
+            }
+        }
         // Two steps rather than one predicate, because tryVerify on a bare
         // function reports "function returned false" and nothing else. This
         // assertion failed on a real stick and the log could not say whether

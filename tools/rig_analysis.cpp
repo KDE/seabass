@@ -2505,7 +2505,12 @@ void restoreEverything(const VirtualStick &stick, bool offers = true)
     MetadataRestoreController page;
     page.scan(app.pioneer);
     need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
+    // What was lost is taken whole: nothing on the stick is replaced (#463).
+    QStringList leftOut;
+    QObject::connect(&page, &MetadataRestoreController::actionFeedback, &page,
+                     [&leftOut](const QString &message, bool) { leftOut << message; });
     page.stageAll();
+    need(leftOut.isEmpty(), "Select All leaves no track out: " + leftOut.join(QStringLiteral(" | ")).toStdString());
     for (const auto &proposal : page.proposals()->proposals()) {
         std::cout << "  " << proposal.stickTrack.title << ": " << restoreSummaryFor(proposal, 1, false).toStdString() << std::endl;
     }

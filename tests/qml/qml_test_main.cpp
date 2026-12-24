@@ -5882,8 +5882,13 @@ public:
     // fill(), with the first track's pad 1 elsewhere in Engine.
     Q_INVOKABLE bool fillWithAPadQuestion(QObject *controller) { return fillWith(controller, false, false, false, true); }
 
+    // fill(), where the first track has a pad 1 elsewhere, 2 stars and a
+    // comment of its own, and the second is offered only a rating over its 3
+    // stars.
+    Q_INVOKABLE bool fillWithReplacedValues(QObject *controller) { return fillWith(controller, false, false, false, false, true); }
+
     bool fillWith(QObject *controller, bool unnamedStick, bool conflictsLeftAlone, bool unstampedRows = false,
-                  bool padQuestion = false)
+                  bool padQuestion = false, bool replacedValues = false)
     {
         auto *restore = qobject_cast<seabass::gui::MetadataRestoreController *>(controller);
         if (restore == nullptr) {
@@ -5953,6 +5958,29 @@ public:
             engine.sourceId = "900";
             result.proposals[0].stickTrack.catalogRows.push_back(engine);
             result.proposals[0].engineCues = {hot(1, 90, "")};
+        }
+        if (replacedValues) {
+            const auto rate = [](MetadataRestoreProposal &p, int now) {
+                p.ratingOffered = p.ratingConflict = true;
+                p.rating = 5;
+                p.stickTrack.rating = now;
+            };
+            auto &all = result.proposals[0];
+            rate(all, 2);
+            all.stickTrack.catalogRows[0].format = "onelibrary";
+            all.stickTrack.cues = all.stickTrack.catalogRows[0].cues = {hot(1, 60, "#e03c3c")};
+            all.cuesToleranceMs = 60.0;
+            all.storedAt = 2;
+            all.stickModifiedAt = 1;
+            all.cuesConflict = true;
+            all.cuesFillAGap = false;
+            all.commentOffered = all.commentConflict = true;
+            all.comment = "from the backup";
+            all.stickTrack.comment = "drop at 1:04";
+            auto &rated = result.proposals[1];
+            rate(rated, 3);
+            rated.cues.clear();
+            rated.cuesOffered = rated.cuesFillAGap = false;
         }
         if (unnamedStick) {
             result.proposals.push_back(proposal("Nameless", "Nobody", 300, "", "", {"Warm Up"},

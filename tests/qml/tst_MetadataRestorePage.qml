@@ -920,6 +920,37 @@ TestCase {
         compare(refused.visible, false);
     }
 
+    // A row names what of the stick goes (#463), also without cues, in the
+    // warning colour where Select All leaves it.
+    function test_aRowSaysWhatOfTheStickGoes() {
+        const page = make();
+        tryVerify(() => !page.controller.busy, 5000);
+        verify(metadataRestoreFixture.fillWithReplacedValues(page.controller));
+        waitForRendering(page);
+        const list = findChild(page, "proposalList");
+        const all = list.itemAtIndex(0);
+        const allBadge = findChild(all, "cueBadge");
+        compare(allBadge.label, "replaces 1 cue, 2 stars and the comment");
+        compare(allBadge.badgeColor, Theme.warnIcon);
+        compare(all.detailNote, "Restoring replaces what the stick has: its 1 cue, its 2 stars and its comment “drop at 1:04”. "
+                + "Select All leaves this track for you to tick.");
+        const rated = list.itemAtIndex(1);
+        const ratedBadge = findChild(rated, "cueBadge");
+        compare(rated.cueCount, 0);
+        verify(ratedBadge.visible, "said on a track without cues too");
+        compare(ratedBadge.label, "replaces 3 stars");
+        compare(ratedBadge.badgeColor, Theme.warnIcon);
+        verify(ratedBadge.tooltipText.indexOf("Replaced on the stick: its 3 stars.") > 0, ratedBadge.tooltipText);
+        const fills = findChild(list.itemAtIndex(2), "cueBadge");
+        compare(fills.label, "3 cues");
+        compare(fills.badgeColor, Theme.good);
+        if (screenshotDir) {
+            all.expandToggled();
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/MetadataRestorePage-replaces.png");
+        }
+    }
+
     // Cues with no analysis file to go into: listed, saying why, no tick.
     function test_cuesWithNoAnalysisFileHaveNoTick() {
         const page = makeFilled();

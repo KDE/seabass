@@ -150,12 +150,12 @@ int main(int argc, char **argv)
         RestoreProposalListModel model;
         model.setProposals({first, copy, other});
         const QString firstSays = summaryAtRow(model, 0);
-        assert(firstSays.contains(QStringLiteral("3 cues, replacing the 2 the track has now")));
-        assert(firstSays.contains(QStringLiteral("its 4-star rating")));
-        assert(firstSays.contains(QStringLiteral("in DeviceLibrary and OneLibrary")));
+        assert(firstSays.startsWith(QStringLiteral("Restoring puts 3 cues and a 4-star rating from the backup on this track, "
+                                                   "in DeviceLibrary and OneLibrary. Replaced on the stick: its 2 cues.")));
         assert(firstSays.contains(QStringLiteral("1 other track on this stick")));
         const QString copySays = summaryAtRow(model, 1);
-        assert(copySays.contains(QStringLiteral("its comment")) && copySays.contains(QStringLiteral("in Engine")));
+        assert(copySays.startsWith(QStringLiteral("Restoring puts a comment from the backup on this track, in Engine")));
+        assert(!copySays.contains(QStringLiteral("Replaced")));
         assert(copySays.contains(QStringLiteral("1 other track on this stick")));
         const QString otherSays = summaryAtRow(model, 2);
         assert(!otherSays.contains(QStringLiteral("other track")));
@@ -173,13 +173,52 @@ int main(int argc, char **argv)
         RestoreProposalListModel more;
         more.setProposals({both, nowhere});
         const QString bothSays = summaryAtRow(more, 0);
-        assert(bothSays.contains(QStringLiteral("its zero-star rating")));
+        assert(bothSays.startsWith(QStringLiteral("Restoring puts a zero-star rating and a comment from the backup on this track")));
         assert(bothSays.contains(QStringLiteral("comment goes only to OneLibrary")));
         assert(summaryAtRow(more, 1).startsWith(QStringLiteral("Nothing can be restored")));
         // And once a copy has landed and gone, the other no longer claims one.
         model.removeAll({1});
         assert(!summaryAtRow(model, 0).contains(QStringLiteral("other track")));
         std::cout << "case 4 (each row says what a restore writes, where, and to how many) OK\n";
+    }
+
+    // ---- case 4b (#463): what goes from the stick, on the row and in words
+    {
+        const auto at = [](const RestoreProposalListModel &model, int row, int role) { return model.data(model.index(row), role); };
+        MetadataRestoreProposal all = first;
+        all.commentOffered = all.commentConflict = all.ratingConflict = true;
+        all.comment = "peak time";
+        all.stickTrack.comment = "100%1 mine";
+        all.stickTrack.rating = 1;
+        MetadataRestoreProposal rating = proposal("13", "Rated.mp3", {"rekordbox"});
+        rating.ratingOffered = rating.ratingConflict = true;
+        rating.rating = 4;
+        rating.stickTrack.rating = 2;
+        MetadataRestoreProposal unread = proposal("14", "Unread.mp3", {"rekordbox"});
+        unread.cuesOffered = true;
+        unread.cues = first.cues;
+        unread.stickTrack.catalogRows[0].cuesDamaged = true;
+        unread.cuesOnlyTo.insert(MetadataRestoreProposal::rowKey(unread.stickTrack.catalogRows[0]));
+
+        RestoreProposalListModel model;
+        model.setProposals({all, rating, copy, unread});
+        assert(summaryAtRow(model, 0).startsWith(
+            QStringLiteral("Restoring puts 3 cues, a 4-star rating and a comment from the backup on this track, in DeviceLibrary "
+                           "and OneLibrary. Replaced on the stick: its 2 cues, its 1 star and its comment “100%1 mine”.")));
+        assert(at(model, 0, RestoreProposalListModel::ReplacesTextRole).toString()
+               == QStringLiteral("replaces 2 cues, 1 star and the comment"));
+        assert(at(model, 0, RestoreProposalListModel::LeftBySelectAllRole).toBool());
+        assert(summaryAtRow(model, 1)
+               == QStringLiteral("Restoring puts a 4-star rating from the backup on this track, in DeviceLibrary. "
+                                 "Replaced on the stick: its 2 stars."));
+        assert(at(model, 1, RestoreProposalListModel::ReplacesNoteRole).toString()
+               == QStringLiteral("Restoring replaces what the stick has: its 2 stars. Select All leaves this track for you to tick."));
+        assert(at(model, 2, RestoreProposalListModel::ReplacesTextRole).toString().isEmpty());
+        assert(at(model, 2, RestoreProposalListModel::ReplacesNoteRole).toString().isEmpty());
+        assert(!at(model, 2, RestoreProposalListModel::LeftBySelectAllRole).toBool());
+        assert(at(model, 3, RestoreProposalListModel::ReplacesTextRole).toString().isEmpty());
+        assert(at(model, 3, RestoreProposalListModel::LeftBySelectAllRole).toBool() && "left for its unread list");
+        std::cout << "case 4b (a row says what of the stick goes, and whether Select All leaves it) OK\n";
     }
 
     // ---- case 5: the scope bounds what Select All stages, not only the view

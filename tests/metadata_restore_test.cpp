@@ -1438,5 +1438,91 @@ int main()
         std::cout << "case guess (a place read at a guess keeps its mark) OK\n";
     }
 
+    // ---- case replaced: what of the stick goes, and what of that Select All
+    // leaves to the DJ (#463) ---
+    {
+        using seabass::domain::CatalogRowRef;
+        const auto onStick = [](std::vector<CuePoint> cues, std::vector<std::string> formats = {"rekordbox", "onelibrary"}) {
+            Track track = stickTrack("Replaced");
+            track.cues = cues;
+            for (const std::string &format : formats) {
+                track.catalogRows.push_back(CatalogRowRef{format, "42", cues});
+            }
+            return track;
+        };
+        Track stored = storedTrack("Replaced");
+        stored.cues = {hotCue(1, 30'000.0), hotCue(2, 60'000.0), hotCue(3, 90'000.0)};
+        stored.rating = 4;
+        stored.comment = "peak time";
+        const auto planned = [&](const Track &stick, std::int64_t written = StickWrittenLongAgo) {
+            const auto plan = planMetadataRestore({stick}, {stored}, written);
+            assert(plan.size() == 1);
+            return plan[0].replaced(false);
+        };
+
+        // Emptied, or exported without: all gaps, nothing replaced.
+        assert(!planned(onStick({})).any() && !planned(onStick({})).conflict);
+
+        // Each of the three alone.
+        Track rated = onStick({});
+        rated.rating = 2;
+        auto gone = planned(rated);
+        assert(gone.rating == 2 && gone.cues == 0 && gone.comment.empty() && gone.conflict);
+        Track commented = onStick({});
+        commented.comment = "mine";
+        gone = planned(commented);
+        assert(gone.comment == "mine" && !gone.rating && gone.conflict);
+        // Pad 1 elsewhere goes, pad 5 stays.
+        gone = planned(onStick({hotCue(1, 45'000.0), hotCue(5, 120'000.0)}));
+        assert(gone.cues == 1 && gone.conflict);
+
+        // The same values: nothing goes.
+        Track same = onStick({hotCue(1, 30'000.0), hotCue(2, 60'000.0)});
+        same.rating = 4;
+        same.comment = "peak time";
+        assert(!planned(same).any());
+        // Cues within the tolerance, or in the first second, hold nothing back.
+        assert(!planned(onStick({hotCue(1, 30'020.0)})).conflict);
+        assert(!planned(onStick({hotCue(1, 0.0)})).conflict);
+
+        // A loop on the pad goes too, and so do Engine's own cues.
+        CuePoint loop = hotCue(1, 45'000.0);
+        loop.isLoop = true;
+        loop.loopEndMs = 49'000.0;
+        assert(planned(onStick({loop})).cues == 1);
+
+        // DeviceLibrary alone keeps its comment.
+        Track deviceOnly = onStick({}, {"rekordbox"});
+        deviceOnly.comment = "mine";
+        assert(!planned(deviceOnly).any() && !planned(deviceOnly).conflict);
+
+        // Put back to an older state of itself: named and held back like any
+        // other. A player whose clock is behind leaves the same dates.
+        Track older = onStick({hotCue(1, 45'000.0)});
+        older.rating = 2;
+        older.comment = "mine";
+        gone = planned(older);
+        assert(gone.cues == 1 && gone.rating == 2 && gone.comment == "mine" && gone.conflict);
+        // More cues win over an edit the stick got later.
+        gone = planned(onStick({hotCue(1, 45'000.0)}), StickWrittenRecently);
+        assert(gone.cues == 1 && gone.conflict && "edited since the backup");
+        // And where the stick's age is not known.
+        assert(planned(older, 0).conflict);
+
+        // A pad the DJ chose a side for is decided; another cue is not.
+        MetadataRestoreProposal pads;
+        pads.stickTrack = stickTrack("Pads");
+        pads.stickTrack.catalogRows = {CatalogRowRef{"engine", "42", {hotCue(1, 70'000.0)}}};
+        pads.cues = {hotCue(1, 10'000.0)};
+        pads.cuesToleranceMs = 200.0;
+        pads.cuesOffered = pads.cuesConflict = true;
+        pads.storedAt = StoredAt;
+        pads.stickModifiedAt = StickWrittenLongAgo;
+        assert(pads.padsOpen() && !pads.replaced(false).any() && "still in question");
+        pads.answer = MetadataRestoreProposal::PadAnswer::Rekordbox;
+        assert(pads.replaced(false).cues == 1 && !pads.replaced(false).conflict);
+        std::cout << "case replaced (what of the stick goes, and what holds the row back) OK\n";
+    }
+
     return 0;
 }
