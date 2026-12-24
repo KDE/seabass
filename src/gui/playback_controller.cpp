@@ -665,7 +665,7 @@ void PlaybackController::setVolume(qreal volume)
 void PlaybackController::load(const QString &format, const QString &libraryPath, const QString &sourceId,
                                const QString &filePath, const QString &title, const QString &artist,
                                const QString &artworkPath, const QVariantList &cues,
-                               const QString &fallbackArtworkPath, bool startPlaying)
+                               const QString &fallbackArtworkPath, bool startPlaying, double bpm, const QString &key)
 {
     // Nothing from a stick a restore is replacing (#342): its files are
     // being overwritten. What plays now plays on.
@@ -711,7 +711,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     dropExtractedAudioFile();
 
     m_loadedAs = {{format, libraryPath, sourceId}};
-    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
+    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath, bpm, key);
     m_cueShiftMs = 0.0;
     m_beatShiftMs = 0.0;
     m_cues = cues;
@@ -777,7 +777,8 @@ void PlaybackController::clearLoadedAnalysis()
 
 void PlaybackController::takeTrackInfo(const QString &format, const QString &libraryPath, const QString &sourceId,
                                        const QString &filePath, const QString &title, const QString &artist,
-                                       const QString &artworkPath, const QString &fallbackArtworkPath)
+                                       const QString &artworkPath, const QString &fallbackArtworkPath, double bpm,
+                                       const QString &key)
 {
     m_hasTrack = true;
     m_currentFormat = format;
@@ -792,8 +793,8 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
     const int row = format == m_queueFormat && libraryPath == m_queueLibraryPath ? queueRowOf(sourceId) : -1;
     m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
         ? queueValue(row, "fallbackArtworkPath").toString() : fallbackArtworkPath;
-    m_bpm = queueValue(row, "bpm").toDouble();
-    m_musicKey = queueValue(row, "key").toString();
+    m_bpm = bpm > 0.0 ? bpm : queueValue(row, "bpm").toDouble();
+    m_musicKey = key.isEmpty() ? queueValue(row, "key").toString() : key;
     // A catalog names its artwork without checking it is on the stick
     // (that check is a stage of the catalog cache no page asks for just
     // to play a track). Settled here, once, with one stat: the player
@@ -878,7 +879,7 @@ bool PlaybackController::isLoadedAudio(const QString &filePath) const
 bool PlaybackController::switchSide(const QString &format, const QString &libraryPath, const QString &sourceId,
                                     const QString &filePath, const QString &title, const QString &artist,
                                     const QString &artworkPath, const QVariantList &cues,
-                                    const QString &fallbackArtworkPath)
+                                    const QString &fallbackArtworkPath, double bpm, const QString &key)
 {
     // On a stick a restore is replacing: left to load(), which refuses it
     // and says so (#342).
@@ -899,7 +900,7 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     if (loadedIdIn(format, libraryPath).isEmpty()) {
         m_loadedAs.push_back({format, libraryPath, sourceId});
     }
-    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
+    takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath, bpm, key);
     placeOnTimeline(cues);
     emit loadedAnalysisChanged();
     m_switchingSide = true;

@@ -179,10 +179,12 @@ struct BeatGridLibrary
         double durationMs = 0.0;
         std::vector<domain::CuePoint> cues;
         // The same for Engine's row of the track, for the popup opened from
-        // the comparison's Engine lane: its file and its cues (empty where
-        // Engine has no row).
+        // the comparison's Engine lane: its file, its cues, its tempo and
+        // its key (empty where Engine has no row).
         std::string engineFilePath;
         std::vector<domain::CuePoint> engineCues;
+        double engineBpm = 0.0;
+        std::string engineKey;
         // Into plan.items, -1 for a track with no Engine row of its own.
         int item = -1;
         // Only OneLibrary has a row for this file (deleted from export.pdb
@@ -474,12 +476,12 @@ public:
 
     // The track as WaveformZoomPopup.openFor() takes it: {format,
     // libraryPath, sourceId, filePath, title, artist, artworkPath, cues,
-    // fallbackArtworkPath}, the two covers as file URLs. Empty for a track
-    // the library does not have.
+    // fallbackArtworkPath, bpm, key}, the two covers as file URLs. Empty
+    // for a track the library does not have.
     Q_INVOKABLE QVariantMap zoomTrack(const QString &rekordboxId) const;
     // The same track as Engine has it, for the popup opened from the
-    // comparison's Engine lane: Engine's waveform, grid and cues. Empty
-    // for a track with no Engine row.
+    // comparison's Engine lane: Engine's waveform, grid, cues, tempo and
+    // key. Empty for a track with no Engine row.
     Q_INVOKABLE QVariantMap engineZoomTrack(const QString &rekordboxId) const;
     // The id the page keys a track by (rekordbox's), for a track as another
     // page knows it: `format` "rekordbox" with that id, or "engine" with

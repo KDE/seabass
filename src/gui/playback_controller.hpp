@@ -84,8 +84,9 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString currentFilePath READ currentFilePath NOTIFY trackChanged)
     Q_PROPERTY(QString title READ title NOTIFY trackChanged)
     Q_PROPERTY(QString artist READ artist NOTIFY trackChanged)
-    // The loaded track's tempo and key as its queue row lists them (#391):
-    // 0 and "" when the track is not in the queue or the row has none.
+    // The loaded track's tempo and key as its library has them: those
+    // load() or switchSide() was given, else its queue row's (#391). 0 and
+    // "" where neither has one.
     Q_PROPERTY(double bpm READ bpm NOTIFY trackChanged)
     Q_PROPERTY(QString musicKey READ musicKey NOTIFY trackChanged)
     Q_PROPERTY(QString artworkPath READ artworkPath NOTIFY trackChanged)
@@ -277,10 +278,12 @@ public:
     // queue before it plays a row), and is empty otherwise.
     // startPlaying false loads the track paused at its start, the way
     // opening the waveform popup with nothing playing does (#104).
+    // bpm and key are that library's own; left out, the queue row's.
     Q_INVOKABLE void load(const QString &format, const QString &libraryPath, const QString &sourceId,
                            const QString &filePath, const QString &title, const QString &artist,
                            const QString &artworkPath, const QVariantList &cues,
-                           const QString &fallbackArtworkPath = QString(), bool startPlaying = true);
+                           const QString &fallbackArtworkPath = QString(), bool startPlaying = true,
+                           double bpm = 0.0, const QString &key = QString());
 
     // Shows another library's side of the loaded track, which takes what
     // load() takes: where `filePath` is the audio the player has already,
@@ -288,14 +291,15 @@ public:
     // artwork, cues, grid, waveform). The player is not touched: it plays
     // on, a file still loading or extracting goes on doing so, and a seek
     // kept for it stays (#397). The queue goes on as well, from the row
-    // the track was played from. bpm and musicKey are empty while the side
-    // shown is not the queue's: its row lists the other library's.
+    // the track was played from. A side without a tempo or key has none
+    // shown: the queue row's are the other library's.
     // Returns false, with nothing changed, where it is other audio or
     // none that plays: load() it then.
     Q_INVOKABLE bool switchSide(const QString &format, const QString &libraryPath, const QString &sourceId,
                                 const QString &filePath, const QString &title, const QString &artist,
                                 const QString &artworkPath, const QVariantList &cues,
-                                const QString &fallbackArtworkPath = QString());
+                                const QString &fallbackArtworkPath = QString(), double bpm = 0.0,
+                                const QString &key = QString());
     // True during the trackChanged of switchSide(): for a listener that
     // starts something over for new audio.
     Q_INVOKABLE bool switchingSide() const { return m_switchingSide; }
@@ -622,7 +626,8 @@ private:
     // track, its artwork settled to one that is there.
     void takeTrackInfo(const QString &format, const QString &libraryPath, const QString &sourceId,
                        const QString &filePath, const QString &title, const QString &artist,
-                       const QString &artworkPath, const QString &fallbackArtworkPath);
+                       const QString &artworkPath, const QString &fallbackArtworkPath, double bpm,
+                       const QString &key);
     // The cues moved onto the playback timeline, and the analysis read
     // onto it (or left for the end of a write).
     void placeOnTimeline(const QVariantList &cues);

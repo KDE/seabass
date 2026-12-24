@@ -2380,6 +2380,48 @@ TestCase {
         compare(heard.join(", "), "", "the player hears nothing");
         player.stop();
     }
+    // #397: the player bar's tempo and key are the side's own through a
+    // switch, never empty in between, and never the other library's where
+    // the side has none. Next from the list shows the next row's.
+    Component { id: tempoQueue; ListModel {} }
+    function test_aSwitchShowsTheSidesOwnTempoAndKey_data() {
+        return [{tag: "one file", sameFile: true, bpm: 127.5, key: "Em"},
+                {tag: "two files", sameFile: false, bpm: 127.5, key: "Em"},
+                {tag: "one file, Engine has none", sameFile: true, bpm: 0, key: ""},
+                {tag: "two files, Engine has none", sameFile: false, bpm: 0, key: ""}];
+    }
+    function test_aSwitchShowsTheSidesOwnTempoAndKey(data) {
+        const open = openPaneOnRealFiles(data.sameFile, false, 20000);
+        const player = open.player;
+        const box = findChild(open.popup.contentItem, "zoomSideBox");
+        const file = player.currentFilePath;
+        const queue = createTemporaryObject(tempoQueue, testCase);
+        for (const row of [{sourceId: "42", bpm: 128, key: "Am"}, {sourceId: "43", bpm: 101, key: "Dm"}]) {
+            queue.append(Object.assign({filePath: file, title: "", artist: "", artworkPath: "", streamingSource: ""}, row));
+        }
+        player.setQueue(queue, "rekordbox", "");
+        open.panel.stickController.engineBpm = data.bpm;
+        open.panel.stickController.engineKey = data.key;
+        open.panel.stickController.libraryChanged();
+        const shown = [];
+        const onTrack = () => shown.push(player.bpm + " " + player.musicKey);
+        player.trackChanged.connect(onTrack);
+        box.activated(1);
+        compare(player.currentFormat, "engine");
+        box.activated(0);
+        compare(player.currentFormat, "rekordbox");
+        box.activated(1);
+        player.trackChanged.disconnect(onTrack);
+        const engine = data.bpm + " " + data.key;
+        compare(shown.join(", "), [engine, "128 Am", engine].join(", "), "each side its own, at every change");
+        if (data.sameFile) {
+            player.next();
+            compare(player.currentSourceId, "43");
+            compare(player.bpm, 101);
+            compare(player.musicKey, "Dm");
+        }
+        player.stop();
+    }
     // Picked back at once, before the first side's length came: the player
     // is at 0 and paused then, and neither is what the user had. A pick of
     // the side already on its way changes nothing.
@@ -3276,6 +3318,9 @@ TestCase {
             // Real audio for the two copies, of no library to read.
             property string rekordboxFile: ""
             property string engineFile: ""
+            // Engine's own tempo and key; rekordbox has 128 and Am.
+            property real engineBpm: 127.5
+            property string engineKey: "Em"
             property var loads: []
             property var detailAsks: []
             property int releases: 0
@@ -3308,12 +3353,13 @@ TestCase {
             function engineBeatTicks(id, widthPx) { return []; }
             function zoomTrack(id) {
                 return {format: "rekordbox", libraryPath: rekordboxFile.length > 0 ? "" : "/fixture/PIONEER", sourceId: id,
-                        filePath: rekordboxFile || "/fixture/Contents/shown.mp3", title: "Shown Track", artist: "Someone"};
+                        filePath: rekordboxFile || "/fixture/Contents/shown.mp3", title: "Shown Track", artist: "Someone",
+                        bpm: 128, key: "Am"};
             }
             function engineZoomTrack(id) {
                 return {format: "engine", libraryPath: engineFile.length > 0 ? "" : "/fixture/Engine Library",
                         sourceId: "e" + id, filePath: engineFile || "/fixture/Engine Library/Music/shown.mp3",
-                        title: "Shown Track", artist: "Someone"};
+                        title: "Shown Track", artist: "Someone", bpm: engineBpm, key: engineKey};
             }
         }
     }

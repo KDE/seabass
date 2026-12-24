@@ -935,7 +935,8 @@ Page {
                 onPlayRequested: {
                     const t = trackRow.playTrack;
                     root.playbackController.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist,
-                                                 t.artworkPath || "", t.cues || [], t.fallbackArtworkPath || "", true);
+                                                 t.artworkPath || "", t.cues || [], t.fallbackArtworkPath || "", true,
+                                                 t.bpm || 0, t.key || "");
                 }
 
                 // rekordbox's analysis of the track, for its small

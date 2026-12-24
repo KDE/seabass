@@ -78,7 +78,8 @@ SeabassDialog {
         console.info(playbackLog, "popup: open on", track.format, track.sourceId, root.holds(track) ? "(loaded)" : "(loads it)");
         if (!root.holds(track)) {
             c.load(track.format, track.libraryPath, track.sourceId, track.filePath, track.title, track.artist,
-                   track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", root.showsPause);
+                   track.artworkPath || "", track.cues || [], track.fallbackArtworkPath || "", root.showsPause,
+                   track.bpm || 0, track.key || "");
         }
         root.openLoaded();
     }
@@ -720,7 +721,7 @@ SeabassDialog {
         console.info(playbackLog, "popup: switch to side", index, "from", root.loadedSide, "at", root.pendingSideMs,
                      root.pendingSidePlays ? "playing" : "paused");
         c.load(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "", t.cues || [],
-               t.fallbackArtworkPath || "", false);
+               t.fallbackArtworkPath || "", false, t.bpm || 0, t.key || "");
     }
     // Both libraries mostly name the same file: the player then plays on
     // untouched (PlaybackController.switchSide()). False for another file.
@@ -730,7 +731,7 @@ SeabassDialog {
         const from = root.loadedSide;
         if (typeof c.switchSide !== "function"
                 || !c.switchSide(t.format, t.libraryPath, t.sourceId, t.filePath, t.title, t.artist, t.artworkPath || "",
-                                 t.cues || [], t.fallbackArtworkPath || "")) {
+                                 t.cues || [], t.fallbackArtworkPath || "", t.bpm || 0, t.key || "")) {
             return false;
         }
         console.info(playbackLog, "popup: side", index, "shown in place of", from, "at", c.position || 0);

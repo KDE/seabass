@@ -473,6 +473,8 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                 if (const auto engineTrack = engineById.find(engineTrackId); engineTrack != engineById.end()) {
                     track.engineFilePath = engineTrack->second->filePath;
                     track.engineCues = engineTrack->second->cues;
+                    track.engineBpm = engineTrack->second->bpm;
+                    track.engineKey = engineTrack->second->key;
                 }
                 const auto art = engineArt.find(engineTrackId);
                 if (art != engineArt.end()) {
@@ -1439,6 +1441,8 @@ QVariantMap BeatGridsController::zoomTrack(const QString &rekordboxId) const
         {QStringLiteral("artworkPath"), track->artworkUrl},
         {QStringLiteral("cues"), metadataCueList(track->cues)},
         {QStringLiteral("fallbackArtworkPath"), track->fallbackArtworkUrl},
+        {QStringLiteral("bpm"), track->bpm},
+        {QStringLiteral("key"), QString::fromStdString(track->key)},
     };
 }
 
@@ -1462,6 +1466,8 @@ QVariantMap BeatGridsController::engineZoomTrack(const QString &rekordboxId) con
         {QStringLiteral("artworkPath"), track->fallbackArtworkUrl},
         {QStringLiteral("cues"), metadataCueList(track->engineCues)},
         {QStringLiteral("fallbackArtworkPath"), track->artworkUrl},
+        {QStringLiteral("bpm"), track->engineBpm},
+        {QStringLiteral("key"), QString::fromStdString(track->engineKey)},
     };
 }
 

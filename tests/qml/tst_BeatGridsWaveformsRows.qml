@@ -945,6 +945,22 @@ TestCase {
         }
     }
 
+    // Each library's own, for the player bar while its side is shown (#397).
+    function test_zoomTracksCarryTheirLibrarysTempoAndKey() {
+        catalogGate.tempoAndKeyOnEveryRead();
+        try {
+            const o = openOn(t73());
+            const rekordbox = o.c.zoomTrack(b04);
+            compare(rekordbox.bpm, 128);
+            compare(rekordbox.key, "Am");
+            const engine = o.c.engineZoomTrack(b04);
+            compare(engine.bpm, 127.5);
+            compare(engine.key, "Em");
+        } finally {
+            catalogGate.restore();
+        }
+    }
+
     function test_zoomTracksWithoutCoversStayEmpty() {
         const o = openOn(t73());
         for (const track of [o.c.zoomTrack(b04), o.c.engineZoomTrack(b04)]) {
@@ -1389,6 +1405,9 @@ TestCase {
         tryCompare(realPlayback, "currentSourceId", b01);
         compare(realPlayback.currentFormat, "rekordbox");
         compare(realPlayback.currentLibraryPath, o.page.rekordboxPath);
+        verify(o.c.zoomTrack(b01).bpm > 0, "precondition: B01 has a tempo");
+        compare(realPlayback.bpm, o.c.zoomTrack(b01).bpm, "the player bar has its tempo");
+        compare(realPlayback.musicKey, o.c.zoomTrack(b01).key, "and its key");
         tryCompare(realPlayback, "playing", true);
         compare(o.c.isTicked(b01), false, "the click ticks nothing");
         compare(item.expanded, false, "and opens nothing");

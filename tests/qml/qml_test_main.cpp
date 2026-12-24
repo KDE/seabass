@@ -4279,22 +4279,35 @@ public:
     // file need not exist; only the path is read. Undone by restore().
     Q_INVOKABLE void artworkOnEveryRead(const QString &rekordboxArt, const QString &engineArt)
     {
+        changeOnEveryRead([rekordbox = rekordboxArt.toStdString(), engine = engineArt.toStdString()](
+                              const std::string &format, seabass::domain::Track &track) {
+            track.artworkPath = format == "rekordbox" ? rekordbox : engine;
+        });
+    }
+    // Every track 128 and Am in rekordbox, 127.5 and Em in Engine.
+    Q_INVOKABLE void tempoAndKeyOnEveryRead()
+    {
+        changeOnEveryRead([](const std::string &format, seabass::domain::Track &track) {
+            track.bpm = format == "rekordbox" ? 128.0 : 127.5;
+            track.key = format == "rekordbox" ? "Am" : "Em";
+        });
+    }
+    void changeOnEveryRead(const std::function<void(const std::string &, seabass::domain::Track &)> &change)
+    {
         restore();
-        const std::string rekordbox = rekordboxArt.toStdString();
-        const std::string engine = engineArt.toStdString();
         auto real = seabass::gui::LibraryCatalogCache::realStageForTesting();
-        auto stage = [real, rekordbox, engine](seabass::gui::LibraryCatalogCache::Detail detail,
-                                               const std::string &format, const std::string &path,
-                                               std::vector<seabass::domain::Track> &tracks,
-                                               seabass::gui::LibraryCatalogCache::StageNotes &notes,
-                                               seabass::application::ProgressReporter &progress,
-                                               seabass::application::CancellationToken cancel) {
+        auto stage = [real, change](seabass::gui::LibraryCatalogCache::Detail detail,
+                                    const std::string &format, const std::string &path,
+                                    std::vector<seabass::domain::Track> &tracks,
+                                    seabass::gui::LibraryCatalogCache::StageNotes &notes,
+                                    seabass::application::ProgressReporter &progress,
+                                    seabass::application::CancellationToken cancel) {
             real(detail, format, path, tracks, notes, progress, cancel);
             if (format != "rekordbox" && format != "engine") {
                 return;
             }
             for (auto &track : tracks) {
-                track.artworkPath = format == "rekordbox" ? rekordbox : engine;
+                change(format, track);
             }
         };
         m_caches.push_back(std::make_unique<seabass::gui::LibraryCatalogCache>(
