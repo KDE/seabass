@@ -70,6 +70,21 @@ TestCase {
         return null;
     }
 
+    // Rows waiting for a choice between copies are counted as that, not
+    // as having no healthy copy (#449).
+    function test_rowsWaitingForACopyAreCounted() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const gone = " tracks point at a file that is no longer on the stick.";
+        const why = " a copy chosen, because more than one could replace the missing file.";
+        compare(page.brokenSentence(3, 0, 3), "3" + gone + " 3 need" + why);
+        compare(page.brokenSentence(5, 2, 2), "5" + gone
+            + " 2 of them have a healthy copy elsewhere in the same catalog and can be repaired automatically."
+            + " 2 need" + why + " 1 other needs a decision.");
+        compare(page.brokenSentence(2, 0, 0), "2" + gone
+            + " None of them can be repaired automatically, so each needs a decision.");
+        tryCompare(page.consistencyController, "busy", false);
+    }
+
     // The repair takes the stick away and brings it back on purpose, and
     // the window asks the page in front whether that is expected before it
     // says "USB stick removed" -- a scary message to get for the middle of
