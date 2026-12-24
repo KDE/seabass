@@ -22,6 +22,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/future_result.hpp"
@@ -154,10 +155,30 @@ QString levelTwiceRefusal(const PlaylistWhereabouts &where, const QStringList &f
         .arg(place, pairs.join(QStringLiteral(", ")), last, spokenNames(libraries));
 }
 
+// Save refuses it as well (smartlistsRefusal), and with it everything else
+// that waits; empty when Engine's is not among `libraries` or has none.
+QString smartlistsRefusalFor(const QString &playlist, const QString &done, const QStringList &libraries,
+                             const PlaylistWhereabouts &where)
+{
+    if (where.smartlists == 0 || !libraries.contains(QStringLiteral("engine"))) {
+        return {};
+    }
+    return QStringLiteral("\"%1\" is not %2: %3.").arg(playlist, done, QString::fromStdString(smartlistsRefusal(where.smartlists)));
+}
+
+// A rename that gives a folder and Engine's playlist one name (#420): the
+// ids it goes by may be reused, so the person hears what it does.
+QString joinedWords(const QString &from, const QString &to)
+{
+    return QStringLiteral("\"%1\" and \"%2\" are one playlist to Seabass once you Save. If they are two playlists, "
+                          "take the rename back.")
+        .arg(from, to);
+}
+
 QString ambiguous(const QString &playlist, const QStringList &libraries)
 {
     return QStringLiteral("More than one playlist is called \"%1\" (in %2), so Seabass cannot tell which "
-                          "one you mean. Rename one of them first.")
+                          "one you mean. Rename one of them in rekordbox or Engine DJ first.")
         .arg(playlist, displayNames(libraries));
 }
 
@@ -774,6 +795,15 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                const bool isFolder = !where.folders.isEmpty() || where.holdingOthers.contains(QLatin1String("engine"))
                                      || madeAs(from, true) || (where.having.isEmpty() && treeEditWaiting());
                if (playlistTitles.mid(0, playlistTitles.size() - 1) != parentTitles) {
+                   if (const auto theirs = where.titles.find(QStringLiteral("engine"));
+                       theirs != where.titles.end() && theirs->second == playlist) {
+                       if (const QString refusal = smartlistsRefusalFor(playlistTitles.back(), QStringLiteral("moved"),
+                                                                        where.having, where);
+                           !refusal.isEmpty()) {
+                           refuse(refusal);
+                           return;
+                       }
+                   }
                    if (const QString refusal = newNameReadsAs(targetPrefix + playlistTitles.back(), isFolder, what);
                        !refusal.isEmpty()) {
                        refuse(refusal);
@@ -858,7 +888,7 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                       },
                       refuse);
            },
-           /*withReach=*/false, refuse);
+           /*withReach=*/false, refuse, {}, /*folderReach=*/false, /*withSmartlists=*/true);
     return true;
 }
 
@@ -3352,6 +3382,10 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    setErrorMessage(QStringLiteral("\"%1\" is not renamed. %2").arg(playlist, folderWords));
                    return;
                }
+               if (const QString refusal = smartlistsRefusalFor(playlist, QStringLiteral("renamed"), libraries, where); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
+                   return;
+               }
                // Two playlists of one spelling: an edit of either could not
                // say which it means (#324).
                // What Engine's playlist holds goes along only if it is renamed.
@@ -3388,6 +3422,9 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                record(id, {QStringLiteral("rename"), row, QString(), fromTitles.join(PlaylistFileSeparator), -1, name});
                ++m_pendingRevision;
                emit pendingChanged();
+               if (where.reach && where.reach->joinsPaired) {
+                   notify(joinedWords(playlist, renamed));
+               }
                if (!folderWords.isEmpty()) {
                    notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. %4")
                               .arg(playlist, renamed, spokenNames(libraries), folderWords));
@@ -3498,6 +3535,10 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                                              .arg(folder));
                    return;
                }
+               if (const QString refusal = smartlistsRefusalFor(folder, QStringLiteral("renamed"), libraries, where); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
+                   return;
+               }
                if (where.reach && !where.reach->taken.isEmpty()) {
                    setErrorMessage(QStringLiteral("\"%1\" is not renamed: a playlist inside it would read as \"%2\", "
                                                   "a name the stick has already. Choose another name.")
@@ -3519,6 +3560,9 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                            name});
                ++m_pendingRevision;
                emit pendingChanged();
+               if (where.reach && where.reach->joinsPaired) {
+                   notify(joinedWords(folder, renamed));
+               }
                if (!playlists.isEmpty()) {
                    notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. In %4 it is a playlist, "
                                          "not a folder, and it keeps its name.")
@@ -3907,11 +3951,12 @@ void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString 
                                     const std::string &also,
                                     std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
                                     bool withReach, std::function<void(const QString &)> refused,
-                                    const std::optional<domain::PlaylistPath> &path, bool folderReach)
+                                    const std::optional<domain::PlaylistPath> &path, bool folderReach, bool withSmartlists)
 {
     Lookup lookup{rekordboxPath, enginePath, playlist, also, std::string(), std::move(then)};
     lookup.withReach = withReach;
     lookup.folderReach = folderReach;
+    lookup.withSmartlists = withSmartlists || withReach;
     lookup.path = path;
     lookup.refused = std::move(refused);
     m_lookups.push_back(std::move(lookup));
@@ -3973,7 +4018,7 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach, folderReach = next.folderReach,
+         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach, folderReach = next.folderReach, withSmartlists = next.withSmartlists,
          byTitles = next.byTitles]() {
             if (!byTitles.empty()) {
                 PlaylistWhereabouts where = playlistWhereaboutsByTitles(rekordboxPath, enginePath, byTitles);
@@ -4007,6 +4052,10 @@ void PlaylistEditController::runNextLookup()
                         where.unreadable << library;
                     }
                 }
+            }
+            if (const auto theirs = where.titles.find(QStringLiteral("engine")); withSmartlists && theirs != where.titles.end()) {
+                where.smartlists =
+                    infrastructure::engine::engineSmartlistsFiledUnderTitles(enginePath.toStdString(), theirs->second);
             }
             return std::make_pair(std::move(where),
                                   also.empty() ? PlaylistWhereabouts{} : playlistWhereabouts(rekordboxPath, enginePath, also));

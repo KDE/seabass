@@ -1363,7 +1363,12 @@ TestCase {
             compare(session.pendingCount, 0);
         }
 
+        // The ids may be another playlist's by now, so it is said (#443).
+        const notes = [];
+        browse.stagedWithNote.connect((message) => notes.push(message));
         rename(data.titles, data.to, data.folder);
+        verify(notes.some((n) => n.indexOf("\"" + data.titles[0] + "\" and \"" + data.to + "\" are one playlist to Seabass once you Save.") === 0),
+               JSON.stringify(notes));
         save();
         const name = data.titles[0] === "Holder" ? "Box" : "Holder";
         rename([name, "Mine"], name + " tracks", false);
@@ -1376,6 +1381,44 @@ TestCase {
             verify(!stickFixture.playlistsIn(stick, library).some((p) => p === other || p.indexOf(other + "/") === 0),
                    library + " has nothing left at " + other);
         }
+    }
+
+    // #443: Save would refuse these, and with them everything that waits, so
+    // Browse says it at once. An order within the folder writes no path.
+    function test_aPlaylistWithASmartPlaylistUnderItIsNotStaged() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const name of ["Q", "Other", "Third"]) {
+            compare(stickFixture.plantPlaylist(stick, name, all, 1).length, 1);
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        verify(stickFixture.plantEngineSmartlist(stick, ["Q"]));
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        session.discard();
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        const settled = () => {
+            tryCompare(browse, "busy", false, 60000);
+            return browse.errorMessage;
+        };
+        const why = ": Engine DJ files a smart playlist under it, which would lose its place; move that smart playlist "
+                    + "elsewhere in Engine DJ first.";
+        verify(browse.renamePlaylist(pioneer, engine, "Q", "Q 2", ["Q"]));
+        compare(settled(), "\"Q\" is not renamed" + why);
+        verify(browse.movePlaylist(pioneer, engine, ["Q"], ["Holder"], ""));
+        compare(settled(), "\"Q\" is not moved" + why);
+        compare(session.pendingCount, 0);
+        verify(browse.movePlaylist(pioneer, engine, ["Q"], [], "Other"));
+        compare(settled(), "");
+        // Not "Other", which the waiting order goes by.
+        verify(browse.renamePlaylist(pioneer, engine, "Third", "Third 2", ["Third"]), browse.errorMessage);
+        compare(settled(), "");
+        compare(session.pendingCount, 2);
+        session.discard();
     }
 
     // #420: a new Engine library gave Holder's id to "House", which

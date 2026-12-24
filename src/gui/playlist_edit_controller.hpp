@@ -522,7 +522,8 @@ private:
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                 const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
                 bool withReach = false, std::function<void(const QString &)> refused = {},
-                const std::optional<domain::PlaylistPath> &path = {}, bool folderReach = false);
+                const std::optional<domain::PlaylistPath> &path = {}, bool folderReach = false,
+                bool withSmartlists = false);
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
@@ -733,6 +734,7 @@ private:
         // that path in one library.
         std::optional<domain::PlaylistPath> path;
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
+        bool withSmartlists = false;  // count those under Engine's playlist (PlaylistWhereabouts::smartlists)
         bool folderReach = false;  // that reach from every library (renameReach(), a folder rename)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead

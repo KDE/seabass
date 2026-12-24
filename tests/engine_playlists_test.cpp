@@ -425,6 +425,10 @@ int main(int argc, char **argv)
     assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Fold / er"})) == 1 && "a folder counts what is filed below it");
     assert(throws([&] { resolveEnginePlaylistId(library, std::vector<std::string>{"Kid"}); }, "a title that is not the top is not it"));
     assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 000"})) == 0);
+    // The same by the titles, only read.
+    assert(engineSmartlistsFiledUnderTitles(library, {"A / B"}) == 1);
+    assert(engineSmartlistsFiledUnderTitles(library, {"Fold / er"}) == 1 && engineSmartlistsFiledUnderTitles(library, {"Fold / er", "Kid"}) == 1);
+    assert(engineSmartlistsFiledUnderTitles(library, {"Kid"}) == 0 && engineSmartlistsFiledUnderTitles(library, {"Playlist 000"}) == 0);
     assert(exec(db, "DELETE FROM Smartlist;"));
 
     assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 2);
@@ -439,6 +443,8 @@ int main(int argc, char **argv)
                         "('u-id-b2', 'Id B2', 'New Folder;New List;', 'New Folder;New List;Id B1;', '', '');"));
         assert(engineSmartlistsFiledUnder(library, slashTwin) == 1 && "the slash-titled twin: its own one");
         assert(engineSmartlistsFiledUnder(library, folderTwin) == 2 && "the folder twin: its own two");
+        assert(engineSmartlistsFiledUnderTitles(library, {"New Folder/New List"}) == 1);
+        assert(engineSmartlistsFiledUnderTitles(library, {"New Folder", "New List"}) == 2);
         assert(engineSmartlistsFiledUnder(library, playlistId(db, "New Folder", 0)) == 2 && "the folder counts what is below it");
         assert(throws([&] { engineSmartlistsFiledUnder(library, std::int64_t{999999}); }, "smartlists: id gone"));
         assert(exec(db, "DELETE FROM Smartlist;"));

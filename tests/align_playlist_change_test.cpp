@@ -1305,6 +1305,18 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             fs::remove_all(stick.root);
         }
     }
+    // o2. #443: the tracks playlist moved into a folder in the folder is not
+    //     the folder's own any more: that library lacks the playlist.
+    {
+        using Node = PlaylistPathsRead::Node;
+        const domain::PlaylistTracksChildren pairs{{"rekordbox", 1, 2, 9, "Crate"}};
+        const Node folder{"Crate", {"Crate"}, true, 1};
+        const Node sub{"Crate/Old", {"Crate", "Old"}, true, 3};
+        check(pioneerHasPlaylist({folder, {"Crate/Mine", {"Crate", "Mine"}, false, 2}}, pairs, "rekordbox", "Crate"),
+              "o2: in the folder itself");
+        check(!pioneerHasPlaylist({folder, sub, {"Crate/Old/Mine", {"Crate", "Old", "Mine"}, false, 2}}, pairs, "rekordbox", "Crate"),
+              "o2: not one folder further down");
+    }
     // p. #411: a renamed child Seabass can show is its own, followed by a
     //    change from before the pairing was known: not made in Engine.
     {
@@ -2953,7 +2965,8 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
     }
     // What the save finds changed since the check: nothing is written, and
     // the summary says why.
-    const std::vector<std::string> since = {"the folder renamed", "the folder deleted", "another one there", "moved again"};
+    const std::vector<std::string> since = {"the folder renamed", "the folder deleted", "another one there", "moved again",
+                                            "replaced by another", "one that reads the same as what is in it"};
     for (const std::string &what : since) {
         const CrateStick stick = stickOf(ways[4], "moved_since");
         const auto moved = stick.moved();
@@ -2969,6 +2982,11 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
                 assert(rows.deletePlaylist(a));
             } else if (what == "another one there") {
                 rows.createPlaylist(a, "Crate", false);
+            } else if (what == "replaced by another") {
+                assert(rows.renamePlaylist(CrateStick::idIn(rows.playlistTree(), 0, "Crate"), "Old"));
+                rows.createPlaylist(0, "Crate", true);
+            } else if (what == "one that reads the same as what is in it") {
+                rows.createPlaylist(0, "A/Crate/Inner", false, std::nullopt, /*titleMayHoldSlash=*/true);
             } else {
                 assert(rows.movePlaylist(CrateStick::idIn(rows.playlistTree(), 0, "Crate"),
                                          CrateStick::idIn(rows.playlistTree(), 0, "B")));
@@ -3432,7 +3450,7 @@ int main(int argc, char **argv)
             assert(result.appliedIds.isEmpty());
             assert(result.error
                    == QStringLiteral("OneLibrary has 2 playlists named \"Pair\", so nothing was changed. "
-                                     "Rename one of them first."));
+                                     "Rename one of them in rekordbox or Engine DJ first."));
             assert(pdbMembers(pioneer, "Pair").empty() && "rekordbox's one Pair is not written");
         }
         // The slash spelling: the folder's "Sub" and the top-level "F1/Sub".
@@ -3452,7 +3470,7 @@ int main(int argc, char **argv)
     {
         const std::string pdbFile = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
         const auto calm = [](const char *library, const char *path) {
-            return QStringLiteral("%1 has 2 playlists named \"%2\", so nothing was changed. Rename one of them first.")
+            return QStringLiteral("%1 has 2 playlists named \"%2\", so nothing was changed. Rename one of them in rekordbox or Engine DJ first.")
                 .arg(QLatin1String(library), QString::fromUtf8(path));
         };
         // rekordbox: "Ref" twice, a01 in one and a02 in the other; a
@@ -3629,13 +3647,13 @@ int main(int argc, char **argv)
             };
             assert(refusal("Twin", {})
                    == QStringLiteral("rekordbox has 2 playlists named \"Twin\" and OneLibrary has 2, so nothing was "
-                                     "changed. Rename the extra ones first."));
+                                     "changed. Rename the extra ones in rekordbox or Engine DJ first."));
             assert(refusal("Solo", {{"rekordbox", 2}, {"onelibrary", 3}, {"engine", 2}})
                    == QStringLiteral("rekordbox has 2 playlists named \"Solo\", OneLibrary has 3 and Engine DJ has 2, "
-                                     "so nothing was changed. Rename the extra ones first."));
+                                     "so nothing was changed. Rename the extra ones in rekordbox or Engine DJ first."));
             assert(refusal("Solo", {{"engine", 3}})
                    == QStringLiteral("Engine DJ has 3 playlists named \"Solo\", so nothing was changed. "
-                                     "Rename all but one of them first."));
+                                     "Rename all but one of them in rekordbox or Engine DJ first."));
             assert(pdbMembers(pioneer, "Solo") == soloBefore && "rekordbox's Solo untouched");
         }
         std::cout << "case 7b (the refusal names every library with twins) OK\n";

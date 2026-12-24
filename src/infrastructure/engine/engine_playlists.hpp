@@ -409,6 +409,9 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
 // smart playlists count here. 0 for a library with no Smartlist table;
 // throws when the id is no playlist any more.
 int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_t playlistId);
+// The same by the playlist's titles, and without writing: for Browse, which
+// asks before it stages a rename or a move.
+int engineSmartlistsFiledUnderTitles(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
 
 // What renameEnginePlaylistById(..., toTitles) would refuse that a caller can
 // know before writing anything: a title Engine cannot store, or a child of

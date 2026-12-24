@@ -2388,6 +2388,9 @@ namespace
 // is built from the titles and never from a "/"-joined spelling. instr()
 // rather than substr(): it counts characters, not the bytes a UTF-8 title
 // takes.
+constexpr const char *SmartlistsUnderSql =
+    "SELECT count(*) FROM Smartlist WHERE instr(parentPlaylistPath, ?1) = 1 OR instr(nextPlaylistPath, ?1) = 1;";
+
 int smartlistsFiledUnderKey(PlaylistWriter &db, const std::string &key)
 {
     bool hasTable = false;
@@ -2397,16 +2400,14 @@ int smartlistsFiledUnderKey(PlaylistWriter &db, const std::string &key)
         return 0;
     }
     int n = 0;
-    db.run("SELECT count(*) FROM Smartlist WHERE instr(parentPlaylistPath, ?) = 1 OR instr(nextPlaylistPath, ?) = 1;",
-           {key, key}, [&](sqlite3_stmt *s) { n = sqlite3_column_int(s, 0); });
+    db.run(SmartlistsUnderSql, {key}, [&](sqlite3_stmt *s) { n = sqlite3_column_int(s, 0); });
     return n;
 }
 
-// The ";"-joined key of playlist `id`, from its parent chain.
-std::string smartlistKeyOfId(const PlaylistTree &tree, std::int64_t id)
+std::string smartlistKeyOf(const std::vector<std::string> &titles)
 {
     std::string key;
-    for (const auto &title : titlesOf(tree, id)) {
+    for (const auto &title : titles) {
         key += title + ";";
     }
     return key;
@@ -2419,7 +2420,21 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
     spelledPathOfId(tree, playlistId);  // throws when the id is gone
-    return smartlistsFiledUnderKey(db, smartlistKeyOfId(tree, playlistId));
+    return smartlistsFiledUnderKey(db, smartlistKeyOf(titlesOf(tree, playlistId)));
+}
+
+int engineSmartlistsFiledUnderTitles(const std::string &engineLibraryPath, const std::vector<std::string> &titles)
+{
+    // From a copy when a read would write beside m.db (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+    ReadOnlyDb db(read.pathUtf8());
+    const std::string key = smartlistKeyOf(titles);
+    int n = 0;
+    // Without the table (Engine 2) it cannot be prepared: none.
+    (void)db.each(SmartlistsUnderSql,
+                  [&](sqlite3_stmt *s) { sqlite3_bind_text(s, 1, key.c_str(), static_cast<int>(key.size()), SQLITE_TRANSIENT); },
+                  [&](sqlite3_stmt *s) { n = sqlite3_column_int(s, 0); });
+    return n;
 }
 
 namespace

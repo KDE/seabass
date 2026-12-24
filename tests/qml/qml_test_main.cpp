@@ -2514,6 +2514,27 @@ public:
         return out;
     }
 
+    // Files a smart playlist in Engine under the playlist of these titles,
+    // the way Engine does: by its path, each title with a ";" after it.
+    Q_INVOKABLE bool plantEngineSmartlist(const QString &stickRoot, const QStringList &under)
+    {
+        sqlite3 *db = nullptr;
+        const std::string file = (stickRoot + QStringLiteral("/Engine Library/Database2/m.db")).toStdString();
+        bool ok = sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+        sqlite3_stmt *stmt = nullptr;
+        ok = ok
+             && sqlite3_prepare_v2(db,
+                                   "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                                   "VALUES ('u-planted', 'Smart', ?, '', '', '');",
+                                   -1, &stmt, nullptr)
+                    == SQLITE_OK;
+        const std::string path = (under.join(QLatin1Char(';')) + QLatin1Char(';')).toStdString();
+        ok = ok && sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_DONE;
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return ok;
+    }
+
     // How many entries of a stick copy's Engine playlists a player cannot
     // resolve, read straight from m.db; -1 when it cannot be read.
     Q_INVOKABLE int unresolvedEngineEntries(const QString &stickRoot) const

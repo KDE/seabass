@@ -1623,7 +1623,7 @@ const PlaylistPathsRead::Node *pairedChildNode(const std::vector<PlaylistPathsRe
                                                const domain::PlaylistTracksChild &pair, const PlaylistPathsRead::Node &folder)
 {
     const auto child = std::find_if(nodes.begin(), nodes.end(), [&](const auto &node) { return node.id == pair.childId; });
-    const bool inside = child != nodes.end() && !child->folder && child->titles.size() > folder.titles.size()
+    const bool inside = child != nodes.end() && !child->folder && child->titles.size() == folder.titles.size() + 1
                         && std::equal(folder.titles.begin(), folder.titles.end(), child->titles.begin());
     return inside ? &*child : nullptr;
 }
@@ -1761,6 +1761,15 @@ bool PairedPlaylists::joins(const std::string &from, const std::string &to) cons
 bool PairedPlaylists::allowsRename(const std::string &from, const std::string &to) const
 {
     return (nodesAt(engine, to).empty() && nodesAt(rekordbox, to).empty() && nodesAt(oneLibrary, to).empty()) || joins(from, to);
+}
+
+std::string smartlistsRefusal(int count)
+{
+    return count == 1 ? std::string("Engine DJ files a smart playlist under it, which would lose its place; move that "
+                                    "smart playlist elsewhere in Engine DJ first")
+                      : "Engine DJ files " + std::to_string(count)
+                            + " smart playlists under it, which would lose their place; move those smart playlists "
+                              "elsewhere in Engine DJ first";
 }
 
 RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
@@ -4926,12 +4935,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 // renameEnginePlaylistById does not follow: renamed, they would
                 // point at a path that is gone.
                 if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, engineIds.front()); smart > 0) {
-                    refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which would "
-                                                               "lose its place; move that smart playlist elsewhere in "
-                                                               "Engine DJ first")
-                                                 : "Engine DJ files " + std::to_string(smart)
-                                                       + " smart playlists under it, which would lose their place; "
-                                                         "move those smart playlists elsewhere in Engine DJ first");
+                    refused.push_back(smartlistsRefusal(smart));
                     enginePlan.write = false;
                 }
             }
@@ -5715,13 +5719,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                     // Engine files a smart playlist by its parent's path,
                     // which a move does not follow (as for a rename).
                     if (const int smart = engine::engineSmartlistsFiledUnder(root, plan.id); smart > 0) {
-                        refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which "
-                                                                   "would lose its place; move that smart playlist "
-                                                                   "elsewhere in Engine DJ first")
-                                                     : "Engine DJ files " + std::to_string(smart)
-                                                           + " smart playlists under it, which would lose their "
-                                                             "place; move those smart playlists elsewhere in Engine "
-                                                             "DJ first");
+                        refused.push_back(smartlistsRefusal(smart));
                         plan.write = false;
                     }
                 }
@@ -6089,6 +6087,7 @@ std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCata
         }
         for (const auto &[format, node] : nodes) {
             moved.places[format] = node->titles;
+            moved.ids[format] = node->id;
             moved.paths.insert(node->path);
             for (const Node &n : trees.at(format)) {
                 if (n.titles.size() > node->titles.size()
@@ -6260,6 +6259,7 @@ ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
     struct Now
     {
         std::vector<std::vector<std::string>> titles;
+        std::vector<std::int64_t> ids;  // one for each of `titles`
         std::set<std::vector<std::string>> folders;
     };
     const auto readNow = [&](const std::string &format) {
@@ -6267,6 +6267,7 @@ ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
         const auto take = [&now](const std::vector<PioneerPlaylistNode> &tree) {
             for (const auto &[node, titles] : titleChains(tree)) {
                 now.titles.push_back(titles);
+                now.ids.push_back(node.id);
                 if (node.isFolder) {
                     now.folders.insert(titles);
                 }
@@ -6296,6 +6297,7 @@ ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
             const std::string root = session ? session->writeRoot() : engine;
             for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
                 now.titles.push_back(list.titles);
+                now.ids.push_back(list.id);
                 if (infrastructure::engine::engineTrackIdsInPlaylistById(root, list.id).empty()) {
                     now.folders.insert(list.titles);
                 }
@@ -6322,6 +6324,10 @@ ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
             if (count(titles) != 1) {
                 return leaveAlone(QStringLiteral("in %1 it is not where it was when the library was checked").arg(library));
             }
+            const auto at = std::find(now.titles.begin(), now.titles.end(), titles) - now.titles.begin();
+            if (now.ids.at(static_cast<std::size_t>(at)) != m_playlist.ids.at(format)) {
+                return leaveAlone(QStringLiteral("in %1 another playlist has its name and place by now").arg(library));
+            }
             if (titles == target()) {
                 continue;
             }
@@ -6329,6 +6335,22 @@ ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
                             [&](const auto &other) { return joinedTitles(other) == joinedTitles(target()); })) {
                 return leaveAlone(QStringLiteral("%1 has another \"%2\" in %3 by now")
                                       .arg(library, QString::fromStdString(title), place));
+            }
+            // What is in it would read as another one there does, a title
+            // holding a "/": the move itself would refuse it, and with it
+            // the whole save.
+            std::vector<std::pair<std::int64_t, std::string>> spelled;
+            std::set<std::int64_t> moving;
+            for (std::size_t i = 0; i < now.titles.size(); ++i) {
+                spelled.emplace_back(now.ids[i], joinedTitles(now.titles[i]));
+                if (now.titles[i].size() >= titles.size() && std::equal(titles.begin(), titles.end(), now.titles[i].begin())) {
+                    moving.insert(now.ids[i]);
+                }
+            }
+            if (const std::string same = readsAsMoved(spelled, moving, joinedTitles(titles), joinedTitles(target())); !same.empty()) {
+                return leaveAlone(QStringLiteral("%1 has another playlist or folder that reads \"%2\", as one inside it would "
+                                                 "there. Rename one of the two first")
+                                      .arg(library, QString::fromStdString(same)));
             }
             for (std::size_t n = 1; n <= into.size(); ++n) {
                 const std::vector<std::string> above(into.begin(), into.begin() + static_cast<std::ptrdiff_t>(n));

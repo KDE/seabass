@@ -68,9 +68,9 @@ QString twinsRefusal(const std::map<std::string, int> &spellings, const std::str
     if (!parts.isEmpty()) {
         named = parts.join(QStringLiteral(", ")) + QStringLiteral(" and ") + named;
     }
-    const QString rename = parts.isEmpty() && only == 2 ? QStringLiteral("Rename one of them first.")
-                           : parts.isEmpty()            ? QStringLiteral("Rename all but one of them first.")
-                                                        : QStringLiteral("Rename the extra ones first.");
+    const QString rename = parts.isEmpty() && only == 2 ? QStringLiteral("Rename one of them in rekordbox or Engine DJ first.")
+                           : parts.isEmpty()            ? QStringLiteral("Rename all but one of them in rekordbox or Engine DJ first.")
+                                                        : QStringLiteral("Rename the extra ones in rekordbox or Engine DJ first.");
     return named + QStringLiteral(", so nothing was changed. ") + rename;
 }
 

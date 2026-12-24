@@ -115,6 +115,9 @@ struct PlaylistWhereabouts
     // the edit while any is here, saying so, rather than leave such a
     // library out or make the playlist there a second time.
     QStringList unreadable;
+    // Set by the asker that read it (a rename, a move): the smart playlists
+    // Engine files under its playlist there (smartlistsRefusal).
+    int smartlists = 0;
     // Set by the asker that read it (a rename): what it takes along
     // (renameReach); null from playlistWhereabouts() itself.
     std::shared_ptr<const RenameReach> reach;
@@ -292,6 +295,10 @@ struct RenameReach {
     // refuse the rename.
     bool joinsPaired = false;
 };
+// Why Engine's playlist with `count` smart playlists filed under it is not
+// renamed or moved, and what to do: Browse says it before it stages one, and
+// Save again.
+std::string smartlistsRefusal(int count);
 // `folder`: a folder rename (RenameFolderChange), which renames the
 // folder in rekordbox and OneLibrary too: what it holds there is inside
 // as well. Otherwise only Engine's playlist holds others.
@@ -353,6 +360,9 @@ struct MovedPlaylist
     std::set<std::string> inside;
     // Its tracks are not the same in every library either.
     bool tracksDiffer = false;
+    // Its id in each library, so that a save takes no other playlist put in
+    // its place since for it.
+    std::map<std::string, std::int64_t> ids;
     // The pairings that say so, as the check read them.
     std::vector<domain::PlaylistTracksChild> pairs;
 };
