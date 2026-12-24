@@ -41,6 +41,7 @@
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 #include "empty_library_fixture.hpp"
+#include "engine_rates_fixture.hpp"
 #include "hang_limit.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
@@ -1457,6 +1458,9 @@ void engineSampleRateCases(const std::filesystem::path &fixture)
             realStage(stage, format, path, tracks, notes, progress, std::move(cancel));
         },
         LibraryCatalogCache::realMtimeForTesting());
+    std::atomic<std::int64_t> fakeNowMs{1000000};
+    cache.setNowFnForTesting(
+        [&] { return std::chrono::steady_clock::time_point(std::chrono::milliseconds(fakeNowMs.load())); });
     const auto byId = [](const std::vector<Track> &tracks, const std::string &id) -> const Track & {
         const auto it = std::find_if(tracks.begin(), tracks.end(), [&](const Track &t) { return t.sourceId == id; });
         assert(it != tracks.end());
@@ -1542,6 +1546,23 @@ void engineSampleRateCases(const std::filesystem::path &fixture)
         assert(after == edited && "every answer came from the cache: no probe, no save");
     }
     std::cout << "stage 19 (Engine: a cached rate is used without opening the file) OK\n";
+
+    // The missing file of row 79 is put on the stick, which moves nothing in
+    // m.db (#437): the cues that were at a guess are read again, at its rate.
+    const auto pastTheWindow = [&] { fakeNowMs += (LibraryCatalogCache::analysisCheckWindow() + 1ms).count(); };
+    assert(seabass::domain::anyCueAtAGuess(byId(again, "79").cues));
+    pastTheWindow();
+    cache.tracksFor("engine", engine, Detail::Cues);
+    assert(catalogReads == 2 && "nothing changed: served from the cache");
+    seabass::testing::writeFileAtRate(seabass::pathFromUtf8(byId(again, "79").filePath), 48000);
+    pastTheWindow();
+    const auto back = cache.tracksFor("engine", engine, Detail::Cues);
+    assert(catalogReads == 3 && "a file that came back makes the entry stale");
+    assert(!seabass::domain::anyCueAtAGuess(byId(back, "79").cues));
+    for (size_t c = 0; c < byId(back, "79").cues.size(); ++c) {
+        assert(closeTo(byId(back, "79").cues[c].positionMs, byId(again, "79").cues[c].positionMs * 44100.0 / 48000.0));
+    }
+    std::cout << "stage 19b (Engine: a row's file back on the stick has its cues read again) OK\n";
     cache.invalidate("engine", engine);
     fs::remove_all(stick);
 }

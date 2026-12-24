@@ -97,14 +97,27 @@ LibraryCatalogCache::CatalogStamp realMtime(const std::string &format, const std
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and
 // .EXT under the PIONEER root, the ones a player rewrites when the DJ
 // stores a pad (XDJ-RX2, OMNIS-DUO, CDJ-3000X; see
-// docs/onelibrary-format.md). Null for Engine, whose cues are in m.db.
+// docs/onelibrary-format.md). For Engine, whose cues are in m.db, the audio
+// files their places rest on: those of the rows with no sample rate (#433).
+// One put back on the stick, or replaced, moves nothing in m.db.
 std::shared_ptr<const std::vector<std::string>> analysisFilesOf(const std::string &format, const std::string &path,
                                                                 const std::vector<domain::Track> &tracks)
 {
+    auto files = std::make_shared<std::vector<std::string>>();
+    if (format == "engine") {
+        for (const domain::Track &track : tracks) {
+            for (const domain::CuePoint &cue : track.cues) {
+                if (cue.guessedRateOf && !cue.guessedRateOf->empty()) {
+                    files->push_back(*cue.guessedRateOf);
+                    break;
+                }
+            }
+        }
+        return files;
+    }
     if (format != "rekordbox" && format != "onelibrary") {
         return nullptr;
     }
-    auto files = std::make_shared<std::vector<std::string>>();
     files->reserve(2 * tracks.size());
     const fs::path root = pathFromUtf8(path);
     for (const domain::Track &track : tracks) {

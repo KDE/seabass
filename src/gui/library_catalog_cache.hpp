@@ -58,7 +58,9 @@ namespace seabass::gui
 // and, for an entry that holds cues read
 // from analysis files (rekordbox and OneLibrary), the state of those
 // files: a player that stores a pad writes the track's ANLZ .DAT/.EXT and
-// leaves both catalog files alone. A write elsewhere (Sync's apply(),
+// leaves both catalog files alone. For Engine it is the audio files of the
+// rows with no sample rate: the cues move once such a file can be read. A
+// write elsewhere (Sync's apply(),
 // Clean Up, ...) should call invalidate() explicitly right after, rather
 // than relying purely on the next freshness check, so a caller never has
 // to wait out a filesystem timestamp granularity window to see its own
@@ -457,9 +459,11 @@ private:
         std::vector<domain::Track> tracks;
         StageNotes notes;
         CatalogStamp mtime;
-        // The analysis files the cue pass read (each row's .DAT and .EXT),
+        // The files the places of the cues rest on beside the catalog: the
+        // analysis files the cue pass read (each row's .DAT and .EXT), for
+        // Engine the audio files of rows with no sample rate (#437),
         // and their state just before it read them. Null until the entry
-        // holds cues from analysis files; Engine never has them.
+        // has been through that pass.
         std::shared_ptr<const std::vector<std::string>> analysisFiles;
         std::uint64_t analysisState = 0;
         // When that state was last taken or found unchanged.
