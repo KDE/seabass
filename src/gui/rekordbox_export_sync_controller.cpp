@@ -492,7 +492,13 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             return replacedText + " The two beat grids differ too much to tell which beat a cue point was on: with "
                                   "rekordbox's, Engine's cue points stay where they are and may be off the beat.";
         case GridAtCues::Same:
-            return settledUnlessAsked();
+            // Engine's own cues stay on their beats. The ones this save
+            // brings have not passed the test above.
+            if (!cueRow) {
+                return settledUnlessAsked();
+            }
+            return replacedText + " This sync also changes this track's cue points, and Seabass cannot tell whether they "
+                                  "would all be on the beat with rekordbox's grid.";
         case GridAtCues::Moves:
             break;
         }
@@ -599,6 +605,11 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             const std::map<std::string, std::string> *own = &ledger;
             adjustForSeabassGrid(seabass, item.ledgerKey, copy, own, ownLedger);
             outcome = application::importAnalysisItem(item, analysis, writer, *own, copy, facts);
+            // #430: beat data that is there and cannot be read is not "no
+            // grid". playsGrid() throws for it: the track is not compared.
+            if (outcome.result.grid.outcome == Outcome::Written) {
+                writer.playsGrid(item.engineTrackId);
+            }
             if (seabass.state == SeabassGridCheck::State::Unchanged) {
                 replaced.stillSeabass.insert(pair.rekordbox.sourceId);
             } else if (seabass.state == SeabassGridCheck::State::Replaced) {

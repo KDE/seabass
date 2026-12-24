@@ -77,7 +77,7 @@ struct AnalysisImportOptions
     // Off: a grid the row plays is never written over, Seabass's own (the
     // ledger's) included, and said to differ (DiffersFromEngine). For a sync
     // that may only replace a grid with the track's cues settled (#236); an
-    // empty grid is still filled. overwriteEngineEdits, an answer's, takes
+    // empty grid is still filled, beat data that cannot be read is not. overwriteEngineEdits, an answer's, takes
     // precedence.
     bool mayReplaceGrid = true;
     // The audio file's sample rate, for a row with no analysis record of

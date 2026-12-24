@@ -1165,13 +1165,20 @@ QString SyncAnalysisChange::changedSincePage(infrastructure::engine::Libdjintero
             return QStringLiteral("rekordbox's beat grid changed since it was checked") + stay;
         }
         if (order.cuesFromRekordbox) {
-            // Settled by rekordbox's cues alone, and their row may have been
-            // left alone at this save: then Engine's own are still there.
-            if (order.onlyWithCueRow
-                && gridOverCuesNow(writer, engineId, analysis) != application::GridOverCues::GoesIn) {
+            // The cues as they are now, this save's cue row in them: that
+            // row may have been left alone (then Engine's own are still
+            // there), or bring a cue the page did not look at (#430).
+            const application::GridOverCues over = gridOverCuesNow(writer, engineId, analysis);
+            if (over == application::GridOverCues::GoesIn) {
+                return {};
+            }
+            if (order.onlyWithCueRow) {
                 return QStringLiteral("rekordbox's cue points did not go to Engine") + stay;
             }
-            return {};
+            return (over == application::GridOverCues::CannotTell
+                        ? QStringLiteral("its cue points could not be compared with rekordbox's beat grid")
+                        : QStringLiteral("its cue points would be off the beat with rekordbox's beat grid"))
+                + stay;
         }
         const auto now = writer.storedCues(engineId);
         const double readShiftMs = writer.storedCuesShiftMs(engineId);

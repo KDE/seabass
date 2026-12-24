@@ -329,6 +329,10 @@ int main(int argc, char **argv)
         // of the old grid's: the cue row's cue is looked at too (#430).
         "s cue row far.wav",   // 200 ms
         "s cue row near.wav",  // 30 ms
+        // The next two get a cue row too, and Engine's own cues do not say
+        // what it brings (#430).
+        "s later cue.wav",  // the grid moves only far behind Engine's cue, not behind rekordbox's
+        "s bare cue.wav",   // no cue on Engine
         "m one.mp3",    // an MP3, its cue on a beat
         "m two.mp3",    // an MP3, its cue on no beat, but where Engine counts one: not asked
     };
@@ -411,7 +415,7 @@ int main(int argc, char **argv)
             cue.positionMs = beats[10].timeMs + 120.0;
             cues.push_back(cue);
         }
-        if (name != "s nine.wav") {
+        if (name != "s nine.wav" && name != "s bare cue.wav") {
             writer.writeHotCues(row.sourceId, cues);
         }
         if (name == "s sixteen.wav") {
@@ -477,7 +481,8 @@ int main(int argc, char **argv)
     std::map<std::string, int> exportShiftMs;
     for (const auto &name : names) {
         if (name != "s two.wav") {
-            exportShiftMs[name] = name == "s three.wav" || name == "s twelve.wav" || name == "s cue row far.wav"  ? 200
+            exportShiftMs[name] = name == "s three.wav" || name == "s twelve.wav" || name == "s cue row far.wav"
+                    || name == "s bare cue.wav" ? 200
                 : name == "s four.wav" || name == "s cue row near.wav"                     ? 30
                                                                                            : 6;
         }
@@ -509,6 +514,11 @@ int main(int argc, char **argv)
         infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
             .writeHotCues(pdbRow(name).sourceId, {hot(2, seabassBeat8[name] - 120.0 + 2000.0)});
     }
+    // On beat 44 and beat 12 of Seabass's grid: both off rekordbox's.
+    for (const auto &[name, beatsOn] : std::map<std::string, int>{{"s later cue.wav", 36}, {"s bare cue.wav", 4}}) {
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
+            .writeHotCues(pdbRow(name).sourceId, {hot(2, seabassBeat8[name] + beatsOn * 500.0)});
+    }
     {
         infrastructure::engine::LibdjinteropEngineCueWriter writer(stick.engineUtf8());
         writer.writeHotCues(engineRow("s five.wav").sourceId,
@@ -533,7 +543,7 @@ int main(int argc, char **argv)
     }
     for (const auto &[name, shift] : exportShiftMs) {
         AnlzFile dat = AnlzFile::readRaw(pathToUtf8(datOf(name)));
-        shiftGrid(dat, shift, name == "s fourteen.wav" ? 40 : 0);
+        shiftGrid(dat, shift, name == "s fourteen.wav" || name == "s later cue.wav" ? 40 : 0);
         dat.writeRaw(pathToUtf8(datOf(name)));
     }
     for (const auto &name : names) {
@@ -621,7 +631,7 @@ int main(int argc, char **argv)
         const std::set<std::string> asked{"s three.wav", "s five.wav",   "s six.wav",      "s seven.wav",   "s eight.wav",
                                           "s nine.wav",  "s eleven.wav", "s sixteen.wav",
                                           "s seventeen.wav", "s nineteen.wav", "s twenty.wav", "s twenty two.wav",
-                                          "s twelve.wav", "s cue row far.wav", "s cue row near.wav"};
+                                          "s twelve.wav", "s cue row far.wav", "s cue row near.wav", "s later cue.wav"};
         const std::set<std::string> moving{"s one.wav", "s four.wav", "s ten.wav", "s fifteen.wav", "s eighteen.wav",
                                            "s twenty one.wav", "m one.mp3"};
         const auto theQuestions = [&](const std::string &when) {
@@ -757,14 +767,14 @@ int main(int argc, char **argv)
     }
     const std::string intro = controller.introText().toStdString();
     std::cout << "  intro: \"" << intro << "\"\n";
-    require(intro.find("25 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
+    require(intro.find("27 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
                 != std::string::npos,
             "the page counts the tracks whose analysis the export replaced");
     require(intro.find("the rows and conflicts below ask what to do") != std::string::npos, "and says what to do about it");
     const std::set<std::string> asked{"s three.wav", "s five.wav",   "s six.wav",      "s seven.wav",   "s eight.wav",
                                       "s eleven.wav", "s sixteen.wav", "s seventeen.wav",
                                       "s nineteen.wav", "s twenty.wav", "s twenty two.wav",
-                                      "s twelve.wav", "s cue row far.wav", "s cue row near.wav"};
+                                      "s twelve.wav", "s cue row far.wav", "s cue row near.wav", "s later cue.wav"};
     const std::set<std::string> moving{"s one.wav", "s four.wav", "s ten.wav", "s fifteen.wav", "s eighteen.wav",
                                        "s twenty one.wav", "m one.mp3"};
     for (const auto &name : names) {
@@ -786,9 +796,13 @@ int main(int argc, char **argv)
     for (const std::string name : {"s nineteen.wav", "s twenty.wav", "s twenty two.wav", "s eighteen.wav"}) {
         require(rowIndex(QStringLiteral("cues"), name) < 0 && conflictIndex("cue", name) < 0, name + " has no cue row");
     }
+    require(whyAsked("s later cue.wav").find("This sync also changes this track's cue points") != std::string::npos,
+            "s later cue's question names the cue points the sync brings: " + whyAsked("s later cue.wav"));
     for (const std::string &name : asked) {
         require(whyAsked(name).find("Seabass analysed this track") != std::string::npos
-                    && whyAsked(name).find("Engine's cue points stay where they are and may be off the beat")
+                    && whyAsked(name).find(name == "s later cue.wav"
+                                               ? "cannot tell whether they would all be on the beat"
+                                               : "Engine's cue points stay where they are and may be off the beat")
                            != std::string::npos
                     && whyAsked(name).find("--") == std::string::npos && whyAsked(name).find("\u2014") == std::string::npos,
                 name + "'s question says what rekordbox's grid would do to the cues");
@@ -830,7 +844,7 @@ int main(int argc, char **argv)
     controller.resolveConflict(conflictIndex("cue", "s five.wav"), false);
     controller.resolveConflict(conflictIndex("rating", "s seven.wav"), true);
     controller.setIncluded(rowIndex(QStringLiteral("cues"), "s six.wav"), false);
-    for (const std::string name : {"s cue row far.wav", "s cue row near.wav"}) {
+    for (const std::string name : {"s cue row far.wav", "s cue row near.wav", "s later cue.wav"}) {
         const int row = rowIndex(QStringLiteral("cues"), name);
         require(row >= 0 && controller.rows()->rows()[static_cast<std::size_t>(row)].included,
                 name + " has a ticked cue row");
@@ -902,11 +916,21 @@ int main(int argc, char **argv)
     for (const std::string name :
          {"s two.wav", "s three.wav", "s four.wav", "s five.wav", "s six.wav", "s seven.wav", "s eight.wav",
           "s eleven.wav", "s sixteen.wav", "s seventeen.wav", "s nineteen.wav",
-          "s twenty.wav", "s twenty two.wav", "s twelve.wav", "s cue row far.wav", "s cue row near.wav"}) {
+          "s twenty.wav", "s twenty two.wav", "s twelve.wav", "s cue row far.wav", "s cue row near.wav",
+          "s later cue.wav"}) {
         require(engineGrid(name) == seabassEngineGrid[name], name + " keeps Seabass's grid on Engine");
         require(std::abs(hotCueOf(name) - seabassBeat8[name]) < 1.0, name + "'s cue stays, on that grid's beat");
         require(originsOf(name).empty(), name + " has no record");
     }
+    // Engine had no cue to ask about: the cue row lands, and the save looks at
+    // what it brought before the grid.
+    require(std::abs(padOf(engineRow("s bare cue.wav"), 2) - seabassBeat8["s bare cue.wav"] - 2000.0) < 1.0,
+            "s bare cue has rekordbox's cue on Engine");
+    require(engineGrid("s bare cue.wav") == seabassEngineGrid["s bare cue.wav"], "s bare cue keeps Seabass's grid");
+    require(logText().find("its cue points would be off the beat with rekordbox's beat grid, so rekordbox's analysis "
+                           "was not written")
+                != std::string::npos,
+            "the log says why");
     {
         const auto record = testing::readBaseline(stick);
         require(record && record->declined.count(domain::cueGridMoveItemKey(keyOf("s four.wav"))) == 1,
@@ -1042,7 +1066,7 @@ int main(int argc, char **argv)
             "a grid moved on Engine is a question, analysis file Seabass's or not");
     require(!gridQuestionOf("s one.wav"), "Seabass's own grid still is not");
     require(controller.introText().toStdString().find(
-                "24 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
+                "26 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
                 != std::string::npos,
             "s four is not counted with its Engine grid moved");
     require(moveRowOf("s four.wav") == nullptr && moveRowOf("s one.wav") != nullptr,
@@ -1174,9 +1198,11 @@ int main(int argc, char **argv)
 
     // (a) An analysis ledger that cannot be read: nothing counted, nothing
     // offered.
+    std::string ledgerBytes;
     {
         const fs::path ledger = stick.root / "Seabass" / "analysis.tsv.gz";
         require(fs::exists(ledger), "the stick has an analysis ledger");
+        ledgerBytes = bytesOf(ledger);
         std::ofstream(ledger, std::ios::binary | std::ios::trunc) << "not a ledger";
     }
     analyze();
@@ -1185,6 +1211,55 @@ int main(int argc, char **argv)
     require(moveRowIndex("s one.wav") < 0 && moveRowIndex("s four.wav") < 0, "nothing offered with the ledger unreadable");
     require(gridQuestionOf("s one.wav") && whyAsked("s one.wav").find("could not read its own record") != std::string::npos,
             "s one's grid is a question with the ledger unreadable, and says why");
+
+    std::ofstream(stick.root / "Seabass" / "analysis.tsv.gz", std::ios::binary | std::ios::trunc) << ledgerBytes;
+
+    // #430: beat data that is there and cannot be read is not "no grid", in
+    // a row the player has not finished either. First broken after the page
+    // was read, then before it: left as it is both times.
+    {
+        SyncAnalysisPolicy::set(true, true);
+        const std::string id = engineRow("s two.wav").sourceId;
+        const auto rate = [&](int stars) {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            require(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(pdbRow("s two.wav").sourceId)), stars)
+                        && rows.commit(),
+                    "a rating for s two");
+            invalidate();
+        };
+        const auto syncRating = [&](bool breakAfterStaging) {
+            const auto breakRow = [&]() {
+                sqlExec(pathFromUtf8(stick.db),
+                        "UPDATE PerformanceData SET beatData = x'0000100001020304', overviewWaveFormData = NULL, "
+                        "trackData = NULL WHERE trackId = " + id);
+                sqlExec(pathFromUtf8(stick.db), "UPDATE Track SET isAnalyzed = 0 WHERE id = " + id);
+            };
+            if (!breakAfterStaging) {
+                breakRow();
+            }
+            analyze();
+            const bool said = controller.introText().contains(
+                QStringLiteral("The beat grid and waveform of \"s two\" could not be compared"));
+            require(said != breakAfterStaging, "the page says it when it could not compare: "
+                                                   + controller.introText().toStdString());
+            onlyOurRatings();
+            controller.resolveAllConflicts(false);
+            controller.stageSelected();
+            require(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
+            if (breakAfterStaging) {
+                breakRow();
+            }
+            require(saveNow().value("error").toString().isEmpty(), "the sync is saved");
+            waitUntilIdle(controller);
+            invalidate();
+            require(engineGrid("s two.wav").empty(), "the beat data that cannot be read is still there");
+        };
+        rate(2);
+        syncRating(true);
+        rate(1);
+        syncRating(false);
+        SyncAnalysisPolicy::set(true, false);
+    }
 
     std::cout << "export_sync_seabass_analysis_test OK\n";
     std::fflush(nullptr);

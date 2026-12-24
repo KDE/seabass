@@ -1931,9 +1931,11 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
     }
     const auto [grid, barBreaks] = convertedGrid(beats, rate, samples);
     // A grid that may not be replaced stays, and the row with it: left for
-    // the player, as RowNotAnalysed says.
-    if (!options.mayReplaceGrid && !overwriteEdits && existing
-        && gridDiffersFromEngines(*existing, locked, grid, std::nullopt)) {
+    // the player, as RowNotAnalysed says. Beat data that is there and cannot
+    // be read is not "no grid" (#430).
+    if (!options.mayReplaceGrid && !overwriteEdits
+        && (existing ? gridDiffersFromEngines(*existing, locked, grid, std::nullopt)
+                     : !holdsNothing(now.columns.beatData))) {
         return result;
     }
     // rekordbox's tempo; with none, a row Engine marked analysed takes the
