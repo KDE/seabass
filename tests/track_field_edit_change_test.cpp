@@ -488,8 +488,8 @@ int main(int argc, char **argv)
     //    the export gave it (95 of the fixture's 100 rows have none),
     //    shorter, accented and with an emoji, and empty all land in all
     //    three catalogs, export.pdb's row rebuilt or moved; only more than
-    //    the row can take anywhere is refused, and then the save rolls
-    //    back and leaves every catalog as it was.
+    //    the row can take anywhere is refused: that edit is left alone, the
+    //    others of the save are written (#425).
     if (runs(2)) {
         FixtureStick s(fixture, "seabass_track_edit_comment");
         const auto [track, capacity] = commentTrack(s);
@@ -525,10 +525,21 @@ int main(int argc, char **argv)
         }
         const std::string pdbBefore = fileBytes(s.pdb());
         const std::string engineBefore = fileBytes(s.mdb());
-        const auto longer = save(std::string(capacity.units + 1, 'x'));
-        assert(!longer.error.isEmpty() && longer.rolledBack && "a comment longer than the row can take is refused");
-        assert(longer.error.contains("room for"));
+        const std::string over(capacity.units + 1, 'x');
+        const QString overId = trackFieldChangeId(TrackField::Comment, file);
+        const QString room = QStringLiteral("T was left alone: its new comment can no longer be written. DeviceLibrary now "
+                                            "has room for %1 characters in this track's comment, and yours has %2. Choose a "
+                                            "shorter one.")
+                                 .arg(capacity.units)
+                                 .arg(over.size());
+        expectLeftAlone(save(over), overId, false, room);
         assert(fileBytes(s.pdb()) == pdbBefore && fileBytes(s.mdb()) == engineBefore);
+        expectCommentEverywhere(s, file, "");
+        const auto rated = ratingChange(s, file, 3);
+        const auto withIt = saveChanges({commentChange(s, file, over), rated}, s.pioneerQ(), s.engineQ());
+        expectLeftAlone(withIt, overId, false, room);
+        assert((withIt.appliedIds == QStringList{overId, rated->id()}) && "the save goes through both");
+        expectRatingEverywhere(s, file, 3);
         expectCommentEverywhere(s, file, "");
         // Twenty tracks given long comments in one save: export.pdb's rows
         // move to other pages and new ones, and every reader reads each.
@@ -577,6 +588,19 @@ int main(int argc, char **argv)
         unwritable.limited = true;
         unwritable.unwritable = true;
         assert(limitReason(unwritable).find("cannot be written here") != std::string::npos);
+        // What a save says when the room shrank since the comment was typed.
+        assert(commentNoLongerFits(atLimit, limit).isEmpty() && commentNoLongerFits(atLimit, CommentLimit{}).isEmpty());
+        assert(commentNoLongerFits("", unwritable).contains(QStringLiteral("a form Seabass does not rewrite"))
+               && "a row that takes no comment is not cleared either");
+        CommentLimit none;
+        none.limited = true;
+        assert(commentNoLongerFits("x", none) == QStringLiteral("DeviceLibrary has no room left for a comment on this track."));
+        assert(commentNoLongerFits("", none).isEmpty());
+        CommentLimit plain;
+        plain.limited = true;
+        plain.units = 10;
+        plain.asciiOnly = true;
+        assert(commentNoLongerFits("Caf\xc3\xa9", plain).contains(QStringLiteral("only plain letters")));
         std::cout << "case 3 (the comment limit matches what the writer takes, " << limit.units << " units) OK\n";
     }
 
@@ -1450,6 +1474,37 @@ int main(int argc, char **argv)
             expectRatings(s, file, 1, 2, 3);
         }
         std::cout << "case 22 (a library listing the file in another row leaves the edit alone) OK\n";
+    }
+
+    // 23. #425: OneLibrary's rating became one Seabass cannot read (text, or
+    //     more than 5 stars) after the edit was staged. That is not "no
+    //     rating": the edit is left alone and not offered again as a change
+    //     that can be shown. Rated again by the user, it writes.
+    if (runs(23)) {
+        for (const std::string stored : {"'four'", "9", "-1"}) {
+            FixtureStick s(fixture, "seabass_track_edit_unreadable_rating");
+            const std::string file = s.threeCatalogTrack().filePath;
+            const std::string path = oneLibraryPathOf(s, file);
+            setRatings(s, file, 2, 2, 2);
+            assert(findTrackRows(s.pioneerQ(), s.engineQ(), file).oneLibrary.ratingsReadable);
+            const auto staged = ratingChange(s, file, 5);
+            oneLibraryExec(s, "UPDATE content SET rating = " + stored + " WHERE path = ?", {path});
+            const auto left = s.oneLibraryRating(file);
+            const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, staged->id(), false,
+                            QStringLiteral("T was left alone: OneLibrary holds a rating for it that Seabass cannot read. "
+                                           "Look at it again on this page and choose anew."));
+            assert(s.oneLibraryRating(file) == left && left != std::optional<std::int64_t>(5));
+            const Copies copies = s.copiesOf(file);
+            assert(copies.at("rekordbox").rating == std::optional<int>(2) && copies.at("engine").rating == std::optional<int>(2)
+                   && "nothing else was written");
+            const TrackRows rows = findTrackRows(s.pioneerQ(), s.engineQ(), file);
+            assert(!rows.oneLibrary.ratingsReadable && rows.rekordbox.ratingsReadable && rows.engine.ratingsReadable);
+            const auto again = ratingChange(s, file, 5);
+            assert(saveChanges({again}, s.pioneerQ(), s.engineQ()).appliedIds == QStringList{again->id()});
+            expectRatingEverywhere(s, file, 5);
+        }
+        std::cout << "case 23 (a OneLibrary rating that cannot be read is not no rating) OK\n";
     }
 
     return 0;

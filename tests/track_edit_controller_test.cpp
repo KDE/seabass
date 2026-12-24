@@ -15,12 +15,14 @@
 //    reported as saved: the pane must not show a value never written.
 // 8. The comment shown, taken again, stages nothing while the catalogs
 //    agree on it, and stages it while they do not (#108).
-// 10 to 18 (#425). An edit a save left alone because the stick changed is
+// 10 to 22 (#425). An edit a save left alone because the stick changed is
 //    staged again from a fresh read, once, and the message says the stick's
 //    value and the user's; Undo Last Save works right after; not when
 //    leaving or quitting, nor when the edit is discarded or the save undone
 //    before the read, the stick holds the user's value by then, the track
-//    is gone, or the stick cannot be read.
+//    is gone, the stick cannot be read, a comment no longer fits, or
+//    OneLibrary's rating cannot be read. Libraries that disagree are each
+//    named with their value; Save All stages nothing again.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -52,11 +54,13 @@
 #include "gui/qt_path.hpp"
 #include "gui/track_edit_controller.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #include "fixture_copy.hpp"
 #include "nothing_else_running.hpp"
+#include "pdb_room.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
 
@@ -383,7 +387,7 @@ int main(int argc, char **argv)
         std::cout << "case 9 (a read invalidated while it runs is read again, and asking again is silent) OK\n";
     }
 
-    // 10 to 18 (#425).
+    // 10 to 22 (#425).
     {
         registry->discardAll();
         const QString library = registry->libraryIdForPath(pioneer);
@@ -485,7 +489,11 @@ int main(int argc, char **argv)
             session->undoLastSave();
             assert(session->writing() && "the button does something");
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !done.isEmpty(); }));
-            assert(done.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+            const QVariantMap undone = done.takeFirst().at(0).toMap();
+            assert(undone.value(QStringLiteral("error")).toString().isEmpty());
+            assert(undone.value(QStringLiteral("notes")).toString().contains(
+                       QStringLiteral("The edit staged again after that save was taken back with it."))
+                   && "gone from the list, and said");
         }
         known();
         assert(!page.hasStagedRating(file) && page.stickRatingNow(file).isEmpty() && session->pendingCount() == 0);
@@ -654,7 +662,8 @@ int main(int argc, char **argv)
         std::cout << "case 15 (discarded or undone before the read: nothing is staged again) OK" << std::endl;
 
         // 16. By the time of that read the stick holds what the user chose:
-        //     nothing left to write.
+        //     nothing left to write, and that is what is said, rather than
+        //     to choose anew.
         startFrom(1);
         assert(rate(1, 4));
         playerRates(2);
@@ -664,7 +673,26 @@ int main(int argc, char **argv)
         page.invalidate();
         page.setHoldIndexForTesting(false);
         known();
-        assert(again.isEmpty() && !page.hasStagedRating(file) && session->pendingCount() == 0);
+        assert(!page.hasStagedRating(file) && session->pendingCount() == 0);
+        assert(again.count() == 1 && again.last().at(0).toStringList() == QStringList{note});
+        assert(said()
+               == QStringList{QStringLiteral("T was left alone: the stick has your rating already, so there is nothing left "
+                                             "to save.")});
+        again.clear();
+        startFrom(1);
+        assert(rate(1, -1));
+        playerRates(2);
+        page.setHoldIndexForTesting(true);
+        save();
+        playerRates(0);
+        page.invalidate();
+        page.setHoldIndexForTesting(false);
+        known();
+        assert(session->pendingCount() == 0 && again.count() == 1);
+        assert(said()
+               == QStringList{QStringLiteral("T was left alone: the stick has no rating for it, as you chose, so there is "
+                                             "nothing left to save.")});
+        again.clear();
         // And with no track's details open the stick is read all the same.
         startFrom(1);
         assert(rate(1, 4));
@@ -735,8 +763,133 @@ int main(int argc, char **argv)
         known();
         assert(again.isEmpty() && !page.hasStagedRating(file) && session->pendingCount() == 0);
         registry->discardAll();
-        registry->closeSession(library);
         std::cout << "case 18 (the stick cannot be read after the save: nothing is staged again) OK" << std::endl;
+
+        // 19. The room for the comment shrinks between the save and the read
+        //     after it: the comment is not staged again, as it could not be
+        //     saved, and the message gives the room there is.
+        again.clear();
+        playerComments("before");
+        startFrom(1);
+        const int roomBefore = page.commentLimit().value(QStringLiteral("units")).toInt();
+        assert(page.commentLimit().value(QStringLiteral("limited")).toBool() && roomBefore > 1000);
+        assert(page.setComment(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("before"),
+                               QString(roomBefore, QLatin1Char('u'))));
+        playerComments("theirs");
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const fs::path roomy = scratch / "kept-export.pdb";
+        std::once_flag filled;
+        TrackEditController::setIndexBuildGateForTesting([&]() {
+            std::call_once(filled, [&] {
+                fs::copy_file(pdb, roomy);
+                testing::leaveNoRoomForANewTrackPage(pdb);
+            });
+        });
+        assert(save().value(QStringLiteral("leftAlone")).toInt() == 1);
+        known();
+        QThreadPool::globalInstance()->waitForDone();
+        TrackEditController::setIndexBuildGateForTesting({});
+        const int roomNow = page.commentLimit().value(QStringLiteral("units")).toInt();
+        assert(page.commentLimit().value(QStringLiteral("editable")).toBool() && roomNow > 0 && roomNow < roomBefore);
+        assert(!page.hasStagedComment(file) && session->pendingCount() == 0);
+        assert(again.count() == 1);
+        assert(said()
+               == QStringList{QStringLiteral("T was left alone: its comment changed on the stick after you chose this, and "
+                                             "your new one can no longer be written. DeviceLibrary now has room for %1 "
+                                             "characters in this track's comment, and yours has %2. Choose a shorter one.")
+                                  .arg(roomNow)
+                                  .arg(roomBefore)});
+        fs::copy_file(roomy, pdb, fs::copy_options::overwrite_existing);
+        infrastructure::StickReadSnapshots::instance().forget();
+        std::cout << "case 19 (a comment that no longer fits is not staged again, and the message says so) OK" << std::endl;
+
+        // 20. The libraries hold different values after the save: each is
+        //     named with where it is, as the next save replaces them all.
+        const auto oneLibraryHolds = [&](const std::optional<int> &value, const std::optional<std::string> &text) {
+            QThreadPool::globalInstance()->waitForDone();
+            infrastructure::StickReadSnapshots::instance().forget();
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(stick / "PIONEER"));
+                writer.writeAnnotationForPath(file.toStdString(), value, text);
+                writer.finishWriting();
+            }
+            infrastructure::StickReadSnapshots::instance().forget();
+        };
+        again.clear();
+        startFrom(1);
+        const TrackRows listed = buildStickPathIndex(pioneer, engine).rowsFor(file.toStdString());
+        assert(listed.rekordbox.state == CatalogRows::State::Listed && listed.oneLibrary.state == CatalogRows::State::Listed);
+        const QString others = listed.engine.state == CatalogRows::State::Listed
+            ? QStringLiteral(" in DeviceLibrary and Engine DJ, ")
+            : QStringLiteral(" in DeviceLibrary, ");
+        assert(rate(1, 5));
+        playerRates(2);
+        oneLibraryHolds(4, std::nullopt);
+        save();
+        assert(waitFor(&page, &TrackEditController::stagedAgain, [&] { return again.count() == 1; }));
+        assert(page.stickRatingNow(file)
+               == QStringLiteral("On the stick now: 2 stars") + others + QStringLiteral("4 stars in OneLibrary"));
+        assert(said()
+               == QStringList{ratingLeft + QStringLiteral("The stick now has 2 stars") + others
+                              + QStringLiteral("4 stars in OneLibrary; your 5 stars are") + choice});
+        registry->discardAll();
+        playerComments("before");
+        startFrom(1);
+        assert(page.setComment(pioneer, engine, file, QStringLiteral("T"), QStringLiteral("before"), QStringLiteral("mine")));
+        playerComments("theirs");
+        oneLibraryHolds(std::nullopt, "another");
+        save();
+        assert(waitFor(&page, &TrackEditController::stagedAgain, [&] { return again.count() == 2; }));
+        assert(said()
+               == QStringList{commentLeft + QStringLiteral("The stick now has the comment \"theirs\"") + others
+                              + QStringLiteral("the comment \"another\" in OneLibrary; your comment \"mine\" is") + choice});
+        registry->discardAll();
+        std::cout << "case 20 (libraries that disagree: every value is named) OK" << std::endl;
+
+        // 21. Save All: named, and nothing is staged behind the user, now or
+        //     with a later read.
+        again.clear();
+        startFrom(1);
+        assert(rate(1, 4));
+        playerRates(2);
+        {
+            QSignalSpy done(session, &LibraryEditSession::saveFinished);
+            registry->saveAll();
+            assert(registry->savingAll() && session->writing());
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !done.isEmpty(); }));
+            assert(done.takeFirst().at(0).toMap().value(QStringLiteral("notes")).toString().contains(note));
+        }
+        known();
+        assert(!registry->savingAll());
+        page.invalidate();
+        known();
+        assert(again.isEmpty() && !page.hasStagedRating(file) && session->pendingCount() == 0);
+        assert(stickRating() == 2);
+        std::cout << "case 21 (Save All: nothing is staged again) OK" << std::endl;
+
+        // 22. By that read OneLibrary holds a rating Seabass cannot read: not
+        //     "no rating", so nothing is staged again over it. Rated by the
+        //     user after that, it is written.
+        startFrom(1);
+        assert(rate(1, 4));
+        playerRates(2);
+        page.setHoldIndexForTesting(true);
+        save();
+        oneLibraryHolds(9, std::nullopt);
+        page.invalidate();
+        page.setHoldIndexForTesting(false);
+        known();
+        assert(!page.hasStagedRating(file) && session->pendingCount() == 0 && again.count() == 1);
+        assert(again.last().at(0).toStringList() == QStringList{note});
+        assert(said()
+               == QStringList{QStringLiteral("T was left alone: OneLibrary holds a rating for it that Seabass cannot read. "
+                                             "Look at it again on this page and choose anew.")});
+        assert(rate(2, 4));
+        assert(save().value(QStringLiteral("written")).toInt() == 1 && stickRating() == 4);
+        known();
+        registry->discardAll();
+        registry->closeSession(library);
+        std::cout << "case 22 (a rating that cannot be read is not staged over again) OK" << std::endl;
     }
 
     return 0;

@@ -3098,7 +3098,17 @@ int main(int argc, char **argv)
         }
         assert(held() == "before the save" && "the save is undone");
         assert(session->pendingCount() == 0 && "and what it had left over is off the list");
-        assert(!undone.value("notes").toString().contains(QStringLiteral("staged again")) && "nothing to say about it");
+        assert(undone.value("notes").toString()
+                   == QStringLiteral("The edit staged again after that save was taken back with it. Set it again if you still "
+                                     "want it.")
+               && "said, as its being staged was");
+
+        // With nothing staged again the undo has nothing to add.
+        saveOne();
+        session->undoLastSave();
+        waitForSave(finished, session);
+        assert(!finished.takeFirst().at(0).toMap().value("notes").toString().contains(QStringLiteral("staged again")));
+        assert(held() == "before the save");
 
         // The user's own from here: undo leaves it, and does not run.
         saveOne();
