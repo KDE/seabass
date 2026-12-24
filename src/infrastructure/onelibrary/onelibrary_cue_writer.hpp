@@ -287,10 +287,10 @@ public:
     // writeHotCuePad() has it (#102): the analysis file's entries, and in the
     // cue table the pad's own row, which keeps its cue_id and so its place
     // in a hot cue bank list. A pad without a row gets one; a cleared pad
-    // loses its row and that row's links. No other row is touched. Returns
-    // how many bank list links went.
-    int64_t writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
-                                      const std::optional<domain::CuePoint> &cue, bool moves);
+    // loses its row and that row's links. No other row is touched. A cue
+    // that leaves a bank list is told (droppedBankLinks()).
+    void writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                   const std::optional<domain::CuePoint> &cue, bool moves);
 
     // The rows a DeviceLibrary row's cue write to the audio file
     // `filePath` is mirrored into: those whose own analysis files on the
@@ -1015,8 +1015,8 @@ private:
     void writeFilesThenTable(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
                              const WriteCueFile &writeFile, const std::function<void()> &writeTable);
     // One pad of the cue table (writeHotCuePadForContents()).
-    int64_t writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
-                         const std::optional<domain::CuePoint> &cue, bool moves);
+    void writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                      const std::optional<domain::CuePoint> &cue, bool moves);
     // writeCuesForPath() and writeCuesForContents(): a whole list.
     void writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
                           const std::vector<domain::CuePoint> &requested, const std::vector<rekordbox::MovedCue> &moved);

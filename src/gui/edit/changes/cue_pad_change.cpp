@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -256,7 +255,6 @@ struct CuePadChange::Plan
     FormatWriteSession *engineSession = nullptr;
     std::unique_ptr<infrastructure::engine::LibdjinteropEngineCueWriter> engineWriter;
     QStringList without;  // libraries on the stick that do not list the track
-    std::int64_t bankLinksGone = 0;
 };
 
 CuePadChange::CuePadChange(QString pioneerRoot, QString enginePath, std::string filePath, std::string title, PadEdit edit,
@@ -593,8 +591,8 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
             ctx.backupOnce(file, Label);
         }
         infrastructure::onelibrary::OneLibraryCueWriter &writer = *plan.oneLibraryWriter;
-        plan.bankLinksGone = writer.writeHotCuePadForContents(
-            writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId)), m_edit.pad, padOf(library), moves);
+        writer.writeHotCuePadForContents(writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId)), m_edit.pad,
+                                         padOf(library), moves);
         if (!plan.rekordbox) {
             m_rekordboxCues = library.after;
         }
@@ -693,11 +691,6 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
                                    .arg(title, QString::number(m_edit.pad), name),
                                QStringLiteral("no hot cue %1 in %2").arg(QString::number(m_edit.pad), name));
         }
-    }
-    if (m_edit.kind == PadEdit::Kind::Clear && plan.bankLinksGone > 0) {
-        ctx.addSummaryInfo(QStringLiteral("Hot cue %1 of \"%2\" was in a hot cue bank list on the stick, and is no longer in it.")
-                               .arg(QString::number(m_edit.pad), title),
-                           QStringLiteral("hot cue %1 taken out of its hot cue bank list").arg(m_edit.pad));
     }
     for (const QString &name : plan.without) {
         ctx.addSummaryInfo(QStringLiteral("%1 does not list \"%2\", so hot cue %3 was written in the other libraries only.")

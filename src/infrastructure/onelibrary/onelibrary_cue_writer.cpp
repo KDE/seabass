@@ -913,25 +913,23 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
     }
 }
 
-int64_t OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
-                                                       const std::optional<CuePoint> &cue, bool moves)
+void OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                                    const std::optional<CuePoint> &cue, bool moves)
 {
     checkNotStale();
     SqlCipherDb &db = writeConnection();
     std::string what;
     const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
     if (rows.empty()) {
-        return 0;
+        return;
     }
-    int64_t links = 0;
     writeFilesThenTable(
         db, what, rows,
         [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
             const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
             writer.writeHotCuePad(analysisFile, pad, cue, moves, beforeWrite);
         },
-        [&] { links = writePadRows(db, rows, pad, cue, moves); });
-    return links;
+        [&] { writePadRows(db, rows, pad, cue, moves); });
 }
 
 std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
@@ -1525,10 +1523,9 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     refreshStalenessBaseline();
 }
 
-int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
-                                          const std::optional<CuePoint> &cue, bool moves)
+void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                                       const std::optional<CuePoint> &cue, bool moves)
 {
-    int64_t links = 0;
     // Of a cue that goes elsewhere they are not true, as in writeCueRows().
     const std::string places = placeColumnResetsSql(db);
     const int64_t usec = cue ? static_cast<int64_t>(cue->positionMs * 1000.0) : 0;
@@ -1543,6 +1540,7 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
     struct Table
     {
         std::vector<int64_t> onPad;  // cue_ids
+        std::map<int64_t, std::string> placeOf;  // cue_id -> "pad B at 1:07.751"
         int64_t others = 0;
     };
     std::map<int64_t, Table> before;
@@ -1557,7 +1555,15 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
                 ++table.others;
             }
         }
+        for (const domain::CueTableEntry &entry : readCueTable(db, contentId)) {
+            if (entry.kind == pad) {
+                table.placeOf[entry.cueId] = entry.understood() ? domain::describeCuePlaces({entry.cue})
+                                                                : "a cue of kind " + std::to_string(entry.kind);
+            }
+        }
     }
+    // Rows written as one say it once.
+    std::set<std::string> leftBankLists;
 
     db.exec("BEGIN IMMEDIATE;");
     try {
@@ -1569,7 +1575,10 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
                 SqlCipherStatement linked(db, "SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?");
                 linked.bindInt64(1, table.onPad[i]);
                 linked.step();
-                links += linked.columnInt64(0);
+                if (linked.columnInt64(0) > 0) {
+                    const auto place = table.placeOf.find(table.onPad[i]);
+                    leftBankLists.insert(place == table.placeOf.end() ? "cue " + std::to_string(table.onPad[i]) : place->second);
+                }
                 for (const char *sql : {"DELETE FROM hotCueBankList_cue WHERE cue_id = ?", "DELETE FROM cue WHERE cue_id = ?"}) {
                     SqlCipherStatement del(db, sql);
                     del.bindInt64(1, table.onPad[i]);
@@ -1632,8 +1641,11 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
             }
         }
     });
+    // Said once the write committed, as writeCueRows() says it (#452).
+    for (const std::string &detail : leftBankLists) {
+        noteBankLinkDropped(detail);
+    }
     refreshStalenessBaseline();
-    return links;
 }
 
 void OneLibraryCueWriter::removeCueRows(const std::vector<std::pair<int64_t, int64_t>> &pairs)
