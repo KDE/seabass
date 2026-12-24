@@ -123,6 +123,7 @@
 
 #include "fixture_copy.hpp"
 #include "read_stops.hpp"
+#include "restore_over_cues_453.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -2406,6 +2407,11 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
 // What Restore Metadata offers where a file of the set on the stick does
 // not read whole (#296): nothing, and it says so. Part of a .DAT would pass
 // for another grid, part of an .EXT says nothing of its own.
+#if SEABASS_HAS_RESTORE_OVER_CUES
+// #453, plan test 5 (tests/pending-453/README.md).
+#include "pending-453/metadata_analysis_restore_offer_cases.inc"
+#endif
+
 void restoreReadCases(const Stick &s, const TwoRows &pick)
 {
     domain::Track track = pick.track;
@@ -2834,6 +2840,11 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
         engine1xCases(s, track);
         storeCases(s, track, *kept);
         restoreReadCases(s, *pick);
+#if SEABASS_HAS_RESTORE_OVER_CUES
+        if (detailedRequired) {
+            restoreOverCuesOfferCases(s, *pick);
+        }
+#endif
         runCases(s, *pick);
         thirdReviewRunCases(s, *pick);
     }

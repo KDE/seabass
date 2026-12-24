@@ -1321,6 +1321,13 @@ int main(int argc, char **argv)
     }
 
     // 8. t one with its cue switch on.
+    // Also #453's interaction test: Restore original analysis puts Engine's
+    // kept grid back through restoreEngineAnalysis() and moves Analyse
+    // again's cue points back only after it. t one's hot cue sits on a
+    // beat of Analyse again's grid, so a cue check that measured the cues
+    // before the move-back would find it moved off its beat and leave the
+    // grid (or fail the save). The restore passes the cues as they will be
+    // after moving back: the grid goes back, the cue with it.
     {
         restoreTrack("t one.wav");
         const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
@@ -1332,6 +1339,8 @@ int main(int argc, char **argv)
                     && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0
                     && std::abs(hotCueOf(engineRow("t one.wav")) - onBeat) < 1.5,
                 "8: the cue back on rekordbox's beat in all three libraries");
+        require(engineGrid("t one.wav") == originalEngineGrid["t one.wav"] && datGrid("t one.wav") == originalGrid["t one.wav"],
+                "8 (#453): the grids back, not left over the cue that moves back with them");
         undoNow();
         invalidate();
         require(bytesOf(keptFile("t one.wav")) == beforeRestore.at("kept"), "8: undone");

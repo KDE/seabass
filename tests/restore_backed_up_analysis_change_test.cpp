@@ -48,11 +48,25 @@
 //     onto a row locked since, and the lock stays.
 // 11. The writer: the overview file written, then the columns refused by
 //     the database: the overview file is put back as it was.
+// 12. (#453) The backup's grid goes in only where no cue point set on
+//     today's grid would end up off its beat (on today's beat up to 20 ms
+//     beside it, more than 5 ms further on the backup's); otherwise the
+//     whole analysis of the track stays, and the log says why.
+//     a. Engine: today's grid a quarter beat after the backup's, a hot cue
+//        on today's beat: left as it is.
+//     b. rekordbox: today's .DAT grid 20 ms after the backup's (Analyse
+//        again's), a hot cue on today's beat: left as it is.
+//     c. As a, the cue points restored in the same save: the backup's cues
+//        are the grid's own, the cue set on today's grid does not stay, so
+//        the grid goes in.
+//     The reason in the log is in SEABASS_HAS_RESTORE_OVER_CUES blocks
+//     (restore_over_cues_453.hpp).
 
 #include <QString>
 
 #include <djinterop/djinterop.hpp>
 #include <djinterop/engine/engine.hpp>
+#include <djinterop/engine/v3/beat_data_blob.hpp>
 #include <djinterop/engine/v3/track_data_blob.hpp>
 
 #include <cstring>
@@ -87,6 +101,8 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "restore_over_cues_453.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -784,6 +800,125 @@ int main(int argc, char **argv)
         fs::remove(overview, ec);
         check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
               "11: the row as it was");
+    }
+
+    // 12. (#453) The backup's grid under today's cue points.
+    {
+        // Engine's row with the backup's grid a quarter beat later, and a hot
+        // cue on one of its beats.
+        constexpr double Rate = 44100.0;
+        const double quarterBeat = 0.125 * Rate;  // a 120 BPM click
+        const auto blobOf = [](const std::string &bytes) {
+            const auto *start = reinterpret_cast<const std::byte *>(bytes.data());
+            return djinterop::engine::v3::beat_data_blob::from_blob(std::vector<std::byte>(start, start + bytes.size()));
+        };
+        const auto todaysEngineGrid = [&] {
+            application::EngineAnalysisColumns today = engineOriginal;
+            auto blob = blobOf(today.beatData.bytes);
+            for (auto &marker : blob.adjusted_beat_grid) {
+                marker.sample_offset += quarterBeat;
+            }
+            for (auto &marker : blob.default_beat_grid) {
+                marker.sample_offset += quarterBeat;
+            }
+            const auto bytes = blob.to_blob();
+            today.beatData = application::EngineSqlValue::ofBlob(
+                std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+            check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, today, &error),
+                  "12: today's Engine grid a quarter beat later " + error);
+            // A beat about 10 s in: the first marker and its spacing.
+            const auto &grid = blob.adjusted_beat_grid;
+            const double perBeat = (grid[1].sample_offset - grid[0].sample_offset)
+                                   / static_cast<double>(grid[1].beat_number - grid[0].beat_number);
+            const double beat = grid[0].sample_offset + perBeat * std::ceil((10.0 * Rate - grid[0].sample_offset) / perBeat);
+            setHotCue(s, beat);
+            return today;
+        };
+        const auto engineOnly = [&](bool cuesAlsoRestored) {
+            return std::make_shared<RestoreBackedUpAnalysisChange>(
+                s.audio, Audio, stickRoot, s.pioneerPath(), s.enginePath(),
+                std::vector<RestoreBackedUpAnalysisChange::Analysis>{{*eng, {}}}, std::vector<std::int64_t>{EngineRow},
+                QStringLiteral("Click"), 1, cuesAlsoRestored);
+        };
+#if SEABASS_HAS_RESTORE_OVER_CUES
+        const auto says = [](const gui::SaveLoopResult &r, const char *what) {
+            return (r.notes.join(QLatin1Char(' ')) + QLatin1Char(' ') + r.info.join(QLatin1Char(' ')))
+                .contains(QString::fromUtf8(what));
+        };
+#endif
+
+        // a. Engine.
+        {
+            const auto today = todaysEngineGrid();
+            const double cue = hotCueOf(s);
+            const Snapshot before = snapshot(s, rbPath, olPath);
+            const auto change = engineOnly(false);
+            const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+            check(saved.error.isEmpty() && saved.skippedIds.contains(change->id()),
+                  "12a: the restore is left alone: " + saved.error.toStdString());
+            check(engineColumns(s, EngineRow).beatData == today.beatData,
+                  "12a: Engine's grid stays today's, not moved from under the hot cue");
+            check(hotCueOf(s) == cue && same(before, snapshot(s, rbPath, olPath), "12a"), "12a: nothing written");
+#if SEABASS_HAS_RESTORE_OVER_CUES
+            check(says(saved, testing::restore453::AnalysisLeft) && says(saved, testing::restore453::MovesBeatUnder),
+                  "12a: and the save says why");
+#endif
+            if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
+                testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+            }
+        }
+
+        // c. As a, the cue points restored in the same save.
+        {
+            const auto today = todaysEngineGrid();
+            const auto change = engineOnly(true);
+            const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+            check(applied(saved, change->id()), "12c: the restore is applied: " + saved.error.toStdString());
+            check(engineColumns(s, EngineRow).beatData == engineOriginal.beatData,
+                  "12c: the backup's grid goes in with the backup's cue points");
+            const auto undone = testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+            check(undone.error.isEmpty() && engineColumns(s, EngineRow).beatData == today.beatData, "12c: undone");
+        }
+        check(infrastructure::engine::writeEngineAnalysisColumns(pathToUtf8(s.db), EngineRow, engineOriginal, &error),
+              "12: Engine's row as it was");
+
+        // b. rekordbox: Analyse again's grid (the other track's, 20 ms
+        // later) on the stick, a hot cue on one of its beats.
+        {
+            const auto setBefore = setOnStick(s, rbPath);
+            replaceSet(s, rbPath, rbOther->analysisFile);
+            shiftGrid(s, rbPath, 20);
+            const std::string todaysGrid = gridOfSet(s, rbPath);
+            check(todaysGrid != rbGrid, "12b: today's rekordbox grid is not the backup's");
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = 1020.0 + 10 * 500.0;  // the click's beats from 1.000 s, 20 ms later
+            cue.color = "#FF0000";
+            infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(s.pioneer)).writeHotCues(rbTrack->sourceId, {cue});
+            const Snapshot before = snapshot(s, rbPath, olPath);
+            const auto change = std::make_shared<RestoreBackedUpAnalysisChange>(
+                s.audio, Audio, stickRoot, s.pioneerPath(), s.enginePath(),
+                std::vector<RestoreBackedUpAnalysisChange::Analysis>{{*rb, rbPath}}, std::vector<std::int64_t>{},
+                QStringLiteral("Click"));
+            const auto saved = testing::saveChanges({change}, s.pioneerPath(), s.enginePath());
+            check(saved.error.isEmpty() && saved.skippedIds.contains(change->id()),
+                  "12b: the restore is left alone: " + saved.error.toStdString());
+            check(gridOfSet(s, rbPath) == todaysGrid, "12b: the .DAT keeps today's grid, not moved from under the hot cue");
+            check(same(before, snapshot(s, rbPath, olPath), "12b"), "12b: nothing written");
+#if SEABASS_HAS_RESTORE_OVER_CUES
+            check(says(saved, testing::restore453::AnalysisLeft) && says(saved, testing::restore453::MovesBeatUnder),
+                  "12b: and the save says why");
+#endif
+            if (applied(saved, change->id()) && !saved.skippedIds.contains(change->id())) {
+                testing::undoSave(saved, s.pioneerPath(), s.enginePath());
+            }
+            for (const auto &[extension, bytes] : setBefore) {
+                if (bytes) {
+                    writeFile(setFile(s, rbPath, extension), *bytes);
+                }
+            }
+        }
     }
 
     if (failures) {

@@ -48,6 +48,16 @@
 //    a copy and a restore fail naming it, the row and the entry left alone.
 // 15. A kept entry that cannot be read now is not a damaged one to clear:
 //    Let the Player Analyse Again marks the row and leaves the file.
+// 16. (#453, plan test 2b) Restore Engine's Analysis puts the player's grid
+//    P back only where no cue point set on today's grid C would end up off
+//    its beat: a cue on today's beat (up to 20 ms beside it) objects when P
+//    leaves it more than 5 ms further from a beat. A cue an old copy
+//    stranded (on P, off C) does not object, and the restore puts it on
+//    its beat again. At the edges: 19 and 21 ms beside C's beat, and 4 and
+//    6 ms further on P. Where it objects: nothing written, the kept entry
+//    stays, the preview says the same. The new outcome, "Restore the grid
+//    anyway" and the cues to measure are in SEABASS_HAS_RESTORE_OVER_CUES
+//    blocks (restore_over_cues_453.hpp).
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
@@ -72,6 +82,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "restore_over_cues_453.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -1533,6 +1544,131 @@ int main(int argc, char **argv)
             }
             check(fs::exists(fs::symlink_status(file)), tag + "the file is still there");
         }
+    }
+
+    // 16. (#453) The player's grid back only where it moves no beat from
+    // under a cue point set on today's grid.
+    {
+        using namespace testing::restore453;
+        // The beats of a row's grid, in ms on Engine's timeline, from 0 to
+        // its end.
+        const auto beatsOf = [](const EngineAnalysisColumns &row) {
+            const std::string &bytes = row.beatData.bytes;
+            const auto *start = reinterpret_cast<const std::byte *>(bytes.data());
+            const auto blob =
+                djinterop::engine::v3::beat_data_blob::from_blob(std::vector<std::byte>(start, start + bytes.size()));
+            std::vector<double> beats;
+            const auto &grid = blob.adjusted_beat_grid;
+            for (std::size_t i = 0; i + 1 < grid.size(); ++i) {
+                const double samplesPerBeat = (grid[i + 1].sample_offset - grid[i].sample_offset)
+                                              / static_cast<double>(grid[i + 1].beat_number - grid[i].beat_number);
+                for (std::int64_t n = grid[i].beat_number; n < grid[i + 1].beat_number; ++n) {
+                    const double ms = (grid[i].sample_offset + samplesPerBeat * static_cast<double>(n - grid[i].beat_number))
+                                      / blob.sample_rate * 1000.0;
+                    if (ms >= 0.0 && ms <= blob.samples / blob.sample_rate * 1000.0) {
+                        beats.push_back(ms);
+                    }
+                }
+            }
+            return beats;
+        };
+        const auto nearest = [](const std::vector<double> &beats, double ms) {
+            double best = 1e9;
+            for (const double beat : beats) {
+                best = std::min(best, std::abs(beat - ms));
+            }
+            return best;
+        };
+        struct Row
+        {
+            std::string what;
+            double gridShiftMs;   // C is P this much later
+            double cueFromCMs;    // the hot cue this far before C's beat
+            bool cueOnP;          // or exactly on P's beat
+            bool objects;
+        };
+        const double quarterBeat = 125.0;  // row 13 is a 120 BPM click
+        const std::vector<Row> rows = {
+            {"a cue an old copy stranded (on P's beat, a quarter beat off C)", quarterBeat, 0.0, true, false},
+            {"a cue on C's beat, a quarter beat off P", quarterBeat, 0.0, false, true},
+            {"a cue 19 ms beside C's beat, far off P", quarterBeat, 19.0, false, true},
+            {"a cue 21 ms beside C's beat, far off P", quarterBeat, 21.0, false, false},
+            {"a cue on C's beat, 4 ms further on P", 4.0, 0.0, false, false},
+            {"a cue on C's beat, 6 ms further on P", 6.0, 0.0, false, true},
+        };
+        constexpr std::size_t CueBeat = 40;  // 20 s in
+        int number = 0;
+        for (const Row &row : rows) {
+            const std::string tag = "16 (" + row.what + "): ";
+            const Stick stick = freshStick("over-cues-" + std::to_string(++number));
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const EngineAnalysisColumns player = snapshot(stick, 13);
+            const std::vector<double> p = beatsOf(player);
+            if (p.size() <= CueBeat + 4 || writer.cueTimelineShiftMs("13") != 0.0) {
+                check(false, tag + "row 13 is a grid of the player's with no lead-in");
+                continue;
+            }
+            RekordboxAnalysis copy = analysisOf(240.0, 120.0, 3);
+            copy.beats.clear();
+            for (std::size_t i = 0; i < p.size(); ++i) {
+                copy.beats.push_back({p[i] + row.gridShiftMs, static_cast<int>(i % 4 + 1)});
+            }
+            check(writer.importAnalysis("13", copy, keyed("k13")).grid.outcome == Outcome::Written,
+                  tag + "the copy goes in");
+            const std::vector<double> c = beatsOf(snapshot(stick, 13));
+            const double cBeat = p[CueBeat] + row.gridShiftMs;
+            if (nearest(c, cBeat) > 0.5) {
+                check(false, tag + "C is P moved by the shift");
+                continue;
+            }
+            const double cueMs = row.cueOnP ? p[CueBeat] : cBeat - row.cueFromCMs;
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = cueMs;
+            cue.color = "#FF0000";
+            writer.writeHotCues("13", {cue});
+            const EngineAnalysisColumns today = snapshot(stick, 13);
+            const std::string cuesToday = cueColumns(stick.mdb, 13);
+            const auto preview = writer.restoreEngineAnalysis("13", "k13", {false, true});
+            const auto restored = writer.restoreEngineAnalysis("13", "k13", {});
+            check(preview.outcome == restored.outcome, tag + "the preview says what the restore does");
+            if (row.objects) {
+                check(restored.outcome != Restore::Restored, tag + "not restored: it would move the beat from under the cue");
+                check(snapshot(stick, 13) == today && cueColumns(stick.mdb, 13) == cuesToday,
+                      tag + "the row byte for byte as it was");
+                check(store.find("k13").status == Status::Found, tag + "the kept entry stays");
+#if SEABASS_HAS_RESTORE_OVER_CUES
+                check(restored.outcome == CuesOffBeat && restored.reason.find(MovesBeatUnder) != std::string::npos
+                          && restored.reason.find("1 cue point") != std::string::npos,
+                      tag + "CuesOffBeat, naming one cue point: " + restored.reason);
+                EngineAnalysisRestoreOptions anyway;
+                setOverCues(anyway, true);
+                check(writer.restoreEngineAnalysis("13", "k13", anyway).outcome == Restore::Restored
+                          && snapshot(stick, 13).beatData == player.beatData,
+                      tag + "restored with \"Restore the grid anyway\"");
+#endif
+            } else {
+                check(restored.outcome == Restore::Restored, tag + "restored: " + restored.reason);
+                check(snapshot(stick, 13).beatData == player.beatData, tag + "the player's grid is back");
+                check(cueColumns(stick.mdb, 13) == cuesToday, tag + "the cue stays where it was set");
+                if (row.cueOnP) {
+                    check(nearest(beatsOf(snapshot(stick, 13)), cueMs) < 0.5, tag + "and is on its beat again");
+                }
+            }
+        }
+#if SEABASS_HAS_RESTORE_OVER_CUES
+        // The cues to measure have no default: every caller says them.
+        {
+            const Stick stick = freshStick("over-cues-no-default");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            static_assert(!requires { writer.restoreEngineAnalysis("13", "k13", EngineAnalysisRestoreOptions{}); },
+                          "restoreEngineAnalysis() takes the cues to measure with no default");
+        }
+#endif
+        std::cout << "case 16 (#453: the player's grid back only where no cue point set on today's grid moves off its beat) done\n";
     }
 
     if (failures > 0) {

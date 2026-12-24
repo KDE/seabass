@@ -36,6 +36,7 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
+#include "restore_over_cues_453.hpp"
 
 using namespace seabass;
 using namespace seabass::application;
@@ -169,6 +170,8 @@ public:
     // The ways back, answered per row; NothingKept and NotAnalysed when
     // not set.
     std::map<std::string, EngineAnalysisRestoreResult::Outcome> restoreAnswers;
+    // A reason to give with the answer, where set.
+    std::map<std::string, std::string> restoreReasons;
     std::map<std::string, LetPlayerAnalyseResult::Outcome> markAnswers;
     std::vector<std::pair<std::string, EngineAnalysisRestoreOptions>> restoreCalls;
 
@@ -184,6 +187,9 @@ public:
                                                      : EngineAnalysisRestoreResult::Outcome::NothingKept;
         if (result.outcome == EngineAnalysisRestoreResult::Outcome::ChangedSince) {
             result.reason = "changed on the player";
+        }
+        if (const auto r = restoreReasons.find(id); r != restoreReasons.end()) {
+            result.reason = r->second;
         }
         if (result.outcome == EngineAnalysisRestoreResult::Outcome::Restored) {
             result.overviewFileRelativePath = "Database2/OverviewData/u/" + id + ".rgb";
@@ -807,6 +813,43 @@ int main()
         check(marked.ledgerKeysToDrop == std::vector<std::string>{"k1", "k2"}, "the marked rows' ledger lines");
         std::cout << "case 10 (restore and let the player analyse, counted) done\n";
     }
+
+#if SEABASS_HAS_RESTORE_OVER_CUES
+    // 10b. (#453, plan test 3) Restore Engine's Analysis left alone over cue
+    // points: the two new buckets, inside total(), each refusal with its
+    // reason; nothing of theirs is restored or dropped from the ledger;
+    // "Restore the grid anyway" reaches the writer.
+    {
+        using namespace testing::restore453;
+        using R = EngineAnalysisRestoreResult::Outcome;
+        BeatGridCopyPlan plan;
+        for (const char *id : {"1", "2", "3"}) {
+            BeatGridCopyItem item;
+            item.engineTrackId = id;
+            item.ledgerKey = std::string("k") + id;
+            plan.items.push_back(item);
+        }
+        FakeAnalysisWriter writer;
+        writer.restoreAnswers = {{"1", R::Restored}, {"2", CuesOffBeat}, {"3", CuesNotCompared}};
+        writer.restoreReasons = {{"2", "the player's grid would move the beat under 1 cue point set on today's grid"},
+                                 {"3", "it could not be compared with the cue points on the track"}};
+        const EngineAnalysisRestoreCounts done = restoreEngineAnalysis(plan, writer, {});
+        check(done.restored == 1 && cuesOffBeatOf(done) == 1 && cuesNotComparedOf(done) == 1 && done.total() == 3,
+              "10b: the two new buckets, inside total()");
+        check(done.refusals.size() == 2 && done.refusals[0].item.engineTrackId == "2"
+                  && done.refusals[0].message.find(MovesBeatUnder) != std::string::npos
+                  && done.refusals[1].item.engineTrackId == "3"
+                  && done.refusals[1].message.find(NotCompared) != std::string::npos,
+              "10b: each refusal with its reason");
+        check(done.ledgerKeysToDrop == std::vector<std::string>{"k1"}, "10b: only the restored row's ledger line goes");
+        EngineAnalysisRestoreOptions anyway;
+        setOverCues(anyway, true);
+        restoreEngineAnalysis(plan, writer, anyway);
+        check(writer.restoreCalls.back().second.overCues && !writer.restoreCalls.back().second.force,
+              "10b: \"Restore the grid anyway\" reaches the writer, and is not force");
+        std::cout << "case 10b (#453: left alone over cue points, counted) done\n";
+    }
+#endif
 
     // 11. The file's own count reaches the writer, and the copy's options
     // carry the item's key for keeping the player's analysis.
