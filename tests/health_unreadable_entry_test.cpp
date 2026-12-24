@@ -8,16 +8,18 @@
 // row's own.
 //
 // And (#425): a repair a save left alone is still to be made, so the page
-// looks again after that save rather than dropping it from the list.
+// looks again after that save rather than dropping it from the list. It is
+// marked there, and Stage All Safe Repairs leaves it out until it is staged
+// on its own.
 
 #include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
-#include "gui/edit/pending_change.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
+#include "leaves_alone_change.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
@@ -31,9 +33,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
-#include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 using seabass::gui::LibraryConsistencyController;
@@ -61,26 +61,6 @@ void require(bool ok, const std::string &what)
         std::exit(1);
     }
 }
-
-// Stands in for a staged repair whose track changed on the stick.
-class LeavesAlone : public seabass::gui::PendingChange
-{
-public:
-    LeavesAlone(QString id, QString owner) : m_id(std::move(id)), m_owner(std::move(owner)) {}
-    QString id() const override { return m_id; }
-    QString owner() const override { return m_owner; }
-    QString description() const override { return QStringLiteral("leaves alone"); }
-    QString unit() const override { return QStringLiteral("tracks"); }
-    QStringList formatsTouched() const override { return {}; }
-    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
-    {
-        return seabass::gui::ChangeOutcome::leaveAlone(seabass::gui::LeftAloneReason::ChangedSinceStaged);
-    }
-
-private:
-    QString m_id;
-    QString m_owner;
-};
 
 }  // namespace
 
@@ -127,8 +107,10 @@ int main(int argc, char **argv)
     require(engineRows.size() == 2, "the fixture has two Engine rows to work with");
     const std::string engineSurvivor = engineRows[0][0], engineUnread = engineRows[1][0];
     require(seabass::testing::sqlExec(stick.db,
-                "UPDATE Track SET (title, artist, length) = (SELECT title, artist, length FROM Track WHERE id = "
+                "UPDATE Track SET (title, artist) = (SELECT title, artist FROM Track WHERE id = "
                     + engineSurvivor + ") WHERE id = " + engineUnread + ";"
+                    // Rows without a length are not taken for copies of each other.
+                    "UPDATE Track SET length = 180 WHERE id IN (" + engineSurvivor + ", " + engineUnread + ");"
                     "UPDATE PerformanceData SET (quickCues, loops) = (SELECT quickCues, loops FROM PerformanceData"
                     " WHERE trackId = " + engineSurvivor + ") WHERE trackId = " + engineUnread + ";"),
             "the Engine pair is made");
@@ -218,8 +200,7 @@ int main(int argc, char **argv)
         require(session != nullptr, "the stick's edit session");
         health.removeJunkCue(0);
         require(session->pendingCount() == 1, "it is staged: " + health.errorMessage().toStdString());
-        require(session->stage(std::make_unique<LeavesAlone>(session->pendingIds().front(), session->editorOwner())),
-                "the stand-in takes its place");
+        require(seabass::tests::leaveAllStagedAlone(*session), "the stand-in takes its place");
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
         require(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
@@ -253,8 +234,7 @@ int main(int argc, char **argv)
         require(session != nullptr, "the stick's edit session");
         health.deleteOrphan(index);
         require(session->pendingCount() == 1, "it is staged: " + health.errorMessage().toStdString());
-        require(session->stage(std::make_unique<LeavesAlone>(session->pendingIds().front(), session->editorOwner())),
-                "the stand-in takes its place");
+        require(seabass::tests::leaveAllStagedAlone(*session), "the stand-in takes its place");
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
         require(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
@@ -265,7 +245,98 @@ int main(int argc, char **argv)
                 "the save leaves it alone: " + summary.value(QStringLiteral("error")).toString().toStdString());
         require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the page is done");
         check(listed().count(row) == 1, "a repair left alone is still listed after the save");
+
+        // And marked, whatever its place in the list now, until it is
+        // staged again.
+        const auto markedAt = [&] {
+            std::vector<int> marked;
+            for (int i = 0; i < model->count(); ++i) {
+                if (model->changedSinceChosen(i)) {
+                    marked.push_back(i);
+                }
+            }
+            return marked;
+        };
+        const std::vector<int> marked = markedAt();
+        check(marked.size() == 1, "one row is marked as changed since it was chosen: " + std::to_string(marked.size()));
+        if (!marked.empty()) {
+            const auto &issue = model->issues()[static_cast<std::size_t>(marked.front())];
+            check(!issue.brokenGroup.empty() && "onelibrary/" + issue.brokenGroup.front().sourceId == row,
+                  "it is the one left alone");
+            check(model->data(model->index(marked.front()), LibraryConsistencyIssueListModel::ChangedSinceChosenRole).toBool(),
+                  "and the page is told");
+            health.deleteOrphan(marked.front());
+            check(session->pendingCount() == 1 && markedAt().empty(), "staged again, its mark goes");
+        }
         registry->discardAll();
+        check(markedAt().empty(), "and stays away when that is discarded");
+    }
+
+    // Stage All Safe Repairs leaves a marked one to be staged on its own.
+    {
+        using seabass::gui::EditSessionRegistry;
+        using seabass::gui::LibraryEditSession;
+        using Kind = seabass::domain::LibraryConsistencyIssue::Kind;
+        // The copies' files go: each has a healthy one beside it.
+        fs::remove(seabass::pathFromUtf8(before.at("onelibrary/" + unread)));
+        fs::remove(seabass::pathFromUtf8(before.at("engine/" + engineUnread)));
+        scan();
+        const auto *model =
+            qobject_cast<LibraryConsistencyIssueListModel *>(health.property("issues").value<QAbstractItemModel *>());
+        require(model != nullptr, "the issue list");
+        const auto repairable = [&] {
+            std::vector<int> rows;
+            for (int i = 0; i < model->count(); ++i) {
+                if (model->issues()[static_cast<std::size_t>(i)].kind == Kind::Repairable) {
+                    rows.push_back(i);
+                }
+            }
+            return rows;
+        };
+        const int all = static_cast<int>(repairable().size());
+        require(all >= 2, "two safe repairs at least: " + std::to_string(all));
+        check(health.unstagedRepairableCount() == all && health.changedRepairableCount() == 0, "all of them to stage");
+
+        auto *registry = EditSessionRegistry::instance();
+        LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+        health.repairOne(repairable().front());
+        require(session->pendingCount() == 1, "one is staged: " + health.errorMessage().toStdString());
+        require(seabass::tests::leaveAllStagedAlone(*session), "the stand-in takes its place");
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        require(seabass::tests::waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }),
+                "the save ends");
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the page is done");
+        require(static_cast<int>(repairable().size()) == all, "all are listed again");
+        check(health.changedRepairableCount() == 1 && health.unstagedRepairableCount() == all - 1,
+              "one is marked, and not counted among those to stage: "
+                  + std::to_string(health.changedRepairableCount()) + ", " + std::to_string(health.unstagedRepairableCount()));
+
+        health.repairAll();
+        int left = -1;
+        int staged = 0;
+        for (const int i : repairable()) {
+            if (model->data(model->index(i), LibraryConsistencyIssueListModel::StagedRole).toBool()) {
+                ++staged;
+            } else {
+                left = i;
+            }
+        }
+        check(staged == all - 1 && left >= 0 && model->changedSinceChosen(left),
+              "Stage All leaves the marked one out: " + std::to_string(staged) + " staged, "
+                  + health.errorMessage().toStdString());
+        check(health.statusMessage().endsWith(QStringLiteral(
+                  " 1 changed on the stick since you chose it. Look at it, then stage it on its own.")),
+              "and says so: " + health.statusMessage().toStdString());
+        if (left >= 0) {
+            health.repairOne(left);
+            check(model->data(model->index(left), LibraryConsistencyIssueListModel::StagedRole).toBool()
+                      && health.changedRepairableCount() == 0,
+                  "staged on its own, it goes");
+        }
+        registry->discardAll();
+        check(health.unstagedRepairableCount() == all && health.changedRepairableCount() == 0,
+              "discarded, all are there to stage again");
     }
     if (failed != 0) {
         return EXIT_FAILURE;
