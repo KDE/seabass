@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <stdexcept>
 
@@ -262,13 +263,23 @@ bool sameStoredPlace(const domain::CuePoint &a, const domain::CuePoint &b)
     return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
 }
 
-// Set on a beat of Engine's grid, and on none of rekordbox's: the only cue
-// point rekordbox's grid takes anything from. One already off Engine's beats
-// loses nothing.
+// How far `ms` is from the nearest beat: without end where there is none.
+double fromBeat(const std::vector<double> &beats, double ms)
+{
+    return beats.empty() ? std::numeric_limits<double>::infinity() : std::abs(beats[nearestBeat(beats, ms)] - ms);
+}
+
+// Set on a beat of Engine's grid, and further from one of rekordbox's: the
+// only cue point rekordbox's grid takes anything from. One already away from
+// Engine's beats loses nothing.
 bool stranded(double ms, const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats)
 {
     // At or before 0 is no place anyone set a cue point.
-    return ms > 0.0 && beatAt(engineBeats, ms) && !beatAt(rekordboxBeats, ms);
+    if (ms <= 0.0) {
+        return false;
+    }
+    const double today = fromBeat(engineBeats, ms);
+    return today <= CueCountsAsOnBeatMs && fromBeat(rekordboxBeats, ms) > today + CueOnBeatToleranceMs;
 }
 
 bool stranded(const domain::CuePoint &cue, const std::vector<double> &engineBeats,

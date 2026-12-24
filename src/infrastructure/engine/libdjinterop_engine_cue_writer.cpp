@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
-#include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
+#include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2737,8 +2737,34 @@ bool LibdjinteropEngineCueWriter::playsGrid(const std::string &trackSourceId)
     if (!m_tables) {
         return false;  // a schema whose analysis columns this writer does not know
     }
-    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(readRowNow(track->id(), false).columns.beatData);
-    return existing && !emptyGrid(*existing);
+    const EngineSqlValue stored = readRowNow(track->id(), false).columns.beatData;
+    if (stored.isNull() || (stored.type == EngineSqlValue::Type::Blob && stored.bytes.empty())) {
+        return false;
+    }
+    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(stored);
+    if (!existing) {
+        // Not "no grid": what its cue points were set against cannot be told.
+        throw std::runtime_error("Engine's beat data cannot be read");
+    }
+    return !emptyGrid(*existing);
+}
+
+std::vector<double> LibdjinteropEngineCueWriter::playedBeatsMs(const std::string &trackSourceId)
+{
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track || !m_tables) {
+        return {};
+    }
+    const BeatGridFromColumns grid = beatGridOfColumns(readRowNow(track->id(), false).columns);
+    std::vector<double> beats;
+    // Not at a rate worked out from the tempo: a row whose tempo is half or
+    // double its grid's would have every beat elsewhere.
+    if (grid.rateRecorded) {
+        for (const domain::Beat &beat : grid.beats) {
+            beats.push_back(beat.timeMs);
+        }
+    }
+    return beats;
 }
 
 application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const std::string &trackSourceId)
@@ -2768,8 +2794,8 @@ application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const 
         row.untouchedMainCueMs = *mainCue + readShiftMs;
     }
     const double shiftMs = cueTimelineShiftMs(trackSourceId);
-    for (const domain::Beat &beat : readTrackAnalysis(m_engineLibraryPath, trackSourceId).beats) {
-        row.beatsMs.push_back(beat.timeMs + shiftMs);
+    for (const double beat : playedBeatsMs(trackSourceId)) {
+        row.beatsMs.push_back(beat + shiftMs);
     }
     return row;
 }

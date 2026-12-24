@@ -43,7 +43,6 @@
 #include "application/phased_progress.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
-#include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -280,13 +279,17 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         return ms ? std::optional<double>(*ms + engineRow.cueTimelineShiftMs) : ms;
     };
     const auto gridOverCuesOf = [&](const domain::Track &engineRow, const application::RekordboxAnalysis &analysis) {
-        if (!writer.playsGrid(engineRow.sourceId)) {
-            return application::GridOverCues::GoesIn;
-        }
         const auto cannotTell = [&](const std::string &why) {
             application::logGridNotCompared(engineRow.sourceId, why);
             return application::GridOverCues::CannotTell;
         };
+        try {
+            if (!writer.playsGrid(engineRow.sourceId)) {
+                return application::GridOverCues::GoesIn;
+            }
+        } catch (const std::exception &e) {
+            return cannotTell(e.what());
+        }
         if (domain::unreadAmong({&engineRow}) != nullptr || engineRow.cueRateUnverified) {
             return cannotTell("its cue points cannot be read whole");
         }
@@ -297,8 +300,8 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
             return application::GridOverCues::GoesIn;
         }
         std::vector<double> engineBeats;
-        for (const domain::Beat &beat : infrastructure::engine::readTrackAnalysis(read.rootUtf8(), engineRow.sourceId).beats) {
-            engineBeats.push_back(beat.timeMs + engineRow.engineCueWriteShiftMs);
+        for (const double beat : writer.playedBeatsMs(engineRow.sourceId)) {
+            engineBeats.push_back(beat + engineRow.engineCueWriteShiftMs);
         }
         std::vector<double> newBeats;
         for (const domain::Beat &beat : analysis.beats) {

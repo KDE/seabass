@@ -112,6 +112,16 @@ struct Stick
     fs::path audio(const std::string &file) const { return root / "Contents" / "UnknownArtist" / "UnknownAlbum" / file; }
 };
 
+void sqlExec(const fs::path &file, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    [[maybe_unused]] const int opened = sqlite3_open(pathToUtf8(file).c_str(), &handle);
+    assert(opened == SQLITE_OK);
+    [[maybe_unused]] const int done = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr);
+    assert(done == SQLITE_OK);
+    sqlite3_close(handle);
+}
+
 void invalidate(const Stick &stick)
 {
     seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
@@ -1048,6 +1058,24 @@ void gridsCase(const fs::path &fixture)
     assert(note().contains(QStringLiteral("one beat grid, as Engine's cue points would be off its beats (%1)").arg(titleOf(Off))));
     analyze();
     expectText(Off, QStringLiteral("no row"));
+
+    // #430: beat data that cannot be read is not "no grid". A row whose
+    // analysed flag is down, with no waveform of the player's, would be
+    // completed; instead it is named as not compared and left alone.
+    shiftRekordboxGrid(stick, Behind, 200, 0);
+    const std::string behind = rowsOf(stick, Behind)[2].sourceId;
+    sqlExec(pathFromUtf8(stick.database()), "UPDATE PerformanceData SET beatData = x'0000100001020304', overviewWaveFormData = NULL, "
+                                               "trackData = NULL WHERE trackId = " + behind);
+    sqlExec(pathFromUtf8(stick.database()), "UPDATE Track SET isAnalyzed = 0 WHERE id = " + behind);
+    invalidate(stick);
+    analyze();
+    const QString notice = controller.analysisUncheckedText();
+    if (!notice.contains(titleOf(Behind)) || !notice.contains(QStringLiteral("it could not be compared with Engine's"))
+        || textOf(Behind) != QStringLiteral("no row")) {
+        std::cerr << "unreadable beat data: row '" << textOf(Behind).toStdString() << "', page '" << notice.toStdString()
+                  << "'\n";
+        assert(false);
+    }
     std::cout << "grids OK\n";
 }
 
@@ -1060,7 +1088,7 @@ void gridsAgainCase(const fs::path &fixture)
     const std::string Default = "beats-B-noencoder-44100.mp3";   // nothing but the player's own main cue
     const std::string DefaultRides = "beats-D-lame-44100.mp3";   // the same, and a cue of rekordbox's on its way
     const std::string Moved = "beats-B-lavc-44100.mp3";          // a main cue somebody set, 150 ms from a beat
-    const std::string Beside = "beats-C-badcrc-44100.mp3";       // as Set, 12 ms beside the beat, set without quantize
+    const std::string Beside = "beats-C-badcrc-44100.mp3";       // as Set, 30 ms beside the beat, set without quantize
     // Moved's and Beside's are off Engine's grid already, so they are no
     // reason to leave rekordbox's out (#430).
     const std::vector<std::string> all{Set, Default, DefaultRides, Moved, Beside};
@@ -1101,7 +1129,7 @@ void gridsAgainCase(const fs::path &fixture)
         infrastructure::engine::LibdjinteropEngineCueWriter(engineRoot)
             .writeHotCues(engineId(file), file == Set || file == Beside
                               ? std::vector<CuePoint>{CuePoint{CuePoint::Kind::Hot, 1,
-                                                               beatsOf(file)[40].timeMs + (file == Beside ? 12.0 : 0.0), "", ""}}
+                                                               beatsOf(file)[40].timeMs + (file == Beside ? 30.0 : 0.0), "", ""}}
                               : std::vector<CuePoint>{});
         if (file != Set && file != Beside) {
             // As the player's analysis leaves it, or as the DJ moved it.

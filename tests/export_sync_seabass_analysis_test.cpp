@@ -312,7 +312,7 @@ int main(int argc, char **argv)
         "s nine.wav",   // no cue on Engine
         "s ten.wav",    // a rating and a comment
         "s eleven.wav",    // a cue made on Engine since: it goes back to rekordbox
-        "s twelve.wav",    // 200 ms, and its cue 8 ms off the beat already: not asked (#430)
+        "s twelve.wav",    // 200 ms, and its cue 8 ms off the beat: asked
         "s thirteen.wav",  // its cue between two beats, on neither: not asked (#430)
         "s fourteen.wav",  // the grid moves only far behind its cues, one on a beat, one on none
         "s fifteen.wav",   // one cue on a beat, one on none
@@ -325,6 +325,10 @@ int main(int argc, char **argv)
         "s twenty.wav",        // 40 ms off, in neither place
         "s twenty one.wav",    // a loop, both ends where the move takes Engine's
         "s twenty two.wav",    // a loop, its end elsewhere
+        // Both have an Engine cue on no beat, and rekordbox brings a cue on one
+        // of the old grid's: the cue row's cue is looked at too (#430).
+        "s cue row far.wav",   // 200 ms
+        "s cue row near.wav",  // 30 ms
         "m one.mp3",    // an MP3, its cue on a beat
         "m two.mp3",    // an MP3, its cue on no beat, but where Engine counts one: not asked
     };
@@ -390,7 +394,8 @@ int main(int argc, char **argv)
                 name + ": Engine's timeline against rekordbox's: " + std::to_string(shift));
         // The beat on rekordbox's timeline, where cues are read and written.
         seabassBeat8[name] = beats[8].timeMs + (name == "m two.mp3" ? 0.0 : shift)
-            + (name == "s twelve.wav" ? 8.0 : name == "s thirteen.wav" ? 120.0 : name == "s nineteen.wav" ? 4.0 : 0.0);
+            + (name == "s twelve.wav" ? 8.0 : name == "s nineteen.wav" ? 4.0 : 0.0)
+            + (name == "s thirteen.wav" || name.starts_with("s cue row ") ? 120.0 : 0.0);
         domain::CuePoint cue;
         cue.kind = domain::CuePoint::Kind::Hot;
         cue.hotCueNumber = 1;
@@ -472,7 +477,9 @@ int main(int argc, char **argv)
     std::map<std::string, int> exportShiftMs;
     for (const auto &name : names) {
         if (name != "s two.wav") {
-            exportShiftMs[name] = name == "s three.wav" || name == "s twelve.wav" ? 200 : name == "s four.wav" ? 30 : 6;
+            exportShiftMs[name] = name == "s three.wav" || name == "s twelve.wav" || name == "s cue row far.wav"  ? 200
+                : name == "s four.wav" || name == "s cue row near.wav"                     ? 30
+                                                                                           : 6;
         }
     }
     if (copied) {
@@ -497,6 +504,10 @@ int main(int argc, char **argv)
     for (const std::string name : {"s five.wav", "s six.wav", "s seventeen.wav"}) {
         infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
             .writeHotCues(pdbRow(name).sourceId, {hot(name == "s six.wav" ? 2 : 1, seabassBeat8[name] + 3006.0)});
+    }
+    for (const std::string name : {"s cue row far.wav", "s cue row near.wav"}) {
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
+            .writeHotCues(pdbRow(name).sourceId, {hot(2, seabassBeat8[name] - 120.0 + 2000.0)});
     }
     {
         infrastructure::engine::LibdjinteropEngineCueWriter writer(stick.engineUtf8());
@@ -609,7 +620,8 @@ int main(int argc, char **argv)
     if (copied) {
         const std::set<std::string> asked{"s three.wav", "s five.wav",   "s six.wav",      "s seven.wav",   "s eight.wav",
                                           "s nine.wav",  "s eleven.wav", "s sixteen.wav",
-                                          "s seventeen.wav", "s nineteen.wav", "s twenty.wav", "s twenty two.wav"};
+                                          "s seventeen.wav", "s nineteen.wav", "s twenty.wav", "s twenty two.wav",
+                                          "s twelve.wav", "s cue row far.wav", "s cue row near.wav"};
         const std::set<std::string> moving{"s one.wav", "s four.wav", "s ten.wav", "s fifteen.wav", "s eighteen.wav",
                                            "s twenty one.wav", "m one.mp3"};
         const auto theQuestions = [&](const std::string &when) {
@@ -745,13 +757,14 @@ int main(int argc, char **argv)
     }
     const std::string intro = controller.introText().toStdString();
     std::cout << "  intro: \"" << intro << "\"\n";
-    require(intro.find("23 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
+    require(intro.find("25 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
                 != std::string::npos,
             "the page counts the tracks whose analysis the export replaced");
     require(intro.find("the rows and conflicts below ask what to do") != std::string::npos, "and says what to do about it");
     const std::set<std::string> asked{"s three.wav", "s five.wav",   "s six.wav",      "s seven.wav",   "s eight.wav",
                                       "s eleven.wav", "s sixteen.wav", "s seventeen.wav",
-                                      "s nineteen.wav", "s twenty.wav", "s twenty two.wav"};
+                                      "s nineteen.wav", "s twenty.wav", "s twenty two.wav",
+                                      "s twelve.wav", "s cue row far.wav", "s cue row near.wav"};
     const std::set<std::string> moving{"s one.wav", "s four.wav", "s ten.wav", "s fifteen.wav", "s eighteen.wav",
                                        "s twenty one.wav", "m one.mp3"};
     for (const auto &name : names) {
@@ -763,6 +776,7 @@ int main(int argc, char **argv)
     std::cout << "  asked: " << whyAsked("s three.wav") << "\n  asked: " << whyAsked("s five.wav") << "\n";
     require(whyAsked("s three.wav").find("differ too much to tell which beat a cue point was on") != std::string::npos,
             "s three's question says the grids cannot be matched");
+    require(whyAsked("s twelve.wav").find("differ too much") != std::string::npos, "and so does s twelve's");
     require(whyAsked("s sixteen.wav").find("locked on Engine") != std::string::npos, "s sixteen's question names the lock");
     require(whyAsked("s nineteen.wav").find("at the same place as Engine now") != std::string::npos,
             "s nineteen's question says rekordbox has the cue where Engine has it: " + whyAsked("s nineteen.wav"));
@@ -816,6 +830,12 @@ int main(int argc, char **argv)
     controller.resolveConflict(conflictIndex("cue", "s five.wav"), false);
     controller.resolveConflict(conflictIndex("rating", "s seven.wav"), true);
     controller.setIncluded(rowIndex(QStringLiteral("cues"), "s six.wav"), false);
+    for (const std::string name : {"s cue row far.wav", "s cue row near.wav"}) {
+        const int row = rowIndex(QStringLiteral("cues"), name);
+        require(row >= 0 && controller.rows()->rows()[static_cast<std::size_t>(row)].included,
+                name + " has a ticked cue row");
+        controller.setIncluded(row, false);
+    }
 
     // (b) and (c): the save, every other tick as the page set it.
     onlyOurRatings();
@@ -870,7 +890,7 @@ int main(int argc, char **argv)
                     + std::to_string(rekordboxBeat8(name)));
         require(engineGrid(name) != seabassEngineGrid[name], name + " has rekordbox's grid on Engine");
     }
-    for (const std::string name : {"s nine.wav", "s twelve.wav", "s thirteen.wav", "s fourteen.wav", "m two.mp3"}) {
+    for (const std::string name : {"s nine.wav", "s thirteen.wav", "s fourteen.wav", "m two.mp3"}) {
         require(engineGrid(name) != seabassEngineGrid[name], name + " has rekordbox's grid on Engine, no cue in its way");
     }
     require(std::abs(hotCueOf("s fourteen.wav") - seabassBeat8["s fourteen.wav"]) < 1.0, "s fourteen's cue has no reason to move");
@@ -882,7 +902,7 @@ int main(int argc, char **argv)
     for (const std::string name :
          {"s two.wav", "s three.wav", "s four.wav", "s five.wav", "s six.wav", "s seven.wav", "s eight.wav",
           "s eleven.wav", "s sixteen.wav", "s seventeen.wav", "s nineteen.wav",
-          "s twenty.wav", "s twenty two.wav"}) {
+          "s twenty.wav", "s twenty two.wav", "s twelve.wav", "s cue row far.wav", "s cue row near.wav"}) {
         require(engineGrid(name) == seabassEngineGrid[name], name + " keeps Seabass's grid on Engine");
         require(std::abs(hotCueOf(name) - seabassBeat8[name]) < 1.0, name + "'s cue stays, on that grid's beat");
         require(originsOf(name).empty(), name + " has no record");
@@ -1022,7 +1042,7 @@ int main(int argc, char **argv)
             "a grid moved on Engine is a question, analysis file Seabass's or not");
     require(!gridQuestionOf("s one.wav"), "Seabass's own grid still is not");
     require(controller.introText().toStdString().find(
-                "22 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
+                "24 tracks Seabass analysed have had their analysis replaced by a rekordbox Export since.")
                 != std::string::npos,
             "s four is not counted with its Engine grid moved");
     require(moveRowOf("s four.wav") == nullptr && moveRowOf("s one.wav") != nullptr,

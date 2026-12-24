@@ -980,21 +980,21 @@ int main(int argc, char **argv)
               "12g. with no sample rate anywhere the grid is left as it cannot be compared");
     }
 
+    const auto withBeatData = [](const Stick &stick, const auto &change) {
+        EngineAnalysisColumns columns = snapshot(stick, 15);
+        const auto *start = reinterpret_cast<const std::byte *>(columns.beatData.bytes.data());
+        auto blob = djinterop::engine::v3::beat_data_blob::from_blob(
+            std::vector<std::byte>(start, start + columns.beatData.bytes.size()));
+        change(blob);
+        const auto encoded = blob.to_blob();
+        columns.beatData = application::EngineSqlValue::ofBlob(
+            std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
+        std::string error;
+        check(writeEngineAnalysisColumns(stick.mdb, 15, columns, &error), "the beat data set: " + error);
+    };
     // 12h. #430: a row has a grid where the one the player plays has two
     // markers or more, whatever the "set" flag says.
     {
-        const auto withBeatData = [](const Stick &stick, const auto &change) {
-            EngineAnalysisColumns columns = snapshot(stick, 15);
-            const auto *start = reinterpret_cast<const std::byte *>(columns.beatData.bytes.data());
-            auto blob = djinterop::engine::v3::beat_data_blob::from_blob(
-                std::vector<std::byte>(start, start + columns.beatData.bytes.size()));
-            change(blob);
-            const auto encoded = blob.to_blob();
-            columns.beatData = application::EngineSqlValue::ofBlob(
-                std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
-            std::string error;
-            check(writeEngineAnalysisColumns(stick.mdb, 15, columns, &error), "12h. the beat data set: " + error);
-        };
         std::vector<domain::Beat> beats;
         for (int i = 0; i < 600; ++i) {
             beats.push_back({137.0 + i * 500.0, i % 4 + 1});
@@ -1023,6 +1023,61 @@ int main(int argc, char **argv)
         check(!emptyWriter.playsGrid("15") && !emptyWriter.gridAndCuesOf("15").hasGrid,
               "12h. an empty grid is no grid");
         check(!application::gridKeptForCues(emptyWriter, "15", {}, beats), "12h. and nothing keeps it");
+    }
+
+    // 12i. #430: beat data that is there and cannot be read is not "no grid".
+    // The row is not compared, whatever its flag and its cue points.
+    {
+        const Stick stick = freshStick("grid-cues-unreadable-grid");
+        exec(stick.mdb, "UPDATE PerformanceData SET beatData = x'0000100001020304' WHERE trackId = 15");
+        exec(stick.mdb, "UPDATE Track SET isAnalyzed = 0 WHERE id = 15");
+        LibdjinteropEngineCueWriter writer(pathToUtf8(stick.library));
+        std::vector<domain::Beat> beats;
+        for (int i = 0; i < 600; ++i) {
+            beats.push_back({137.0 + i * 500.0, i % 4 + 1});
+        }
+        const auto kept = application::gridKeptForCues(writer, "15", {}, beats);
+        check(kept && kept->outcome == application::BeatGridWriteResult::Outcome::CuesNotCompared,
+              "12i. beat data that cannot be read: the grid is left as it cannot be compared");
+    }
+
+    // 12j. #430: a row that records no sample rate has its beats read at the
+    // beat data's own, never at one worked out from its tempo: half or double
+    // the grid's tempo would put every beat elsewhere.
+    {
+        const Stick stick = freshStick("grid-cues-tempo");
+        exec(stick.mdb, "UPDATE PerformanceData SET trackData = NULL WHERE trackId = 15");
+        LibdjinteropEngineCueWriter writer(pathToUtf8(stick.library));
+        writer.setSampleRateSource([](const std::string &) { return std::optional<double>(48000.0); });
+        const auto recorded = writer.gridAndCuesOf("15");
+        check(recorded.beatsMs.size() > 4, "12j. the row's own beats");
+        std::vector<domain::Beat> off;
+        for (const double at : recorded.beatsMs) {
+            off.push_back({at + 200.0, 1});
+        }
+        const double bpm = 60000.0 / (recorded.beatsMs[2] - recorded.beatsMs[1]);
+        for (const double factor : {0.5, 2.0}) {
+            const std::string tempo = factor < 1.0 ? "half" : "double";
+            exec(stick.mdb, "UPDATE Track SET bpm = " + std::to_string(std::lround(bpm * factor))
+                                + ", bpmAnalyzed = " + std::to_string(bpm * factor) + " WHERE id = 15");
+            const auto row = writer.gridAndCuesOf("15");
+            check(row.beatsMs.size() == recorded.beatsMs.size()
+                      && std::abs(row.beatsMs[1] - recorded.beatsMs[1]) < 1.0,
+                  "12j. " + tempo + " the tempo: the beats stay where they are");
+            const auto leftOut = application::gridKeptForCues(writer, "15", {}, off);
+            check(leftOut && leftOut->outcome == application::BeatGridWriteResult::Outcome::CuesOffBeat,
+                  "12j. " + tempo + " the tempo: cue points off the new grid keep it out");
+        }
+
+        // No rate in the beat data either: not compared, not worked out.
+        const Stick none = freshStick("grid-cues-no-grid-rate");
+        exec(none.mdb, "UPDATE PerformanceData SET trackData = NULL WHERE trackId = 15");
+        withBeatData(none, [](auto &blob) { blob.sample_rate = 0.0; });
+        LibdjinteropEngineCueWriter noneWriter(pathToUtf8(none.library));
+        noneWriter.setSampleRateSource([](const std::string &) { return std::optional<double>(48000.0); });
+        const auto unknown = application::gridKeptForCues(noneWriter, "15", {}, off);
+        check(unknown && unknown->outcome == application::BeatGridWriteResult::Outcome::CuesNotCompared,
+              "12j. with no rate recorded for the grid it is left as it cannot be compared");
     }
 
     // 12f. What was kept of a row whose flag is down over the player's

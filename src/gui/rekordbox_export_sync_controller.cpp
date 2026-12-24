@@ -450,9 +450,8 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         // rekordbox's timeline, and gives the grid as Engine has it (#50).
         std::vector<double> engineBeats;
         try {
-            for (const domain::Beat &beat :
-                 infrastructure::engine::readTrackAnalysis(enginePath.toStdString(), pair.engine.sourceId).beats) {
-                engineBeats.push_back(beat.timeMs + pair.engine.engineCueWriteShiftMs);
+            for (const double beat : writer.playedBeatsMs(pair.engine.sourceId)) {
+                engineBeats.push_back(beat + pair.engine.engineCueWriteShiftMs);
             }
         } catch (const std::exception &) {
             engineBeats.clear();
@@ -479,12 +478,15 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             return settledUnlessAsked();
         }
         using application::GridAtCues;
+        // A cue row of this save brings cue points of its own: only the test
+        // above looks at those.
+        const bool cueRow = cueRows.count(pair.pathKey) > 0;
         switch (application::gridAtCues(pair.engine.cues, engineBeats, newBeats)) {
         case GridAtCues::NoOldGrid:
             return replacedText + " Seabass could not read that beat grid, so it cannot tell whether they are on "
                                   "rekordbox's beats.";
         case GridAtCues::TooDifferent:
-            if (!stranded(pair.engine.cues)) {
+            if (!cueRow && !stranded(pair.engine.cues)) {
                 return settledUnlessAsked();
             }
             return replacedText + " The two beat grids differ too much to tell which beat a cue point was on: with "
@@ -497,11 +499,10 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         const application::CueGridPlan plan = application::planCueGridMoves(pair.engine.cues, engineBeats, newBeats);
         const auto keys = rowKeys.find(id);
         // Nothing to move with the grid, and nothing it takes off a beat.
-        if (plan.verdict != application::CueGridPlan::Verdict::Moves && !stranded(pair.engine.cues)) {
+        if (!cueRow && plan.verdict != application::CueGridPlan::Verdict::Moves && !stranded(pair.engine.cues)) {
             return settledUnlessAsked();
         }
-        if (mustAsk || plan.verdict != application::CueGridPlan::Verdict::Moves || cueRows.count(pair.pathKey)
-            || keys == rowKeys.end()) {
+        if (mustAsk || plan.verdict != application::CueGridPlan::Verdict::Moves || cueRow || keys == rowKeys.end()) {
             return replacedText + cuesStay;
         }
         // rekordbox's own cues were set against rekordbox's grid. One that is

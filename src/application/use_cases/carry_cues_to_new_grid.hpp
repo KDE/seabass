@@ -22,6 +22,9 @@ namespace seabass::application
 
 // A cue lies on a beat of the old grid when it is this close to one.
 inline constexpr double CueOnBeatToleranceMs = 5.0;
+// How far beside its beat a cue point still counts as on it, where the
+// question is whether another grid may go in under it (gridOverCues()).
+inline constexpr double CueCountsAsOnBeatMs = 20.0;
 // A move shorter than this is no move: the cue is left alone.
 inline constexpr double CueMoveMinimumMs = 1.0;
 
@@ -135,10 +138,11 @@ enum class GridOverCues {
     // Engine's beats are not known: unsure is left alone.
     CannotTell,
 };
-// Each cue point, and each loop's end, for itself: on a beat of Engine's grid
-// (within CueOnBeatToleranceMs) and on none of rekordbox's, it would be taken
-// off the beat. One already off Engine's beats loses nothing. Positions at or
-// below 0 are no cue point anyone set; the player's untouched main cue is the
+// Each cue point, and each loop's end, for itself: one on a beat of Engine's
+// grid (within CueCountsAsOnBeatMs) would be taken off the beat where
+// rekordbox's grid leaves it more than CueOnBeatToleranceMs further from a
+// beat than it is today. One further than that from Engine's beats loses
+// nothing. Positions at or below 0 are no cue point anyone set; the player's untouched main cue is the
 // caller's to leave out (withoutMainCueAt()).
 GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &engineBeats,
                           const std::vector<double> &rekordboxBeats);

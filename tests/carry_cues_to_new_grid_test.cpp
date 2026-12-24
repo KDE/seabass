@@ -625,14 +625,28 @@ int main()
         // Only a cue on a beat of Engine's grid loses something: one that is
         // off it already, on either side of the move, is no reason.
         assert(gridOverCues({hot(1, 2250.0)}, old, later) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 2112.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2150.0)}, old, later) == GridOverCues::GoesIn);
         assert(gridOverCues({loop(2250.0, 2850.0)}, old, later) == GridOverCues::GoesIn);
         assert(gridOverCues({loop(2250.0, 4100.0)}, old, later) == GridOverCues::OffTheBeat);  // its end is on one
 
-        // Off the beat is more than 5 ms, as elsewhere.
+        // On today's beat up to 20 ms beside it, on either side.
+        assert(gridOverCues({hot(1, 2108.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2092.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2120.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2121.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2080.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2079.0)}, old, later) == GridOverCues::GoesIn);
+
+        // It objects when the new grid leaves it more than 5 ms further from
+        // a beat than it is today: equally far off, or better, does not.
         assert(gridOverCues({hot(1, 2100.0)}, old, grid(1105.0, 500.0, 40)) == GridOverCues::GoesIn);
         assert(gridOverCues({hot(1, 2100.0)}, old, grid(1106.0, 500.0, 40)) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({hot(1, 2104.0)}, old, grid(1097.0, 500.0, 40)) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2108.0)}, old, grid(1116.0, 500.0, 40)) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2108.0)}, old, grid(1108.0, 500.0, 40)) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2108.0)}, old, grid(1121.0, 500.0, 40)) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2108.0)}, old, grid(1122.0, 500.0, 40)) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2104.0)}, old, grid(1097.0, 500.0, 40)) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2104.0)}, old, grid(1094.0, 500.0, 40)) == GridOverCues::OffTheBeat);
 
         // The first second counts; at or before 0 is no place anyone chose.
         assert(gridOverCues({hot(1, 600.0)}, grid(100.0, 500.0, 40), grid(200.0, 500.0, 40))

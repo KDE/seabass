@@ -314,8 +314,12 @@ public:
     // read. Throws when there is no such row.
     std::string gridFingerprintOf(const std::string &trackSourceId);
     // Whether the row plays a grid at all: the one the player plays, of two
-    // markers or more, set on the player or its own analysis.
+    // markers or more, set on the player or its own analysis. Throws where
+    // there is beat data that cannot be read.
     bool playsGrid(const std::string &trackSourceId);
+    // That grid's beats, on Engine's own timeline, at the sample rate the row
+    // records. Empty where it records none or the grid cannot be read.
+    std::vector<double> playedBeatsMs(const std::string &trackSourceId);
 
     application::EngineGridAndCues gridAndCuesOf(const std::string &trackSourceId) override;
 
