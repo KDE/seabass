@@ -29,6 +29,10 @@ struct TrackAnalysis
     // cues are at a guess (Track::cueRateUnverified). The player still
     // keeps time by such a grid; nothing draws it as fact.
     bool beatRateRecorded = true;
+    // Whether everything the library has of these was read: then an empty
+    // part is one the track has not got. False where something is missing,
+    // damaged or could not be read, and an empty part may be that.
+    bool complete = false;
     // The waveform at the finest resolution the read gave, for the zoomed
     // popup (#104). Only an Engine read asked for it fills it: the entries
     // the overview above is averaged from are already in memory there.

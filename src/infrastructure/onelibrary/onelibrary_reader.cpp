@@ -442,12 +442,14 @@ std::optional<rekordbox::TrackFiles> oneLibraryTrackFiles(const std::string &pio
     SqlCipherLibrary lib;
     SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
     db.exec(oneLibraryKeyPragma(read.pathUtf8()));
-    SqlCipherStatement stmt(db, "SELECT analysisDataFilePath, path FROM content WHERE content_id = ?");
+    SqlCipherStatement stmt(db, "SELECT c.analysisDataFilePath, c.path, c.bpmx100, k.name FROM content c "
+                                "LEFT JOIN key k ON k.key_id = c.key_id WHERE c.content_id = ?");
     stmt.bindInt64(1, contentId);
     if (!stmt.step()) {
         return std::nullopt;
     }
-    rekordbox::TrackFiles files{stmt.columnText(0), stmt.columnText(1)};
+    rekordbox::TrackFiles files{stmt.columnText(0), stmt.columnText(1),
+                                static_cast<double>(stmt.columnInt64(2)) / 100.0, stmt.columnText(3)};
     if (files.analysisFile.empty()) {
         return std::nullopt;
     }

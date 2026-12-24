@@ -92,6 +92,8 @@ struct DecodableBlobs
     bool beats = true;
     // trackData: the sample rate and count are read from it.
     bool trackData = true;
+    // Whether the blobs could be checked at all.
+    bool checked = true;
 };
 
 DecodableBlobs decodableBlobs(const std::string &engineLibraryPath, std::int64_t trackId)
@@ -115,9 +117,9 @@ DecodableBlobs decodableBlobs(const std::string &engineLibraryPath, std::int64_t
         damaged = guard.damaged(trackId, &error);
         if (!damaged) {
             if (!engineBlobGuardFailureReadsUnchecked(error)) {
-                return {false, false, false};
+                return {false, false, false, false};
             }
-            return {};
+            return {true, true, true, false};
         }
     }
     return {(*damaged & engine_blobs_for::waveform) == 0, !contains(*damaged, EngineBlob::BeatData),
@@ -145,6 +147,7 @@ domain::TrackAnalysis readTrackAnalysisFrom(const StickDatabaseRead &read, const
         if (!decodable.waveform && !decodable.beats && !decodable.trackData) {
             return {};
         }
+        bool complete = decodable.checked && decodable.waveform && decodable.beats && decodable.trackData;
         if (!engineExistsForReading(read)) {
             return {};
         }
@@ -188,6 +191,7 @@ domain::TrackAnalysis readTrackAnalysisFrom(const StickDatabaseRead &read, const
                     }
                 }
             } catch (const std::exception &) {
+                complete = false;
                 analysis.waveform.clear();
                 analysis.detail = {};
                 analysis.waveformLook = domain::WaveformLook::Unknown;
@@ -203,10 +207,12 @@ domain::TrackAnalysis readTrackAnalysisFrom(const StickDatabaseRead &read, const
             try {
                 analysis.beats = beatGridOf(*track);
             } catch (const std::exception &) {
+                complete = false;
                 analysis.beats.clear();
             }
         }
         analysis.beatRateRecorded = decodable.trackData && sampleRateRecorded(*track);
+        analysis.complete = complete;
     } catch (const std::exception &) {
         return {};
     }

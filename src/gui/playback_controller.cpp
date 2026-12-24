@@ -80,47 +80,6 @@ QString audioNotFoundMessage(const QString &filePath)
     return QStringLiteral("audio file not found: ") + filePath;
 }
 
-// One row's cues as Browse lists them, on rekordbox's timeline, read by the
-// readers the catalogs are read with. Nothing when the row is gone, is
-// `audioPath`'s no more, or its cues cannot be told for certain: damaged,
-// or placed at a guessed sample rate. Throws when the library cannot be
-// read. Reads the stick, so never on the GUI thread.
-std::optional<QVariantList> readRowCues(const QString &format, const std::string &libraryPath,
-                                        const std::string &sourceId, const std::string &audioPath,
-                                        const application::CancellationToken &cancel)
-{
-    // A browsed backup is never written.
-    if (cancel.cancelled() || infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(libraryPath))) {
-        return std::nullopt;
-    }
-    if (format == QLatin1String("engine")) {
-        infrastructure::engine::LibdjinteropEngineReader reader(libraryPath);
-        reader.setSampleRateSource([](const std::string &file) -> std::optional<double> {
-            const std::optional<int> rate = infrastructure::audio::sampleRateOfTrack(file);
-            return rate ? std::optional<double>(*rate) : std::nullopt;
-        });
-        const std::optional<domain::Track> row = reader.readTrack(sourceId);
-        if (!row || row->cuesDamaged || domain::anyCueAtAGuess(row->cues)
-            || !application::samePath(row->filePath, audioPath)) {
-            return std::nullopt;
-        }
-        return cuesToVariant(row->cues);
-    }
-    const std::optional<infrastructure::rekordbox::TrackFiles> files = format == QLatin1String("onelibrary")
-        ? infrastructure::onelibrary::oneLibraryTrackFiles(libraryPath, std::stoll(sourceId))
-        : infrastructure::rekordbox::findTrackFiles(libraryPath, static_cast<std::uint32_t>(std::stoul(sourceId)));
-    if (!files || !application::samePath(files->filePath, audioPath) || cancel.cancelled()) {
-        return std::nullopt;
-    }
-    bool damaged = false;
-    const auto cues = infrastructure::rekordbox::readAnalysisFileCues(
-        *infrastructure::rekordbox::anlzSourceForPioneerRoot(libraryPath), files->analysisFile, nullptr, &damaged);
-    if (!cues || damaged) {
-        return std::nullopt;
-    }
-    return cuesToVariant(*cues);
-}
-
 // For tests: the extract worker's decode check answers "could not check",
 // as an error or the decoder stall timeout in the decoder would, and as a
 // build with no decoder at all does.
@@ -293,8 +252,76 @@ struct PlaybackController::LandedExtract
     ExtractDecode decode = ExtractDecode::Decodes;
 };
 
+// One row as Browse lists it, its cues on rekordbox's timeline, read by the
+// readers the catalogs are read with. Nothing when the row is gone or is
+// `audioPath`'s no more; a part that cannot be told for certain is left
+// out (cues damaged or placed at a guessed sample rate). Throws when the
+// library cannot be read. Reads the stick, so never on the GUI thread.
+std::optional<PlaybackController::LoadedRow> PlaybackController::readRow(const QString &format,
+                                                                         const std::string &libraryPath,
+                                                                         const std::string &sourceId,
+                                                                         const std::string &audioPath,
+                                                                         const application::CancellationToken &cancel)
+{
+    // A browsed backup is never written.
+    if (cancel.cancelled() || infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(libraryPath))) {
+        return std::nullopt;
+    }
+    LoadedRow read;
+    if (format == QLatin1String("engine")) {
+        infrastructure::engine::LibdjinteropEngineReader reader(libraryPath);
+        reader.setSampleRateSource([](const std::string &file) -> std::optional<double> {
+            const std::optional<int> rate = infrastructure::audio::sampleRateOfTrack(file);
+            return rate ? std::optional<double>(*rate) : std::nullopt;
+        });
+        const std::optional<domain::Track> row = reader.readTrack(sourceId);
+        if (!row || !application::samePath(row->filePath, audioPath) || cancel.cancelled()) {
+            return std::nullopt;
+        }
+        if (!row->cuesDamaged && !domain::anyCueAtAGuess(row->cues)) {
+            read.cues = cuesToVariant(row->cues);
+        }
+        read.analysis = infrastructure::engine::readTrackAnalysis(libraryPath, sourceId, MaximumKeptDetailColumns);
+        // Out of a row that is whole, none is what it has.
+        if (row->bpm > 0.0 || read.analysis->complete) {
+            read.bpm = row->bpm;
+        }
+        if (!row->key.empty() || read.analysis->complete) {
+            read.key = QString::fromStdString(row->key);
+        }
+        return read;
+    }
+    const bool oneLibrary = format == QLatin1String("onelibrary");
+    const std::optional<infrastructure::rekordbox::TrackFiles> files = oneLibrary
+        ? infrastructure::onelibrary::oneLibraryTrackFiles(libraryPath, std::stoll(sourceId))
+        : infrastructure::rekordbox::findTrackFiles(libraryPath, static_cast<std::uint32_t>(std::stoul(sourceId)),
+                                                    /*tempoAndKey=*/true);
+    if (!files || !application::samePath(files->filePath, audioPath) || cancel.cancelled()) {
+        return std::nullopt;
+    }
+    const auto source = infrastructure::rekordbox::anlzSourceForPioneerRoot(libraryPath);
+    bool damaged = false;
+    const auto cues = infrastructure::rekordbox::readAnalysisFileCues(*source, files->analysisFile, nullptr, &damaged);
+    if (cues && !damaged) {
+        read.cues = cuesToVariant(*cues);
+    }
+    // As load(), which reads none for a OneLibrary track.
+    if (!oneLibrary) {
+        read.analysis = infrastructure::rekordbox::readTrackAnalysis(*source, files->analysisFile,
+                                                                     /*threeBandOverview=*/true);
+        read.analysisFile = files->analysisFile;
+    }
+    read.bpm = files->bpm;
+    if (files->key) {
+        read.key = QString::fromStdString(*files->key);
+    }
+    return read;
+}
+
 PlaybackController::PlaybackController(QObject *parent) : QObject(parent)
 {
+    // First of all that listen, so that they find it told already.
+    connect(this, &PlaybackController::trackChanged, this, &PlaybackController::tempoAndKeyChanged);
     connect(&StickEvents::instance(), &StickEvents::fileGoing, this, [this](const QString &path) {
         if (m_hasTrack && !m_currentFilePath.isEmpty()
             && application::samePath(m_currentFilePath.toStdString(), path.toStdString())) {
@@ -821,6 +848,8 @@ void PlaybackController::clearLoadedAnalysis()
     m_beatTimesMs.clear();
     m_beatNumbers.clear();
     m_drawnBeats.clear();
+    m_loadedAnalysis = {};
+    m_loadedAnalysisFile.clear();
 }
 
 void PlaybackController::takeTrackInfo(const QString &format, const QString &libraryPath, const QString &sourceId,
@@ -993,7 +1022,15 @@ void PlaybackController::readLoadedAnalysis()
     } else {
         analysis = readAnalysis(m_currentFormat, m_currentLibraryPath, m_currentSourceId, index.get(),
                                 MaximumKeptDetailColumns);
+        if (index) {
+            m_loadedAnalysisFile = index->pathFor(m_currentSourceId.toUInt()).value_or(std::string());
+        }
     }
+    takeAnalysis(std::move(analysis));
+}
+
+void PlaybackController::takeAnalysis(domain::TrackAnalysis &&analysis)
+{
     m_waveform = toVariantList(analysis.waveform);
     m_waveformLook = QString::fromLatin1(domain::waveformLookName(analysis.waveformLook));
     // Kept for the popup only where it is overview-sized (Engine 2.x
@@ -1003,8 +1040,13 @@ void PlaybackController::readLoadedAnalysis()
     // Built by the read only when it is that small: a larger one is not
     // built here at all.
     m_loadedDetailKept = !analysis.detail.columns.empty();
-    m_loadedDetail = std::move(analysis.detail);
+    m_loadedDetail = std::exchange(analysis.detail, {});
+    // The beats kept time by and those drawn are one grid, always set
+    // together.
     const std::vector<domain::Beat> &beats = analysis.beats;
+    m_beatTimesMs.clear();
+    m_beatNumbers.clear();
+    m_drawnBeats.clear();
     m_beatTimesMs.reserve(static_cast<qsizetype>(beats.size()));
     m_beatNumbers.reserve(static_cast<qsizetype>(beats.size()));
     m_drawnBeats.reserve(beats.size());
@@ -1014,6 +1056,7 @@ void PlaybackController::readLoadedAnalysis()
         m_drawnBeats.push_back({beat.timeMs + m_beatShiftMs, beat.beatInBar});
     }
     m_drawnBeatsRateRecorded = analysis.beatRateRecorded;
+    m_loadedAnalysis = std::move(analysis);
 }
 
 void PlaybackController::loadFile(const QString &format, const QString &libraryPath, const QString &filePath,
@@ -1260,9 +1303,10 @@ QVariantMap PlaybackController::detailWaveform() const
 void PlaybackController::dropDetailWaveform()
 {
     m_detailRequest.cancel();
-    // Called as the loaded track changes: its cues are not wanted either.
-    m_cueRequest.cancel();
+    // Called as the loaded track changes: its row is not wanted either.
+    m_rowRequest.cancel();
     m_detailWanted = false;
+    m_detailStale = false;
     m_loadedDetail = {};
     m_loadedDetailKept = false;
     const bool had = m_detailSerial >= 0;
@@ -1279,10 +1323,25 @@ void PlaybackController::setDetailWaveform(const QByteArray &columns, double msP
     if (serial != m_trackSerial) {
         return;   // another track has been loaded since it was asked for
     }
-    m_detailWaveform = {{QStringLiteral("columns"), columns},
-                        {QStringLiteral("msPerColumn"), msPerColumn},
-                        {QStringLiteral("startMs"), m_beatShiftMs},
-                        {QStringLiteral("look"), look}};
+    const bool again = m_detailSerial == serial;
+    m_detailStale = false;
+    QVariantMap detail{{QStringLiteral("columns"), columns},
+                       {QStringLiteral("msPerColumn"), msPerColumn},
+                       {QStringLiteral("startMs"), m_beatShiftMs},
+                       {QStringLiteral("look"), look}};
+    // Read again after a write: the same is no news. Nothing found leaves
+    // what is shown unless the track is known to have no waveform now, and
+    // rekordbox's Blue one leaves its 3Band one while the overview is that.
+    if (again) {
+        const bool gone = m_loadedAnalysis.complete && m_loadedAnalysis.waveform.empty();
+        const QString threeBand = QString::fromLatin1(domain::waveformLookName(domain::WaveformLook::RekordboxThreeBand));
+        const bool lessOfIt = look == QString::fromLatin1(domain::waveformLookName(domain::WaveformLook::RekordboxBlue))
+            && m_detailWaveform.value(QStringLiteral("look")).toString() == threeBand && m_waveformLook == threeBand;
+        if ((columns.isEmpty() && !gone) || lessOfIt || detail == m_detailWaveform) {
+            return;
+        }
+    }
+    m_detailWaveform = std::move(detail);
     m_detailSerial = serial;
     emit detailWaveformChanged();
 }
@@ -1296,7 +1355,7 @@ void PlaybackController::requestDetailWaveform()
     // again finds the detail delivered, and a write ending after that
     // must still ask for it again (readAgainAfterWrite()).
     m_detailWanted = true;
-    if (m_detailSerial == m_trackSerial) {
+    if (m_detailSerial == m_trackSerial && !m_detailStale) {
         return;
     }
     const int serial = m_trackSerial;
@@ -1309,24 +1368,22 @@ void PlaybackController::requestDetailWaveform()
     // Not while a library is being written: an analysis file, the
     // database or an audio file's tags can be half rewritten.
     // readAgainAfterWrite() asks again. An Engine 2.x or 3.x overview
-    // load() kept is handed over meanwhile.
+    // load() kept is handed over meanwhile, where there is nothing yet.
     if (libraryBusyAt(m_currentLibraryPath)) {
-        if (engine && m_loadedDetailKept) {
+        if (engine && m_loadedDetailKept && m_detailSerial != serial) {
             setDetailWaveform(columnBytes(m_loadedDetail), m_loadedDetail.msPerColumn,
                               QString::fromLatin1(domain::waveformLookName(m_loadedDetail.look)), serial);
         }
         return;
     }
-    // Everything else is read off the GUI thread (#104). export.pdb's
-    // analysis paths: the index load() keeps for this library, as it is,
-    // without looking at the file again here; the worker parses export.pdb
-    // itself only where there is none.
-    std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
-    if (!engine) {
-        if (const auto kept = m_anlzIndexes.find(m_currentLibraryPath); kept != m_anlzIndexes.end()) {
-            index = kept->second.index;
-        }
+    // Nor before the row a write may have changed is in: an Engine track's
+    // detail may be the overview that comes with it. It asks again.
+    if (m_rowRequest.busy()) {
+        return;
     }
+    // Everything else is read off the GUI thread (#104). A rekordbox
+    // track's from the analysis file its row names, known since load();
+    // the worker looks in export.pdb only where it is not.
     const std::string path = m_currentLibraryPath.toStdString();
     const std::string sourceId = m_currentSourceId.toStdString();
     const QString audioPath = engine ? m_playableFilePath : QString();
@@ -1355,14 +1412,17 @@ void PlaybackController::requestDetailWaveform()
     }
     m_detailRequest.startOnSticks(
         QString::number(serial), sticks,
-        [path, sourceId, engine, index, audioPath, cachePath, known, overview, damagedExtract](application::CancellationToken cancel) {
+        [path, sourceId, engine, analysisFile = m_loadedAnalysisFile, audioPath, cachePath, known, overview,
+         damagedExtract](application::CancellationToken cancel) {
             DetailRead read;
             if (cancel.cancelled()) {
                 return read;
             }
             if (!engine) {
-                const domain::DetailWaveform detail
-                    = infrastructure::rekordbox::readDetailWaveform(path, sourceId, nullptr, index.get());
+                const domain::DetailWaveform detail = analysisFile.empty()
+                    ? infrastructure::rekordbox::readDetailWaveform(path, sourceId)
+                    : infrastructure::rekordbox::readDetailWaveform(
+                          *infrastructure::rekordbox::anlzSourceForPioneerRoot(path), analysisFile);
                 read.columns = columnBytes(detail);
                 read.msPerColumn = detail.msPerColumn;
                 read.look = QString::fromLatin1(domain::waveformLookName(detail.look));
@@ -1581,7 +1641,7 @@ void PlaybackController::setLibraryBusy(bool busy)
         // A read under way may meet a file half rewritten; asked again
         // once the write is over.
         m_detailRequest.cancel();
-        m_cueRequest.cancel();
+        m_rowRequest.cancel();
     } else {
         readAgainAfterWrite();
     }
@@ -1605,7 +1665,7 @@ void PlaybackController::setWritePlaces(const QStringList &places)
     if (m_hasTrack && libraryBusyAt(m_currentLibraryPath)
         && !writePlacesCover(before, m_currentLibraryPath)) {
         m_detailRequest.cancel();
-        m_cueRequest.cancel();
+        m_rowRequest.cancel();
     }
     // A write ended somewhere: what it wrote is read again. Rows and the
     // player of a library still being written keep waiting
@@ -1674,33 +1734,90 @@ bool PlaybackController::refusedByRestore(const QString &filePath, const QString
     return true;
 }
 
-void PlaybackController::readLoadedCuesAgain()
+bool PlaybackController::readLoadedRowAgain()
 {
     // A stored backup row and a recording are no library's track.
     if (!m_hasTrack || m_currentLibraryPath.isEmpty() || m_currentSourceId.startsWith(QLatin1String("recording:"))
         || (m_currentFormat != QLatin1String("rekordbox") && m_currentFormat != QLatin1String("onelibrary")
             && m_currentFormat != QLatin1String("engine"))) {
-        return;
+        return false;
     }
     const int serial = m_trackSerial;
-    const QString format = m_currentFormat;
-    const QString libraryPath = m_currentLibraryPath;
-    const QString sourceId = m_currentSourceId;
+    const auto taken = [this, serial](std::optional<LoadedRow> &&row) {
+        if (serial != m_trackSerial) {
+            return;
+        }
+        if (row) {
+            takeLoadedRow(std::move(*row));
+        } else if (m_detailStale && m_currentFormat == QLatin1String("rekordbox")) {
+            // In doubt about the row, so about the file its detail is in.
+            // An Engine track's is made from the audio it plays.
+            m_detailStale = false;
+        }
+        if (m_detailWanted) {
+            requestDetailWaveform();
+        }
+    };
     // Restarted: what a read under way saw may be from before this write.
-    m_cueRequest.restartOnSticks(
-        QString::number(serial), QStringList{QFileInfo(libraryPath).absolutePath()},
-        [format, path = libraryPath.toStdString(), id = sourceId.toStdString(),
+    m_rowRequest.restartOnSticks(
+        QString::number(serial), QStringList{QFileInfo(m_currentLibraryPath).absolutePath()},
+        [format = m_currentFormat, path = m_currentLibraryPath.toStdString(), id = m_currentSourceId.toStdString(),
          audioPath = m_currentFilePath.toStdString()](application::CancellationToken cancel) {
-            return readRowCues(format, path, id, audioPath, cancel);
+            return readRow(format, path, id, audioPath, cancel);
         },
-        {[this, serial, format, libraryPath, sourceId](std::optional<QVariantList> &&cues) {
-             if (cues && serial == m_trackSerial) {
-                 takeCues(format, libraryPath, sourceId, *cues);
-             }
-         },
-         // A stick that is gone or cannot be read says nothing against the
-         // cues the player has, and is no error of the player's.
-         [](const QString &) {}, [] {}});
+        {taken,
+         // A stick that is gone or cannot be read says nothing against what
+         // the player has, and is no error of the player's.
+         [taken](const QString &) { taken(std::nullopt); }, [] {}});
+    return true;
+}
+
+void PlaybackController::takeLoadedRow(LoadedRow &&row)
+{
+    if (!row.analysisFile.empty()) {
+        m_loadedAnalysisFile = std::move(row.analysisFile);
+    }
+    if (row.analysis) {
+        domain::TrackAnalysis &now = *row.analysis;
+        const domain::TrackAnalysis &had = m_loadedAnalysis;
+        // Missing or damaged, for all that is known: that part stays.
+        if (!now.complete) {
+            const bool lessOfIt = now.waveformLook == domain::WaveformLook::RekordboxBlue
+                && had.waveformLook == domain::WaveformLook::RekordboxThreeBand;
+            if (now.waveform.empty() || lessOfIt) {
+                now.waveform = had.waveform;
+                now.waveformLook = had.waveformLook;
+                now.detail = m_loadedDetail;
+            }
+            if (now.beats.empty()) {
+                now.beats = had.beats;
+                now.beatRateRecorded = had.beatRateRecorded;
+            }
+        }
+        // In the form an analysis is kept in, which a list from the cache
+        // went through already and one read from the stick did not.
+        const bool same = TrackAnalysisCache::serialise(now) == TrackAnalysisCache::serialise(had);
+        const bool waited = m_analysisPending && now.complete;
+        if (same && !waited) {
+            m_loadedAnalysis.complete = now.complete;
+            m_loadedDetailKept = !now.detail.columns.empty();
+            m_loadedDetail = std::move(now.detail);
+        } else {
+            m_analysisPending = m_analysisPending && !waited;
+            takeAnalysis(std::move(now));
+            emit loadedAnalysisChanged();
+        }
+    }
+    const double bpm = row.bpm.value_or(m_bpm);
+    const QString key = row.key.value_or(m_musicKey);
+    if (bpm != m_bpm || key != m_musicKey) {
+        m_bpm = bpm;
+        m_musicKey = key;
+        emit tempoAndKeyChanged();
+    }
+    if (row.cues) {
+        takeCues(m_currentFormat, m_currentLibraryPath, m_currentSourceId, *row.cues);
+    }
 }
 
 void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
@@ -1710,22 +1827,17 @@ void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
     // kept analyses of every library go, which costs a read each, rather
     // than tell apart which one the write was on.
     forgetAnalyses();
-    const bool loadedFree = !libraryBusyAt(m_currentLibraryPath);
-    if (loadedFree && loadedTrackWritten) {
-        // What was delivered may be what the write replaced: dropped, and
-        // read again if the popup still wants it.
-        if (m_detailSerial >= 0) {
+    if (!libraryBusyAt(m_currentLibraryPath)) {
+        if (loadedTrackWritten && m_detailWanted) {
+            // What the popup shows may be what the write replaced: it
+            // stays until the new one is in.
+            m_detailStale = m_detailSerial == m_trackSerial;
+        } else if (loadedTrackWritten && m_detailSerial >= 0) {
+            // Nobody looks: read when the popup opens again.
             m_detailSerial = -1;
             m_detailWaveform.clear();
             emit detailWaveformChanged();
         }
-        // The Engine detail load() kept was read before the write: read it
-        // again rather than hand that back.
-        m_loadedDetailKept = false;
-        m_loadedDetail = {};
-        readLoadedCuesAgain();
-    }
-    if (loadedFree) {
         // A track loaded during the write: its analysis now, for the
         // player bar and the popup's overview below. Before the popup's
         // read, which hands that overview over where the audio fails.
@@ -1736,7 +1848,7 @@ void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
             }
             emit loadedAnalysisChanged();
         }
-        if (m_detailWanted) {
+        if (!(loadedTrackWritten && readLoadedRowAgain()) && m_detailWanted) {
             requestDetailWaveform();
         }
     }

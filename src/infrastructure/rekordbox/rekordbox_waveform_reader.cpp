@@ -90,6 +90,8 @@ domain::TrackAnalysis readTrackAnalysis(AnlzByteSource &anlzSource, const std::s
         if (!bytes || bytes->empty()) {
             return {};
         }
+        // A file cut short between two sections parses as well.
+        analysis.complete = bytes->size() >= 12 && sectionU32(*bytes, 8) <= bytes->size();
         std::istringstream ifs(*bytes, std::ios::binary);
 
         kaitai::kstream ks(&ifs);
@@ -137,9 +139,13 @@ domain::TrackAnalysis readTrackAnalysis(AnlzByteSource &anlzSource, const std::s
             if (auto threeBand = threeBandOverviewOf(anlzSource, analyzePath); !threeBand.empty()) {
                 analysis.waveform = std::move(threeBand);
                 analysis.waveformLook = domain::WaveformLook::RekordboxThreeBand;
+            } else if (analysis.complete && anlzSource.read(anlzSiblingRelativePath(analyzePath, ".2EX"))) {
+                // There, without the overview it is read for.
+                analysis.complete = false;
             }
         } catch (const std::exception &) {
             // The .DAT's overview stands.
+            analysis.complete = false;
         }
     }
     return analysis;

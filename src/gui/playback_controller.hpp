@@ -19,11 +19,14 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "domain/audio_levels.hpp"
 #include "domain/beat_grid.hpp"
+#include "domain/track_analysis.hpp"
 #include "domain/waveform.hpp"
 #include "gui/async_request.hpp"
 
@@ -86,16 +89,18 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString artist READ artist NOTIFY trackChanged)
     // The loaded track's tempo and key as its library has them: those
     // load() or switchSide() was given, else its queue row's (#391). 0 and
-    // "" where neither has one.
-    Q_PROPERTY(double bpm READ bpm NOTIFY trackChanged)
-    Q_PROPERTY(QString musicKey READ musicKey NOTIFY trackChanged)
+    // "" where neither has one. After a write on its library, what its row
+    // says then (#394): their own signal, that is not a new track.
+    Q_PROPERTY(double bpm READ bpm NOTIFY tempoAndKeyChanged)
+    Q_PROPERTY(QString musicKey READ musicKey NOTIFY tempoAndKeyChanged)
     Q_PROPERTY(QString artworkPath READ artworkPath NOTIFY trackChanged)
     // Art to show when artworkPath names a file that is not there: an
     // Engine row's rekordbox sibling's cover (see TrackListModel's
     // fallbackArtworkPath role). Empty when there is none.
     Q_PROPERTY(QString fallbackArtworkPath READ fallbackArtworkPath NOTIFY trackChanged)
     // waveform, beatTimesMs and beatNumbers come with the track, or after
-    // it when it was loaded during a write (see analysisPending).
+    // it when it was loaded during a write (see analysisPending) or a
+    // write on its library changed them.
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY loadedAnalysisChanged)
     // How `waveform` is drawn: "rekordbox-3band", "rekordbox-blue",
     // "engine", or "" (domain::WaveformLook, WaveformView.look).
@@ -349,7 +354,8 @@ public:
     // write ends (see writePlaces) and, from Main.qml, when the
     // set of sticks changes: a kept entry is keyed on a path and a track
     // id, and another stick at the same path has other tracks under the
-    // same small Engine ids. The loaded track's own grid is not touched.
+    // same small Engine ids. The loaded track's own grid is not touched
+    // here: a write's end reads it again (readLoadedRowAgain()).
     Q_INVOKABLE void forgetAnalyses();
     // The same track's beat grid, as WaveformView.beatData takes it
     // (beat_grid_display.hpp), from the same read and the same cache
@@ -462,6 +468,8 @@ signals:
     // player bar keeps a picture of it to blend from, #104).
     void trackAboutToChange();
     void trackChanged();
+    // With every trackChanged, and when a write changed either.
+    void tempoAndKeyChanged();
     void cuesChanged();
     void durationChanged();
     void positionChanged();
@@ -578,9 +586,8 @@ private:
     bool libraryBusyAt(const QString &libraryPath) const;
     // A write has ended: what it may have changed is read again (see
     // setLibraryBusy() and setWritePlaces()). `loadedTrackWritten`: the
-    // write was on the loaded track's library, so its delivered detail
-    // goes too and its cues are read again; rows and a pending analysis are
-    // read either way.
+    // write was on the loaded track's library, so its row and its detail
+    // are read again; rows and a pending analysis are read either way.
     void readAgainAfterWrite(bool loadedTrackWritten = true);
     int m_analysisRevision = 0;
     // load() ran while its library was being written: the loaded track's
@@ -597,15 +604,22 @@ private:
     // playback timeline, and whether its rate is the library's.
     std::vector<domain::Beat> m_drawnBeats;
     bool m_drawnBeatsRateRecorded = true;
+    // What those came from, without the detail: what a read after a write
+    // is compared with.
+    domain::TrackAnalysis m_loadedAnalysis;
+    // The analysis file a rekordbox track's row names, "" when not known.
+    std::string m_loadedAnalysisFile;
     // How far the loaded track's grid was moved onto the playback
     // timeline; its detail waveform moves with it.
     double m_beatShiftMs = 0.0;
     // detailWaveform for the track of m_detailSerial; m_loadedDetail is
     // what load() read of an Engine track's waveform, handed over as it
     // is when asked for. m_detailWanted: asked for, for this track.
+    // m_detailStale: delivered before a write, shown until it is read again.
     QVariantMap m_detailWaveform;
     int m_detailSerial = -1;
     bool m_detailWanted = false;
+    bool m_detailStale = false;
     domain::DetailWaveform m_loadedDetail;
     bool m_loadedDetailKept = false;
     static constexpr size_t MaximumKeptDetailColumns = 4096;
@@ -622,6 +636,8 @@ private:
     // Reads the loaded track's analysis (waveform, beats, the detail kept
     // for the popup) into the m_ members, on the playback timeline.
     void readLoadedAnalysis();
+    // Puts `analysis` in those members, the only place that does.
+    void takeAnalysis(domain::TrackAnalysis &&analysis);
     void clearLoadedAnalysis();
     // What load() and switchSide() share. The library's words for the
     // track, its artwork settled to one that is there.
@@ -667,12 +683,28 @@ private:
         bool audioDecoded = false;
     };
     AsyncRequest<DetailRead> m_detailRequest{this, nullptr};
-    // The loaded track's cues, read from the stick again once a write or
-    // an undo on its library is over (#394), whichever page it came from:
-    // one row, off the GUI thread, taken as takeCues() takes them. What
-    // cannot be read for certain leaves the cues the player has.
-    AsyncRequest<std::optional<QVariantList>> m_cueRequest{this, nullptr};
-    void readLoadedCuesAgain();
+    // The loaded track's row, read from the stick again once a write or an
+    // undo on its library is over (#394), whichever page it came from: its
+    // cues, analysis, tempo and key, in one read off the GUI thread. The
+    // audio hears nothing of it, and only what differs is announced. What
+    // cannot be read for certain leaves what the player has.
+    struct LoadedRow
+    {
+        // Each left out where it is in doubt; the analysis' parts say so
+        // themselves (TrackAnalysis::complete).
+        std::optional<QVariantList> cues;
+        std::optional<domain::TrackAnalysis> analysis;
+        std::optional<double> bpm;
+        std::optional<QString> key;
+        std::string analysisFile;
+    };
+    static std::optional<LoadedRow> readRow(const QString &format, const std::string &libraryPath,
+                                            const std::string &sourceId, const std::string &audioPath,
+                                            const application::CancellationToken &cancel);
+    AsyncRequest<std::optional<LoadedRow>> m_rowRequest{this, nullptr};
+    // False when the loaded track has no row to read.
+    bool readLoadedRowAgain();
+    void takeLoadedRow(LoadedRow &&row);
     // The loaded track's audio file, for an Engine track's detail.
     QString m_currentFilePath;
     // Where the loaded track's audio is actually read from: the file

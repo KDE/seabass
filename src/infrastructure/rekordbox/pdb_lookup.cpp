@@ -80,7 +80,38 @@ std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analy
     return pioneerRoot + "/" + rel;
 }
 
-std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_t trackId)
+namespace
+{
+
+// The name of the key with this id, "" for an id no row has, as the reader
+// gives it.
+std::string keyNameOf(Pdb &pdb, uint32_t keyId)
+{
+    std::string name;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != Pdb::PAGE_TYPE_KEYS) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
+                    if (rowKey && rowKey->id() == keyId) {
+                        name = sqlText(rowKey->name());
+                    }
+                }
+            }
+        });
+    }
+    return name;
+}
+
+}  // namespace
+
+std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_t trackId, bool tempoAndKey)
 {
     const std::filesystem::path pdbPath = pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb";
     std::ifstream ifs(pdbPath, std::ifstream::binary);
@@ -124,6 +155,14 @@ std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_
                             filePath.clear();
                         }
                         result = TrackFiles{std::move(analyzePath), std::move(filePath)};
+                        if (tempoAndKey) {
+                            try {
+                                result->bpm = rowTrack->tempo() / 100.0;
+                                result->key = keyNameOf(pdb, rowTrack->key_id());
+                            } catch (const std::exception &) {
+                                // The files were asked for first.
+                            }
+                        }
                     }
                     return;
                 }

@@ -95,8 +95,8 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryP
     const std::string &pioneerRoot);
 
 // The files the content row `contentId` names, read from a copy as the
-// memberships above: the analysis file its cues are in, and its audio
-// file. Nullopt when there is no such row, or it names no analysis file.
+// memberships above: the analysis file its cues are in, its audio file,
+// and its tempo and key. Nullopt when there is no such row, or it names no analysis file.
 // Throws when the database cannot be read.
 std::optional<rekordbox::TrackFiles> oneLibraryTrackFiles(const std::string &pioneerRoot, int64_t contentId);
 
