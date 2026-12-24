@@ -27,6 +27,8 @@
 //   order     a sync and a repair of one pair staged on two pages and
 //             saved together, either first: the second writes nothing, is
 //             not counted, and Undo takes back the first
+//   marked    a sync left alone because the DJ set a cue meanwhile: listed
+//             again and marked, not ticked, and Select All leaves it (#425)
 //   handles   the check before a write leaves m.db closed mid-save
 //   mixed     a known cue keeps its side; only the unknown one waits for
 //             the pick
@@ -80,6 +82,7 @@
 #include "gui/edit/save_context.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/sync_controller.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -831,6 +834,72 @@ void testOrder()
     }
 }
 
+// #425: a sync is staged, then the DJ sets a hot cue on that track in
+// rekordbox. The save leaves it alone; read again, the track is listed with
+// what the stick has now, which nobody has chosen: marked, not ticked.
+void testMarked()
+{
+    const std::string file = "beats-D-lame-48000.mp3";
+    const Stick stick = copyStick("cue_offsets_marked");
+    SyncController page;
+    analyze(page, stick);
+    const int listedBefore = page.plansModel()->planCount();
+    stageSync(page, file);
+
+    const Track before = trackOf(readRekordbox(stick), file);
+    std::vector<CuePoint> cues = before.cues;
+    assert(!hotCue(before, 6) && "a pad the track does not use");
+    cues.push_back(hot(6, std::floor(before.durationSeconds * 500.0)));
+    seabass::infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(stick.pioneer))
+        .writeCuesToAnalysisFile(before.analysisFile, cues);
+    // In life it happens elsewhere, with the stick out.
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+
+    const QVariantMap summary = saveAndWait(stick, page);
+    std::cout << "  notes \"" << summary.value("notes").toString().toStdString() << "\"\n";
+    assert(summary.value("written").toInt() == 0 && summary.value("skipped").toInt() == 1);
+
+    auto *model = page.plansModel();
+    const auto conflictIndexOf = [&] {
+        for (size_t i = 0; i < model->conflicts().size(); ++i) {
+            const auto &conflict = model->conflicts()[i];
+            if (fileNameOf(conflict.sourceA) == file || fileNameOf(conflict.sourceB) == file) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int plan = planIndexOf(page, file);
+    const int conflict = conflictIndexOf();
+    std::cout << "  read again: plan " << plan << ", decision " << conflict << "\n";
+    assert((plan >= 0 || conflict >= 0) && "listed again: rekordbox has a cue Engine lacks");
+    assert(model->planCount() >= listedBefore - 1);
+    for (int i = 0; i < model->planCount(); ++i) {
+        if (i == plan) {
+            continue;
+        }
+        assert(model->included(i) && !model->changedSinceChosen(i) && "a track nobody touched is ticked as ever");
+    }
+    if (plan >= 0) {
+        assert(model->changedSinceChosen(plan) && !model->included(plan) && "marked, and not ticked again");
+        page.setAllIncluded(true);
+        assert(!model->included(plan) && "Select All leaves it out");
+        page.stageSelected();
+        assert(!model->isStaged(plan) && model->changedSinceChosen(plan) && "so it is not staged unseen");
+        page.setIncluded(plan, true);
+        assert(model->included(plan) && !model->changedSinceChosen(plan) && "ticked by hand, it is chosen again");
+        // Discarding forgets the rest.
+        page.stageSelected();
+        assert(model->isStaged(plan));
+        model->markChangedSinceChosen(model->markKeysAt(plan));
+        sessionOf(stick)->discard();
+        assert(!model->changedSinceChosen(plan));
+    } else {
+        assert(model->conflictChangedSinceChosen(conflict) && "the decision is marked");
+    }
+    std::cout << "marked: a sync left alone is listed again, marked and not ticked OK\n";
+}
+
 // Whether this process holds `file` open: its descriptors on Linux; where
 // there are none to list, a rename, which Windows refuses on an open file.
 bool heldOpen(const fs::path &file)
@@ -1281,7 +1350,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|handles|mixed|pairing|sync|origins|origins-left-alone|origins-refused|origins-undo|origins-shift\n";
+        std::cerr << "usage: cue_offset_repair_test FIXTURE_DIR classify|repair|unknown|player|loops|order|marked|handles|mixed|pairing|sync|origins|origins-left-alone|origins-refused|origins-undo|origins-shift\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -1306,6 +1375,8 @@ int main(int argc, char **argv)
         testLoops();
     } else if (which == "order") {
         testOrder();
+    } else if (which == "marked") {
+        testMarked();
     } else if (which == "handles") {
         testHandles();
     } else if (which == "mixed") {

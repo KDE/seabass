@@ -261,5 +261,48 @@ int main(int argc, char **argv)
         std::cout << "case 7 (a removal tells the view which rows moved) OK\n";
     }
 
+    // A row the last save left alone, changed on the stick since it was
+    // chosen (#425): read again it is not ticked, and Select All leaves it
+    // out, until it is ticked on its own. Any track of the pair names it.
+    {
+        using Model = SyncPlanListModel;
+        Model marks;
+        marks.setAnalysis({rej(), loopInLoop()}, {flaschenpost()});
+        marks.setStaged(0, true, "Copy 4 hot");
+        marks.markChangedSinceChosen(marks.markKeysAt(0));
+        assert(!marks.changedSinceChosen(0) && "not while it is staged");
+        marks.setStaged(0, false, {});
+        assert(marks.changedSinceChosen(0) && !marks.changedSinceChosen(1));
+
+        // The stick read again, with the pair the other way round.
+        SyncPlan turned = plan(rej().match.trackB, rej().match.trackA);
+        marks.setAnalysis({loopInLoop(), turned}, {flaschenpost()});
+        assert(marks.included(0) && "a row nobody touched is ticked as ever");
+        assert(!marks.included(1) && marks.changedSinceChosen(1) && "the marked one is not, turned round or not");
+        assert(at(marks, 2, Model::ChangedSinceChosenRole).toBool() && !at(marks, 1, Model::ChangedSinceChosenRole).toBool()
+               && !at(marks, 0, Model::ChangedSinceChosenRole).toBool() && "and the page is told");
+        assert(marks.selectedCount() == 1);
+        marks.setAllIncluded(false);
+        marks.setAllIncluded(true);
+        assert(marks.included(0) && !marks.included(1) && "Select All leaves it out");
+
+        // Ticked by hand it is chosen again, and stays so.
+        marks.setIncluded(1, true);
+        assert(marks.included(1) && !marks.changedSinceChosen(1));
+        marks.setAnalysis({loopInLoop(), turned}, {flaschenpost()});
+        assert(marks.included(1));
+
+        // One that needs a decision now is marked as well.
+        marks.markChangedSinceChosen({"engine:e4"});
+        assert(marks.conflictChangedSinceChosen(0) && at(marks, 0, Model::ChangedSinceChosenRole).toBool());
+        marks.clearChangedSinceChosen();
+        assert(!marks.conflictChangedSinceChosen(0) && !at(marks, 0, Model::ChangedSinceChosenRole).toBool());
+
+        // The same id in another library is another track.
+        marks.markChangedSinceChosen({"onelibrary:r1"});
+        assert(!marks.changedSinceChosen(1) && marks.included(1));
+        std::cout << "case 8 (a row changed since it was chosen is not ticked again) OK\n";
+    }
+
     return 0;
 }
