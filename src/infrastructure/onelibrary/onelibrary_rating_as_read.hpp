@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,12 +61,25 @@ inline bool oneRatingOf(const OneLibraryRatingsAsRead &rows, std::optional<int64
     return true;
 }
 
+// What oneLibraryRatingsOf() could not read, for good: a save leaves
+// these ratings alone however often it is tried.
+struct OneLibraryRatingsLeftOut
+{
+    // The content table has no rating column: no file has a rating there.
+    bool noRatingColumn = false;
+    // The files whose rows are in two other spellings, as passed in.
+    std::set<std::string> twoSpellings;
+};
+
 // The ratings of `filePaths` (absolute, on the stick) in the stick's
 // exportLibrary.db, by file path, in one query over the content table,
 // read from a copy as oneLibraryContentPaths() reads. A file whose rows
 // are in two other spellings, which a write refuses, is left out: nothing
-// says which rows are its. Throws when the database cannot be read.
+// says which rows are its. A content table without a rating column gives
+// nothing. Either is said in `*leftOut`; without one, the missing column
+// throws. Throws when the database cannot be read.
 std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::string &pioneerRoot,
-                                                                   const std::vector<std::string> &filePaths);
+                                                                   const std::vector<std::string> &filePaths,
+                                                                   OneLibraryRatingsLeftOut *leftOut = nullptr);
 
 }  // namespace seabass::infrastructure::onelibrary

@@ -775,15 +775,20 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
         return;
     }
     result.oneLibrary = true;
+    infrastructure::onelibrary::OneLibraryRatingsLeftOut leftOut;
     try {
-        result.oneLibraryRatings = infrastructure::onelibrary::oneLibraryRatingsOf(pioneer, files);
-        result.oneLibraryRatingsRead = true;
+        result.oneLibraryRatings = infrastructure::onelibrary::oneLibraryRatingsOf(pioneer, files, &leftOut);
+        // No rating column: nothing was read, and the save leaves the
+        // ratings alone (nullopt to RestoreMetadataChange).
+        result.oneLibraryRatingsRead = !leftOut.noRatingColumn;
     } catch (const std::exception &) {
         // Not a failed analysis: the save leaves these ratings alone and
         // says so (RestoreMetadataChange::setOneLibraryRatingAsRead()).
-        // The rows stay ticked with no remark on purpose: nothing is
-        // written over, and such a failure is usually temporary, so the
-        // save's "choose anew" note is the right advice here.
+        // The rows stay ticked with no remark: nothing is written over,
+        // and whether the database can be read at Save is not known here.
+        // A missing rating column and a file in two other spellings are
+        // not this case: they are for good, so their rows say so below
+        // and are not ticked, as choosing anew can never help them.
         return;
     }
 
@@ -796,8 +801,9 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
     // offered again, not declined (#448). Either side
     // of a conflict that writes onto rekordbox names it too; a conflict is
     // never ticked by itself. A rating there that cannot be read already
-    // now: the save would leave it alone in both halves (Unreadable), so
-    // the row says so, and what helps instead, and is not ticked.
+    // now, or never can (no rating column, two other spellings): the save
+    // would leave it alone in both halves (Unreadable), so the row says
+    // so, and what helps instead, and is not ticked.
     const auto starsWords = [](const std::optional<int64_t> &stars) {
         return !stars ? std::string("no rating")
             : *stars == 1 ? std::string("1 star")
@@ -814,7 +820,22 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
     const std::string unreadableText =
         "OneLibrary holds a rating for this track that Seabass cannot read, so a save leaves its rating alone in "
         "rekordbox and in OneLibrary. To change it, set the rating in rekordbox and export to this stick again.";
+    // The same for a rating Seabass can never read: none of a OneLibrary
+    // that keeps no ratings, or a track it lists under two other spellings.
+    const std::string noRatingColumnText =
+        "OneLibrary on this stick keeps no ratings, so a save leaves this track's rating alone in rekordbox and in "
+        "OneLibrary. To change it, set the rating in rekordbox and export to this stick again.";
+    const std::string twoSpellingsText =
+        "OneLibrary lists this track under two other spellings of its file name, so Seabass cannot tell which "
+        "rating is its, and a save leaves its rating alone in rekordbox and in OneLibrary. To change it, set the "
+        "rating in rekordbox and export to this stick again.";
     const auto oneLibraryOtherwise = [&](const MetadataEdit &m) -> std::optional<Otherwise> {
+        if (leftOut.noRatingColumn) {
+            return Otherwise{noRatingColumnText, false, true};
+        }
+        if (leftOut.twoSpellings.count(m.rekordbox.filePath) != 0) {
+            return Otherwise{twoSpellingsText, false, true};
+        }
         const auto found = result.oneLibraryRatings.find(m.rekordbox.filePath);
         if (found == result.oneLibraryRatings.end() || found->second.empty()) {
             return std::nullopt;

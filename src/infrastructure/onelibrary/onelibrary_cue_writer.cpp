@@ -1916,7 +1916,8 @@ OneLibraryRatingAsRead ratingAsReadFrom(int64_t contentId, SqlCipherStatement &r
 }  // namespace
 
 std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::string &pioneerRoot,
-                                                                   const std::vector<std::string> &filePaths)
+                                                                   const std::vector<std::string> &filePaths,
+                                                                   OneLibraryRatingsLeftOut *leftOut)
 {
     std::map<std::string, OneLibraryRatingsAsRead> found;
     if (filePaths.empty()) {
@@ -1926,6 +1927,19 @@ std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::st
     SqlCipherLibrary lib;
     SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
     opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    if (leftOut) {
+        // No rating column: no rating to read, now or at Save, rather than
+        // a failing SELECT taken for a passing fault.
+        bool hasRating = false;
+        SqlCipherStatement columns(opened, "PRAGMA table_info(content)");
+        while (columns.step()) {
+            hasRating = hasRating || columns.columnText(1) == "rating";
+        }
+        if (!hasRating) {
+            leftOut->noRatingColumn = true;
+            return found;
+        }
+    }
     struct Stored
     {
         std::string path;
@@ -1980,6 +1994,8 @@ std::map<std::string, OneLibraryRatingsAsRead> oneLibraryRatingsOf(const std::st
         }
         if (!twoSpellings) {
             found.emplace(filePath, std::move(ratings));
+        } else if (leftOut) {
+            leftOut->twoSpellings.insert(filePath);
         }
     }
     return found;

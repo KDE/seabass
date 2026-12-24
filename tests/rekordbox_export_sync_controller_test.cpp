@@ -3182,6 +3182,12 @@ void testSlashNameCreate(const fs::path &fixture)
 //         alone, "no longer lists it";
 //       RowsNew: OneLibrary listed the file nowhere when read, and does at
 //         Save: left alone, "lists it now";
+//       NoRatingColumn: OneLibrary's content table has no rating column:
+//         the row says the save leaves the rating alone and what helps
+//         instead, and is not ticked (choosing anew cannot help); ticked,
+//         it is left alone in both halves;
+//       TwoSpellings: OneLibrary lists the file under two other spellings,
+//         which a write refuses: the same;
 //       Offered: that "keep Engine's" answered and remembered before, so the
 //         export's 4 stars get Engine's 3 back, but OneLibrary has 2: the
 //         row is unticked by Seabass, and a save of another track's rating
@@ -3195,7 +3201,8 @@ void testSlashNameCreate(const fs::path &fixture)
 //     (testOneLibraryRatingSinceRead; argv[2] "rating" runs them alone, or
 //     argv[3] names one.)
 enum class RatingSince { Changed, Same, Unreadable, NoOneLibrary, NullToZero, ListedTwice, RowAdded, KnownBefore,
-                         PdbFails, Remembered, Disagree, RowGone, RowsNew, Offered, UnreadableBefore };
+                         PdbFails, Remembered, Disagree, RowGone, RowsNew, Offered, UnreadableBefore,
+                         NoRatingColumn, TwoSpellings };
 
 const std::map<RatingSince, std::string> &ratingSinceNames()
 {
@@ -3207,7 +3214,8 @@ const std::map<RatingSince, std::string> &ratingSinceNames()
         {RatingSince::PdbFails, "pdbfails"},       {RatingSince::Remembered, "remembered"},
         {RatingSince::Disagree, "disagree"},       {RatingSince::RowGone, "rowgone"},
         {RatingSince::RowsNew, "rowsnew"},         {RatingSince::Offered, "offered"},
-        {RatingSince::UnreadableBefore, "unreadablebefore"}};
+        {RatingSince::UnreadableBefore, "unreadablebefore"}, {RatingSince::NoRatingColumn, "noratingcolumn"},
+        {RatingSince::TwoSpellings, "twospellings"}};
     return names;
 }
 
@@ -3401,6 +3409,20 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
             testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 2 WHERE content_id = " + inOneLibrary);
         }
     }
+    if (since == RatingSince::NoRatingColumn) {
+        testing::execOnOneLibrary(stickRoot, "ALTER TABLE content DROP COLUMN rating");
+    }
+    if (since == RatingSince::TwoSpellings) {
+        // The file's row in upper case and a copy in lower case: both
+        // fold to the file, neither is its spelling.
+        const std::string copy = testing::copyOneLibraryRow(stickRoot, inOneLibrary);
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET path = upper(path) WHERE content_id = " + inOneLibrary);
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET path = lower(path) WHERE content_id = " + copy);
+        seabass::infrastructure::onelibrary::OneLibraryRatingsLeftOut leftOut;
+        const auto rows = ol::oneLibraryRatingsOf(pioneer, {track.filePath}, &leftOut);
+        assert(rows.count(track.filePath) == 0 && leftOut.twoSpellings.count(track.filePath) == 1
+               && "the file is listed under two other spellings");
+    }
     if (since == RatingSince::RowsNew) {
         testing::execOnOneLibrary(stickRoot, "UPDATE content SET path = path || '.elsewhere' WHERE content_id = "
                                                  + inOneLibrary);
@@ -3477,6 +3499,19 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
             assert(!shown.included && "rows that disagree are not written over by themselves");
         } else if (since == RatingSince::UnreadableBefore) {
             assert(reason.find(unreadableRemark) != std::string::npos);
+            assert(!shown.included && "a rating the save leaves alone is not ticked");
+        } else if (since == RatingSince::NoRatingColumn) {
+            assert(reason.find("OneLibrary on this stick keeps no ratings, so a save leaves this track's rating alone "
+                               "in rekordbox and in OneLibrary. To change it, set the rating in rekordbox and export "
+                               "to this stick again.")
+                   != std::string::npos);
+            assert(!shown.included && "a rating the save leaves alone is not ticked");
+        } else if (since == RatingSince::TwoSpellings) {
+            assert(reason.find("OneLibrary lists this track under two other spellings of its file name, so Seabass "
+                               "cannot tell which rating is its, and a save leaves its rating alone in rekordbox and "
+                               "in OneLibrary. To change it, set the rating in rekordbox and export to this stick "
+                               "again.")
+                   != std::string::npos);
             assert(!shown.included && "a rating the save leaves alone is not ticked");
         } else {
             assert(reason.find("OneLibrary has") == std::string::npos);
@@ -3619,6 +3654,12 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
                               + again));
         assert(oneLibraryRating().rating == 0 && "the row it lists now is not written");
         assert(!pdbRating());
+        break;
+    case RatingSince::NoRatingColumn:
+    case RatingSince::TwoSpellings:
+        // Ticked anyway: left alone in both halves, as the row said.
+        assert(notes.contains(title + QStringLiteral(" was left alone:")));
+        assert(!pdbRating() && "export.pdb is left as it was");
         break;
     case RatingSince::Offered:
         assert(false && "Offered ends before Save");
