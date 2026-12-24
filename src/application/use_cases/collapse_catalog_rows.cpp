@@ -5,10 +5,15 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
+#include <utility>
 
 #include "application/path_key.hpp"
 #include "domain/local_restore.hpp"
+#include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
 {
@@ -96,7 +101,97 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     }
 }
 
+// The file a spelling stands for among the spellings of one path key, and
+// whether it could not be told apart from another one.
+struct SpelledFile
+{
+    std::size_t file = 0;
+    bool unsure = false;
+};
+
+// The key ignores letter case and the composed form of accents, so a
+// case-sensitive or exFAT stick can hold two files under one key (#432).
+std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings,
+                                        infrastructure::paths::FolderNames &folders)
+{
+    std::vector<SpelledFile> told(spellings.size());
+    std::vector<std::size_t> opening;  // one spelling for each file that opens
+    std::vector<std::size_t> opensNothing;
+    bool unlooked = false;
+    std::size_t files = 0;
+    for (std::size_t i = 0; i < spellings.size(); ++i) {
+        infrastructure::Looked looked;
+        try {
+            looked = infrastructure::lookAt(pathFromUtf8(spellings[i]));
+        } catch (const std::exception &) {
+            looked.presence = infrastructure::Presence::CannotTell;
+        }
+        if (looked.notThere()) {
+            opensNothing.push_back(i);
+            continue;
+        }
+        if (looked.cannotTell()) {
+            told[i] = {files++, true};
+            unlooked = true;
+            continue;
+        }
+        bool unsure = false;
+        const auto same = std::find_if(opening.begin(), opening.end(), [&](std::size_t other) {
+            const auto answer = infrastructure::paths::sameFileOnStick(spellings[other], spellings[i], folders);
+            if (!answer) {
+                unsure = true;
+                told[other].unsure = true;
+            }
+            return answer == std::optional<bool>(true);
+        });
+        if (same != opening.end()) {
+            told[i] = {told[*same].file, unsure};
+        } else {
+            told[i] = {files++, unsure};
+            opening.push_back(i);
+        }
+    }
+    // A spelling that opens nothing is no second file to take a row from: it
+    // goes with the only file there is, or with the others that open nothing.
+    // Beside two files, which one it means is not known.
+    for (const std::size_t i : opensNothing) {
+        if (opening.size() == 1 && !unlooked) {
+            told[i] = {told[opening.front()].file, false};
+        } else if (opening.empty() && !unlooked) {
+            told[i] = {files, false};
+        } else {
+            told[i] = {files++, true};
+        }
+    }
+    return told;
+}
+
+std::size_t alikeAt(const std::vector<std::string> &spellings, const std::string &path)
+{
+    const auto found = std::find_if(spellings.begin(), spellings.end(), [&path](const std::string &spelling) {
+        return infrastructure::paths::spelledAlike(spelling, path);
+    });
+    return static_cast<std::size_t>(found - spellings.begin());
+}
+
 }  // namespace
+
+std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellings, const std::string &path)
+{
+    if (spellings.size() == 1) {
+        return 0;
+    }
+    if (const std::size_t alike = alikeAt(spellings, path); alike < spellings.size()) {
+        return alike;
+    }
+    infrastructure::paths::FolderNames folders;
+    for (std::size_t i = 0; i < spellings.size(); ++i) {
+        if (infrastructure::paths::sameFileOnStick(spellings[i], path, folders) == std::optional<bool>(true)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
 
 std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Track> rows)
 {
@@ -111,28 +206,74 @@ std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Trac
 
 std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> &rows)
 {
-    std::vector<domain::Track> files;
-    files.reserve(rows.size());
-    std::map<std::string, size_t> byPath;  // path key -> index into files
-
-    for (const auto &row : rows) {
-        const std::string key = normalizedPathKey(row.filePath);
+    // The rows of one path key, and where each of its files went.
+    struct Keyed
+    {
+        std::vector<std::string> spellings;
+        std::vector<SpelledFile> told;
+        std::vector<std::size_t> at;  // index into files, per file of the key
+    };
+    constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::vector<Keyed> keyed;
+    std::map<std::string, std::size_t> byPath;  // path key -> index into keyed
+    std::vector<std::size_t> keyOf(rows.size(), none);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
         // No path, or a streaming row whose path names a cache on
         // another machine: nothing to establish sameness with, so it
         // stands alone rather than being folded into anything.
-        if (key.empty() || !row.streamingSource.empty()) {
+        if (!rows[i].streamingSource.empty()) {
+            continue;
+        }
+        const std::string key = normalizedPathKey(rows[i].filePath);
+        if (key.empty()) {
+            continue;
+        }
+        const auto [it, inserted] = byPath.emplace(key, keyed.size());
+        if (inserted) {
+            keyed.emplace_back();
+        }
+        keyOf[i] = it->second;
+        std::vector<std::string> &seen = keyed[it->second].spellings;
+        if (alikeAt(seen, rows[i].filePath) == seen.size()) {
+            seen.push_back(rows[i].filePath);
+        }
+    }
+    // The stick is asked only where a key is spelled more than one way.
+    infrastructure::paths::FolderNames folders;
+    for (Keyed &group : keyed) {
+        if (group.spellings.size() > 1) {
+            group.told = tellFilesApart(group.spellings, folders);
+        }
+    }
+
+    std::vector<domain::Track> files;
+    files.reserve(rows.size());
+
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const domain::Track &row = rows[i];
+        if (keyOf[i] == none) {
             files.push_back(row);
             continue;
         }
 
-        auto [it, inserted] = byPath.emplace(key, files.size());
-        if (inserted) {
+        Keyed &group = keyed[keyOf[i]];
+        SpelledFile spelled;
+        if (!group.told.empty()) {
+            spelled = group.told[alikeAt(group.spellings, row.filePath)];
+        }
+        if (group.at.size() <= spelled.file) {
+            group.at.resize(spelled.file + 1, none);
+        }
+        if (group.at[spelled.file] == none) {
+            group.at[spelled.file] = files.size();
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged});
+            files.back().spellingUnsure = spelled.unsure;
             continue;
         }
-        domain::Track &existing = files[it->second];
+        domain::Track &existing = files[group.at[spelled.file]];
+        existing.spellingUnsure = existing.spellingUnsure || spelled.unsure;
         // Its own cues travel with it: Track::cues below becomes the
         // union, and a per-catalog write needs the difference between
         // the two.

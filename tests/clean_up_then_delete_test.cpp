@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -49,6 +50,7 @@
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 // Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
 #include <sqlite3.h>
@@ -250,6 +252,194 @@ std::set<std::string> listed(CleanupController &controller, const fs::path &stic
         paths.insert(pathToUtf8(file.lexically_relative(stick).generic_u8string()));
     }
     return paths;
+}
+
+// The fixture laid out at `stick`, and one of its tracks that all three
+// catalogs list, its file planted.
+seabass::domain::Track stickWithOneTrack(const fs::path &stick)
+{
+    namespace infra = seabass::infrastructure;
+    fs::create_directories(stick);
+    const fs::path fixture = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs";
+    std::error_code ec;
+    seabass::testing::copyPioneerFixture(fixture / "rekordbox", stick / "PIONEER", ec);
+    if (ec) {
+        fail("could not copy the fixture: " + ec.message());
+    }
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    infra::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    for (const auto &track : seabass::application::ScanLibrary(rekordbox).execute()) {
+        const fs::path file = pathFromUtf8(track.filePath);
+        if (!track.title.empty() && !track.artist.empty() && track.durationSeconds > 0 && file.extension() == ".mp3") {
+            plant(file, 4000000);
+            if (catalogsNaming(stick, file) == "roe") {
+                return track;
+            }
+        }
+    }
+    fail("the fixture has no track in all three catalogs");
+}
+
+// Two files whose paths differ only in letter case, which a case-sensitive or
+// exFAT stick can hold (#432). export.pdb lists the one that is a copy of a
+// track; Device Library Plus lists the other, a track of its own, which
+// export.pdb may list too. From the scan to Save: only the copy goes.
+void otherSpellingStays(const fs::path &scratch, bool deviceLibraryListsBoth)
+{
+    namespace infra = seabass::infrastructure;
+    const std::string what = deviceLibraryListsBoth ? "export.pdb lists both spellings" : "export.pdb lists one spelling";
+    const fs::path stick = fs::canonical(scratch) / (deviceLibraryListsBoth ? "STICK-both" : "STICK-one");
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path engineDir = stick / "Engine Library";
+    const std::string copyName = "second copy.mp3";
+    const std::string otherName = "Second Copy.mp3";
+    const std::string standInName = "Second Copz.mp3";
+    const fs::path folder = stick / "Contents" / "spellings";
+    const fs::path copy = folder / copyName;
+    const fs::path other = folder / otherName;
+    plant(copy, 4000000);
+    if (fs::exists(other)) {
+        std::cout << "SKIPPED on a disk that ignores letter case: " << what << std::endl;
+        return;
+    }
+    plant(other, 4000000);
+    {
+        infra::rekordbox::PdbRowWriter pdb(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        infra::rekordbox::PdbRowWriter::NewTrack row;
+        row.pathOnStick = "/Contents/spellings/" + copyName;
+        row.title = original.title;
+        row.artist = original.artist;
+        row.durationSeconds = static_cast<int>(original.durationSeconds);
+        row.fileSizeBytes = 4000000;
+        row.date = "2026-12-24";
+        pdb.addTrack(row);
+        // The writer takes no second name that differs only in case, so the
+        // row goes in under a stand-in of the same length, patched below.
+        if (deviceLibraryListsBoth) {
+            row.pathOnStick = "/Contents/spellings/" + standInName;
+            row.title = "Another track";
+            pdb.addTrack(row);
+        }
+        if (!pdb.commit()) {
+            fail("export.pdb was not written: " + pdb.commitRefusal());
+        }
+        infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(pioneer));
+        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+        plus.filePath = pathToUtf8(other);
+        plus.title = "Another track";
+        plus.artist = original.artist;
+        plus.lengthSeconds = static_cast<int>(original.durationSeconds);
+        plus.fileSizeBytes = 4000000;
+        plus.date = "2026-12-24";
+        oneLibrary.addTrack(plus);
+    }
+    if (deviceLibraryListsBoth) {
+        const fs::path exportPdb = pioneer / "rekordbox" / "export.pdb";
+        std::ifstream in(exportPdb, std::ios::binary);
+        std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        in.close();
+        std::size_t patched = 0;
+        for (auto at = bytes.find(standInName); at != std::string::npos; at = bytes.find(standInName, at)) {
+            bytes.replace(at, otherName.size(), otherName);
+            ++patched;
+        }
+        if (patched == 0) {
+            fail(what + ": the stand-in name is not in export.pdb");
+        }
+        std::ofstream(exportPdb, std::ios::binary | std::ios::trunc) << bytes;
+    }
+    const std::string otherBefore = deviceLibraryListsBoth ? "ro" : "o";
+    if (catalogsNaming(stick, other) != otherBefore || catalogsNaming(stick, copy) != "r") {
+        fail(what + ": the rows are not as planted: \"" + catalogsNaming(stick, other) + "\", \""
+             + catalogsNaming(stick, copy) + "\"");
+    }
+
+    // Act
+    auto *registry = EditSessionRegistry::instance();
+    const QString libraryId = registry->libraryIdForPath(pathToQString(pioneer));
+    auto *session = registry->openSession(libraryId, QStringLiteral("STICK"), pathToQString(pioneer),
+                                          pathToQString(engineDir));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    const auto &plans = controller.plansModel()->plans();
+    if (plans.size() != 1 || plans[0].toRemove.size() != 1) {
+        fail(what + ": expected the one group with one copy, got " + std::to_string(plans.size()) + " "
+             + controller.errorMessage().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    session->save();
+    const QVariantMap cleaned = waitForSave(saved);
+    waitIdle(controller);
+
+    // Assert
+    if (!cleaned.value("error").toString().isEmpty()) {
+        fail(what + ": Clean Up's save: " + cleaned.value("error").toString().toStdString());
+    }
+    if (catalogsNaming(stick, other) != otherBefore) {
+        fail(what + ": the other file lost a row, named by \"" + catalogsNaming(stick, other) + "\"");
+    }
+    if (!catalogsNaming(stick, copy).empty() || catalogsNaming(stick, pathFromUtf8(original.filePath)) != "roe") {
+        fail(what + ": the copy's row did not go, or the kept file lost one");
+    }
+    expectSame(listed(controller, stick), {"Contents/spellings/" + copyName}, what + ": waiting to be deleted");
+    registry->closeSession(libraryId);
+    std::cout << "a file spelled like the removed copy keeps its rows, " << what << " OK\n";
+}
+
+// A copy listed under two spellings, one of which cannot be looked at:
+// whether they are one file cannot be told, so Clean Up offers nothing (#432).
+void unsureSpellingNotOffered(const fs::path &scratch)
+{
+    namespace infra = seabass::infrastructure;
+    const fs::path stick = fs::canonical(scratch) / "STICK-unsure";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path copy = stick / "Contents" / "spellings" / "second copy.mp3";
+    const fs::path other = stick / "Contents" / "spellings" / "Second Copy.mp3";
+    // The rows are written while both files are there.
+    plant(copy, 4000000);
+    plant(other, 4000000);
+    {
+        infra::rekordbox::PdbRowWriter pdb(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        infra::rekordbox::PdbRowWriter::NewTrack row;
+        row.pathOnStick = "/Contents/spellings/second copy.mp3";
+        row.title = original.title;
+        row.artist = original.artist;
+        row.durationSeconds = static_cast<int>(original.durationSeconds);
+        row.fileSizeBytes = 4000000;
+        row.date = "2026-12-24";
+        pdb.addTrack(row);
+        if (!pdb.commit()) {
+            fail("export.pdb was not written: " + pdb.commitRefusal());
+        }
+        infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(pioneer));
+        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+        plus.filePath = pathToUtf8(other);
+        plus.title = original.title;
+        plus.artist = original.artist;
+        plus.lengthSeconds = static_cast<int>(original.durationSeconds);
+        plus.fileSizeBytes = 4000000;
+        plus.date = "2026-12-24";
+        oneLibrary.addTrack(plus);
+    }
+    fs::remove(other);
+    if (!seabass::testing::makeUnlookable(copy)) {
+        return;
+    }
+
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (!controller.errorMessage().isEmpty() || !controller.plansModel()->plans().empty()) {
+        fail("a group whose files cannot be told apart is offered: "
+             + std::to_string(controller.plansModel()->plans().size()) + " "
+             + controller.errorMessage().toStdString());
+    }
+    std::cout << "a group whose files cannot be told apart is not offered OK\n";
 }
 
 }  // namespace
@@ -515,5 +705,9 @@ int main(int argc, char **argv)
     std::cout << "Undo Last Save: the deleted files stay deleted and unlisted OK\n";
 
     registry->closeSession(libraryId);
+
+    otherSpellingStays(scratch, false);
+    otherSpellingStays(scratch, true);
+    unsureSpellingNotOffered(scratch);
     return EXIT_SUCCESS;
 }

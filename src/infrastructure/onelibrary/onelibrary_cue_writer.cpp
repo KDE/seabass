@@ -1636,9 +1636,9 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
     const std::string stored = storedPathOf(doomedIds.front()).value_or(std::string());
     if (stored != doomedContentPath) {
         const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored));
-        std::error_code ec;
+        paths::FolderNames folders;
         if (!lookAt(named).notThere()
-            && !(std::filesystem::equivalent(longPathSafe(named), longPathSafe(pathFromUtf8(doomedFilePath)), ec) && !ec)) {
+            && paths::sameFileOnStick(pathToUtf8(named), doomedFilePath, folders) != std::optional<bool>(true)) {
             throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
                                        + doomedContentPath + "; " + stored + " is another file");
         }

@@ -234,6 +234,10 @@ struct Track
     // The row names a file but its path could not be read, so filePath is
     // empty. No file may be deleted as unneeded while such a row exists.
     bool pathUnread = false;
+    // Set by collapseCatalogRows(): another row spells this path differently,
+    // and whether both mean one file could not be told. Neither may be
+    // removed as a copy of the other.
+    bool spellingUnsure = false;
     // The analysis file the row names for its cues (.EXT) is not there: no
     // cues to read, and none can be written.
     bool cueFileMissing = false;

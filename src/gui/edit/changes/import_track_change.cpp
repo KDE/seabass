@@ -22,6 +22,7 @@
 
 #include "domain/import_field_checks.hpp"
 #include "application/path_key.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "application/ports/analysis_writer.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
@@ -1094,7 +1095,15 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         if (found == tracks.byFile.end()) {
             return false;
         }
-        stickSource = found->second;
+        std::vector<std::string> spellings;
+        for (const auto &entry : found->second) {
+            spellings.push_back(entry.first);
+        }
+        const auto named = application::spellingNamed(spellings, source);
+        if (!named) {
+            return false;
+        }
+        stickSource = found->second[*named].second;
         track = stickSource->fieldsOver(m_asTagged.value_or(m_track));
         coverReader = moment->coverReader;
         if (!stickSource->artworkFile.empty() && moment->pictureReader) {

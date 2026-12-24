@@ -6,6 +6,8 @@
 // one. Everything here is a case where confusing the two would have made
 // a real stick's cleanup wrong.
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -13,6 +15,9 @@
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/duplicate_cue_consolidation.hpp"
 #include "domain/track_scope.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass;
 using seabass::application::collapseCatalogRows;
@@ -432,6 +437,63 @@ int main()
         assert(files[0].datCuesFile == (sameFile ? one.analysisFile : std::string()));
     }
     std::cout << "case 20 (a .DAT list only of the file the folded track names) OK\n";
+
+    // Two files under one path key, which a case-sensitive or exFAT stick
+    // can hold, stay two (#432).
+    {
+        const auto folder = testing::scratchRoot() / "seabass_collapse_spellings";
+        std::filesystem::remove_all(folder);
+        std::filesystem::create_directories(folder);
+        const auto plant = [&folder](const char *name) { std::ofstream(folder / name) << 'a'; };
+        const std::string lower = pathToUtf8(folder / "a.mp3");
+        const std::string upper = pathToUtf8(folder / "A.mp3");
+        const std::string mixed = pathToUtf8(folder / "a.MP3");
+        plant("a.mp3");
+        const bool ignoresCase = std::filesystem::exists(pathFromUtf8(upper));
+
+        // One file, one spelling of which may open nothing.
+        auto files = collapseCatalogRows({row("rekordbox", "11", lower, "Sorry", 200.0, 256),
+                                          row("onelibrary", "33", upper, "Sorry", 200.0, 256)});
+        assert(files.size() == 1 && files[0].catalogRows.size() == 2 && !files[0].spellingUnsure);
+        std::cout << "one file spelled two ways stays one OK\n";
+
+        if (ignoresCase) {
+            std::cout << "SKIPPED on a disk that ignores letter case: two files under one key\n";
+        } else {
+            plant("A.mp3");
+            const std::vector<Track> rows = {row("rekordbox", "11", lower, "Sorry", 200.0, 256),
+                                             row("onelibrary", "33", upper, "Sorry", 200.0, 256),
+                                             row("engine", "22", lower, "Sorry", 200.0, 0)};
+            files = collapseCatalogRows(rows);
+            assert(files.size() == 2);
+            assert(files[0].catalogRows.size() == 2 && listsRow(files[0], "rekordbox", "11")
+                   && listsRow(files[0], "engine", "22") && !files[0].spellingUnsure);
+            assert(files[1].catalogRows.size() == 1 && listsRow(files[1], "onelibrary", "33")
+                   && !files[1].spellingUnsure);
+            std::cout << "two files under one key stay two OK\n";
+
+            // A third spelling opening neither: which one it means is not known.
+            auto three = rows;
+            three.push_back(row("engine", "23", mixed, "Sorry", 200.0, 0));
+            files = collapseCatalogRows(three);
+            assert(files.size() == 3 && files[2].spellingUnsure && !files[0].spellingUnsure);
+            std::cout << "a spelling that opens neither of two files stays apart, unsure OK\n";
+
+            assert(application::spellingNamed({lower, upper}, upper) == std::optional<std::size_t>(1));
+            assert(!application::spellingNamed({lower, upper}, mixed));
+            std::cout << "a path names the file spelled like it OK\n";
+        }
+
+        // A path that cannot be looked at is never taken for the other one.
+        const auto loop = folder / "loop.mp3";
+        if (testing::makeUnlookable(loop)) {
+            files = collapseCatalogRows({row("rekordbox", "11", pathToUtf8(loop), "Sorry", 200.0, 256),
+                                         row("onelibrary", "33", pathToUtf8(folder / "LOOP.mp3"), "Sorry", 200.0, 256)});
+            assert(files.size() == 2 && files[0].spellingUnsure && files[1].spellingUnsure);
+            std::cout << "paths that cannot be looked at stay apart, unsure OK\n";
+        }
+        std::filesystem::remove_all(folder);
+    }
 
     return 0;
 }

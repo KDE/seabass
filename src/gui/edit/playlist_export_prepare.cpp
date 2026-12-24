@@ -661,7 +661,8 @@ StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::v
         return tracks;
     }
     for (const domain::Track &track : application::collapseCatalogRows(allRows(read.catalogs))) {
-        tracks.byFile.emplace(application::normalizedPathKey(track.filePath), stickSourceOf(track, pioneerRoot, enginePath));
+        tracks.byFile[application::normalizedPathKey(track.filePath)].emplace_back(
+            track.filePath, stickSourceOf(track, pioneerRoot, enginePath));
     }
     return tracks;
 }
@@ -843,9 +844,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
 
     const std::vector<domain::Track> sourceTracks = application::collapseCatalogRows(allRows(source.catalogs));
     const std::vector<domain::Track> targetTracks = application::collapseCatalogRows(allRows(target.catalogs));
-    std::map<std::string, std::size_t> sourceByKey;
+    // Two files can share a path key (#432), so a key holds each of its own.
+    std::map<std::string, std::vector<std::size_t>> sourceByKey;
     for (std::size_t i = 0; i < sourceTracks.size(); ++i) {
-        sourceByKey.emplace(application::normalizedPathKey(sourceTracks[i].filePath), i);
+        sourceByKey[application::normalizedPathKey(sourceTracks[i].filePath)].push_back(i);
     }
     // One entry per track, a repeat left out: a playlist holds a track
     // once on B as every import puts it there.
@@ -853,8 +855,16 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     std::set<std::size_t> seen;
     for (const auto &[position, file] : ordered) {
         const auto found = sourceByKey.find(application::normalizedPathKey(file));
-        if (found != sourceByKey.end() && seen.insert(found->second).second) {
-            inPlaylist.push_back(sourceTracks[found->second]);
+        if (found == sourceByKey.end()) {
+            continue;
+        }
+        std::vector<std::string> spellings;
+        for (const std::size_t i : found->second) {
+            spellings.push_back(sourceTracks[i].filePath);
+        }
+        const auto named = application::spellingNamed(spellings, file);
+        if (named && seen.insert(found->second[*named]).second) {
+            inPlaylist.push_back(sourceTracks[found->second[*named]]);
         }
     }
 

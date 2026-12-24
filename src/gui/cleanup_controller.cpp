@@ -965,6 +965,17 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                 result.unreadPaths.push_back(*noPath);
                 continue;
             }
+            // Nor a group with a file that may be another of its members
+            // under a different spelling: removing it could remove the
+            // one that is kept (#432).
+            const auto unsure = std::find_if(group.tracks.begin(), group.tracks.end(),
+                                             [](const domain::Track &t) { return t.spellingUnsure; });
+            if (unsure != group.tracks.end()) {
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(unsure->title) << "("
+                                  << QString::fromStdString(unsure->artist) << "): could not tell whether"
+                                  << QString::fromStdString(unsure->filePath) << "is a file of its own";
+                continue;
+            }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
             if (plan.toRemove.empty()) {
                 continue;

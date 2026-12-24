@@ -4,9 +4,10 @@
 
 #pragma once
 
-#include <vector>
-
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "application/use_cases/find_unreferenced_files.hpp"
 #include "domain/track.hpp"
@@ -16,6 +17,14 @@ namespace seabass::application
 
 // Turns rows into files: one Track per distinct file path, with every
 // format's row for it recorded in Track::catalogRows.
+//
+// Rows whose paths share a normalizedPathKey() but are spelled differently
+// are folded only while the stick does not say they are two files (#432):
+// folded, a removal of one took the other's rows. A spelling that opens
+// nothing goes with the only file there is under that key. Where it cannot
+// be told (the folders cannot say, a path cannot be looked at, or a spelling
+// opens nothing beside two files), the rows stay apart and each of them has
+// Track::spellingUnsure set.
 //
 // DeviceLibrary, OneLibrary and Engine are one library written three
 // times, for three hardware products, and are meant to list the same
@@ -79,6 +88,11 @@ namespace seabass::application
 // matches a file on any of its rows, so a playlist or a selection that
 // names the track in one format still selects the file.
 std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> &rows);
+
+// Which of `spellings`, the paths of the files sharing one key, `path`
+// names: the only one, the one spelled like it, else the one the stick says
+// it is. nullopt when none of these says.
+std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellings, const std::string &path);
 
 // collapseCatalogRows() for Metadata Backup and Restore and for Clean Up:
 // the same fold with OneLibrary's rating and comment left out, as they

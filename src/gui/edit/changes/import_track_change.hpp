@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -389,10 +390,11 @@ struct StickSourceMoment
     // the libraries give them, taken before the first read too.
     std::map<std::string, std::string> analysisFiles;
     // The tracks there now, by application::normalizedPathKey() of their
-    // file; or why the stick's libraries cannot be read. Never cached.
+    // file, each with that file's path (two files can share a key, #432);
+    // or why the stick's libraries cannot be read. Never cached.
     struct Tracks
     {
-        std::map<std::string, StickTrackSource> byFile;
+        std::map<std::string, std::vector<std::pair<std::string, StickTrackSource>>> byFile;
         std::string error;
     };
     std::function<Tracks(const application::CancellationToken &)> readAgain;
