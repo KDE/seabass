@@ -136,11 +136,13 @@ domain::TrackAnalysis readTrackAnalysis(AnlzByteSource &anlzSource, const std::s
     }
     if (threeBandOverview) {
         try {
+            bool damaged = false;
             if (auto threeBand = threeBandOverviewOf(anlzSource, analyzePath); !threeBand.empty()) {
                 analysis.waveform = std::move(threeBand);
                 analysis.waveformLook = domain::WaveformLook::RekordboxThreeBand;
-            } else if (analysis.complete && anlzSource.read(anlzSiblingRelativePath(analyzePath, ".2EX"))) {
-                // There, without the overview it is read for.
+            } else if (analysis.complete
+                       && (anlzSource.read(anlzSiblingRelativePath(analyzePath, ".2EX"), &damaged) || damaged)) {
+                // There, without the overview it is read for, or not readable.
                 analysis.complete = false;
             }
         } catch (const std::exception &) {
