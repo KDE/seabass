@@ -6938,7 +6938,9 @@ endif()
     if(NOT WIN32)
         target_link_libraries(onelibrary_cue_bank_links_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    add_test(NAME onelibrary_cue_bank_links_writer COMMAND onelibrary_cue_bank_links_test writer)
+    foreach(_case IN ITEMS writer memory microseconds swapped two-rows)
+        add_test(NAME onelibrary_cue_bank_links_${_case} COMMAND onelibrary_cue_bank_links_test ${_case})
+    endforeach()
     add_test(NAME onelibrary_cue_bank_links_save COMMAND onelibrary_cue_bank_links_test save
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 

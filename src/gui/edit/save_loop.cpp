@@ -615,15 +615,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
         // A cue a OneLibrary write removed while a hot cue bank list held
         // it took its bank links along (#452): said in the summary, the
-        // detail in the log. A change that went back took nothing out.
+        // detail in the log. A change that went back took nothing out,
+        // the one skipped over a damaged row included (it was rolled back,
+        // though its outcome is ok).
         const QStringList bankLinksDropped = ctx.takeOneLibraryBankLinksDropped();
-        if (!bankLinksDropped.isEmpty() && outcome.ok) {
+        if (!bankLinksDropped.isEmpty() && outcome.ok && !damagedRowSkipped) {
             for (const QString &detail : bankLinksDropped) {
                 ctx.log().record("save: \"" + change->description().toStdString()
                                  + "\" removed a cue from a hot cue bank in Device Library Plus: " + detail.toStdString());
             }
-            ctx.addSummaryNote(QStringLiteral("Removed from a hot cue bank in Device Library Plus: %1 (%2)")
-                                   .arg(change->description(), bankLinksDropped.join(QStringLiteral("; "))));
+            ctx.addSummaryNote(QStringLiteral("%1: the hot cue banks in Device Library Plus no longer hold %2, removed or "
+                                              "moved by this save. Add it to a bank again in rekordbox to keep it there.")
+                                   .arg(change->description(), bankLinksDropped.join(QStringLiteral(", "))));
         }
         if (!outcome.ok) {
             result.failedId = change->id();

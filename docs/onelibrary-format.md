@@ -266,5 +266,23 @@ It now writes a loop as `isActiveLoop = 1` with its out point in
 loop survives a OneLibrary round trip. A cue that keeps its slot and
 position also keeps the `colorTableIndex` the stick had for it; the
 domain model carries no OneLibrary colour, and a rewrite used to reset
-every cue to colour 0. Bank membership (`hotCueBankList_cue`) is still
-dropped on rewrite.
+every cue to colour 0.
+
+## Cue rows keep their cue_id (#452, 2026-12-24)
+
+`hotCueBankList_cue` names a cue by its `cue_id`, so the old rewrite
+(delete every row, insert again) took the track out of every hot cue
+bank on each save. A rewrite now writes a cue over the row it was, in
+place, and inserts only cues with no row; a row no cue takes is deleted
+with its bank links, and the save's summary says so. A cue keeps its row
+when (in this order) a row of its kind is at the same moment (under
+1 ms, so a table holding microseconds pairs with whole milliseconds); a
+hot cue row of another slot is at that moment (the bank follows the
+moment, so swapped pads keep their banks on their cues); its slot's one
+row's moment is gone (the pad set again); the move list names the
+memory cue's old place; or the memory cues left pair in order, each pair
+under 60 ms apart. New rows go in before old ones are deleted, so none
+takes a cue_id going away. A kept row whose start, end or loop flag
+changes gets the place columns this table has besides `inUsec`/`outUsec`
+(the frame and block columns, `beatLoopNumerator`/`beatLoopDenominator`)
+reset to NULL, as a new row has them.

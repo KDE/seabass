@@ -384,8 +384,8 @@ public:
     // A cue write keeps the cue_id of every cue it writes over in place,
     // and so the hot cue bank lists holding it (#452). A cue that goes
     // while a bank list holds it takes its links along, and that is said:
-    // recorded here, one line per cue ("pad B at 1:07.751 left 1 hot cue
-    // bank link(s)", and on std::cerr with its content_id), once the write
+    // recorded here, one line per cue naming it ("pad B at 1:07.751"; on
+    // std::cerr with its content_id and how many links), once the write
     // committed.
     const std::vector<std::string> &droppedBankLinks() const { return m_droppedBankLinks; }
     // Called with each as it happens, so a save can say so in its summary.
@@ -949,7 +949,7 @@ private:
     // writeCuesForPath()'s second half: the cue table, in one
     // transaction, read back through the verify connection.
     void writeCueRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
-                      const std::vector<domain::CuePoint> &cues);
+                      const std::vector<domain::CuePoint> &cues, const std::vector<rekordbox::MovedCue> &moved);
     // Whether content has analysisDataFilePath; asked once per writer.
     bool hasAnalysisPathColumn(SqlCipherDb &db);
     std::optional<bool> m_hasAnalysisPathColumn;

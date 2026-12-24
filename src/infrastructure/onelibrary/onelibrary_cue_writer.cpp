@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <functional>
 #include <filesystem>
 #include <array>
 #include <fstream>
@@ -28,6 +30,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/log_bytes.hpp"
+#include "domain/cue_tolerance.hpp"
 #include "domain/import_field_checks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -366,47 +369,82 @@ std::vector<int64_t> carriedColours(const std::vector<StoredCue> &before,
 
 // One cue table row as it was before a rewrite, for keeping its cue_id
 // (#452): the hot cue bank lists name a cue by its cue_id, so a cue row
-// deleted and inserted again leaves every bank it was in.
+// deleted and inserted again leaves every bank it was in. Also one cue as
+// it is written: cueId unused.
 struct StoredCueRow
 {
     int64_t cueId = 0;
-    int64_t kind = 0;
+    int64_t kind = 0;  // 0 for a memory cue, otherwise the hot cue slot
     int64_t inUsec = 0;
+    int64_t outUsec = 0;
+    bool isLoop = false;
 };
 
-// The row of `before` each cue of `written` (slot, position) is written
-// over, keeping its cue_id; nothing for a cue written as a new row. Each
-// row is taken once, in this order:
-// - a row with the same slot and position;
-// - a hot cue: the row its slot had, when exactly one row held that slot
-//   and no cue took it by position;
-// - a memory cue, when there are as many memory cues as before: the
-//   memory cues matching no row by position, old and new, are paired in
-//   order of position.
-// The rules carriedColours() pairs by, each row taken once; only slot and
-// position pair cues here, a colour never decides it.
+// Two places less than this apart are one moment: a table may hold
+// microseconds (4.000260 s) where the list holds whole milliseconds (4.000).
+constexpr int64_t SameMomentUsec = 1000;
+
+// The row of `before` each cue of `written` is written over, keeping its
+// cue_id; nothing for a cue written as a new row, whose old row (if any)
+// then goes with its bank links, and that is said. Each row is taken
+// once, in this order:
+// 1. a row of the same kind (memory, or the same slot) at the same moment
+//    (under SameMomentUsec), the nearest first, a cue and a loop kept
+//    apart when both are there;
+// 2. a hot cue: a hot cue row of another slot at the same moment. The bank
+//    follows the moment: pads that swapped places keep their banks on the
+//    cue the DJ put in them;
+// 3. a hot cue: the row its slot had, when exactly one row held that slot
+//    and the moment it held is gone (the pad set again);
+// 4. a memory cue named in `moved` (rekordbox::MovedCue): the row at the
+//    place it moved from;
+// 5. the memory cues left, old and new, paired in order of position when
+//    there are as many of each, each pair only when under `toleranceUsec`
+//    apart.
+// Only kind, loop and place pair cues; a colour never decides it.
 std::vector<std::optional<size_t>> rowsKept(const std::vector<StoredCueRow> &before,
-                                            const std::vector<std::pair<int64_t, int64_t>> &written)
+                                            const std::vector<StoredCueRow> &written,
+                                            const std::vector<rekordbox::MovedCue> &moved, int64_t toleranceUsec)
 {
     std::vector<std::optional<size_t>> kept(written.size());
     std::vector<bool> taken(before.size(), false);
-    for (size_t i = 0; i < written.size(); ++i) {
-        for (size_t j = 0; j < before.size(); ++j) {
-            if (!taken[j] && before[j].kind == written[i].first && before[j].inUsec == written[i].second) {
-                kept[i] = j;
-                taken[j] = true;
-                break;
+    const auto apart = [](int64_t a, int64_t b) { return a > b ? a - b : b - a; };
+    // The pairs `fits` allows, nearest first (a loop to a loop before a
+    // loop to a cue), each cue and row once.
+    const auto pairNearest = [&](const std::function<bool(const StoredCueRow &, const StoredCueRow &)> &fits) {
+        std::vector<std::tuple<bool, int64_t, size_t, size_t>> pairs;  // loop differs, distance, i, j
+        for (size_t i = 0; i < written.size(); ++i) {
+            if (kept[i]) {
+                continue;
+            }
+            for (size_t j = 0; j < before.size(); ++j) {
+                const int64_t d = apart(written[i].inUsec, before[j].inUsec);
+                if (!taken[j] && d < SameMomentUsec && fits(written[i], before[j])) {
+                    pairs.emplace_back(written[i].isLoop != before[j].isLoop, d, i, j);
+                }
             }
         }
-    }
+        std::sort(pairs.begin(), pairs.end());
+        for (const auto &[loopDiffers, d, i, j] : pairs) {
+            if (!kept[i] && !taken[j]) {
+                kept[i] = j;
+                taken[j] = true;
+            }
+        }
+    };
+    // 1.
+    pairNearest([](const StoredCueRow &w, const StoredCueRow &b) { return w.kind == b.kind; });
+    // 2.
+    pairNearest([](const StoredCueRow &w, const StoredCueRow &b) { return w.kind != 0 && b.kind != 0; });
+    // 3.
     for (size_t i = 0; i < written.size(); ++i) {
-        if (kept[i] || written[i].first == 0) {
+        if (kept[i] || written[i].kind == 0) {
             continue;
         }
         std::optional<size_t> slot;
         size_t inSlot = 0;
         for (size_t j = 0; j < before.size(); ++j) {
-            if (before[j].kind == written[i].first) {
+            if (before[j].kind == written[i].kind) {
                 slot = j;
                 ++inSlot;
             }
@@ -416,34 +454,109 @@ std::vector<std::optional<size_t>> rowsKept(const std::vector<StoredCueRow> &bef
             taken[*slot] = true;
         }
     }
-    size_t memoryBefore = 0;
-    size_t memoryAfter = 0;
+    // 4.
+    for (const rekordbox::MovedCue &move : moved) {
+        if (move.hot) {
+            continue;
+        }
+        const int64_t from = static_cast<int64_t>(move.fromMs) * 1000;
+        const int64_t to = static_cast<int64_t>(move.toMs) * 1000;
+        std::optional<size_t> cue;
+        for (size_t i = 0; i < written.size() && !cue; ++i) {
+            if (!kept[i] && written[i].kind == 0 && written[i].isLoop == move.isLoop
+                && apart(written[i].inUsec, to) < SameMomentUsec) {
+                cue = i;
+            }
+        }
+        std::optional<size_t> row;
+        for (size_t j = 0; cue && j < before.size(); ++j) {
+            if (!taken[j] && before[j].kind == 0 && apart(before[j].inUsec, from) < SameMomentUsec
+                && (!row || apart(before[j].inUsec, from) < apart(before[*row].inUsec, from))) {
+                row = j;
+            }
+        }
+        if (cue && row) {
+            kept[*cue] = row;
+            taken[*row] = true;
+        }
+    }
+    // 5.
     std::vector<std::pair<int64_t, size_t>> oldFree;  // position, index into before
     std::vector<std::pair<int64_t, size_t>> newFree;  // position, index into written
     for (size_t j = 0; j < before.size(); ++j) {
-        if (before[j].kind == 0) {
-            ++memoryBefore;
-            if (!taken[j]) {
-                oldFree.emplace_back(before[j].inUsec, j);
-            }
+        if (before[j].kind == 0 && !taken[j]) {
+            oldFree.emplace_back(before[j].inUsec, j);
         }
     }
     for (size_t i = 0; i < written.size(); ++i) {
-        if (written[i].first == 0) {
-            ++memoryAfter;
-            if (!kept[i]) {
-                newFree.emplace_back(written[i].second, i);
-            }
+        if (written[i].kind == 0 && !kept[i]) {
+            newFree.emplace_back(written[i].inUsec, i);
         }
     }
-    if (memoryBefore == memoryAfter && oldFree.size() == newFree.size()) {
+    if (oldFree.size() == newFree.size()) {
         std::stable_sort(oldFree.begin(), oldFree.end());
         std::stable_sort(newFree.begin(), newFree.end());
         for (size_t k = 0; k < newFree.size(); ++k) {
-            kept[newFree[k].second] = oldFree[k].second;
+            if (apart(oldFree[k].first, newFree[k].first) < toleranceUsec) {
+                kept[newFree[k].second] = oldFree[k].second;
+            }
         }
     }
     return kept;
+}
+
+// The columns of the cue table that place a cue other than inUsec and
+// outUsec: the frame and block positions (in150FramePerSec,
+// inMpegFrameNumber, ... and their out* twins) and the beat loop length
+// (beatLoopNumerator, beatLoopDenominator), as this table names them; the
+// table differs between versions. Seabass computes none of them: a new
+// row has them NULL (or the column's default, where it is NOT NULL), and a
+// row whose place changed is given the same (#452), so none says a place
+// the row no longer has. Names are compared in any letters: the real
+// table spells one OutFileOffsetInBlock beside outNumberOfSampleInBlock.
+// As the tail of an UPDATE's SET list (", a = NULL, b = NULL"), empty when
+// the table has none of them: for every writer that moves a cue row.
+std::string placeColumnResetsSql(const SqlCipherDb &db)
+{
+    const auto startsWith = [](const std::string &name, const std::string &prefix) {
+        if (name.size() <= prefix.size()) {
+            return false;
+        }
+        for (size_t k = 0; k < prefix.size(); ++k) {
+            if (std::tolower(static_cast<unsigned char>(name[k])) != std::tolower(static_cast<unsigned char>(prefix[k]))) {
+                return false;
+            }
+        }
+        return std::isupper(static_cast<unsigned char>(name[prefix.size()]))
+            || std::isdigit(static_cast<unsigned char>(name[prefix.size()]));
+    };
+    std::string resets;
+    SqlCipherStatement info(db, "PRAGMA table_info(cue)");
+    while (info.step()) {
+        const std::string name = info.columnText(1);
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower == "inusec" || lower == "outusec") {
+            continue;
+        }
+        if (!startsWith(name, "in") && !startsWith(name, "out") && !startsWith(name, "beatLoop")) {
+            continue;
+        }
+        std::string quoted = "\"";
+        for (char c : name) {
+            quoted += c == '"' ? std::string("\"\"") : std::string(1, c);
+        }
+        quoted += "\"";
+        const bool notNull = info.columnInt64(3) != 0;
+        if (!notNull) {
+            resets += ", " + quoted + " = NULL";
+        } else if (!info.columnIsNull(4)) {
+            // What an INSERT naming no value for it would have given.
+            resets += ", " + quoted + " = " + info.columnText(4);
+        }
+    }
+    return resets;
 }
 
 }  // namespace
@@ -1072,7 +1185,7 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
                 },
                 moved);
         }
-        writeCueRows(db, contentIds, cues);
+        writeCueRows(db, contentIds, cues, moved);
         // A read-back that cannot be made does not reach here as an
         // exception: writeCueRows() records it and returns normally, and
         // putting the analysis files back beside a committed table write
@@ -1084,7 +1197,7 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
 }
 
 void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
-                                       const std::vector<CuePoint> &cues)
+                                       const std::vector<CuePoint> &cues, const std::vector<rekordbox::MovedCue> &moved)
 {
     // Each cue's slot (kind: 0 for a memory cue, otherwise the hot cue
     // slot number) and position in whole microseconds, as written below.
@@ -1127,25 +1240,51 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     struct RowPlan
     {
         std::vector<std::optional<int64_t>> keptCueId;  // per written cue, nothing for a new row
+        std::vector<bool> placeChanged;          // per written cue: a kept row's start, end or loop flag changes
         std::vector<int64_t> droppedCueIds;      // rows no written cue takes
         std::map<int64_t, int64_t> bankLinks;    // cue_id -> links before
         std::map<int64_t, std::string> placeOf;  // dropped cue_id -> "pad B at 1:07.751"
     };
     std::map<int64_t, RowPlan> plans;
+    std::vector<StoredCueRow> writtenRows;
+    for (const auto &cue : cues) {
+        StoredCueRow row;
+        row.kind = cue.kind == CuePoint::Kind::Hot ? cue.hotCueNumber : 0;
+        row.inUsec = static_cast<int64_t>(cue.positionMs * 1000.0);
+        row.isLoop = cue.isLoop;
+        row.outUsec = cue.isLoop ? static_cast<int64_t>(cue.loopEndMs * 1000.0) : row.inUsec;
+        writtenRows.push_back(row);
+    }
+    // The tempo is not known here: the tolerance sync uses when it is not.
+    const auto toleranceUsec = static_cast<int64_t>(domain::CueFallbackToleranceMs * 1000.0);
     for (int64_t contentId : contentIds) {
         std::vector<StoredCueRow> rows;
         {
-            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec FROM cue WHERE content_id = ? ORDER BY cue_id");
+            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec, outUsec, isActiveLoop FROM cue "
+                                          "WHERE content_id = ? ORDER BY cue_id");
             select.bindInt64(1, contentId);
             while (select.step()) {
-                rows.push_back({select.columnInt64(0), select.columnInt64(1), select.columnInt64(2)});
+                StoredCueRow row;
+                row.cueId = select.columnInt64(0);
+                row.kind = select.columnInt64(1);
+                row.inUsec = select.columnInt64(2);
+                row.outUsec = select.columnIsNull(3) ? row.inUsec : select.columnInt64(3);
+                row.isLoop = !select.columnIsNull(4) && select.columnInt64(4) != 0;
+                rows.push_back(row);
             }
         }
-        const std::vector<std::optional<size_t>> kept = rowsKept(rows, slotsAndPositions);
+        const std::vector<std::optional<size_t>> kept = rowsKept(rows, writtenRows, moved, toleranceUsec);
         RowPlan &plan = plans[contentId];
         std::vector<bool> taken(rows.size(), false);
-        for (const auto &row : kept) {
+        for (size_t i = 0; i < kept.size(); ++i) {
+            const auto &row = kept[i];
             plan.keptCueId.push_back(row ? std::optional<int64_t>(rows[*row].cueId) : std::nullopt);
+            // The end counts for a loop only: a cue point's out is its in,
+            // or nothing in a row rekordbox wrote.
+            plan.placeChanged.push_back(row
+                                        && (rows[*row].inUsec != writtenRows[i].inUsec
+                                            || rows[*row].isLoop != writtenRows[i].isLoop
+                                            || (writtenRows[i].isLoop && rows[*row].outUsec != writtenRows[i].outUsec)));
             if (row) {
                 taken[*row] = true;
             }
@@ -1166,6 +1305,10 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
             }
         }
     }
+
+    // The place columns Seabass does not compute, as this table has them:
+    // a kept row whose place changes has them reset, as a new row has.
+    const std::string resetSql = placeColumnResetsSql(db);
 
     db.exec("BEGIN IMMEDIATE;");
     try {
@@ -1195,13 +1338,16 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     // its cue_id and what names it (the hot cue bank lists)
                     // stay; any other is a new row. The same columns either
                     // way, in the same order.
+                    // A kept row whose start, end or loop flag changes has
+                    // its other place columns reset (placeColumnResetsSql()):
+                    // they would say the old place, or the old loop length.
                     const std::optional<int64_t> keptCueId = plan.keptCueId[index];
                     SqlCipherStatement insert(
                         db, keptCueId ? "UPDATE cue SET content_id = ?, kind = ?, colorTableIndex = ?, "
-                                             "cueComment = ?, isActiveLoop = ?, inUsec = ?, outUsec = ? "
-                                             "WHERE cue_id = ?"
-                                           : "INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, "
-                                             "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                                        "cueComment = ?, isActiveLoop = ?, inUsec = ?, outUsec = ?"
+                                            + (plan.placeChanged[index] ? resetSql : std::string()) + " WHERE cue_id = ?"
+                                      : std::string("INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, "
+                                                    "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)"));
                     insert.bindInt64(1, contentId);
                     insert.bindInt64(2, kind);
                     // colorTableIndex: no verified RGB/hex to index mapping
@@ -1226,9 +1372,13 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     }
                     insert.run();
             }
-            // The rows no written cue took, after the new rows went in: a
-            // new row then never takes the cue_id of one going here, which
-            // SQLite would hand out again had it gone first.
+        }
+        // The rows no written cue took, after every row's new rows went in:
+        // a new row then never takes the cue_id of one going here, which
+        // SQLite would hand out again had it gone first, whichever of the
+        // rows written as one it belongs to.
+        for (int64_t contentId : contentIds) {
+            const RowPlan &plan = plans[contentId];
             for (int64_t cueId : plan.droppedCueIds) {
                 // The bank links first, while the cue they name is there,
                 // as removeCueRows() does: a link to no cue is an orphan.
@@ -1305,10 +1455,11 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 }
             }
             for (int64_t cueId : plan.droppedCueIds) {
-                ReadBackStatement gone(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ?) + "
+                ReadBackStatement gone(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ? AND content_id = ?) + "
                                                   "(SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?)");
                 gone.bindInt64(1, cueId);
-                gone.bindInt64(2, cueId);
+                gone.bindInt64(2, contentId);
+                gone.bindInt64(3, cueId);
                 gone.step();
                 if (gone.columnInt64(0) != 0) {
                     throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
@@ -1330,9 +1481,9 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 continue;
             }
             const auto place = plan.placeOf.find(cueId);
-            const std::string detail = (place == plan.placeOf.end() ? "cue " + std::to_string(cueId) : place->second)
-                + " left " + std::to_string(links->second) + " hot cue bank link(s)";
-            std::cerr << "note: onelibrary: content_id " << contentId << ": " << detail << "\n";
+            const std::string detail = place == plan.placeOf.end() ? "cue " + std::to_string(cueId) : place->second;
+            std::cerr << "note: onelibrary: content_id " << contentId << ": " << detail << " left "
+                      << links->second << " hot cue bank link(s)\n";
             noteBankLinkDropped(detail);
         }
     }
