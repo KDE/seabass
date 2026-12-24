@@ -65,6 +65,7 @@
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
 #include "hang_limit.hpp"
+#include "pdb_room.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
 
@@ -1586,6 +1587,33 @@ int main(int argc, char **argv)
             expectRatingEverywhere(s, other, 5);
         }
         std::cout << "case 24 (a library that gains or loses the file earlier in the save leaves the edit alone) OK\n";
+    }
+
+    // 25. A change earlier in the save takes the room for a comment: that
+    //     edit alone is left, with nothing of it in OneLibrary or Engine,
+    //     which are written first, and the rest of the save goes on.
+    if (runs(25)) {
+        FixtureStick s(fixture, "seabass_track_edit_room_in_this_save");
+        const auto [track, capacity] = commentTrack(s);
+        const std::string file = track.filePath;
+        assert(saveChanges({commentChange(s, file, "before")}, s.pioneerQ(), s.engineQ()).error.isEmpty());
+        const CommentLimit limit = commentLimitFor(s.pioneerQ(), findTrackRows(s.pioneerQ(), s.engineQ(), file));
+        assert(limit.units > 1000);
+        const auto staged = commentChange(s, file, std::string(limit.units, 'u'));
+        const auto rated = ratingChange(s, file, 5);
+        const auto earlier = std::make_shared<EarlierChange>(QStringLiteral("rekordbox"), [&](SaveContext &ctx) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pathToUtf8(s.pioneer), 3, "test");
+            testing::leaveNoRoomForANewTrackPage(pathFromUtf8(session.writeRoot()) / "rekordbox" / "export.pdb");
+            session.noteItemApplied();
+        });
+        const auto result = saveChanges({earlier, staged, rated}, s.pioneerQ(), s.engineQ());
+        expectLeftAlone(result, staged->id(), false,
+                        QStringLiteral("T was left alone: its new comment can no longer be written. DeviceLibrary now has "
+                                       "room for "));
+        expectCommentEverywhere(s, file, "before");
+        assert(staged->rekordboxWrites().empty());
+        expectRatingEverywhere(s, file, 5);
+        std::cout << "case 25 (a comment whose room went earlier in the save is left alone) OK\n";
     }
 
     return 0;
