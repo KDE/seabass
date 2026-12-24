@@ -27,11 +27,15 @@
 #include "gui/mpris_service.hpp"
 #endif
 #include "infrastructure/paths/utf8_path.hpp"
+#include "player_heard.hpp"
 #include "scratch_path.hpp"
 #include "wait_until.hpp"
 
 namespace fs = std::filesystem;
 using seabass::gui::PlaybackController;
+using seabass::testing::Heard;
+using seabass::testing::mediaOf;
+using seabass::testing::settleAt;
 using seabass::tests::waitUntil;
 
 namespace
@@ -116,70 +120,6 @@ double firstCueMs(const PlaybackController &player)
 double gridShiftMs(const PlaybackController &player)
 {
     return player.detailWaveform().value(QStringLiteral("startMs")).toDouble();
-}
-
-QMediaPlayer *mediaOf(PlaybackController &player)
-{
-    auto *media = player.findChild<QMediaPlayer *>();
-    assert(media != nullptr);
-    return media;
-}
-
-// What the QMediaPlayer says from here on.
-struct Heard
-{
-    explicit Heard(PlaybackController &player) : media(mediaOf(player)), lastMs(media->position())
-    {
-        QObject::connect(media, &QMediaPlayer::playbackStateChanged, &context,
-                         [this](QMediaPlayer::PlaybackState state) {
-                             states << QString::number(static_cast<int>(state));
-                         });
-        QObject::connect(media, &QMediaPlayer::mediaStatusChanged, &context,
-                         [this](QMediaPlayer::MediaStatus status) {
-                             statuses << QString::number(static_cast<int>(status));
-                         });
-        QObject::connect(media, &QMediaPlayer::sourceChanged, &context, [this] { ++sources; });
-        QObject::connect(media, &QMediaPlayer::positionChanged, &context, [this](qint64 ms) {
-            if (ms < lastMs) {
-                wentBack << QStringLiteral("%1 to %2").arg(lastMs).arg(ms);
-            }
-            lastMs = ms;
-        });
-        QObject::connect(&player, &PlaybackController::seeked, &context, [this](qint64 ms) { seeks << ms; });
-    }
-    bool nothing() const
-    {
-        if (states.isEmpty() && statuses.isEmpty() && sources == 0 && wentBack.isEmpty() && seeks.isEmpty()) {
-            return true;
-        }
-        std::cerr << "heard: states [" << states.join(QLatin1Char(' ')).toStdString() << "], statuses ["
-                  << statuses.join(QLatin1Char(' ')).toStdString() << "], sources " << sources << ", back ["
-                  << wentBack.join(QStringLiteral("; ")).toStdString() << "], seeks " << seeks.size() << std::endl;
-        return false;
-    }
-
-    QMediaPlayer *media;
-    qint64 lastMs;
-    QStringList states;
-    QStringList statuses;
-    int sources = 0;
-    QStringList wentBack;
-    QList<qint64> seeks;
-    QObject context;
-};
-
-// Loaded, at `ms`, playing or paused. Buffered, also while paused, is the
-// last the player says of a load, and a seek it answers within the call, so
-// what it says after this is news.
-void settleAt(PlaybackController &player, qint64 ms, bool plays)
-{
-    auto *media = mediaOf(player);
-    assert(waitUntil([&] {
-        return player.durationSerial() == player.trackSerial() && media->mediaStatus() == QMediaPlayer::BufferedMedia
-            && player.playing() == plays;
-    }));
-    player.seek(ms);
-    assert(waitUntil([&] { return plays ? player.position() > ms + 100 : player.position() == ms; }));
 }
 
 template <typename Case>

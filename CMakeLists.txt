@@ -9020,6 +9020,39 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/beat-click)
     set_tests_properties(playback_switch_side_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
+
+    # The loaded track's cues read again after a write (#394), by hand and
+    # through the edit session: a save, a failed one, and Undo Last Save.
+    if(TARGET seabass_gui_edit_session_testing)
+        set(SEABASS_CUES_AFTER_WRITE_TEST_SOURCES
+            tests/playback_cues_after_write_test.cpp
+            src/gui/playback_controller.cpp
+            src/gui/track_analysis_cache.cpp
+            src/gui/beat_grid_display.cpp
+            src/gui/cue_alignment_controller.hpp
+            src/gui/cue_alignment_controller.cpp
+        )
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            list(APPEND SEABASS_CUES_AFTER_WRITE_TEST_SOURCES src/gui/mpris_service.cpp)
+        endif()
+        add_executable(playback_cues_after_write_test ${SEABASS_CUES_AFTER_WRITE_TEST_SOURCES})
+        target_include_directories(playback_cues_after_write_test PRIVATE src tests)
+        target_compile_options(playback_cues_after_write_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+        target_link_libraries(playback_cues_after_write_test PRIVATE
+            seabass_gui_edit_session_testing seabass_edit seabass_audio_qt SQLite::SQLite3
+            Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent Qt6::Test)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(playback_cues_after_write_test PRIVATE Qt6::DBus)
+        endif()
+        foreach(_cues_after_write_case formats untouched late writes kept gone save failed another)
+            add_test(NAME playback_cues_after_write_${_cues_after_write_case}_test
+                COMMAND playback_cues_after_write_test
+                ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cues_after_write_case})
+            set_tests_properties(playback_cues_after_write_${_cues_after_write_case}_test PROPERTIES
+                ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen"
+                TIMEOUT 1200 LABELS "integration")
+        endforeach()
+    endif()
 endif()
 
 add_executable(corpus_test tests/corpus_test.cpp tests/engine_edit_times.cpp)

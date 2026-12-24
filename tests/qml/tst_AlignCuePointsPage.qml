@@ -193,6 +193,7 @@ TestCase {
     // fails half way must not leave its own for the tests after it.
     function cleanup() {
         SystemFontMetrics.generalPointSizeOverride = 0;
+        realPlayback.stop();
         const controller = createTemporaryObject(otherControllerComponent, testCase);
         controller.toleranceMs = 20;
     }
@@ -359,6 +360,8 @@ TestCase {
                "the two left alone stay listed: " + atOnce);
         verify(atOnce.indexOf("rekordbox:105") < 0, "the one written does not: " + atOnce);
         compare(summary.written, 1, "only the track that is as it was read: " + JSON.stringify(summary));
+        verify(findChild(o.page, "alignSaveReport").text.indexOf("Aligned 1 cue point in 1 track. 2 tracks were skipped.") === 0,
+               "the report counts what was written: " + findChild(o.page, "alignSaveReport").text);
         verify(JSON.stringify(summary).indexOf("its cue points changed after they were read") > 0, JSON.stringify(summary));
         compare(JSON.stringify(stickFixture.cuesOnStick(stick, "rekordbox", "102")), rekordboxOutside,
                 "rekordbox's row is as the other program left it");
@@ -1281,6 +1284,74 @@ TestCase {
             compare(report.text, "", "a new tolerance takes it away");
         }
         closeShell(o);
+    }
+
+    // The row's cues on the stick, in the player's shape, `shiftMs` later.
+    function playerCuesOf(stick, format, id, shiftMs) {
+        return stickFixture.cuesOnStick(stick, format, id).map(cue => ({
+            kind: cue.hot ? "hot" : "memory", hotCueNumber: cue.number, positionMs: cue.positionMs + shiftMs,
+            isLoop: cue.loop, loopEndMs: cue.loop ? cue.loopEndMs + shiftMs : 0, color: cue.color, comment: cue.comment}));
+    }
+
+    // Whether the player holds these cues, in any order.
+    function playerHolds(expected) {
+        const inOrder = cues => Array.from(cues).sort((a, b) => a.kind.localeCompare(b.kind)
+                                                     || a.hotCueNumber - b.hotCueNumber || a.positionMs - b.positionMs);
+        const wanted = inOrder(expected);
+        const held = inOrder(realPlayback.cues);
+        return held.length === wanted.length && wanted.every((cue, i) => held[i].kind === cue.kind
+            && held[i].hotCueNumber === cue.hotCueNumber && Math.abs(held[i].positionMs - cue.positionMs) < 0.1);
+    }
+
+    // #394: a track loaded in the player shows its cue points where the
+    // save put them, whichever row it was loaded from: the one listed, the
+    // OneLibrary row hidden behind it, or Engine's. A page hands cue points
+    // over on rekordbox's timeline and the player holds them on Engine's,
+    // 25.057 ms earlier for this file.
+    readonly property string lavcFile: "/Contents/UnknownArtist/UnknownAlbum/beats-B-lavc-44100.mp3"
+    readonly property real lavcShiftMs: 25.057
+    function test_thePlayersCuesMoveWithTheSave_data() {
+        return [{tag: "DeviceLibrary", key: "rekordbox:102", format: "rekordbox", id: "102", moves: true},
+                {tag: "OneLibrary", key: "rekordbox:102", format: "onelibrary", id: "", moves: true},
+                {tag: "Engine", key: "engine:107", format: "engine", id: "107", moves: true},
+                {tag: "the other library", key: "engine:107", format: "rekordbox", id: "102", moves: false}];
+    }
+    function test_thePlayersCuesMoveWithTheSave(data) {
+        const stick = freshStick();
+        const id = data.id.length > 0 ? data.id : stickFixture.oneLibraryRowsOf(stick, "102")[0];
+        const engine = data.format === "engine";
+        const o = openOn(stick, true);
+        o.c.toleranceMs = 100;
+        const held = () => playerCuesOf(stick, data.format, id, engine ? 0 : -lavcShiftMs);
+        const before = held();
+        verify(before.length > 0);
+        realPlayback.load(data.format, stick + (engine ? "/Engine Library" : "/PIONEER"), id, stick + lavcFile,
+                          "T", "A", "", playerCuesOf(stick, data.format, id, engine ? lavcShiftMs : 0), "", false);
+        verify(playerHolds(before), "as loaded: " + JSON.stringify(realPlayback.cues));
+        o.c.setTicked(rows(o.c).findIndex(r => r.key === data.key), true);
+        verify(playerHolds(before), "ticked, not saved");
+        const summary = saveAndWait(o);
+        compare(summary.written, 1, JSON.stringify(summary));
+        const after = held();
+        const moved = after.filter((cue, i) => Math.abs(cue.positionMs - before[i].positionMs) > 1.5).length;
+        compare(moved, data.moves ? 1 : 0, "on the stick");
+        tryVerify(() => playerHolds(after), 30000, "saved: " + JSON.stringify(after));
+        tryVerify(() => o.c.checked && !o.c.busy, 120000, "read again after the save");
+    }
+
+    // #394: a save that left its one track alone says so.
+    function test_aSaveThatSkippedItsOnlyTrackAlignedNothing() {
+        const stick = freshStick();
+        const o = openOn(stick);
+        o.c.toleranceMs = 100;
+        o.c.setTicked(rows(o.c).findIndex(r => r.key === "rekordbox:102"), true);
+        verify(stickFixture.moveCueOnStick(stick, "rekordbox", "102", 0, 4000), "moved behind the page");
+        const summary = saveAndWait(o);
+        compare(summary.written, 0, JSON.stringify(summary));
+        const text = findChild(o.page, "alignSaveReport").text;
+        verify(text.indexOf("No track was aligned. 1 track was skipped.") === 0, text);
+        tryVerify(() => o.c.checked && !o.c.busy && o.c.stagedCount === 0, 120000, "read again after the save");
+        verify(byKey(o.c)["rekordbox:102"] !== undefined, "and the track is listed still");
     }
 
     // The picker offers the controller's playlists, hands it the one picked
