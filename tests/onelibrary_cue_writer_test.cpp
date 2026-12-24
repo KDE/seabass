@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <map>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -1030,6 +1031,31 @@ int main()
         assert(value("SELECT count(*) FROM content WHERE path = '/Contents/Test Track.mp3'") == 0);
         assert(value("SELECT count(*) FROM cue") == 0);
         std::cout << "case: every write by path reaches each row listing the file OK\n";
+    }
+
+    // A database without the rating and djComment columns (the fixture's
+    // schema, and some older exports). annotations() reads it as no stars
+    // and no comment, the reader's rule, instead of failing the SELECT and
+    // with it the save that asked (#424).
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        createFixture(pioneerRoot);
+        OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+        std::map<int64_t, seabass::domain::TrackAnnotation> read;
+        bool threw = false;
+        try {
+            read = writer.annotations();
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        assert(!threw);
+        assert(!read.empty());
+        for (const auto &[id, annotation] : read) {
+            assert(!annotation.rating);
+            assert(annotation.comment.empty());
+        }
+        std::cout << "case: annotations() of a database without rating or djComment OK\n";
     }
 
     // A content row whose path differs from the file's only in letter

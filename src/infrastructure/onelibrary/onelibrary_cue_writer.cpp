@@ -1287,7 +1287,20 @@ std::optional<std::string> OneLibraryCueWriter::analysisPathOf(int64_t contentId
 std::map<int64_t, domain::TrackAnnotation> OneLibraryCueWriter::annotations()
 {
     SqlCipherDb &db = writeConnection();
-    SqlCipherStatement read(db, "SELECT content_id, rating, djComment FROM content");
+    // OneLibraryReader's rule: a database without the rating or djComment
+    // column has no stars and no comment, rather than a failing SELECT (#424).
+    bool hasRating = false;
+    bool hasDjComment = false;
+    {
+        SqlCipherStatement columns(db, "PRAGMA table_info(content)");
+        while (columns.step()) {
+            const std::string column = columns.columnText(1);
+            hasRating = hasRating || column == "rating";
+            hasDjComment = hasDjComment || column == "djComment";
+        }
+    }
+    SqlCipherStatement read(db, std::string("SELECT content_id, ") + (hasRating ? "rating" : "NULL") + ", "
+                                    + (hasDjComment ? "djComment" : "NULL") + " FROM content");
     std::map<int64_t, domain::TrackAnnotation> byId;
     while (read.step()) {
         domain::TrackAnnotation now;
