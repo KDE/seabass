@@ -536,6 +536,7 @@ Page {
             // is for. The search does not narrow it (see stageAll()).
             selectAllTooltip: "Stage every track the stick and playlist pickers include, "
                 + "including any the search is hiding"
+                + ". Tracks whose cues would replace a cue list Seabass could not read are left as they are"
                 + (controller.analysesChosen ? ". Beat grids that would replace another are left as they are" : "")
             // Counted over the pickers' selection, which is what a
             // restore covers: "3 of 1,200 staged" on a page narrowed to a

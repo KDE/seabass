@@ -25,6 +25,8 @@
 // 7. The stick, backed up as it is now under an identity of its own, is the
 //    replacement of a lost one: it has nothing to restore by itself, and
 //    picking the lost stick offers that one's grids.
+// 9. Cues that would replace a rekordbox list that could not be read (#446)
+//    are left out of Select All, which says so; ticked by hand they go.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -570,6 +572,94 @@ int main(int argc, char **argv)
 
     // 8.
     padsThroughTheApp(pathFromUtf8(argv[1]), scratch, *registry);
+
+    // 9. #446: a track whose rekordbox cue list could not be read, offered
+    //    the backup's cues for that row alone, beside one whose list could.
+    {
+        std::vector<domain::Track> two;
+        for (const auto &track : tracksOf(root)) {
+            const bool hasRekordbox = std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [](const auto &row) {
+                return row.format == local::AnalysisLibraryRekordbox && !row.cues.empty();
+            });
+            if (hasRekordbox && two.size() < 2) {
+                two.push_back(track);
+            }
+        }
+        check(two.size() == 2, "9: two tracks with rekordbox cues");
+        if (two.size() == 2) {
+            const auto offered = [](domain::Track track, bool unread) {
+                domain::MetadataRestoreProposal p;
+                domain::CuePoint added;
+                added.kind = domain::CuePoint::Kind::Hot;
+                added.hotCueNumber = 8;
+                added.positionMs = 7'000.0;
+                // rekordbox's libraries alone: the fixture's Engine has its
+                // pads elsewhere, which is a question of its own (8.).
+                std::erase_if(track.catalogRows, [](const auto &row) { return row.format == "engine"; });
+                for (auto &row : track.catalogRows) {
+                    if (row.format == local::AnalysisLibraryRekordbox) {
+                        p.cues = row.cues;
+                        if (unread) {
+                            row.cuesDamaged = true;
+                            p.cuesOnlyTo.insert(domain::MetadataRestoreProposal::rowKey(row));
+                        }
+                    }
+                }
+                p.cues.push_back(added);
+                p.stickTrack = std::move(track);
+                p.storedId = "446-" + p.stickTrack.sourceId;
+                p.storedFrom = "FIX149";
+                p.storedFromLibraryId = "library-149";
+                p.cuesOffered = true;
+                p.cuesToleranceMs = 50.0;
+                return p;
+            };
+            gui::MetadataRestoreTaskResult result;
+            result.libraryPath = libraryPath;
+            result.proposals = {offered(two[0], true), offered(two[1], false)};
+            result.stickTrackCount = result.storedTrackCount = 2;
+            check(result.proposals[0].metadataGoes(false) && result.proposals[0].replacesUnreadCues(false)
+                      && result.proposals[1].metadataGoes(false) && !result.proposals[1].replacesUnreadCues(false),
+                  "9: the first goes over a list that could not be read, the second does not");
+            // What the cases above left staged (none of this test's).
+            const int pendingBefore = session->pendingCount();
+            controller.applyScanResult(std::move(result));
+            QStringList said;
+            const auto feedback = QObject::connect(&controller, &MetadataRestoreController::actionFeedback, &app,
+                                                   [&](const QString &message, bool) { said << message; });
+            const auto unreadIndex = [&] {
+                for (int i = 0; i < model->totalCount(); ++i) {
+                    if (model->proposals()[static_cast<std::size_t>(i)].replacesUnreadCues(false)) {
+                        return i;
+                    }
+                }
+                return -1;
+            }();
+            check(model->totalCount() == 2 && unreadIndex >= 0, "9: both are listed");
+            controller.stageAll();
+            check(unreadIndex >= 0 && !model->isStaged(unreadIndex) && model->isStaged(1 - unreadIndex)
+                      && session->pendingCount() > pendingBefore,
+                  "9: Select All stages the readable one and leaves the other");
+            check(said.size() == 1 && said[0].startsWith(QStringLiteral("1 track was left as it is"))
+                      && said[0].contains(QStringLiteral("by hand")),
+                  "9: and says how many it left: " + said.join(QStringLiteral(" | ")).toStdString());
+            controller.stageAll();
+            check(said.size() == 2 && unreadIndex >= 0 && !model->isStaged(unreadIndex),
+                  "9: a second Select All leaves it too");
+            if (unreadIndex >= 0) {
+                controller.stage(model->rowOfSourceIndex(unreadIndex));
+                check(model->isMetadataStaged(unreadIndex), "9: ticked by hand, it is staged");
+                said.clear();
+                controller.stageAll();
+                check(model->isMetadataStaged(unreadIndex) && said.isEmpty(),
+                      "9: and stays through Select All, which then leaves nothing out: "
+                          + said.join(QStringLiteral(" | ")).toStdString());
+            }
+            QObject::disconnect(feedback);
+            controller.unstageAll();
+            check(session->pendingCount() == pendingBefore, "9: Select None takes off what it staged");
+        }
+    }
 
     registry->discardAll();
     if (failures) {

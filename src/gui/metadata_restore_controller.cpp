@@ -1132,8 +1132,11 @@ void MetadataRestoreController::stageAll()
     // In scope only: the stick and playlist pickers say what this restore
     // is for, and Select All must not reach past them. A beat grid the
     // stick has another of is never ticked by it: that is decided track by
-    // track.
+    // track. Nor are cues that go over a rekordbox or OneLibrary list that
+    // could not be read (#446): a player may still read that list, and it
+    // may be newer than the backup.
     std::vector<Wanted> all;
+    int unreadLeft = 0;
     for (int index = 0; index < m_model.totalCount(); ++index) {
         if (!m_model.inScope(index)) {
             continue;
@@ -1142,6 +1145,10 @@ void MetadataRestoreController::stageAll()
         const bool analysis = m_model.isAnalysisStaged(index)
                               || proposal.analysis.kind == domain::RestoreAnalysisOffer::Kind::FillsAGap;
         const Wanted one{index, proposal.metadataGoes(analysis), analysis};
+        if (one.metadata && !m_model.isMetadataStaged(index) && proposal.replacesUnreadCues(analysis)) {
+            ++unreadLeft;
+            continue;
+        }
         if (one.metadata != m_model.isMetadataStaged(index) || one.analysis != m_model.isAnalysisStaged(index)) {
             all.push_back(one);
         }
@@ -1151,7 +1158,19 @@ void MetadataRestoreController::stageAll()
     //
     // No confirmation afterwards: the toolbar already says how many are
     // staged, and a popup for what the button's own name promised is one
-    // more thing to dismiss.
+    // more thing to dismiss. Only what it left out is said, first, so a
+    // refusal of the stage itself is what stays on screen.
+    if (unreadLeft > 0) {
+        emit actionFeedback(unreadLeft == 1
+                                ? QStringLiteral("1 track was left as it is: it has a cue list on the stick that "
+                                                 "could not be read, and the backup's cues would replace it. Tick it "
+                                                 "by hand to restore it.")
+                                : QStringLiteral("%1 tracks were left as they are: each has a cue list on the stick "
+                                                 "that could not be read, and the backup's cues would replace it. "
+                                                 "Tick them by hand to restore them.")
+                                      .arg(unreadLeft),
+                            false);
+    }
     stageAs(all, static_cast<int>(all.size()));
 }
 
