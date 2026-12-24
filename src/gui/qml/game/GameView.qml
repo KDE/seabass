@@ -144,7 +144,7 @@ FocusScope {
         mode = "playing"
         audio.playTune(index)
         syncHud()
-        canvas.requestPaint()
+        root.requestPaint()
     }
 
     // Feed one typed letter to the secret word; true when it just completed.
@@ -235,7 +235,7 @@ FocusScope {
         audio.playTune(where.levelIndex)
         audio.suspend()
         syncHud()
-        canvas.requestPaint()
+        root.requestPaint()
     }
 
     // Hands the job's progress and state to the running level. A level that
@@ -396,13 +396,19 @@ FocusScope {
         let fire = !!held.fire
         if (pointerDown && game) {
             // Steer toward the finger or mouse, relative to the fish.
-            const fx = (game.fish.x - game.cam + 15) * pixelScale + canvas.x
-            const fy = (game.fish.y + 8) * pixelScale + canvas.y
+            const fx = (game.fish.x - game.cam + 15) * pixelScale + viewport.x
+            const fy = (game.fish.y + 8) * pixelScale + viewport.y
             ax = Math.max(-1, Math.min(1, (pointerX - fx) / (20 * pixelScale)))
             ay = Math.max(-1, Math.min(1, (pointerY - fy) / (20 * pixelScale)))
             fire = true
         }
         return { ax: ax, ay: ay, fire: fire, harpoon: !!held.harpoon }
+    }
+
+    // Both canvases: the world and the screen-fixed overlay.
+    function requestPaint() {
+        canvas.requestPaint()
+        overlay.requestPaint()
     }
 
     function tick() {
@@ -430,11 +436,12 @@ FocusScope {
             }
         }
         if (mode === "playing" || mode === "title" || mode === "scores" || mode === "settings" || mode === "levelend") {
-            canvas.requestPaint()
+            root.requestPaint()
         }
     }
 
     onShownChanged: {
+        tickDebt = 0
         if (!shown) {
             pause()
         } else if (mode === "title") {
@@ -453,424 +460,766 @@ FocusScope {
 
     Component.onDestruction: saveNow()
 
-    Timer {
-        interval: 33
-        repeat: true
-        running: root.shown
-        onTriggered: root.tick()
+    // The game runs 30 logic ticks a second, but the picture follows the
+    // display: one frame per refresh, and a tick whenever 1/30 s has gone by.
+    // A long gap (a suspend, a stall) drops the backlog instead of racing.
+    readonly property real tickSeconds: 1 / 30
+    readonly property int maxTicksPerFrame: 4
+    property real tickDebt: 0
+
+    function advance(seconds) {
+        tickDebt += seconds
+        let n = 0
+        while (tickDebt >= tickSeconds && n < maxTicksPerFrame) {
+            tickDebt -= tickSeconds
+            n += 1
+            tick()
+        }
+        if (tickDebt >= tickSeconds) {
+            tickDebt = 0
+        }
     }
+
+    FrameAnimation {
+        running: root.shown
+        onTriggered: root.advance(frameTime)
+    }
+
+    // The world is drawn at whole logical pixels from floor(cam) and the
+    // canvas is then slid left by the fraction of a logical pixel, in whole
+    // screen pixels, so a slow camera moves by screen pixels, not by a block
+    // of pixelScale of them. The canvas is one logical pixel wider for that.
+    readonly property bool inWorld: game !== null && (mode === "playing" || mode === "paused" || mode === "levelend" || mode === "over" || mode === "entry" || mode === "won"
+                                                      || (mode === "help" && previousMode === "paused"))
+    // What the last picture used, for the screen position of the world.
+    property int paintedCamI: 0
+    property int paintedShift: 0
+    property int paintCount: 0
+    // Tests switch this on to read every painted frame.
+    property bool recordPaints: false
+    property var paintLog: []
+    readonly property real worldScreenX: -(paintedCamI * pixelScale + paintedShift)
 
     Rectangle {
         anchors.fill: parent
         color: "#04121e"
     }
 
+    Item {
+        id: viewport
+        width: Levels.width * root.pixelScale
+        height: Levels.height * root.pixelScale
+        x: Math.round((root.width - Levels.width * root.pixelScale) / 2)
+        y: Math.round((root.height - Levels.height * root.pixelScale) / 2)
+        clip: true
+
+        Canvas {
+            id: canvas
+            width: Levels.width + 1
+            height: Levels.height
+            scale: root.pixelScale
+            transformOrigin: Item.TopLeft
+            x: -root.paintedShift
+            renderTarget: Canvas.Image
+            smooth: false
+            antialiasing: false
+
+            // A fish dies: a white jolt, then it blanches and rolls belly up
+            // while its air escapes and the water around it goes dark.
+            function paintDeath(ctx, g, cam, t) {
+                const fx = g.fish.x - cam
+                const fy = g.fish.y
+                ctx.fillStyle = "rgba(2,8,14," + Logic.deathDarkness(g) + ")"
+                ctx.fillRect(0, 0, width, height)
+                if (Logic.deathFlash(g)) {
+                    const jolt = (t & 1) ? 2 : -2
+                    canvas.rects(ctx, (t >> 1) & 1 ? Sprites.fishFlash : Sprites.fish[0], fx + jolt, fy, 0)
+                } else {
+                    const roll = Logic.deathRoll(g)
+                    const pale = Logic.deathPale(g)
+                    const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * roll)))
+                    const flip = roll > 0.5 ? -1 : 1
+                    ctx.save()
+                    ctx.translate(Math.round(fx), Math.round(fy) + 8)
+                    ctx.scale(1, sx * flip)
+                    ctx.translate(0, -8)
+                    const body = g.shades ? Sprites.fishDead : Sprites.fish[0]
+                    ctx.globalAlpha = 1 - pale
+                    canvas.rects(ctx, body, 0, 0, 0)
+                    ctx.globalAlpha = pale
+                    canvas.rects(ctx, Sprites.fishPale, 0, 0, 0)
+                    ctx.restore()
+                    ctx.globalAlpha = 1
+                }
+                if (g.shades) {
+                    canvas.rects(ctx, Sprites.shades, g.shades.x - cam, g.shades.y, 0)
+                }
+                ctx.strokeStyle = "#bfe9f7"
+                ctx.lineWidth = 1
+                for (const b of g.deathBubbles) {
+                    ctx.globalAlpha = Math.min(1, b.life / 20)
+                    ctx.beginPath()
+                    ctx.arc(Math.round(b.x - cam) + 0.5, Math.round(b.y) + 0.5, b.r, 0, Math.PI * 2)
+                    ctx.stroke()
+                }
+                ctx.globalAlpha = 1
+            }
+
+            function rects(ctx, list, ox, oy, flipWidth) {
+                for (const r of list) {
+                    ctx.fillStyle = r[4]
+                    const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
+                    ctx.fillRect(Math.round(ox + x), Math.round(oy + r[1]), r[2], r[3])
+                }
+            }
+
+            // The trawler: a hull at the top, a cable and the net on the floor. Where it
+            // has passed the sea is left barren: kelp and rocks flattened, dull colours.
+            function paintTrawler(ctx, g, cam, t) {
+                const tr = g.trawler
+                if (tr.phase === "none" || tr.phase === "idle") {
+                    return
+                }
+                const hullX = tr.x + 70
+                if (tr.phase === "sweep" || tr.phase === "done") {
+                    const from = Math.round(tr.from - cam)
+                    const to = Math.round(Math.min(tr.x, g.level.length) - cam)
+                    if (to > from) {
+                        ctx.fillStyle = "rgba(60,56,50,0.9)"
+                        ctx.fillRect(from, Levels.floorTop - 36, to - from, 36)
+                        ctx.fillStyle = "#3a3630"
+                        ctx.fillRect(from, Levels.floorTop, to - from, 3)
+                        for (let x = from; x < to; x += 6) {
+                            ctx.fillStyle = "#4a443c"
+                            ctx.fillRect(x, Levels.floorTop - 2 - (x * 7) % 4, 3, 2)
+                        }
+                    }
+                }
+                if (tr.phase !== "warn" && tr.phase !== "sweep") {
+                    return
+                }
+                canvas.rects(ctx, Sprites.trawlerHull, Math.round(hullX - cam), 1 + Math.round(Math.sin(t / 7)), 0)
+                if (tr.phase === "sweep") {
+                    const nx = tr.x - 12 - cam
+                    ctx.fillStyle = "#8a7a55"
+                    for (let y = 6; y < tr.top; y += 4) {
+                        ctx.fillRect(Math.round(nx + 6 + (tr.top - y) / 8), y, 1, 2)
+                    }
+                    canvas.rects(ctx, Sprites.trawlerNet, nx, tr.top, 0)
+                }
+            }
+
+            // The boss of the level: the orca, the ghost ship or the kraken, with
+            // the warning of its attack. Flashes white when hit, blinks while dying.
+            function paintBoss(ctx, g, cam, t) {
+                const b = g.boss
+                if (!b) {
+                    return
+                }
+                const bx = b.x - cam
+                const by = b.y
+                const blink = (0.35 + 0.35 * ((t >> 1) & 1))
+                if (b.type === "orca") {
+                    if (b.phase === "warn" && b.dying === 0) {
+                        ctx.fillStyle = "rgba(255,80,80," + blink + ")"
+                        ctx.fillRect(0, Math.round(b.warnY + b.h / 2), canvas.width, 1)
+                    }
+                    if (b.dying > 0 && ((t >> 1) & 1)) {
+                        return
+                    }
+                    canvas.rects(ctx, b.flash > 0 ? Sprites.orcaFlash : Sprites.orca, bx, by, 0)
+                    return
+                }
+                if (b.type === "ship") {
+                    if (b.dying > 0 && ((t >> 1) & 1)) {
+                        return
+                    }
+                    canvas.rects(ctx, b.flash > 0 ? Sprites.shipFlash : Sprites.ship, bx, by, 0)
+                    return
+                }
+                if (b.type === "uboat") {
+                    if (b.warn > 0 && b.dying === 0) {
+                        ctx.fillStyle = "rgba(255,80,80," + blink + ")"
+                        ctx.fillRect(0, Math.round(b.warnY), Math.round(bx), 1)
+                    }
+                    if (b.dying > 0) {
+                        // Cracks and a stream of bubbles while it sinks.
+                        ctx.fillStyle = "#04121e"
+                        for (let i = 0; i < 4; i++) {
+                            ctx.fillRect(Math.round(bx + 12 + i * 15), Math.round(by + 12 + (i % 2) * 8), 1, 9)
+                        }
+                        ctx.fillStyle = "#bfe9f7"
+                        for (let i = 0; i < 6; i++) {
+                            const age = (t * 2 + i * 13) % 40
+                            ctx.fillRect(Math.round(bx + 10 + i * 10 + Math.sin(t / 4 + i) * 2), Math.round(by - age), 2, 2)
+                        }
+                        if ((t >> 1) & 1) {
+                            return
+                        }
+                    }
+                    canvas.rects(ctx, b.flash > 0 ? Sprites.uboatFlash : Sprites.uboat, bx, by, 0)
+                    return
+                }
+                if (b.sweep.warn > 0 && b.dying === 0) {
+                    ctx.fillStyle = "rgba(255,80,80," + blink + ")"
+                    ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y), 200, 1)
+                }
+                if (b.sweep.active > 0) {
+                    ctx.fillStyle = "#6a2a8a"
+                    ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 4, 200, 8)
+                    ctx.fillStyle = "#b070d0"
+                    ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 2, 200, 3)
+                }
+                if (b.dying > 0 && ((t >> 1) & 1)) {
+                    return
+                }
+                // Eight tentacles that wave along the bottom of the body.
+                ctx.fillStyle = b.flash > 0 ? "#ffffff" : "#8e45b0"
+                for (let i = 0; i < 8; i++) {
+                    const tx = bx + 4 + i * 6.5
+                    for (let k = 0; k < 14; k++) {
+                        const wx = Math.sin(t / 5 + i * 0.9 + k * 0.5) * (2 + k * 0.5)
+                        ctx.fillRect(Math.round(tx + wx), Math.round(by + 36 + k * 1.2), 4, 2)
+                    }
+                }
+                canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
+            }
+
+            // The U-boat level: the sonar ring and its warnings, mines on their
+            // chains, depth charges and the blasts.
+            function paintHazards(ctx, g, cam, t) {
+                const sn = g.sonar
+                if (sn) {
+                    if (sn.ring) {
+                        ctx.strokeStyle = "rgba(140,230,200," + Math.max(0.15, 0.7 - sn.ring.r / 500) + ")"
+                        ctx.beginPath()
+                        ctx.arc(Math.round(sn.ring.x - cam), Math.round(sn.ring.y), sn.ring.r, 0, Math.PI * 2)
+                        ctx.stroke()
+                    }
+                    for (const w of sn.warns) {
+                        // A blip on the fish, and a line back to where the torpedo comes from.
+                        if ((t >> 1) & 1) {
+                            ctx.strokeStyle = "rgba(255,80,80,0.9)"
+                            ctx.strokeRect(Math.round(w.x - cam) - 6.5, Math.round(w.y) - 6.5, 13, 13)
+                        }
+                        ctx.fillStyle = "rgba(255,80,80,0.5)"
+                        ctx.fillRect(Math.round(w.ox - cam) - 2, Math.round(w.oy) - 2, 4, 4)
+                    }
+                }
+                for (const m of g.mines) {
+                    const mx = Math.round(m.x - cam)
+                    const my = Math.round(m.y)
+                    if (mx < -20 || mx > Levels.width + 20) {
+                        continue
+                    }
+                    if (!m.loose) {
+                        ctx.fillStyle = "#2a3036"
+                        for (let y = my + 6; y < Levels.floorTop; y += 4) {
+                            ctx.fillRect(mx, y, 1, 2)
+                        }
+                    }
+                    ctx.fillStyle = "#1c2230"
+                    ctx.fillRect(mx - 4, my - 6, 8, 12)
+                    ctx.fillRect(mx - 6, my - 4, 12, 8)
+                    ctx.fillStyle = "#4a566a"
+                    ctx.fillRect(mx - 3, my - 5, 3, 3)
+                    ctx.fillStyle = "#262e3e"
+                    for (const d of [[-1, -8], [-1, 6], [-8, -1], [6, -1]]) {
+                        ctx.fillRect(mx + d[0], my + d[1], 2, 2)
+                    }
+                    if (((t >> 3) & 1) && m.loose) {
+                        ctx.fillStyle = "#d04050"
+                        ctx.fillRect(mx - 1, my - 1, 2, 2)
+                    }
+                }
+                for (const c of g.charges) {
+                    const cx = Math.round(c.x - cam)
+                    const cy = Math.round(c.y)
+                    ctx.fillStyle = "#3a4458"
+                    ctx.fillRect(cx - 3, cy - 4, 6, 8)
+                    ctx.fillStyle = "#e0b030"
+                    ctx.fillRect(cx - 3, cy - 1, 6, 1)
+                    ctx.fillStyle = "#6a7488"
+                    ctx.fillRect(cx - 1, cy - 6, 2, 2)
+                }
+                for (const b of g.blasts) {
+                    const rr = Math.round(b.r * (b.age + 1) / 10)
+                    ctx.fillStyle = b.age < 5 ? "rgba(255,230,160,0.8)" : "rgba(255,150,60,0.5)"
+                    ctx.beginPath()
+                    ctx.arc(Math.round(b.x - cam), Math.round(b.y), rr, 0, Math.PI * 2)
+                    ctx.fill()
+                }
+            }
+
+            // The treasure room: one dark screen, the way out is the light on the left.
+            // A wreck lying on the floor, tilted, half in the kelp, a broken hull
+            // with a dark hole and a faint glint.
+            function paintWreckMouth(ctx, hx, t) {
+                const top = Levels.floorTop
+                ctx.fillStyle = "#2a1c10"
+                for (let s = 0; s < 22; s++) {
+                    ctx.fillRect(hx - 30 + Math.round(s * 0.5), top - s, 60 - Math.round(s * 1.4), 1)
+                }
+                ctx.fillStyle = "#3a2714"
+                for (let s = 3; s < 22; s += 5) {
+                    ctx.fillRect(hx - 28 + Math.round(s * 0.5), top - s, 56 - Math.round(s * 1.4), 1)
+                }
+                ctx.fillStyle = "#4a3418"
+                ctx.fillRect(hx + 14, top - 36, 3, 18)
+                ctx.fillRect(hx + 14, top - 36, 10, 2)
+                ctx.fillStyle = "#02080d"
+                ctx.fillRect(hx - 8, top - 12, 14, 12)
+                ctx.fillStyle = "#2a1c10"
+                ctx.fillRect(hx - 8, top - 13, 3, 3)
+                ctx.fillRect(hx + 3, top - 13, 3, 2)
+                ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
+                ctx.fillRect(hx - 3 + ((t >> 4) % 3), top - 5, 2, 2)
+                // Kelp hiding the front of it.
+                for (const k of [-24, -14, 10, 20]) {
+                    for (let s = 0; s < 6; s++) {
+                        ctx.fillStyle = s % 2 ? "#3f9a5c" : "#2f7a4a"
+                        ctx.fillRect(hx + k + Math.round(Math.sin(t / 40 + k + s / 2) * s / 2), top - s * 3, 3, 3)
+                    }
+                }
+            }
+
+            // Small things lying on the floor, placed from the world x so they stand still.
+            function paintFloorDecor(ctx, th, cam) {
+                const top = Levels.floorTop
+                const kind = th.floorDecor
+                if (kind === "sand") {
+                    // Ripples in the sand, a few shells and pebbles.
+                    ctx.fillStyle = th.floorSpeckles[1]
+                    for (let x = -8; x < canvas.width + 8; x += 4) {
+                        const wx = Math.floor((x + cam) / 4)
+                        if (wx % 5 === 0) {
+                            ctx.fillRect(x, top + 5 + (wx * 3) % 4, 9, 1)
+                            ctx.fillRect(x + 3, top + 6 + (wx * 3) % 4, 5, 1)
+                        }
+                    }
+                    for (let x = -8; x < canvas.width + 8; x += 4) {
+                        const wx = Math.floor((x + cam) / 4)
+                        const y = top + 9 + (wx * 5) % 6
+                        if (wx % 11 === 3) {
+                            // A scallop shell.
+                            ctx.fillStyle = "#f6c9c0"
+                            ctx.fillRect(x, y, 5, 2)
+                            ctx.fillRect(x + 1, y - 1, 3, 1)
+                            ctx.fillStyle = "#d98f86"
+                            ctx.fillRect(x + 2, y - 1, 1, 3)
+                        } else if (wx % 7 === 5) {
+                            ctx.fillStyle = "#a89868"
+                            ctx.fillRect(x, y, 3, 2)
+                            ctx.fillStyle = "#fff3cc"
+                            ctx.fillRect(x, y, 2, 1)
+                        }
+                    }
+                } else if (kind === "moss") {
+                    ctx.fillStyle = th.floorSpeckles[0]
+                    for (let x = -8; x < canvas.width + 8; x += 3) {
+                        const wx = Math.floor((x + cam) / 3)
+                        if (wx % 4 === 1) {
+                            ctx.fillRect(x, top - 1, 1, 2)
+                            ctx.fillRect(x + 2, top - 2, 1, 3)
+                            ctx.fillRect(x + 4, top - 1, 1, 2)
+                        }
+                    }
+                } else if (kind === "silt") {
+                    // Purple glints in the mud.
+                    ctx.fillStyle = th.floorSpeckles[0]
+                    for (let x = -8; x < canvas.width + 8; x += 5) {
+                        const wx = Math.floor((x + cam) / 5)
+                        if (wx % 9 === 2) {
+                            ctx.fillRect(x, top + 4 + (wx * 7) % 10, 2, 2)
+                        }
+                    }
+                } else if (kind === "steel") {
+                    // Wreck debris: plates, a pipe, a bit of rust.
+                    for (let x = -16; x < canvas.width + 16; x += 4) {
+                        const wx = Math.floor((x + cam) / 4)
+                        const y = top + 3 + (wx * 5) % 9
+                        if (wx % 13 === 2) {
+                            ctx.fillStyle = "#8e989f"
+                            ctx.fillRect(x, y, 10, 3)
+                            ctx.fillStyle = "#b6c0c6"
+                            ctx.fillRect(x, y, 10, 1)
+                        } else if (wx % 17 === 6) {
+                            ctx.fillStyle = "#6c757b"
+                            ctx.fillRect(x, y, 14, 2)
+                            ctx.fillStyle = "#c9a24a"
+                            ctx.fillRect(x + 3, y, 2, 2)
+                        } else if (wx % 19 === 9) {
+                            ctx.fillStyle = "#c9a24a"
+                            ctx.fillRect(x, y, 3, 2)
+                        }
+                    }
+                }
+            }
+
+            // The room behind a rock: bare dark stone, in the colour of the level's rocks.
+            function paintCaveWalls(ctx, t, th) {
+                ctx.fillStyle = "#04080c"
+                ctx.fillRect(0, 0, Levels.width, Levels.height)
+                ctx.fillStyle = th.rock
+                ctx.fillRect(0, 0, Levels.width, 8)
+                ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
+                ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
+                ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
+            }
+
+            // The hold of a sunken ship, steampunk style (see GameScenery.js).
+            function paintWreckWalls(ctx, t) {
+                Scenery.steamWreck(ctx, t, Levels.floorTop)
+            }
+
+            function paintCave(ctx, g, t) {
+                const c = g.cave
+                if (g.level.cave.style === "wreck") {
+                    canvas.paintWreckWalls(ctx, t)
+                } else {
+                    canvas.paintCaveWalls(ctx, t, g.level.theme)
+                }
+                // The way out.
+                ctx.fillStyle = "rgba(111,211,255," + (0.35 + 0.15 * Math.sin(t / 7)) + ")"
+                ctx.fillRect(0, Levels.floorTop - 40, 6, 40)
+                for (const p of c.items) {
+                    if (p.got) {
+                        continue
+                    }
+                    ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
+                    ctx.fillRect(Math.round(p.x) - 5, Math.round(p.y) - 5, 11, 11)
+                    canvas.rects(ctx, Sprites.pearl, p.x - 2.5, p.y - 2.5, 0)
+                }
+                // The chest.
+                const ch = c.chest
+                ctx.fillStyle = "#6b4420"
+                ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 0), 18, ch.open ? 8 : 14)
+                ctx.fillStyle = "#ffd84a"
+                ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 5), 18, 2)
+                if (!ch.open) {
+                    ctx.fillRect(Math.round(ch.x) + 8, Math.round(ch.y) + 5, 2, 4)
+                }
+                if (g.status === "over") {
+                    canvas.paintDeath(ctx, g, 0, t)
+                } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
+                    canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x, g.fish.y, 0)
+                }
+                ctx.font = "bold 8px monospace"
+                ctx.textAlign = "center"
+                for (const q of g.popups) {
+                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
+                    ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                    ctx.fillStyle = "#04121e"
+                    ctx.fillText(q.text, Math.round(q.x) + 1, py + 1)
+                    ctx.fillStyle = "#ffd84a"
+                    ctx.fillText(q.text, Math.round(q.x), py)
+                }
+                ctx.globalAlpha = 1
+                ctx.textAlign = "left"
+            }
+
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.imageSmoothingEnabled = false
+                const t = root.ticks
+                const g = root.game
+                const playing = root.inWorld
+                // The world is drawn from whole logical pixels and the canvas
+                // slides by the rest. Screen-space scenes (title, cave) do not slide.
+                const camF = playing ? g.cam : t * 0.4
+                const sliding = playing && !(g.cave && g.cave.active)
+                const cam = sliding ? Math.floor(camF) : camF
+                const shift = sliding ? Math.round((camF - cam) * root.pixelScale) : 0
+                Scenery.setWidth(sliding ? canvas.width : Levels.width)
+                root.paintedCamI = sliding ? cam : 0
+                root.paintedShift = shift
+                root.paintCount += 1
+                if (root.recordPaints) {
+                    root.paintLog.push({ cam: camF, camI: root.paintedCamI, shift: shift, x: root.worldScreenX })
+                }
+                const th = playing && g.level ? g.level.theme : Levels.defaultTheme
+                const bands = th.bands
+                for (let i = 0; i < bands.length; i++) {
+                    ctx.fillStyle = bands[i]
+                    ctx.fillRect(0, i * 30, canvas.width, 30)
+                }
+                // Light rays from the surface.
+                ctx.fillStyle = th.ray
+                for (let i = 0; i < 5; i++) {
+                    const rx = ((i * 90 - cam * 0.2) % 450 + 450) % 450 - 60
+                    ctx.beginPath()
+                    ctx.moveTo(rx, 0)
+                    ctx.lineTo(rx + 24, 0)
+                    ctx.lineTo(rx + 64, Levels.floorTop)
+                    ctx.lineTo(rx + 28, Levels.floorTop)
+                    ctx.closePath()
+                    ctx.fill()
+                }
+                // Surface shimmer.
+                ctx.fillStyle = th.shimmer
+                for (let x = 0; x < canvas.width; x += 4) {
+                    ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
+                }
+                // Far rocks, or the jagged cliffs and the old wreck of the deep.
+                ctx.fillStyle = th.farRock
+                if (th.scenery === "rocky") {
+                    Scenery.deepWreck(ctx, cam, Levels.floorTop)
+                    Scenery.deepRocks(ctx, cam, Levels.floorTop)
+                } else if (th.scenery === "reef") {
+                    Scenery.reefFar(ctx, cam, Levels.floorTop)
+                } else if (th.scenery === "naval") {
+                    Scenery.navalFar(ctx, cam, t, Levels.floorTop)
+                }
+                for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" || th.scenery === "naval" ? 0 : 6); i++) {
+                    const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
+                    const rh = 30 + (i * 37) % 28
+                    for (let s = 0; s < rh; s += 2) {
+                        const half = Math.round((rh - s) * 0.9 + 6)
+                        ctx.fillRect(rx - half + 40, Levels.floorTop - s, half * 2, 2)
+                    }
+                }
+                // Plankton.
+                ctx.fillStyle = th.plankton
+                for (const a of root.ambient) {
+                    const px = ((a.x - cam * (0.3 + a.r * 0.3)) % 320 + 320) % 320
+                    ctx.fillRect(Math.round(px), Math.round((a.y + Math.sin((t + a.x) / 40) * 3 + 180) % 164), 1, 1)
+                }
+                // Kelp.
+                if (th.scenery === "kelp") {
+                    Scenery.kelpBack(ctx, cam, t, Levels.floorTop, th)
+                }
+                if (th.scenery === "naval") {
+                    Scenery.navalNet(ctx, cam, t, Levels.floorTop)
+                }
+                for (let i = 0; i < (th.scenery === "steel" ? th.kelpCount : 0); i++) {
+                    const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
+                    const kh = 5 + (i * 3) % (th.kelpCount > 12 ? 9 : 6)
+                    for (let s = 0; s < kh; s++) {
+                        const sway = Math.sin(t / 40 + i + s / 2) * (s / 2)
+                        ctx.fillStyle = s % 2 ? th.kelp[0] : th.kelp[1]
+                        ctx.fillRect(Math.round(kx + sway), Levels.floorTop - s * 3, 3, 3)
+                    }
+                }
+                // Floor, with speckles.
+                ctx.fillStyle = th.floor
+                ctx.fillRect(0, Levels.floorTop, canvas.width, Levels.height - Levels.floorTop)
+                for (let x = 0; x < canvas.width; x += 7) {
+                    const wx = Math.floor(x + cam)
+                    ctx.fillStyle = (wx * 7) % 3 ? th.floorSpeckles[0] : th.floorSpeckles[1]
+                    ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
+                }
+                canvas.paintFloorDecor(ctx, th, cam)
+                if (th.scenery === "reef") {
+                    Scenery.reefFront(ctx, cam, t, Levels.floorTop)
+                } else if (th.scenery === "rocky") {
+                    Scenery.deepFloor(ctx, cam, Levels.floorTop)
+                } else if (th.scenery === "naval") {
+                    Scenery.navalFloor(ctx, cam, Levels.floorTop)
+                }
+
+                if (!playing) {
+                    ctx.fillStyle = th.rock
+                    canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, 70 + Math.round(Math.sin(t / 15) * 4), 0)
+                    return
+                }
+
+                const level = g.level
+                if (g.cave && g.cave.active) {
+                    canvas.paintCave(ctx, g, t)
+                    return
+                }
+                if (th.scenery === "reef") {
+                    Scenery.npcFish(ctx, cam, t)
+                }
+                // Rocks of this level, and the gate at the end.
+                ctx.fillStyle = th.rock
+                for (const r of level.rocks) {
+                    const rx = r[0] - cam
+                    if (rx > -r[1] && rx < canvas.width) {
+                        for (let s = 0; s < r[2]; s += 2) {
+                            const inset = Math.round(s * r[1] / (r[2] * 2.6))
+                            ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
+                        }
+                    }
+                }
+                if (g.trawler) {
+                    canvas.paintTrawler(ctx, g, cam, t)
+                }
+                if (g.job) {
+                    const style = Logic.progressStyleOf(g)
+                    if (style === "lantern") {
+                        Scenery.lanternProgress(ctx, t, Logic.progressPos(g, style))
+                    } else if (style === "minisub") {
+                        Scenery.minisubProgress(ctx, t, Logic.progressPos(g, style))
+                    } else {
+                        const boat = Logic.boatPos(g)
+                        canvas.rects(ctx, Sprites.boat, boat.x, 1 + boat.y, 0)
+                    }
+                    if (g.job.ring) {
+                        canvas.rects(ctx, Sprites.ring[(t >> 3) & 1], Math.round(g.job.ring.x - cam), g.job.ring.y, 0)
+                    }
+                }
+                if (!(g.cave && g.cave.done)) {
+                    const hx = Math.round(level.cave.x - cam)
+                    if (hx > -40 && hx < Levels.width + 40) {
+                        if (level.cave.style === "wreck") {
+                            canvas.paintWreckMouth(ctx, hx, t)
+                        } else {
+                            // The cave mouth: a dark hole in the floor, a faint glint inside.
+                            ctx.fillStyle = "#02080d"
+                            ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
+                            ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
+                            ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
+                        }
+                    }
+                }
+                const gx = level.length - 30 - cam
+                if (gx > -10 && gx < canvas.width) {
+                    ctx.fillStyle = "rgba(255,216,74," + (0.55 + 0.25 * Math.sin(t / 8)) + ")"
+                    ctx.fillRect(Math.round(gx), 0, 3, Levels.floorTop)
+                    ctx.fillRect(Math.round(gx + 20), 0, 3, Levels.floorTop)
+                    ctx.fillRect(Math.round(gx), 0, 23, 3)
+                }
+                for (const p of g.items) {
+                    if (p.got) {
+                        continue
+                    }
+                    const sx = p.x - cam
+                    if (sx < -10 || sx > Levels.width + 10) {
+                        continue
+                    }
+                    ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
+                    ctx.fillRect(Math.round(sx) - 5, Math.round(p.y) - 5, 11, 11)
+                    canvas.rects(ctx, Sprites.pearl, sx - 2.5, p.y - 2.5, 0)
+                }
+                for (const p of g.powerups) {
+                    if (!p.got) {
+                        canvas.rects(ctx, Sprites.powerups[p.type], p.x - cam - 5, p.y - 5 + Math.round(Math.sin(t / 10 + p.x) * 2), 0)
+                    }
+                }
+                for (const h of g.harpoonItems) {
+                    if (!h.got) {
+                        canvas.rects(ctx, Sprites.harpoonItem, h.x - cam - 5, h.y - 5 + Math.round(Math.sin(t / 10 + h.x) * 2), 0)
+                    }
+                }
+                for (const e of g.enemies) {
+                    const sx = e.x - cam
+                    if (sx < -30 || sx > Levels.width + 30) {
+                        continue
+                    }
+                    if (e.type === "jelly") {
+                        canvas.rects(ctx, Sprites.jelly[(t >> 4) & 1], sx, e.y, 0)
+                    } else if (e.type === "crab") {
+                        canvas.rects(ctx, Sprites.crab[(t >> 3) & 1], sx, e.y, 0)
+                    } else if (e.type === "eel") {
+                        if (e.state === "hidden") {
+                            ctx.fillStyle = "#ffffff"
+                            ctx.fillRect(Math.round(sx), Math.round(e.y), 2, 1)
+                        } else {
+                            canvas.rects(ctx, Sprites.eel[(t >> 2) & 1], sx, e.y, 0)
+                        }
+                    } else if (e.type === "puffer") {
+                        if (e.swollen) {
+                            canvas.rects(ctx, Sprites.pufferBig, sx - 3, e.y - 3, 0)
+                        } else {
+                            canvas.rects(ctx, Sprites.pufferSmall, sx, e.y, 0)
+                        }
+                    } else if (e.type === "shark") {
+                        canvas.rects(ctx, Sprites.shark[(t >> 3) & 1], sx, e.y, 0)
+                    } else if (e.type === "angler") {
+                        canvas.rects(ctx, Sprites.angler[(t >> 4) & 1], sx, e.y, 0)
+                    } else if (e.type === "squid") {
+                        canvas.rects(ctx, Sprites.squid[(t >> 3) & 1], sx, e.y, 0)
+                    } else if (e.type === "nautilus") {
+                        if (e.state === "shell") {
+                            canvas.rects(ctx, Sprites.nautilusShell, sx, e.y, 0)
+                        } else {
+                            canvas.rects(ctx, Sprites.nautilus[(t >> 3) & 1], sx, e.y, 0)
+                        }
+                    }
+                }
+                canvas.paintHazards(ctx, g, cam, t)
+                canvas.paintBoss(ctx, g, cam, t)
+                ctx.fillStyle = "#2a1a3a"
+                for (const k of g.inks) {
+                    if (k.kind === "torpedo") {
+                        const tx = Math.round(k.x - cam)
+                        const ty = Math.round(k.y)
+                        ctx.fillStyle = "#66758a"
+                        ctx.fillRect(tx - 5, ty - 2, 10, 4)
+                        ctx.fillStyle = "#e0b030"
+                        ctx.fillRect(tx - 6, ty - 1, 2, 2)
+                        ctx.fillStyle = "#bfe9f7"
+                        ctx.fillRect(tx + (k.vx > 0 ? -8 : 6), ty, 2, 1)
+                        ctx.fillStyle = "#2a1a3a"
+                        continue
+                    }
+                    ctx.fillRect(Math.round(k.x - cam) - 2, Math.round(k.y) - 2, 5, 5)
+                    ctx.fillStyle = "#8e45b0"
+                    ctx.fillRect(Math.round(k.x - cam) - 1, Math.round(k.y) - 1, 2, 2)
+                    ctx.fillStyle = "#2a1a3a"
+                }
+                ctx.fillStyle = "#bfe9f7"
+                for (const s of g.shots) {
+                    if (s.harpoon) {
+                        canvas.rects(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1, 0)
+                        continue
+                    }
+                    ctx.fillRect(Math.round(s.x - cam) - 2, Math.round(s.y) - 2, 4, 4)
+                    ctx.fillStyle = "#04121e"
+                    ctx.fillRect(Math.round(s.x - cam), Math.round(s.y) - 1, 1, 1)
+                    ctx.fillStyle = "#bfe9f7"
+                }
+                // The fish, blinking while hurt.
+                if (g.status === "over") {
+                    canvas.paintDeath(ctx, g, cam, t)
+                } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
+                    canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x - cam, g.fish.y, 0)
+                }
+                if (g.timers.shield > 0) {
+                    ctx.strokeStyle = "rgba(111,211,255," + (g.timers.shield < 60 && (t >> 2) & 1 ? 0.2 : 0.8) + ")"
+                    ctx.strokeRect(Math.round(g.fish.x - cam) - 1.5, Math.round(g.fish.y) - 1.5, 33, 19)
+                }
+                // What a pickup did, drifting up and fading out.
+                ctx.font = "bold 8px monospace"
+                ctx.textAlign = "center"
+                for (const q of g.popups) {
+                    const px = Math.round(q.x - cam)
+                    const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
+                    ctx.globalAlpha = 1 - q.age / Logic.popupTicks
+                    ctx.fillStyle = "#04121e"
+                    for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+                        ctx.fillText(q.text, px + d[0], py + d[1])
+                    }
+                    ctx.fillStyle = "#ffd84a"
+                    ctx.fillText(q.text, px, py)
+                }
+                ctx.globalAlpha = 1
+                ctx.textAlign = "left"
+                if (th.scenery === "kelp") {
+                    Scenery.kelpFront(ctx, cam, t, Levels.floorTop)
+                }
+                // Bubbles from the fish.
+                if (t % 14 === 0 && g.status === "playing") {
+                    root.ambient[t % root.ambient.length].y = g.fish.y + 4
+                }
+            }
+        }
+    }
+
+    // The harpoon count and the bars stay put on the screen whatever the
+    // world does, so they have their own canvas that never slides.
     Canvas {
-        id: canvas
+        id: overlay
         width: Levels.width
         height: Levels.height
         scale: root.pixelScale
         transformOrigin: Item.TopLeft
-        x: Math.round((root.width - Levels.width * root.pixelScale) / 2)
-        y: Math.round((root.height - Levels.height * root.pixelScale) / 2)
+        x: viewport.x
+        y: viewport.y
         renderTarget: Canvas.Image
         smooth: false
         antialiasing: false
-
-        // A fish dies: a white jolt, then it blanches and rolls belly up
-        // while its air escapes and the water around it goes dark.
-        function paintDeath(ctx, g, cam, t) {
-            const fx = g.fish.x - cam
-            const fy = g.fish.y
-            ctx.fillStyle = "rgba(2,8,14," + Logic.deathDarkness(g) + ")"
-            ctx.fillRect(0, 0, width, height)
-            if (Logic.deathFlash(g)) {
-                const jolt = (t & 1) ? 2 : -2
-                canvas.rects(ctx, (t >> 1) & 1 ? Sprites.fishFlash : Sprites.fish[0], fx + jolt, fy, 0)
-            } else {
-                const roll = Logic.deathRoll(g)
-                const pale = Logic.deathPale(g)
-                const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * roll)))
-                const flip = roll > 0.5 ? -1 : 1
-                ctx.save()
-                ctx.translate(Math.round(fx), Math.round(fy) + 8)
-                ctx.scale(1, sx * flip)
-                ctx.translate(0, -8)
-                const body = g.shades ? Sprites.fishDead : Sprites.fish[0]
-                ctx.globalAlpha = 1 - pale
-                canvas.rects(ctx, body, 0, 0, 0)
-                ctx.globalAlpha = pale
-                canvas.rects(ctx, Sprites.fishPale, 0, 0, 0)
-                ctx.restore()
-                ctx.globalAlpha = 1
-            }
-            if (g.shades) {
-                canvas.rects(ctx, Sprites.shades, g.shades.x - cam, g.shades.y, 0)
-            }
-            ctx.strokeStyle = "#bfe9f7"
-            ctx.lineWidth = 1
-            for (const b of g.deathBubbles) {
-                ctx.globalAlpha = Math.min(1, b.life / 20)
-                ctx.beginPath()
-                ctx.arc(Math.round(b.x - cam) + 0.5, Math.round(b.y) + 0.5, b.r, 0, Math.PI * 2)
-                ctx.stroke()
-            }
-            ctx.globalAlpha = 1
-        }
-
-        function rects(ctx, list, ox, oy, flipWidth) {
-            for (const r of list) {
-                ctx.fillStyle = r[4]
-                const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
-                ctx.fillRect(Math.round(ox + x), Math.round(oy + r[1]), r[2], r[3])
-            }
-        }
-
-        // The trawler: a hull at the top, a cable and the net on the floor. Where it
-        // has passed the sea is left barren: kelp and rocks flattened, dull colours.
-        function paintTrawler(ctx, g, cam, t) {
-            const tr = g.trawler
-            if (tr.phase === "none" || tr.phase === "idle") {
-                return
-            }
-            const hullX = tr.x + 70
-            if (tr.phase === "sweep" || tr.phase === "done") {
-                const from = Math.round(tr.from - cam)
-                const to = Math.round(Math.min(tr.x, g.level.length) - cam)
-                if (to > from) {
-                    ctx.fillStyle = "rgba(60,56,50,0.9)"
-                    ctx.fillRect(from, Levels.floorTop - 36, to - from, 36)
-                    ctx.fillStyle = "#3a3630"
-                    ctx.fillRect(from, Levels.floorTop, to - from, 3)
-                    for (let x = from; x < to; x += 6) {
-                        ctx.fillStyle = "#4a443c"
-                        ctx.fillRect(x, Levels.floorTop - 2 - (x * 7) % 4, 3, 2)
-                    }
-                }
-            }
-            if (tr.phase !== "warn" && tr.phase !== "sweep") {
-                return
-            }
-            canvas.rects(ctx, Sprites.trawlerHull, Math.round(hullX - cam), 1 + Math.round(Math.sin(t / 7)), 0)
-            if (tr.phase === "sweep") {
-                const nx = tr.x - 12 - cam
-                ctx.fillStyle = "#8a7a55"
-                for (let y = 6; y < tr.top; y += 4) {
-                    ctx.fillRect(Math.round(nx + 6 + (tr.top - y) / 8), y, 1, 2)
-                }
-                canvas.rects(ctx, Sprites.trawlerNet, nx, tr.top, 0)
-            }
-        }
-
-        // The boss of the level: the orca, the ghost ship or the kraken, with
-        // the warning of its attack. Flashes white when hit, blinks while dying.
-        function paintBoss(ctx, g, cam, t) {
-            const b = g.boss
-            if (!b) {
-                return
-            }
-            const bx = b.x - cam
-            const by = b.y
-            const blink = (0.35 + 0.35 * ((t >> 1) & 1))
-            if (b.type === "orca") {
-                if (b.phase === "warn" && b.dying === 0) {
-                    ctx.fillStyle = "rgba(255,80,80," + blink + ")"
-                    ctx.fillRect(0, Math.round(b.warnY + b.h / 2), Levels.width, 1)
-                }
-                if (b.dying > 0 && ((t >> 1) & 1)) {
-                    return
-                }
-                canvas.rects(ctx, b.flash > 0 ? Sprites.orcaFlash : Sprites.orca, bx, by, 0)
-                return
-            }
-            if (b.type === "ship") {
-                if (b.dying > 0 && ((t >> 1) & 1)) {
-                    return
-                }
-                canvas.rects(ctx, b.flash > 0 ? Sprites.shipFlash : Sprites.ship, bx, by, 0)
-                return
-            }
-            if (b.type === "uboat") {
-                if (b.warn > 0 && b.dying === 0) {
-                    ctx.fillStyle = "rgba(255,80,80," + blink + ")"
-                    ctx.fillRect(0, Math.round(b.warnY), Math.round(bx), 1)
-                }
-                if (b.dying > 0) {
-                    // Cracks and a stream of bubbles while it sinks.
-                    ctx.fillStyle = "#04121e"
-                    for (let i = 0; i < 4; i++) {
-                        ctx.fillRect(Math.round(bx + 12 + i * 15), Math.round(by + 12 + (i % 2) * 8), 1, 9)
-                    }
-                    ctx.fillStyle = "#bfe9f7"
-                    for (let i = 0; i < 6; i++) {
-                        const age = (t * 2 + i * 13) % 40
-                        ctx.fillRect(Math.round(bx + 10 + i * 10 + Math.sin(t / 4 + i) * 2), Math.round(by - age), 2, 2)
-                    }
-                    if ((t >> 1) & 1) {
-                        return
-                    }
-                }
-                canvas.rects(ctx, b.flash > 0 ? Sprites.uboatFlash : Sprites.uboat, bx, by, 0)
-                return
-            }
-            if (b.sweep.warn > 0 && b.dying === 0) {
-                ctx.fillStyle = "rgba(255,80,80," + blink + ")"
-                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y), 200, 1)
-            }
-            if (b.sweep.active > 0) {
-                ctx.fillStyle = "#6a2a8a"
-                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 4, 200, 8)
-                ctx.fillStyle = "#b070d0"
-                ctx.fillRect(Math.round(bx - 200), Math.round(b.sweep.y) - 2, 200, 3)
-            }
-            if (b.dying > 0 && ((t >> 1) & 1)) {
-                return
-            }
-            // Eight tentacles that wave along the bottom of the body.
-            ctx.fillStyle = b.flash > 0 ? "#ffffff" : "#8e45b0"
-            for (let i = 0; i < 8; i++) {
-                const tx = bx + 4 + i * 6.5
-                for (let k = 0; k < 14; k++) {
-                    const wx = Math.sin(t / 5 + i * 0.9 + k * 0.5) * (2 + k * 0.5)
-                    ctx.fillRect(Math.round(tx + wx), Math.round(by + 36 + k * 1.2), 4, 2)
-                }
-            }
-            canvas.rects(ctx, b.flash > 0 ? Sprites.krakenFlash : Sprites.kraken, bx, by, 0)
-        }
-
-        // The U-boat level: the sonar ring and its warnings, mines on their
-        // chains, depth charges and the blasts.
-        function paintHazards(ctx, g, cam, t) {
-            const sn = g.sonar
-            if (sn) {
-                if (sn.ring) {
-                    ctx.strokeStyle = "rgba(140,230,200," + Math.max(0.15, 0.7 - sn.ring.r / 500) + ")"
-                    ctx.beginPath()
-                    ctx.arc(Math.round(sn.ring.x - cam), Math.round(sn.ring.y), sn.ring.r, 0, Math.PI * 2)
-                    ctx.stroke()
-                }
-                for (const w of sn.warns) {
-                    // A blip on the fish, and a line back to where the torpedo comes from.
-                    if ((t >> 1) & 1) {
-                        ctx.strokeStyle = "rgba(255,80,80,0.9)"
-                        ctx.strokeRect(Math.round(w.x - cam) - 6.5, Math.round(w.y) - 6.5, 13, 13)
-                    }
-                    ctx.fillStyle = "rgba(255,80,80,0.5)"
-                    ctx.fillRect(Math.round(w.ox - cam) - 2, Math.round(w.oy) - 2, 4, 4)
-                }
-            }
-            for (const m of g.mines) {
-                const mx = Math.round(m.x - cam)
-                const my = Math.round(m.y)
-                if (mx < -20 || mx > Levels.width + 20) {
-                    continue
-                }
-                if (!m.loose) {
-                    ctx.fillStyle = "#2a3036"
-                    for (let y = my + 6; y < Levels.floorTop; y += 4) {
-                        ctx.fillRect(mx, y, 1, 2)
-                    }
-                }
-                ctx.fillStyle = "#1c2230"
-                ctx.fillRect(mx - 4, my - 6, 8, 12)
-                ctx.fillRect(mx - 6, my - 4, 12, 8)
-                ctx.fillStyle = "#4a566a"
-                ctx.fillRect(mx - 3, my - 5, 3, 3)
-                ctx.fillStyle = "#262e3e"
-                for (const d of [[-1, -8], [-1, 6], [-8, -1], [6, -1]]) {
-                    ctx.fillRect(mx + d[0], my + d[1], 2, 2)
-                }
-                if (((t >> 3) & 1) && m.loose) {
-                    ctx.fillStyle = "#d04050"
-                    ctx.fillRect(mx - 1, my - 1, 2, 2)
-                }
-            }
-            for (const c of g.charges) {
-                const cx = Math.round(c.x - cam)
-                const cy = Math.round(c.y)
-                ctx.fillStyle = "#3a4458"
-                ctx.fillRect(cx - 3, cy - 4, 6, 8)
-                ctx.fillStyle = "#e0b030"
-                ctx.fillRect(cx - 3, cy - 1, 6, 1)
-                ctx.fillStyle = "#6a7488"
-                ctx.fillRect(cx - 1, cy - 6, 2, 2)
-            }
-            for (const b of g.blasts) {
-                const rr = Math.round(b.r * (b.age + 1) / 10)
-                ctx.fillStyle = b.age < 5 ? "rgba(255,230,160,0.8)" : "rgba(255,150,60,0.5)"
-                ctx.beginPath()
-                ctx.arc(Math.round(b.x - cam), Math.round(b.y), rr, 0, Math.PI * 2)
-                ctx.fill()
-            }
-        }
-
-        // The treasure room: one dark screen, the way out is the light on the left.
-        // A wreck lying on the floor, tilted, half in the kelp, a broken hull
-        // with a dark hole and a faint glint.
-        function paintWreckMouth(ctx, hx, t) {
-            const top = Levels.floorTop
-            ctx.fillStyle = "#2a1c10"
-            for (let s = 0; s < 22; s++) {
-                ctx.fillRect(hx - 30 + Math.round(s * 0.5), top - s, 60 - Math.round(s * 1.4), 1)
-            }
-            ctx.fillStyle = "#3a2714"
-            for (let s = 3; s < 22; s += 5) {
-                ctx.fillRect(hx - 28 + Math.round(s * 0.5), top - s, 56 - Math.round(s * 1.4), 1)
-            }
-            ctx.fillStyle = "#4a3418"
-            ctx.fillRect(hx + 14, top - 36, 3, 18)
-            ctx.fillRect(hx + 14, top - 36, 10, 2)
-            ctx.fillStyle = "#02080d"
-            ctx.fillRect(hx - 8, top - 12, 14, 12)
-            ctx.fillStyle = "#2a1c10"
-            ctx.fillRect(hx - 8, top - 13, 3, 3)
-            ctx.fillRect(hx + 3, top - 13, 3, 2)
-            ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
-            ctx.fillRect(hx - 3 + ((t >> 4) % 3), top - 5, 2, 2)
-            // Kelp hiding the front of it.
-            for (const k of [-24, -14, 10, 20]) {
-                for (let s = 0; s < 6; s++) {
-                    ctx.fillStyle = s % 2 ? "#3f9a5c" : "#2f7a4a"
-                    ctx.fillRect(hx + k + Math.round(Math.sin(t / 40 + k + s / 2) * s / 2), top - s * 3, 3, 3)
-                }
-            }
-        }
-
-        // Small things lying on the floor, placed from the world x so they stand still.
-        function paintFloorDecor(ctx, th, cam) {
-            const top = Levels.floorTop
-            const kind = th.floorDecor
-            if (kind === "sand") {
-                // Ripples in the sand, a few shells and pebbles.
-                ctx.fillStyle = th.floorSpeckles[1]
-                for (let x = -8; x < Levels.width + 8; x += 4) {
-                    const wx = Math.floor((x + cam) / 4)
-                    if (wx % 5 === 0) {
-                        ctx.fillRect(x, top + 5 + (wx * 3) % 4, 9, 1)
-                        ctx.fillRect(x + 3, top + 6 + (wx * 3) % 4, 5, 1)
-                    }
-                }
-                for (let x = -8; x < Levels.width + 8; x += 4) {
-                    const wx = Math.floor((x + cam) / 4)
-                    const y = top + 9 + (wx * 5) % 6
-                    if (wx % 11 === 3) {
-                        // A scallop shell.
-                        ctx.fillStyle = "#f6c9c0"
-                        ctx.fillRect(x, y, 5, 2)
-                        ctx.fillRect(x + 1, y - 1, 3, 1)
-                        ctx.fillStyle = "#d98f86"
-                        ctx.fillRect(x + 2, y - 1, 1, 3)
-                    } else if (wx % 7 === 5) {
-                        ctx.fillStyle = "#a89868"
-                        ctx.fillRect(x, y, 3, 2)
-                        ctx.fillStyle = "#fff3cc"
-                        ctx.fillRect(x, y, 2, 1)
-                    }
-                }
-            } else if (kind === "moss") {
-                ctx.fillStyle = th.floorSpeckles[0]
-                for (let x = -8; x < Levels.width + 8; x += 3) {
-                    const wx = Math.floor((x + cam) / 3)
-                    if (wx % 4 === 1) {
-                        ctx.fillRect(x, top - 1, 1, 2)
-                        ctx.fillRect(x + 2, top - 2, 1, 3)
-                        ctx.fillRect(x + 4, top - 1, 1, 2)
-                    }
-                }
-            } else if (kind === "silt") {
-                // Purple glints in the mud.
-                ctx.fillStyle = th.floorSpeckles[0]
-                for (let x = -8; x < Levels.width + 8; x += 5) {
-                    const wx = Math.floor((x + cam) / 5)
-                    if (wx % 9 === 2) {
-                        ctx.fillRect(x, top + 4 + (wx * 7) % 10, 2, 2)
-                    }
-                }
-            } else if (kind === "steel") {
-                // Wreck debris: plates, a pipe, a bit of rust.
-                for (let x = -16; x < Levels.width + 16; x += 4) {
-                    const wx = Math.floor((x + cam) / 4)
-                    const y = top + 3 + (wx * 5) % 9
-                    if (wx % 13 === 2) {
-                        ctx.fillStyle = "#8e989f"
-                        ctx.fillRect(x, y, 10, 3)
-                        ctx.fillStyle = "#b6c0c6"
-                        ctx.fillRect(x, y, 10, 1)
-                    } else if (wx % 17 === 6) {
-                        ctx.fillStyle = "#6c757b"
-                        ctx.fillRect(x, y, 14, 2)
-                        ctx.fillStyle = "#c9a24a"
-                        ctx.fillRect(x + 3, y, 2, 2)
-                    } else if (wx % 19 === 9) {
-                        ctx.fillStyle = "#c9a24a"
-                        ctx.fillRect(x, y, 3, 2)
-                    }
-                }
-            }
-        }
-
-        // The room behind a rock: bare dark stone, in the colour of the level's rocks.
-        function paintCaveWalls(ctx, t, th) {
-            ctx.fillStyle = "#04080c"
-            ctx.fillRect(0, 0, Levels.width, Levels.height)
-            ctx.fillStyle = th.rock
-            ctx.fillRect(0, 0, Levels.width, 8)
-            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
-            ctx.fillRect(Levels.width - 6, 0, 6, Levels.height)
-            ctx.fillRect(0, 0, 4, Levels.floorTop - 40)
-        }
-
-        // The hold of a sunken ship, steampunk style (see GameScenery.js).
-        function paintWreckWalls(ctx, t) {
-            Scenery.steamWreck(ctx, t, Levels.floorTop)
-        }
-
-        function paintCave(ctx, g, t) {
-            const c = g.cave
-            if (g.level.cave.style === "wreck") {
-                canvas.paintWreckWalls(ctx, t)
-            } else {
-                canvas.paintCaveWalls(ctx, t, g.level.theme)
-            }
-            // The way out.
-            ctx.fillStyle = "rgba(111,211,255," + (0.35 + 0.15 * Math.sin(t / 7)) + ")"
-            ctx.fillRect(0, Levels.floorTop - 40, 6, 40)
-            for (const p of c.items) {
-                if (p.got) {
-                    continue
-                }
-                ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
-                ctx.fillRect(Math.round(p.x) - 5, Math.round(p.y) - 5, 11, 11)
-                canvas.rects(ctx, Sprites.pearl, p.x - 2.5, p.y - 2.5, 0)
-            }
-            // The chest.
-            const ch = c.chest
-            ctx.fillStyle = "#6b4420"
-            ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 0), 18, ch.open ? 8 : 14)
-            ctx.fillStyle = "#ffd84a"
-            ctx.fillRect(Math.round(ch.x), Math.round(ch.y) + (ch.open ? 6 : 5), 18, 2)
-            if (!ch.open) {
-                ctx.fillRect(Math.round(ch.x) + 8, Math.round(ch.y) + 5, 2, 4)
-            }
-            if (g.status === "over") {
-                canvas.paintDeath(ctx, g, 0, t)
-            } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
-                canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x, g.fish.y, 0)
-            }
-            ctx.font = "bold 8px monospace"
-            ctx.textAlign = "center"
-            for (const q of g.popups) {
-                const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
-                ctx.globalAlpha = 1 - q.age / Logic.popupTicks
-                ctx.fillStyle = "#04121e"
-                ctx.fillText(q.text, Math.round(q.x) + 1, py + 1)
-                ctx.fillStyle = "#ffd84a"
-                ctx.fillText(q.text, Math.round(q.x), py)
-            }
-            ctx.globalAlpha = 1
-            ctx.textAlign = "left"
-            canvas.paintHud(ctx, g)
-        }
 
         // Harpoon count at the bottom right, the boss's health on top.
         function paintHud(ctx, g) {
@@ -918,278 +1267,9 @@ FocusScope {
 
         onPaint: {
             const ctx = getContext("2d")
-            ctx.imageSmoothingEnabled = false
-            const t = root.ticks
-            const g = root.game
-            const playing = g && (root.mode === "playing" || root.mode === "paused" || root.mode === "levelend" || root.mode === "over" || root.mode === "entry" || root.mode === "won"
-                                 || (root.mode === "help" && root.previousMode === "paused"))
-            const cam = playing ? g.cam : t * 0.4
-            const th = playing && g.level ? g.level.theme : Levels.defaultTheme
-            const bands = th.bands
-            for (let i = 0; i < bands.length; i++) {
-                ctx.fillStyle = bands[i]
-                ctx.fillRect(0, i * 30, Levels.width, 30)
-            }
-            // Light rays from the surface.
-            ctx.fillStyle = th.ray
-            for (let i = 0; i < 5; i++) {
-                const rx = ((i * 90 - cam * 0.2) % 450 + 450) % 450 - 60
-                ctx.beginPath()
-                ctx.moveTo(rx, 0)
-                ctx.lineTo(rx + 24, 0)
-                ctx.lineTo(rx + 64, Levels.floorTop)
-                ctx.lineTo(rx + 28, Levels.floorTop)
-                ctx.closePath()
-                ctx.fill()
-            }
-            // Surface shimmer.
-            ctx.fillStyle = th.shimmer
-            for (let x = 0; x < Levels.width; x += 4) {
-                ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
-            }
-            // Far rocks, or the jagged cliffs and the old wreck of the deep.
-            ctx.fillStyle = th.farRock
-            if (th.scenery === "rocky") {
-                Scenery.deepWreck(ctx, cam, Levels.floorTop)
-                Scenery.deepRocks(ctx, cam, Levels.floorTop)
-            } else if (th.scenery === "reef") {
-                Scenery.reefFar(ctx, cam, Levels.floorTop)
-            } else if (th.scenery === "naval") {
-                Scenery.navalFar(ctx, cam, t, Levels.floorTop)
-            }
-            for (let i = 0; i < (th.scenery === "rocky" || th.scenery === "reef" || th.scenery === "naval" ? 0 : 6); i++) {
-                const rx = ((i * 130 - cam * 0.35) % 780 + 780) % 780 - 100
-                const rh = 30 + (i * 37) % 28
-                for (let s = 0; s < rh; s += 2) {
-                    const half = Math.round((rh - s) * 0.9 + 6)
-                    ctx.fillRect(rx - half + 40, Levels.floorTop - s, half * 2, 2)
-                }
-            }
-            // Plankton.
-            ctx.fillStyle = th.plankton
-            for (const a of root.ambient) {
-                const px = ((a.x - cam * (0.3 + a.r * 0.3)) % 320 + 320) % 320
-                ctx.fillRect(Math.round(px), Math.round((a.y + Math.sin((t + a.x) / 40) * 3 + 180) % 164), 1, 1)
-            }
-            // Kelp.
-            if (th.scenery === "kelp") {
-                Scenery.kelpBack(ctx, cam, t, Levels.floorTop, th)
-            }
-            if (th.scenery === "naval") {
-                Scenery.navalNet(ctx, cam, t, Levels.floorTop)
-            }
-            for (let i = 0; i < (th.scenery === "steel" ? th.kelpCount : 0); i++) {
-                const kx = ((i * 71 - cam * 0.8) % 852 + 852) % 852 - 40
-                const kh = 5 + (i * 3) % (th.kelpCount > 12 ? 9 : 6)
-                for (let s = 0; s < kh; s++) {
-                    const sway = Math.sin(t / 40 + i + s / 2) * (s / 2)
-                    ctx.fillStyle = s % 2 ? th.kelp[0] : th.kelp[1]
-                    ctx.fillRect(Math.round(kx + sway), Levels.floorTop - s * 3, 3, 3)
-                }
-            }
-            // Floor, with speckles.
-            ctx.fillStyle = th.floor
-            ctx.fillRect(0, Levels.floorTop, Levels.width, Levels.height - Levels.floorTop)
-            for (let x = 0; x < Levels.width; x += 7) {
-                const wx = Math.floor(x + cam)
-                ctx.fillStyle = (wx * 7) % 3 ? th.floorSpeckles[0] : th.floorSpeckles[1]
-                ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
-            }
-            canvas.paintFloorDecor(ctx, th, cam)
-            if (th.scenery === "reef") {
-                Scenery.reefFront(ctx, cam, t, Levels.floorTop)
-            } else if (th.scenery === "rocky") {
-                Scenery.deepFloor(ctx, cam, Levels.floorTop)
-            } else if (th.scenery === "naval") {
-                Scenery.navalFloor(ctx, cam, Levels.floorTop)
-            }
-
-            if (!playing) {
-                ctx.fillStyle = th.rock
-                canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, 70 + Math.round(Math.sin(t / 15) * 4), 0)
-                return
-            }
-
-            const level = g.level
-            if (g.cave && g.cave.active) {
-                canvas.paintCave(ctx, g, t)
-                return
-            }
-            if (th.scenery === "reef") {
-                Scenery.npcFish(ctx, cam, t)
-            }
-            // Rocks of this level, and the gate at the end.
-            ctx.fillStyle = th.rock
-            for (const r of level.rocks) {
-                const rx = r[0] - cam
-                if (rx > -r[1] && rx < Levels.width) {
-                    for (let s = 0; s < r[2]; s += 2) {
-                        const inset = Math.round(s * r[1] / (r[2] * 2.6))
-                        ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
-                    }
-                }
-            }
-            if (g.trawler) {
-                canvas.paintTrawler(ctx, g, cam, t)
-            }
-            if (g.job) {
-                const style = Logic.progressStyleOf(g)
-                if (style === "lantern") {
-                    Scenery.lanternProgress(ctx, t, Logic.progressPos(g, style))
-                } else if (style === "minisub") {
-                    Scenery.minisubProgress(ctx, t, Logic.progressPos(g, style))
-                } else {
-                    const boat = Logic.boatPos(g)
-                    canvas.rects(ctx, Sprites.boat, boat.x, 1 + boat.y, 0)
-                }
-                if (g.job.ring) {
-                    canvas.rects(ctx, Sprites.ring[(t >> 3) & 1], Math.round(g.job.ring.x - cam), g.job.ring.y, 0)
-                }
-            }
-            if (!(g.cave && g.cave.done)) {
-                const hx = Math.round(level.cave.x - cam)
-                if (hx > -40 && hx < Levels.width + 40) {
-                    if (level.cave.style === "wreck") {
-                        canvas.paintWreckMouth(ctx, hx, t)
-                    } else {
-                        // The cave mouth: a dark hole in the floor, a faint glint inside.
-                        ctx.fillStyle = "#02080d"
-                        ctx.fillRect(hx - 9, Levels.floorTop - 2, 18, 8)
-                        ctx.fillStyle = "rgba(255,216,74," + (0.25 + 0.25 * Math.sin(t / 9)) + ")"
-                        ctx.fillRect(hx - 2 + ((t >> 4) % 3), Levels.floorTop + 1, 2, 2)
-                    }
-                }
-            }
-            const gx = level.length - 30 - cam
-            if (gx > -10 && gx < Levels.width) {
-                ctx.fillStyle = "rgba(255,216,74," + (0.55 + 0.25 * Math.sin(t / 8)) + ")"
-                ctx.fillRect(Math.round(gx), 0, 3, Levels.floorTop)
-                ctx.fillRect(Math.round(gx + 20), 0, 3, Levels.floorTop)
-                ctx.fillRect(Math.round(gx), 0, 23, 3)
-            }
-            for (const p of g.items) {
-                if (p.got) {
-                    continue
-                }
-                const sx = p.x - cam
-                if (sx < -10 || sx > Levels.width + 10) {
-                    continue
-                }
-                ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
-                ctx.fillRect(Math.round(sx) - 5, Math.round(p.y) - 5, 11, 11)
-                canvas.rects(ctx, Sprites.pearl, sx - 2.5, p.y - 2.5, 0)
-            }
-            for (const p of g.powerups) {
-                if (!p.got) {
-                    canvas.rects(ctx, Sprites.powerups[p.type], p.x - cam - 5, p.y - 5 + Math.round(Math.sin(t / 10 + p.x) * 2), 0)
-                }
-            }
-            for (const h of g.harpoonItems) {
-                if (!h.got) {
-                    canvas.rects(ctx, Sprites.harpoonItem, h.x - cam - 5, h.y - 5 + Math.round(Math.sin(t / 10 + h.x) * 2), 0)
-                }
-            }
-            for (const e of g.enemies) {
-                const sx = e.x - cam
-                if (sx < -30 || sx > Levels.width + 30) {
-                    continue
-                }
-                if (e.type === "jelly") {
-                    canvas.rects(ctx, Sprites.jelly[(t >> 4) & 1], sx, e.y, 0)
-                } else if (e.type === "crab") {
-                    canvas.rects(ctx, Sprites.crab[(t >> 3) & 1], sx, e.y, 0)
-                } else if (e.type === "eel") {
-                    if (e.state === "hidden") {
-                        ctx.fillStyle = "#ffffff"
-                        ctx.fillRect(Math.round(sx), Math.round(e.y), 2, 1)
-                    } else {
-                        canvas.rects(ctx, Sprites.eel[(t >> 2) & 1], sx, e.y, 0)
-                    }
-                } else if (e.type === "puffer") {
-                    if (e.swollen) {
-                        canvas.rects(ctx, Sprites.pufferBig, sx - 3, e.y - 3, 0)
-                    } else {
-                        canvas.rects(ctx, Sprites.pufferSmall, sx, e.y, 0)
-                    }
-                } else if (e.type === "shark") {
-                    canvas.rects(ctx, Sprites.shark[(t >> 3) & 1], sx, e.y, 0)
-                } else if (e.type === "angler") {
-                    canvas.rects(ctx, Sprites.angler[(t >> 4) & 1], sx, e.y, 0)
-                } else if (e.type === "squid") {
-                    canvas.rects(ctx, Sprites.squid[(t >> 3) & 1], sx, e.y, 0)
-                } else if (e.type === "nautilus") {
-                    if (e.state === "shell") {
-                        canvas.rects(ctx, Sprites.nautilusShell, sx, e.y, 0)
-                    } else {
-                        canvas.rects(ctx, Sprites.nautilus[(t >> 3) & 1], sx, e.y, 0)
-                    }
-                }
-            }
-            canvas.paintHazards(ctx, g, cam, t)
-            canvas.paintBoss(ctx, g, cam, t)
-            ctx.fillStyle = "#2a1a3a"
-            for (const k of g.inks) {
-                if (k.kind === "torpedo") {
-                    const tx = Math.round(k.x - cam)
-                    const ty = Math.round(k.y)
-                    ctx.fillStyle = "#66758a"
-                    ctx.fillRect(tx - 5, ty - 2, 10, 4)
-                    ctx.fillStyle = "#e0b030"
-                    ctx.fillRect(tx - 6, ty - 1, 2, 2)
-                    ctx.fillStyle = "#bfe9f7"
-                    ctx.fillRect(tx + (k.vx > 0 ? -8 : 6), ty, 2, 1)
-                    ctx.fillStyle = "#2a1a3a"
-                    continue
-                }
-                ctx.fillRect(Math.round(k.x - cam) - 2, Math.round(k.y) - 2, 5, 5)
-                ctx.fillStyle = "#8e45b0"
-                ctx.fillRect(Math.round(k.x - cam) - 1, Math.round(k.y) - 1, 2, 2)
-                ctx.fillStyle = "#2a1a3a"
-            }
-            ctx.fillStyle = "#bfe9f7"
-            for (const s of g.shots) {
-                if (s.harpoon) {
-                    canvas.rects(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1, 0)
-                    continue
-                }
-                ctx.fillRect(Math.round(s.x - cam) - 2, Math.round(s.y) - 2, 4, 4)
-                ctx.fillStyle = "#04121e"
-                ctx.fillRect(Math.round(s.x - cam), Math.round(s.y) - 1, 1, 1)
-                ctx.fillStyle = "#bfe9f7"
-            }
-            // The fish, blinking while hurt.
-            if (g.status === "over") {
-                canvas.paintDeath(ctx, g, cam, t)
-            } else if (!(g.hurt > 0 && ((t >> 2) & 1))) {
-                canvas.rects(ctx, Sprites.fish[(t >> 3) & 3], g.fish.x - cam, g.fish.y, 0)
-            }
-            if (g.timers.shield > 0) {
-                ctx.strokeStyle = "rgba(111,211,255," + (g.timers.shield < 60 && (t >> 2) & 1 ? 0.2 : 0.8) + ")"
-                ctx.strokeRect(Math.round(g.fish.x - cam) - 1.5, Math.round(g.fish.y) - 1.5, 33, 19)
-            }
-            // What a pickup did, drifting up and fading out.
-            ctx.font = "bold 8px monospace"
-            ctx.textAlign = "center"
-            for (const q of g.popups) {
-                const px = Math.round(q.x - cam)
-                const py = Math.round(q.y - 8 - Logic.popupRise * q.age / Logic.popupTicks)
-                ctx.globalAlpha = 1 - q.age / Logic.popupTicks
-                ctx.fillStyle = "#04121e"
-                for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-                    ctx.fillText(q.text, px + d[0], py + d[1])
-                }
-                ctx.fillStyle = "#ffd84a"
-                ctx.fillText(q.text, px, py)
-            }
-            ctx.globalAlpha = 1
-            ctx.textAlign = "left"
-            if (th.scenery === "kelp") {
-                Scenery.kelpFront(ctx, cam, t, Levels.floorTop)
-            }
-            canvas.paintHud(ctx, g)
-            // Bubbles from the fish.
-            if (t % 14 === 0 && g.status === "playing") {
-                root.ambient[t % root.ambient.length].y = g.fish.y + 4
+            ctx.clearRect(0, 0, width, height)
+            if (root.inWorld) {
+                overlay.paintHud(ctx, root.game)
             }
         }
     }

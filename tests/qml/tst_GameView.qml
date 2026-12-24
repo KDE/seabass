@@ -100,6 +100,42 @@ TestCase {
         verify(view.gameStore.hasSave, "pausing did not save");
     }
 
+    // The world slides by screen pixels: every painted frame sits within one
+    // screen pixel of where the fractional camera puts it, so a steady camera
+    // moves the picture in even steps and not in jumps of a whole pixel scale.
+    function test_scrollingMovesByScreenPixels() {
+        const view = makeView(scratch + "-smooth");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        view.paintLog = [];
+        view.recordPaints = true;
+        view.held = { left: false, right: true, up: false, down: false, fire: false, harpoon: false };
+        let moved = false;
+        for (let i = 0; i < 120; ++i) {
+            const before = view.paintCount;
+            view.tick();
+            tryVerify(function () { return view.paintCount > before; }, 2000);
+        }
+        view.recordPaints = false;
+        view.held = { left: false, right: false, up: false, down: false, fire: false, harpoon: false };
+        const log = view.paintLog;
+        verify(log.length >= 100, "too few painted frames: " + log.length);
+        const scale = view.pixelScale;
+        let shifted = 0;
+        for (let i = 0; i < log.length; ++i) {
+            const want = -log[i].cam * scale;
+            verify(Math.abs(log[i].x - want) <= 1, "frame " + i + " is at " + log[i].x + ", camera says " + want);
+            if (log[i].shift !== 0) {
+                shifted += 1;
+            }
+            if (i > 0 && log[i].cam !== log[0].cam) {
+                moved = true;
+            }
+        }
+        verify(moved, "the camera never moved");
+        verify(shifted > 0, "the canvas never slid by a fraction of a pixel");
+    }
+
     // The death plays out on screen before the game is over, and cannot be
     // paused into a save with no air.
     function test_deathPlaysBeforeGameOver() {

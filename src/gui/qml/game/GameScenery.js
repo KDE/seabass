@@ -12,7 +12,13 @@
 // 320 x 180 game pixels and repainted every tick, so only fillRect and a few
 // small paths are used.
 
-const W = 320
+let W = 320
+
+// The width of the picture: a scrolling world is drawn one pixel wider than
+// the screen so it can slide by a fraction of a pixel without a gap.
+function setWidth(w) {
+    W = w
+}
 const H = 180
 
 function hash(n) {
