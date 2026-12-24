@@ -193,6 +193,52 @@ TestCase {
         verify(summary.text.indexOf("each says why, and what you can do.") > 0, summary.text);
     }
 
+    // One playlist in different folders (#421): where each library has it,
+    // one button per place, nothing chosen beforehand.
+    function test_aMovedPlaylistSaysWhereItIs() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.playlistDifferences = [{name: "Crate", missingSomewhere: false, staged: "", conflict: "", sides: [], references: [],
+            tracksDiffer: false,
+            places: [{format: "engine", libraries: ["Engine DJ"], titles: ["Crate"], folder: "", moves: ["OneLibrary", "rekordbox"]},
+                     {format: "onelibrary", libraries: ["OneLibrary", "rekordbox"], titles: ["A", "Crate"], folder: "A",
+                      moves: ["Engine DJ"]}]}].concat(controller.playlistDifferences);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        verify(findChild(page, "playlistsSummary").text.indexOf("3 playlists do not match in every library") === 0);
+        const rows = findChild(page, "playlistDifferences");
+        const row = rows.itemAt(0);
+        const texts = [];
+        const collect = (item) => {
+            if (item.visible && typeof item.text === "string") {
+                texts.push(item.text);
+            }
+            for (const child of item.children) {
+                collect(child);
+            }
+        };
+        collect(row);
+        const all = texts.join("\n");
+        verify(findChild(row, "playlistMoved").visible && all.indexOf("Moved: ") >= 0, all);
+        verify(all.indexOf("Engine DJ: at the top level") >= 0, all);
+        verify(all.indexOf("OneLibrary and rekordbox: in the folder \"A\"") >= 0, all);
+        verify(all.indexOf("missing") < 0 && all.indexOf("staged") < 0, all);
+        verify(all.indexOf("\u2014") < 0 && all.indexOf("--") < 0, "no dashes on screen");
+        verify(!findChild(row, "deletePlaylistButton").visible, "no delete");
+        const top = findChild(row, "place_engine");
+        const inA = findChild(row, "place_onelibrary");
+        compare(top.text, "Move to the Top Level");
+        compare(inA.text, "Move to \"A\"");
+        compare(inA.tip, "Moves it in Engine DJ, with everything inside it, where OneLibrary and rekordbox have it.");
+        inA.clicked();
+        compare(controller.calls[0], "align Crate onelibrary");
+        waitForRendering(page);
+        const note = findChild(rows.itemAt(0), "stagedPlaylistNote");
+        compare(note.text, "staged: moving it where OneLibrary and rekordbox have it, not saved yet");
+        verify(!findChild(rows.itemAt(0), "place_engine").visible, "no other choice while staged");
+        verify(!findChild(rows.itemAt(1), "playlistMoved").visible, "another row says nothing of it");
+        verify(findChild(rows.itemAt(1), "deletePlaylistButton").visible, "and keeps its buttons");
+    }
+
     // Another playlist of Engine's where the folder of a conflict is now
     // (#411): it says to settle that one first. Nothing to follow; it can
     // still be deleted.

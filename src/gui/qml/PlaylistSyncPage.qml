@@ -44,6 +44,12 @@ HealthCheckPage {
         return items.slice(0, items.length - 1).join(", ") + " and " + items[items.length - 1];
     }
 
+    // #421. "rekordbox and OneLibrary: in the folder "A"".
+    function placeLine(place) {
+        return root.spokenList(place.libraries) + ": " + (place.folder.length > 0 ? "in the folder \"" + place.folder + "\""
+                                                                                  : "at the top level");
+    }
+
     function librariesHaving(difference) {
         return difference.sides.filter((side) => side.hasPlaylist).map((side) => side.library);
     }
@@ -112,7 +118,8 @@ HealthCheckPage {
         text: root.differences.length === 0
             ? "Every playlist holds the same tracks in every library on this stick."
             : (root.differences.length === 1 ? "One playlist does" : root.differences.length + " playlists do")
-              + " not hold the same tracks in every library on this stick. A Pioneer player reads the "
+              + (root.differences.some((d) => (d.places ?? []).length > 0)
+                 ? " not match" : " not hold the same tracks") + " in every library on this stick. A Pioneer player reads the "
               + "rekordbox side and a Denon player the Engine side, so the set changes with the player. "
               + (root.differences.every((d) => (d.conflict ?? "").length + (d.heldBy ?? "").length > 0)
                  ? "Seabass cannot make them match by itself: each says why, and what you can do."
@@ -199,6 +206,7 @@ HealthCheckPage {
                     required property var modelData
                     readonly property string conflict: modelData.conflict ?? ""
                     readonly property string heldBy: modelData.heldBy ?? ""
+                    readonly property var places: modelData.places ?? []
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.tightSpacing
                     spacing: Theme.tightSpacing
@@ -217,6 +225,29 @@ HealthCheckPage {
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted
                             text: root.sideLine(modelData)
+                        }
+                    }
+                    // One playlist in different folders (#421): where each
+                    // library has it. Nothing is chosen beforehand.
+                    Label {
+                        objectName: "playlistMoved"
+                        visible: playlistRow.places.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: "Moved: it is not in the same folder in every library. Choose where it belongs."
+                            + (playlistRow.modelData.tracksDiffer ? " Its tracks differ too: check the library again "
+                               + "after this is saved." : "")
+                    }
+                    Repeater {
+                        model: playlistRow.places
+                        delegate: Label {
+                            required property var modelData
+                            objectName: "playlistPlace"
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.textMuted
+                            text: root.placeLine(modelData)
                         }
                     }
                     // Seabass cannot tell which playlist this is (#411):
@@ -275,11 +306,30 @@ HealthCheckPage {
                                 onClicked: consistencyController?.alignPlaylist(playlistRow.modelData.name, modelData.format)
                             }
                         }
-                        // The other resolution, on every row: gone from
-                        // every library that has it (Sebastian 2026-10-17).
+                        Repeater {
+                            model: playlistRow.places
+                            delegate: Button {
+                                required property var modelData
+                                objectName: "place_" + modelData.format
+                                visible: playlistRow.modelData.staged.length === 0
+                                text: modelData.folder.length > 0 ? "Move to \"" + modelData.folder + "\"" : "Move to the Top Level"
+                                enabled: !consistencyController?.busy && !consistencyController?.writing
+                                    && !consistencyController?.stickReadOnly
+                                readonly property string tip: "Moves it in " + root.spokenList(modelData.moves)
+                                    + ", with everything inside it, where " + root.spokenList(modelData.libraries)
+                                    + (modelData.libraries.length === 1 ? " has it." : " have it.")
+                                HoverHandler { id: placeHover }
+                                ToolTip.visible: placeHover.hovered
+                                ToolTip.text: tip
+                                onClicked: consistencyController?.alignPlaylist(playlistRow.modelData.name, modelData.format)
+                            }
+                        }
+                        // The other resolution, on every row but a moved
+                        // one: gone from every library that has it
+                        // (Sebastian 2026-10-17).
                         Button {
                             objectName: "deletePlaylistButton"
-                            visible: playlistRow.modelData.staged.length === 0
+                            visible: playlistRow.modelData.staged.length === 0 && playlistRow.places.length === 0
                             // Its folders are read from the stick first:
                             // this row says so, and no delete starts meanwhile.
                             readonly property string deleting: consistencyController?.deletingPlaylist ?? ""
@@ -299,6 +349,11 @@ HealthCheckPage {
                             text: playlistRow.modelData.staged === "delete"
                                 ? "staged: deleting from " + root.spokenList(root.librariesHaving(playlistRow.modelData))
                                   + ", not saved yet"
+                                : playlistRow.places.length > 0
+                                ? "staged: moving it where " + playlistRow.places
+                                    .filter((p) => p.format === playlistRow.modelData.staged)
+                                    .map((p) => root.spokenList(p.libraries) + (p.libraries.length === 1 ? " has" : " have")).join("")
+                                  + " it, not saved yet"
                                 : "staged: following " + playlistRow.modelData.references
                                     .filter((r) => r.format === playlistRow.modelData.staged)
                                     .map((r) => r.library).join("") + ", not saved yet"

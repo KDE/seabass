@@ -545,6 +545,10 @@ struct EngineUpdateInput
     // its folder (#361): the planner asks about each member Engine's
     // playlist would lose, instead of planning the remove.
     std::vector<PlaylistTracksChild> tracksChildrenGone;
+    // The pairs that were folded (#421): Engine's playlist of one may be in
+    // another folder than rekordbox's. Without a record that says so the
+    // planner refuses it, and never creates it a second time.
+    std::vector<PlaylistTracksChild> tracksChildren;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

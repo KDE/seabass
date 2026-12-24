@@ -4903,6 +4903,7 @@ int main()
                                 const std::vector<PlaylistTracksChild> &with) {
             EngineUpdateInput in;
             in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with);
+            in.tracksChildren = with;
             in.rekordbox = w.rekordbox;
             in.engine = w.engine;
             in.rekordboxPlaylists = w.readerGivesTitles ? seabass::testing::titled(w.rekordboxPlaylists) : w.rekordboxPlaylists;
@@ -5114,6 +5115,47 @@ int main()
             const auto p = folded(w, std::nullopt, pairs);
             for (const auto &m : p.membership) {
                 assert(m.playlistPath != "A");
+            }
+        }
+        // #421: rekordbox has X in "F", Engine at the top level, and no
+        // record says so. Not created a second time, nor what is in it:
+        // refused, pointing at Library Health. A record of it at "X" makes
+        // it a plain move; an Engine playlist that merely has the id, with
+        // other tracks at another path, is none of it.
+        {
+            World w = pioneer;
+            for (auto &t : w.rekordbox) {
+                for (auto &m : t.playlists) {
+                    m.name = "F/" + m.name;
+                }
+            }
+            w.rekordboxPlaylists = {{"F", true, 9, 0, "F"}, {"F/X", true, 10, 9, "X"}, {"F/X/X tracks", false, 11, 10, "X tracks"},
+                                    {"F/X/Sub", false, 12, 10, "Sub"}};
+            // While X is still a folder, as the reader has the titles.
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists[0].id = 77;
+            const auto p = folded(w, std::nullopt, pairs);
+            for (const auto &c : p.playlistsToCreate) {
+                assert(c.path == "F");
+            }
+            assert(p.playlistsToDelete.empty() && p.playlistsToRename.empty());
+            const auto refused = std::find_if(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) {
+                return c.header.reasonText.find("rekordbox has this playlist at \"F/X\"") != std::string::npos
+                       && c.header.reasonText.find("Library Health") != std::string::npos;
+            });
+            assert(refused != p.conflicts.end() && refused->rekordboxChoice.empty() && refused->engineChoice.empty());
+
+            auto base = baselineOf(pioneer);
+            const auto moved = folded(w, base, pairs);
+            assert(moved.playlistsToRename.size() == 1 && moved.playlistsToRename[0].fromPath == "X"
+                   && moved.playlistsToRename[0].toPath == "F/X");
+
+            World other = w;
+            other.engine = {en("e4", "Music/D.mp3", {{"G/X", 0}})};
+            other.enginePlaylists = {{"G", true, 1}, {"G/X", false, 1}};
+            other.enginePlaylists[1].id = 77;
+            for (const auto &c : folded(other, std::nullopt, pairs).conflicts) {
+                assert(c.header.reasonText.find("rekordbox has this playlist at") == std::string::npos);
             }
         }
         // A folded membership names the folder by its titles too, never

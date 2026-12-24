@@ -377,7 +377,8 @@ TracksChildren tracksChildrenOf(SaveContext &ctx, const std::string &stickRoot)
         }
         state->landed = std::move(*read);
     }
-    return {*state->landed};
+    // What this same change has staged so far, when it is made of several.
+    return {state->pending ? *state->pending : *state->landed};
 }
 
 // The pairs as this change left them: they join the save's once the
@@ -5739,8 +5740,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         // #361: a moved Pioneer folder's pairing with its "<name> tracks"
         // playlist (its own, and those of the folders inside it) follows
         // to the new Engine path when Engine moves too; where only the
-        // Pioneer side moves, the pairing no longer stands for that Engine
-        // playlist and goes. Where only Engine moves, the pairings of the
+        // Pioneer side moves, it keeps the path Engine has it at, so that
+        // the two are still known for one playlist, now in two places
+        // (#421); it goes where Engine has that playlist no longer. Where only Engine moves, the pairings of the
         // Engine playlists moved follow it all the same. Read before the
         // first write, so a list Seabass cannot read changes nothing.
         std::optional<TracksChildren> children;
@@ -5768,6 +5770,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         // pairing goes along. By the id AND the place, or by the path the
         // pairing was made for (a folder put back).
         std::map<std::pair<std::string, std::int64_t>, std::string> landed;
+        // #421: the folders moved whose playlist Engine has, elsewhere now,
+        // or perhaps has: its playlists cannot be read.
+        std::set<std::pair<std::string, std::int64_t>> apart;
         std::string oldPath;
         for (const auto &t : m_playlist) {
             oldPath += (oldPath.empty() ? "" : "/") + t;
@@ -5784,6 +5789,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             // Read only for a pairing in what moves, and Engine is not written:
             // one that cannot be read does not stop the move, nothing landed.
             std::optional<std::vector<domain::EnginePlaylistInfo>> engineRead;
+            bool engineUnreadable = false;
             const auto engineLists = [&]() -> const std::vector<domain::EnginePlaylistInfo> & {
                 if (!engineRead) {
                     try {
@@ -5791,8 +5797,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                             infrastructure::engine::listEnginePlaylists(session ? session->writeRoot() : engine);
                     } catch (const std::exception &e) {
                         engineRead.emplace();
-                        ctx.log().record("playlist-tree-move: Engine's playlists cannot be read, \"" + name
-                                         + "\" keeps no pairing: " + e.what());
+                        engineUnreadable = true;
+                        ctx.log().record("playlist-tree-move: Engine's playlists cannot be read, the pairing of \"" + name
+                                         + "\" stays as it was: " + e.what());
                     }
                 }
                 return *engineRead;
@@ -5811,11 +5818,17 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                     if (pair.format != format || plan.subtree.count(pair.folderId) == 0) {
                         continue;
                     }
+                    const auto &lists = engineLists();
+                    if (engineUnreadable || std::any_of(lists.begin(), lists.end(), [&](const auto &list) {
+                            return list.id == pair.engineId && !list.titles.empty()
+                                   && (list.path == pair.enginePath || domain::pairedUnderName(pair.enginePath, list.titles.back()));
+                        })) {
+                        apart.emplace(pair.format, pair.folderId);
+                    }
                     const std::string at = newPathOf(tree, pair.folderId);
                     if (at.empty()) {
                         continue;
                     }
-                    const auto &lists = engineLists();
                     if (std::any_of(lists.begin(), lists.end(), [&](const auto &list) {
                             return list.path == at && (list.id == pair.engineId || pair.enginePath == at);
                         })) {
@@ -5922,11 +5935,10 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         }
         if (children) {
             const auto pairsBefore = children->pairs;
-            std::erase_if(children->pairs,
-                          [&](const domain::PlaylistTracksChild &p) {
-                              return !enginePlan.write && moved(p) && !unclear.contains({p.format, p.folderId})
-                                     && !landed.contains({p.format, p.folderId});
-                          });
+            std::erase_if(children->pairs, [&](const domain::PlaylistTracksChild &p) {
+                const std::pair at{p.format, p.folderId};
+                return !enginePlan.write && moved(p) && !unclear.contains(at) && !landed.contains(at) && !apart.contains(at);
+            });
             const bool dropped = children->pairs.size() != pairsBefore.size();
             for (auto &p : children->pairs) {
                 if (const auto at = landed.find({p.format, p.folderId}); at != landed.end()) {
@@ -5944,7 +5956,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             }
             if (children->pairs != pairsBefore) {
                 ctx.log().record("playlist-tree-move: \"" + name + "\" pairing with its Engine playlist "
-                                 + (dropped ? "dropped: Engine DJ's stays where it was" : "follows it"));
+                                 + (dropped ? "dropped: Engine DJ no longer has it" : "follows it"));
                 stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
             }
         }
@@ -5968,6 +5980,442 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     }
     ctx.log().record("playlist-tree-move: moved \"" + name + "\" into " + target + " in " + std::to_string(done)
                      + " libraries");
+    return ChangeOutcome::success();
+}
+
+std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCatalog> &catalogs, const std::string &pioneerPath,
+                                          const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure)
+{
+    using Node = PlaylistPathsRead::Node;
+    std::vector<MovedPlaylist> found;
+    if (pioneerPath.empty() || !hasEngineDatabase(enginePath)) {
+        return found;
+    }
+    std::string error;
+    const auto pairs = infrastructure::local::readPlaylistTracksChildren(
+        pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneerPath)), &error);
+    if (!pairs || pairs->empty()) {
+        return found;  // foldPairedTracksChildren() says what is wrong with it
+    }
+    std::map<std::string, std::vector<Node>> trees;
+    for (const auto &catalog : catalogs) {
+        const auto read = playlistPathsIn(catalog.format, catalog.format == "engine" ? enginePath : pioneerPath);
+        if (!read.error.empty()) {
+            return found;
+        }
+        trees[catalog.format] = read.nodes;
+    }
+    const auto there = [](const std::string &file) {
+        std::error_code ec;
+        return std::filesystem::exists(pathFromUtf8(file), ec);
+    };
+    // With a library there that was not read, one move cannot make all agree.
+    if (!trees.contains("engine") || trees.size() < 2
+        || (there(exportPdbOf(pioneerPath)) && !trees.contains("rekordbox"))
+        || (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerPath) && !trees.contains("onelibrary"))) {
+        return found;
+    }
+    const auto treeOf = [&trees](const char *format) {
+        const auto tree = trees.find(format);
+        return tree == trees.end() ? std::vector<Node>{} : tree->second;
+    };
+    const auto conflicts = tracksChildConflicts(unsure, {treeOf("engine"), treeOf("rekordbox"), treeOf("onelibrary"), *pairs, {}});
+    // A playlist's files in one library, by its id there.
+    const auto filesOf = [&catalogs](const std::string &format, const Node &node) {
+        std::set<std::string> files;
+        for (const auto &catalog : catalogs) {
+            if (catalog.format != format) {
+                continue;
+            }
+            for (const auto &track : catalog.tracks) {
+                for (const auto &m : track.playlists) {
+                    if (m.name == node.path && static_cast<std::int64_t>(m.playlistId) == node.id) {  // path-ok: beside the id
+                        files.insert(application::normalizedPathKey(track.filePath));
+                    }
+                }
+            }
+        }
+        return files;
+    };
+    const auto nodeOf = [&trees](const std::string &format, std::int64_t id) -> const Node * {
+        const auto &nodes = trees.at(format);
+        const auto at = std::find_if(nodes.begin(), nodes.end(), [id](const Node &n) { return n.id == id; });
+        return at == nodes.end() ? nullptr : &*at;
+    };
+    std::set<std::int64_t> asked;
+    for (const auto &first : *pairs) {
+        const Node *engine = asked.insert(first.engineId).second ? nodeOf("engine", first.engineId) : nullptr;
+        if (!engine || engine->titles.empty()) {
+            continue;
+        }
+        std::map<std::string, const Node *> nodes{{"engine", engine}};
+        MovedPlaylist moved;
+        bool plain = true;
+        for (const auto &pair : *pairs) {
+            if (pair.engineId != first.engineId || !trees.contains(pair.format)) {
+                continue;
+            }
+            const Node *folder = nodeOf(pair.format, pair.folderId);
+            const Node *child = nodeOf(pair.format, pair.childId);
+            if (!folder || !folder->folder || !child || child->folder || folder->titles.empty()
+                || child->titles.size() != folder->titles.size() + 1
+                || !std::equal(folder->titles.begin(), folder->titles.end(), child->titles.begin())) {
+                continue;  // stale
+            }
+            const auto files = filesOf(pair.format, *folder);
+            // Under another name it is that child only where the scan
+            // folded it, or could not tell.
+            const bool named = child->titles.back() == domain::playlistTracksChildName(folder->titles.back());
+            const bool told = named || !files.empty();
+            // The id alone may be another playlist's, of a new library.
+            bool paired = engine->path == pair.enginePath;
+            if (!paired && domain::pairedUnderName(pair.enginePath, engine->titles.back())) {
+                const auto theirs = filesOf("engine", *engine);
+                const auto shared = std::count_if(files.begin(), files.end(), [&](const auto &f) { return theirs.contains(f); });
+                paired = !files.empty() && static_cast<std::size_t>(shared) * 2 >= files.size();
+            }
+            plain = plain && told && paired && nodes.emplace(pair.format, folder).second;
+            moved.pairs.push_back(pair);
+        }
+        const std::string &title = engine->titles.back();
+        std::set<std::vector<std::string>> places;
+        for (const auto &[format, node] : nodes) {
+            plain = plain && node->titles.back() == title;
+            places.insert(node->titles);
+        }
+        if (!plain || nodes.size() != trees.size() || places.size() < 2) {
+            continue;
+        }
+        for (const auto &[format, node] : nodes) {
+            moved.places[format] = node->titles;
+            moved.paths.insert(node->path);
+            for (const Node &n : trees.at(format)) {
+                if (n.titles.size() > node->titles.size()
+                    && std::equal(node->titles.begin(), node->titles.end(), n.titles.begin())) {
+                    moved.inside.insert(n.path);
+                }
+            }
+            moved.tracksDiffer = moved.tracksDiffer || filesOf(format, *node) != filesOf("engine", *engine);
+        }
+        for (const auto &place : places) {
+            const std::vector<std::string> into(place.begin(), place.end() - 1);
+            for (const auto &[format, node] : nodes) {
+                // One playlist or folder reads as the place, its own if it
+                // is there and none if not.
+                const auto reading = std::count_if(trees.at(format).begin(), trees.at(format).end(), [&](const Node &n) {
+                    return n.path == joinedTitles(place);  // path-ok: another one that reads the same is in the way
+                });
+                plain = plain && reading == (node->titles == place ? 1 : 0);
+                // Never into itself.
+                plain = plain && (place == node->titles || place.size() <= node->titles.size()
+                                  || !std::equal(node->titles.begin(), node->titles.end(), place.begin()));
+                std::vector<std::string> above;
+                for (const auto &folderTitle : into) {
+                    above.push_back(folderTitle);
+                    const auto at = std::find_if(trees.at(format).begin(), trees.at(format).end(),
+                                                 [&](const Node &n) { return n.titles == above; });
+                    // A playlist there takes nothing in; Engine has no
+                    // folders, one with tracks is a playlist.
+                    plain = plain && (at == trees.at(format).end()
+                                      || (format == "engine" ? filesOf(format, *at).empty() || node->titles == place : at->folder));
+                    if (above == into && at != trees.at(format).end()) {
+                        moved.folderThere[place].insert(format);
+                    }
+                }
+            }
+        }
+        for (const TracksChildConflict &conflict : conflicts) {
+            plain = plain && std::none_of(moved.paths.begin(), moved.paths.end(), [&](const auto &path) {
+                return conflict.covers.contains(path) || conflict.holds.contains(path);
+            });
+        }
+        if (plain) {
+            found.push_back(std::move(moved));
+        }
+    }
+    // One inside another of these goes along with it.
+    const auto insideOf = [](const MovedPlaylist &inner, const MovedPlaylist &outer) {
+        return std::all_of(inner.places.begin(), inner.places.end(), [&](const auto &place) {
+            const auto &above = outer.places.at(place.first);
+            return place.second.size() > above.size() && std::equal(above.begin(), above.end(), place.second.begin());
+        });
+    };
+    std::vector<MovedPlaylist> outermost;
+    for (const MovedPlaylist &playlist : found) {
+        if (std::none_of(found.begin(), found.end(), [&](const auto &other) { return insideOf(playlist, other); })) {
+            outermost.push_back(playlist);
+        }
+    }
+    return outermost;
+}
+
+SettleMovedPlaylistChange::SettleMovedPlaylistChange(QString pioneerRoot, QString enginePath, MovedPlaylist playlist,
+                                                     std::string reference)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
+      m_reference(std::move(reference))
+{
+    Q_ASSERT(m_playlist.places.contains(m_reference));
+}
+
+QString SettleMovedPlaylistChange::idFor(const std::string &playlist)
+{
+    return QStringLiteral("playlist-settle-move:") + QString::fromStdString(playlist);
+}
+
+std::string SettleMovedPlaylistChange::nameOf(const MovedPlaylist &playlist)
+{
+    return joinedTitles(playlist.places.at("engine"));
+}
+
+QString SettleMovedPlaylistChange::id() const
+{
+    return idFor(nameOf(m_playlist));
+}
+
+QString SettleMovedPlaylistChange::owner() const
+{
+    return QStringLiteral("library-health");
+}
+
+QStringList SettleMovedPlaylistChange::libraries() const
+{
+    QStringList names;
+    for (const auto &[format, titles] : m_playlist.places) {
+        if (titles != target()) {
+            names << QString::fromStdString(format);
+        }
+    }
+    return names;
+}
+
+QString SettleMovedPlaylistChange::description() const
+{
+    const std::vector<std::string> into(target().begin(), target().end() - 1);
+    return QStringLiteral("Move \"%1\" to %2")
+        .arg(QString::fromStdString(target().back()),
+             into.empty() ? QStringLiteral("the top level")
+                          : QStringLiteral("the folder \"%1\"").arg(QString::fromStdString(spokenTitles(into))));
+}
+
+QString SettleMovedPlaylistChange::subject() const
+{
+    return QString::fromStdString(target().back());
+}
+
+QString SettleMovedPlaylistChange::unit() const
+{
+    return QStringLiteral("playlists");
+}
+
+QString SettleMovedPlaylistChange::verb() const
+{
+    return QStringLiteral("moved");
+}
+
+QStringList SettleMovedPlaylistChange::formatsTouched() const
+{
+    return touched(libraries());
+}
+
+std::vector<BackupTarget> SettleMovedPlaylistChange::filesToBackup(SaveContext &) const
+{
+    auto targets = backupsFor(libraries(), m_pioneerRoot, m_enginePath, TreeMoveLabel, /*writesMarks=*/true);
+    targets.push_back(tracksChildrenBackup(m_pioneerRoot, TreeMoveLabel));
+    return targets;
+}
+
+QStringList SettleMovedPlaylistChange::playlistNamesReliedOn() const
+{
+    QStringList names;
+    for (const auto &[format, titles] : m_playlist.places) {
+        for (std::size_t n = 1; n <= titles.size(); ++n) {
+            const auto name = QString::fromStdString(
+                joinedTitles({titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(n)}));
+            if (!names.contains(name)) {
+                names << name;
+            }
+        }
+    }
+    return names;
+}
+
+QStringList SettleMovedPlaylistChange::playlistNamesMade() const
+{
+    return {QString::fromStdString(joinedTitles(target()))};
+}
+
+ChangeOutcome SettleMovedPlaylistChange::apply(SaveContext &ctx)
+{
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    const std::string engine = m_enginePath.toStdString();
+    const std::string title = target().back();
+    const std::vector<std::string> into(target().begin(), target().end() - 1);
+    const QString place = into.empty() ? QStringLiteral("the top level")
+                                       : QStringLiteral("the folder \"%1\"").arg(QString::fromStdString(spokenTitles(into)));
+    const auto nameOfLibrary = [](const std::string &format) {
+        return format == "engine" ? productName(domain::product_names::kEngineDj) : pioneerLibraryName(format);
+    };
+    // Every library, as the save has it by now.
+    struct Now
+    {
+        std::vector<std::vector<std::string>> titles;
+        std::set<std::vector<std::string>> folders;
+    };
+    const auto readNow = [&](const std::string &format) {
+        Now now;
+        const auto take = [&now](const std::vector<PioneerPlaylistNode> &tree) {
+            for (const auto &[node, titles] : titleChains(tree)) {
+                now.titles.push_back(titles);
+                if (node.isFolder) {
+                    now.folders.insert(titles);
+                }
+            }
+        };
+        // What the reference has is only read.
+        const bool writes = libraries().contains(QString::fromStdString(format));
+        if (format == "rekordbox") {
+            if (writes || existingFormatWriteSession(ctx, "rekordbox", pioneer)) {
+                take(pioneerTreeOf(
+                    sharedPdbRows(ctx, sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel)).playlistTree()));
+            } else {
+                take(pioneerTreeOf(infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer)).playlistTree()));
+            }
+        } else if (format == "onelibrary") {
+            if (writes) {
+                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), TreeMoveLabel);
+            }
+            if (writes || existingOneLibraryWriter(ctx, pioneer)) {
+                take(pioneerTreeOf(sharedOneLibraryWriter(ctx, pioneer).playlistTree()));
+            } else {
+                take(pioneerTreeOf(infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer)));
+            }
+        } else {
+            FormatWriteSession *session = writes ? &sharedFormatWriteSession(ctx, "engine", engine, 1, TreeMoveLabel)
+                                                 : existingFormatWriteSession(ctx, "engine", engine);
+            const std::string root = session ? session->writeRoot() : engine;
+            for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
+                now.titles.push_back(list.titles);
+                if (infrastructure::engine::engineTrackIdsInPlaylistById(root, list.id).empty()) {
+                    now.folders.insert(list.titles);
+                }
+            }
+        }
+        return now;
+    };
+    const auto leaveAlone = [&](const QString &why) {
+        const QString said = QStringLiteral("\"%1\" was not moved, nothing was changed for it: %2. Check the library again "
+                                            "to see where it is now.")
+                                 .arg(QString::fromStdString(title), why);
+        ctx.log().record("playlist-settle-move: " + said.toStdString());
+        ctx.addSummaryNote(said);
+        return ChangeOutcome::leaveAlone();
+    };
+    try {
+        std::vector<std::string> lackFolder;
+        for (const auto &[format, titles] : m_playlist.places) {
+            const Now now = readNow(format);
+            const QString library = nameOfLibrary(format);
+            const auto count = [&now](const std::vector<std::string> &wanted) {
+                return std::count(now.titles.begin(), now.titles.end(), wanted);
+            };
+            if (count(titles) != 1) {
+                return leaveAlone(QStringLiteral("in %1 it is not where it was when the library was checked").arg(library));
+            }
+            if (titles == target()) {
+                continue;
+            }
+            if (std::any_of(now.titles.begin(), now.titles.end(),
+                            [&](const auto &other) { return joinedTitles(other) == joinedTitles(target()); })) {
+                return leaveAlone(QStringLiteral("%1 has another \"%2\" in %3 by now")
+                                      .arg(library, QString::fromStdString(title), place));
+            }
+            for (std::size_t n = 1; n <= into.size(); ++n) {
+                const std::vector<std::string> above(into.begin(), into.begin() + static_cast<std::ptrdiff_t>(n));
+                if (count(above) > 1 || (count(above) == 1 && !now.folders.contains(above))) {
+                    return leaveAlone(QStringLiteral("%1 has a playlist, or two folders, named \"%2\" by now, so "
+                                                     "nothing can go into it")
+                                          .arg(library, QString::fromStdString(spokenTitles(above))));
+                }
+            }
+            if (!into.empty() && count(into) == 0) {
+                const auto there = m_playlist.folderThere.find(target());
+                if (there != m_playlist.folderThere.end() && there->second.contains(format)) {
+                    return leaveAlone(QStringLiteral("%1 has no folder \"%2\" any more, it was renamed or deleted")
+                                          .arg(library, QString::fromStdString(spokenTitles(into))));
+                }
+                lackFolder.push_back(format);
+            }
+            if (format == "engine") {
+                const std::string root = sharedFormatWriteSession(ctx, "engine", engine, 1, TreeMoveLabel).writeRoot();
+                const auto ids = infrastructure::engine::enginePlaylistIdsByTitles(root, titles);
+                if (ids.size() == 1 && infrastructure::engine::engineSmartlistsFiledUnder(root, ids.front()) > 0) {
+                    return leaveAlone(QStringLiteral("%1 files a smart playlist under it, which would lose its place. Move "
+                                                     "that one elsewhere in %1 first")
+                                          .arg(library));
+                }
+            }
+        }
+        for (const std::string &format : lackFolder) {
+            if (format == "rekordbox") {
+                FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
+                auto &rows = sharedPdbRows(ctx, session);
+                (void)pdbMakeFolders(rows, target());
+                rows.endEdit();
+                session.noteItemApplied();
+            } else if (format == "onelibrary") {
+                (void)oneLibraryMakeFolders(sharedOneLibraryWriter(ctx, pioneer), target());
+            } else {
+                FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, TreeMoveLabel);
+                (void)createEnginePlaylistMarkingFolders(ctx, engine, session.writeRoot(), into, false, /*folderLast=*/true,
+                                                         TreeMoveLabel);
+                session.noteItemApplied();
+            }
+        }
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    // Together what is at one place; Engine last or with them, so that every
+    // pairing ends with the path Engine has it at.
+    std::map<std::vector<std::string>, QStringList> from;
+    for (const QString &library : libraries()) {
+        from[m_playlist.places.at(library.toStdString())] << library;
+    }
+    std::vector<std::pair<std::vector<std::string>, QStringList>> moves(from.begin(), from.end());
+    std::stable_partition(moves.begin(), moves.end(),
+                          [](const auto &move) { return !move.second.contains(QStringLiteral("engine")); });
+    for (const auto &[titles, there] : moves) {
+        const ChangeOutcome moved =
+            MovePlaylistChange(m_pioneerRoot, m_enginePath, titles, into, std::string(), there).apply(ctx);
+        if (!moved.ok || moved.skipped) {
+            return moved.ok ? ChangeOutcome::failure(QStringLiteral("\"%1\" could not be moved.").arg(QString::fromStdString(title)))
+                            : moved;
+        }
+    }
+    // A library already at the place was not moved, so its pairing still
+    // names the path Engine had the playlist at, and so do those of the
+    // folders in it.
+    try {
+        auto pairs = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot)).pairs;
+        const auto before = pairs;
+        const std::string now = joinedTitles(target());
+        for (const auto &was : m_playlist.pairs) {
+            for (auto &pair : pairs) {
+                if (pair.format != was.format) {
+                    continue;
+                }
+                if (pair.folderId == was.folderId && pair.childId == was.childId && pair.engineId == was.engineId) {
+                    pair.enginePath = now;
+                } else if (pair.enginePath.starts_with(was.enginePath + "/") && was.enginePath != now) { // path-ok: the pairs store keeps enginePath joined
+                    pair.enginePath = now + pair.enginePath.substr(was.enginePath.size());
+                }
+            }
+        }
+        if (pairs != before) {
+            stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(pairs));
+        }
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
     return ChangeOutcome::success();
 }
 

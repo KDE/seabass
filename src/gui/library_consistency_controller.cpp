@@ -675,6 +675,23 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     finding.conflict = conflict.text;
                     result.playlistFindings.push_back(std::move(finding));
                 }
+                // #421: one playlist, in another folder in some libraries.
+                // One row, in place of those that would call it missing
+                // where it is and make it a second time.
+                for (MovedPlaylist &playlist : movedPlaylists(catalogs, rekordboxPath.toStdString(),
+                                                              enginePath.toStdString(), unsure)) {
+                    const std::string name = SettleMovedPlaylistChange::nameOf(playlist);
+                    for (const auto &path : playlist.inside) {
+                        heldBy[path] = QStringLiteral("It is inside \"%1\", which is not in the same folder in every library. "
+                                                      "Settle that one first, then check the library again.")
+                                           .arg(QString::fromStdString(name));
+                    }
+                    std::erase_if(differences, [&](const auto &d) { return playlist.paths.contains(d.name); });
+                    PlaylistFinding finding;
+                    finding.difference.name = name;
+                    finding.moved = std::move(playlist);
+                    result.playlistFindings.push_back(std::move(finding));
+                }
                 // Read once, and only when there is something to align:
                 // the paths several playlists spell in each library.
                 const PlaylistTwins twins =
@@ -2693,6 +2710,15 @@ QString spokenList(const QStringList &items)
     return items.mid(0, items.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + items.last();
 }
 
+QStringList titleList(const std::vector<std::string> &titles)
+{
+    QStringList list;
+    for (const auto &title : titles) {
+        list << QString::fromStdString(title);
+    }
+    return list;
+}
+
 QStringList titlesOf(const std::vector<domain::Track> &tracks)
 {
     QStringList titles;
@@ -2741,6 +2767,35 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
             sm["notInEveryLibrary"] = side.notInEveryLibrary;
             sides << sm;
         }
+        // Each library's folder for it, and what moving the others there
+        // does (#421).
+        QVariantList places;
+        if (finding.moved) {
+            for (const auto &[format, titles] : finding.moved->places) {
+                const auto earlier = std::find_if(places.begin(), places.end(), [&, &titles = titles](const QVariant &p) {
+                    return p.toMap()["titles"].toStringList() == titleList(titles);
+                });
+                if (earlier != places.end()) {
+                    QVariantMap same = earlier->toMap();
+                    same["libraries"] = same["libraries"].toStringList() << libraryNameOf(format);
+                    *earlier = same;
+                    continue;
+                }
+                QStringList moves;
+                for (const auto &[other, theirs] : finding.moved->places) {
+                    if (theirs != titles) {
+                        moves << libraryNameOf(other);
+                    }
+                }
+                places << QVariantMap{{"format", QString::fromStdString(format)},
+                                      {"libraries", QStringList{libraryNameOf(format)}},
+                                      {"titles", titleList(titles)},
+                                      {"folder", titleList({titles.begin(), titles.end() - 1}).join(QStringLiteral(" / "))},
+                                      {"moves", moves}};
+            }
+        }
+        m["places"] = places;
+        m["tracksDiffer"] = finding.moved && finding.moved->tracksDiffer;
         m["sides"] = sides;
         QVariantList references;
         for (const auto &[format, alignments] : finding.byReference) {
@@ -2787,6 +2842,9 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
         auto staged = m_stagedPlaylists.find(AlignPlaylistChange::idFor(d.name));
         if (staged == m_stagedPlaylists.end()) {
             staged = m_stagedPlaylists.find(DeletePlaylistChange::idFor(d.name));
+        }
+        if (staged == m_stagedPlaylists.end()) {
+            staged = m_stagedPlaylists.find(SettleMovedPlaylistChange::idFor(d.name));
         }
         m["staged"] = staged == m_stagedPlaylists.end() ? QString() : staged->second;
         list << m;
@@ -2888,6 +2946,27 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
         setErrorMessage(finding->heldBy);
         return;
     }
+    if (finding->moved) {
+        if (!finding->moved->places.contains(ref)) {
+            return;
+        }
+        setErrorMessage({});
+        setStatusMessage({});
+        if (!ensureSessionForStaging()) {
+            return;
+        }
+        auto change = std::make_unique<SettleMovedPlaylistChange>(m_rekordboxPath, m_enginePath, *finding->moved, ref);
+        const QString id = change->id();
+        const QString what = change->description();
+        if (!m_session->stage(std::move(change))) {
+            emit playlistsChanged();
+            return;
+        }
+        m_stagedPlaylists[id] = reference;
+        emit playlistsChanged();
+        setStagedStatusMessage(QStringLiteral("Staged: %1. Press Save to write it.").arg(what));
+        return;
+    }
     const auto alignments = finding->byReference.find(ref);
     if (alignments == finding->byReference.end() || alignments->second.empty()) {
         return;
@@ -2966,6 +3045,7 @@ void LibraryConsistencyController::deletePlaylistEverywhere(const QString &playl
             formats << QString::fromStdString(side.format);
         }
     }
+    // Nor one in different folders (#421): it has no sides, it is moved.
     if (formats.isEmpty()) {
         return;
     }
@@ -3103,7 +3183,8 @@ void LibraryConsistencyController::cancelPendingDelete(const QString &playlist)
 bool LibraryConsistencyController::unstagePlaylistResolution(const std::string &playlist)
 {
     bool any = false;
-    for (const QString &id : {AlignPlaylistChange::idFor(playlist), DeletePlaylistChange::idFor(playlist)}) {
+    for (const QString &id : {AlignPlaylistChange::idFor(playlist), DeletePlaylistChange::idFor(playlist),
+                              SettleMovedPlaylistChange::idFor(playlist)}) {
         if (!m_stagedPlaylists.contains(id)) {
             continue;
         }

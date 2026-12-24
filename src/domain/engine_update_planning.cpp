@@ -1906,6 +1906,34 @@ private:
         std::stable_partition(order.begin(), order.end(),
                               [&](std::size_t i) { return !shadowed(now.playlists[i]); });
 
+        // The Engine playlist `r` is paired with (#361), when it has the same
+        // name in another folder: at the path the pairing was made for, or
+        // with half of r's tracks, as an id alone may be another one's.
+        const auto pairedElsewhere = [&](const BaselinePlaylist &r) -> const EnginePlaylistInfo * {
+            for (const auto &pair : in.tracksChildren) {
+                if (pair.folderId != static_cast<std::int64_t>(r.id)) {
+                    continue;
+                }
+                for (const auto &list : in.enginePlaylists) {
+                    if (list.id != pair.engineId || list.path == r.path
+                        || (list.titles.empty() ? leafOf(list.path) : list.titles.back()) != ownLeaf(r)) {
+                        continue;
+                    }
+                    const auto held = eMembers.find(list.path);
+                    const std::set<std::string> ours(r.members.begin(), r.members.end());
+                    const auto shared = held == eMembers.end()
+                        ? 0
+                        : std::count_if(ours.begin(), ours.end(), [&](const auto &member) {
+                              return std::find(held->second.begin(), held->second.end(), member) != held->second.end();
+                          });
+                    if (list.path == pair.enginePath || (!ours.empty() && static_cast<std::size_t>(shared) * 2 >= ours.size())) {
+                        return &list;
+                    }
+                }
+            }
+            return nullptr;
+        };
+
         for (const std::size_t i : order) {
             const BaselinePlaylist &r = now.playlists[i];
             const std::string key = playlistItemKey(r.id);
@@ -2220,6 +2248,25 @@ private:
                     st.deps.push_back(key);
                 }
                 // Otherwise it moves with a renamed parent and needs nothing.
+                status[r.id] = st;
+                continue;
+            }
+
+            // #421: paired with a playlist Engine has in another folder, and
+            // no record says which of the two moved. Created here, Engine
+            // would have it twice.
+            if (const EnginePlaylistInfo *elsewhere = pairedElsewhere(r)) {
+                claimedEnginePaths.insert(elsewhere->path);
+                EngineUpdateConflict conflict;
+                conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
+                                             "rekordbox has this playlist at " + quoted(r.path) + ", " + engineName
+                                                 + " has it at " + quoted(elsewhere->path)
+                                                 + "; choose where it belongs in Library Health, then sync again",
+                                             state, parentDeps);
+                // A refusal: no buttons, the reason says what to do.
+                out.conflicts.push_back(std::move(conflict));
+                refusedIds.insert(r.id);
+                st.deps.push_back(key);
                 status[r.id] = st;
                 continue;
             }

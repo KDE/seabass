@@ -1704,8 +1704,8 @@ int main(int argc, char **argv)
 
         // o. A paired folder moved in Browse: moved in Engine too, the
         //    pairing follows to the new Engine path; moved on the Pioneer
-        //    side only, it no longer stands for that Engine playlist and
-        //    goes. Both in the same save as the move.
+        //    side only, it stays, with the path Engine has it at (#421).
+        //    Both in the same save as the move.
         {
             makeFolder("Mover", "", {});
             makeFolder("Dest", "", {});
@@ -1729,13 +1729,14 @@ int main(int argc, char **argv)
                                                                std::vector<std::string>{}, "", pioneerOnly));
             assert(result.appliedIds.size() == 1);
             now = pairsText();
-            if (now.find("\t" + moverId + "\t") != std::string::npos) {
+            if (now.find("\t" + moverId + "\tDest/Mover\n") == std::string::npos) {
                 std::cerr << "case 13o pairs:\n" << now;
             }
-            assert(now.find("\t" + moverId + "\t") == std::string::npos
-                   && "moved on the Pioneer side only: the pairing goes");
+            assert(now.find("\t" + moverId + "\tDest/Mover\n") != std::string::npos
+                   && now.find("\t" + moverId + "\tMover\n") == std::string::npos
+                   && "moved on the Pioneer side only: the pairing stays, with Engine's path");
         }
-        std::cout << "case 13o (a paired folder moved: the pairing follows Engine, or goes) OK\n";
+        std::cout << "case 13o (a paired folder moved: the pairing follows Engine, or stays with it) OK\n";
 
         // p. A folder in OneLibrary where rekordbox has a plain playlist:
         //    the pairing file was left out of the undo copy, so nothing is

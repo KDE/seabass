@@ -6611,6 +6611,9 @@ endif()
     endif()
     add_test(NAME align_playlist_change_test COMMAND align_playlist_change_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree)
+    # #421: the playlist in different folders.
+    add_test(NAME align_playlist_moved_test COMMAND align_playlist_change_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree moved)
     # The states of #411 in four parts, side by side, and the folder moved
     # and renamed back and forth in them.
     foreach(part RANGE 3)

@@ -236,6 +236,10 @@ struct PlaylistFinding
     // Nothing else of the finding is filled but its name, and nothing is
     // offered or staged for it.
     QString conflict;
+    // Not empty: one playlist in different folders (#421), in place of the
+    // rows for its places. Following a library moves the others' there;
+    // nothing else of the finding is filled but its name.
+    std::optional<MovedPlaylist> moved;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted

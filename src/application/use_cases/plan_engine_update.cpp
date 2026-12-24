@@ -5,6 +5,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "domain/product_names.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <system_error>
@@ -56,6 +57,20 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
 {
     foldEngineUpdateTracksChildren(rekordbox, facts);
     domain::EngineUpdateInput in;
+    for (const auto &pair : facts.tracksChildren) {
+        // Folded: the folder reads as a playlist, its child is not there.
+        const auto nodeAt = [&facts](std::int64_t id) {
+            return std::find_if(facts.rekordboxPlaylists.begin(), facts.rekordboxPlaylists.end(),
+                                [id](const domain::PlaylistInfo &p) { return static_cast<std::int64_t>(p.id) == id; });
+        };
+        const auto folder = nodeAt(pair.folderId);
+        if (folder != facts.rekordboxPlaylists.end() && !folder->folder
+            && nodeAt(pair.childId) == facts.rekordboxPlaylists.end()
+            && std::find(facts.tracksChildrenGone.begin(), facts.tracksChildrenGone.end(), pair)
+                   == facts.tracksChildrenGone.end()) {
+            in.tracksChildren.push_back(pair);
+        }
+    }
     in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);

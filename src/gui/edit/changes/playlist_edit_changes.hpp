@@ -20,6 +20,7 @@
 
 #include "domain/playlist_path.hpp"
 #include "domain/playlist_sync.hpp"
+#include "domain/playlist_tracks_child.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -333,6 +334,38 @@ struct TracksChildConflict
 // `stick`: what the text and the playlists held go by.
 std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure,
                                                       const PairedPlaylists &stick);
+
+// #421. One playlist the libraries have in different folders: a folder of
+// the Pioneer side and the Engine playlist it is paired with, moved in one
+// library only.
+struct MovedPlaylist
+{
+    // Its titles from the top level down in every library on the stick, by
+    // the library ("rekordbox", "onelibrary", "engine"); the last is the
+    // same in all.
+    std::map<std::string, std::vector<std::string>> places;
+    // The libraries that have the folder each place is in, by the place's
+    // titles: a save makes it in the others, and not where it went since.
+    std::map<std::vector<std::string>, std::set<std::string>> folderThere;
+    // The spelled paths of the places, and of what is inside them: those
+    // follow the folder, so they are not compared on their own before.
+    std::set<std::string> paths;
+    std::set<std::string> inside;
+    // Its tracks are not the same in every library either.
+    bool tracksDiffer = false;
+    // The pairings that say so, as the check read them.
+    std::vector<domain::PlaylistTracksChild> pairs;
+};
+// Those of `catalogs` (every library on the stick, their paired children
+// folded: foldPairedTracksChildren()). Only where one move settles it, so
+// that all libraries agree after it: each Pioneer library has the folder
+// paired with that one Engine playlist, which is still the paired one (by
+// its id, and its path or its name with half of the tracks); each has one
+// node there; and no library has anything else at another's place. The rest
+// is compared by its paths, as ever. Not those `unsure` names: they are a
+// conflict (#411).
+std::vector<MovedPlaylist> movedPlaylists(const std::vector<domain::PlaylistCatalog> &catalogs, const std::string &pioneerPath,
+                                          const std::string &enginePath, const std::vector<domain::UnsureTracksChild> &unsure);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each
@@ -1231,6 +1264,51 @@ private:
     QStringList m_libraries;
     int m_staging = 0;
     bool m_isFolder = false;
+};
+
+// #421. Library Health: a playlist the libraries have in different folders
+// goes, in every other library, where `reference` has it. By Browse's own
+// move (MovePlaylistChange), the folder it goes into made first in a
+// library that had none when the stick was checked. Everything is read
+// again before the first write: with the playlist or that folder moved,
+// renamed or gone since, or another one of its name at the place, nothing
+// is written, and the save's summary says so.
+class SettleMovedPlaylistChange : public PendingChange
+{
+public:
+    SettleMovedPlaylistChange(QString pioneerRoot, QString enginePath, MovedPlaylist playlist, std::string reference);
+
+    // `playlist`: the name of Library Health's row.
+    static QString idFor(const std::string &playlist);
+    // That name: its path in Engine.
+    static std::string nameOf(const MovedPlaylist &playlist);
+
+    QString id() const override;
+    QString owner() const override;
+    QString description() const override;
+    QString subject() const override;
+    QString unit() const override;
+    QString verb() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+    bool sharesHeldWrites() const override { return true; }
+    bool reshapesPlaylistTree() const override { return true; }
+    QStringList playlistNamesReliedOn() const override;
+    QStringList playlistNamesMade() const override;
+    bool notesWhyLeftAlone() const override { return true; }
+
+private:
+    // The libraries that have it somewhere else than `reference`.
+    QStringList libraries() const;
+    const std::vector<std::string> &target() const { return m_playlist.places.at(m_reference); }
+
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    MovedPlaylist m_playlist;
+    std::string m_reference;
 };
 
 // Puts the children of one folder (or of the top level) into the order

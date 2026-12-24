@@ -37,6 +37,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/path_key.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/changes/align_playlist_change.hpp"
@@ -51,6 +52,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -436,6 +438,49 @@ struct CrateStick
         }
         fold("onelibrary", infrastructure::onelibrary::OneLibraryReader(pioneerText).readTracks());
         return tracksChildConflicts(unsure, PairedPlaylists::read(pathToQString(pioneer), withEngine ? pathToQString(engine) : QString()));
+    }
+    // What Library Health shows as moved (#421).
+    std::vector<MovedPlaylist> moved() const
+    {
+        const std::string pioneerText = pathToUtf8(pioneer);
+        std::vector<domain::PlaylistCatalog> catalogs;
+        if (withPdb) {
+            catalogs.push_back({"rekordbox", rows("rekordbox")});
+        }
+        catalogs.push_back({"engine", rows("engine")});
+        catalogs.push_back({"onelibrary", rows("onelibrary")});
+        const auto engineRows = rows("engine");
+        std::vector<domain::UnsureTracksChild> unsure;
+        for (auto &c : catalogs) {
+            foldPairedTracksChildren(c.tracks, c.format, pioneerText, &engineRows, pathToUtf8(engine), &unsure);
+        }
+        return movedPlaylists(catalogs, pioneerText, pathToUtf8(engine), unsure);
+    }
+    std::shared_ptr<PendingChange> settle(const MovedPlaylist &playlist, const std::string &reference) const
+    {
+        return std::make_shared<SettleMovedPlaylistChange>(pathToQString(pioneer), pathToQString(engine), playlist, reference);
+    }
+    // The folder `name` of the top level moved into the top-level folder
+    // `into` by another program, in one Pioneer library.
+    void moveElsewhere(const std::string &format, const std::string &name, const std::string &into) const
+    {
+        if (format == "rekordbox") {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            const auto tree = rows.playlistTree();
+            assert(rows.movePlaylist(idIn(tree, 0, name), idIn(tree, 0, into)));
+            assert(rows.commit());
+            return;
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        const auto tree = w.playlistTree();
+        assert(w.movePlaylistUnder(idIn(tree, 0, name), idIn(tree, 0, into)));
+    }
+    // What Sync after Rekordbox Export would do to Engine's playlists.
+    domain::EngineUpdateProposal syncPlan() const
+    {
+        auto facts = infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(pioneer), pathToUtf8(engine));
+        return domain::EngineUpdatePlanner::plan(
+            application::buildEngineUpdateInput(rows("rekordbox"), rows("engine"), std::move(facts)));
     }
     // The folder "Crate" renamed on the Pioneer side.
     void renameFolder(const std::string &name) const
@@ -1374,7 +1419,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     //    Engine playlist it is paired with: the pairing goes along, and no
     //    twin of its tracks is offered. In one library, then the other.
     //    With the name first (Engine's is "A/Box"), then the place. Put
-    //    back where it was. Moved elsewhere, it is dropped as before.
+    //    back where it was. Moved elsewhere, it keeps Engine's path (#421).
     for (const std::string way : {"both at once", "one library first", "name first", "put back", "elsewhere"}) {
         const std::string tag = "v (" + way + "): ";
         CrateStick stick(pdbFixtures, olFixture, "lands", Has::Folder);
@@ -1430,7 +1475,9 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         }
         const auto pairs = stick.pairs();
         if (way == "elsewhere") {
-            check(pairs.empty(), tag + "no longer paired");
+            check(pairs.size() == 2 && std::all_of(pairs.begin(), pairs.end(), [](const auto &p) { return p.enginePath == "Crate"; }),
+                  tag + "both paired with Engine's Crate still");
+            check(stick.moved().size() == 1, tag + "told as moved");
         } else {
             check(pairs.size() == 2 && std::all_of(pairs.begin(), pairs.end(),
                                                    [&](const auto &p) { return p.enginePath == enginePath; }),
@@ -1457,7 +1504,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             pathToQString(stick.pioneer), pathToQString(stick.engine), crate, std::vector<std::string>{"A"}, std::string(),
             stick.pioneerFormats()));
         check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "moved: " + result.error.toStdString());
-        check(stick.pairs().empty(), tag + "no longer paired");
+        check(stick.pairs().size() == 2, tag + "the pairings as they were");
         fs::remove_all(stick.root);
     }
     // u. #411: Engine has a playlist at the child's own path. Its
@@ -2721,6 +2768,249 @@ int anotherFoldersId(const fs::path &pdbFixtures, const fs::path &olFixture)
     return failures;
 }
 
+// #421: the paired folder "Crate" and Engine's playlist in different
+// folders. One row says where each library has it; following any of them
+// moves the others there, with no second copy, and Undo takes it back.
+int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
+{
+    int failed = 0;
+    const auto check = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAILED moved, " << what << "\n";
+            ++failed;
+        }
+    };
+    const std::vector<std::string> crate{"Crate"};
+    const std::vector<std::string> inA{"A", "Crate"};
+    const std::vector<std::string> inB{"B", "Crate"};
+    // Into "A" and "B" (OneLibrary's own), folders of the Pioneer side.
+    struct Way
+    {
+        std::string name;
+        std::vector<std::string> rekordbox, onelibrary, engine;
+        bool browse = false;  // moved by Browse, not by rekordbox
+    };
+    const std::vector<Way> ways = {
+        {"the Pioneer side, by rekordbox", inA, inA, crate},
+        {"the Pioneer side, in Browse", inA, inA, crate, true},
+        {"rekordbox only", inA, crate, crate},
+        {"OneLibrary only", crate, inA, crate},
+        {"Engine only", crate, crate, inA},
+        {"Engine and rekordbox", inA, crate, inA},
+        {"three places", inA, inB, crate},
+    };
+    CrateStick base(pdbFixtures, olFixture, "moved_base", CrateStick::Pioneer::Folder);
+    base.makeBoth("Crate", "Inner", false);
+    base.makeBoth("", "A", true);
+    base.makeBoth("", "B", true);
+    const auto first = base.save(base.follow(crate));
+    check(first.error.isEmpty() && base.pairs().size() == 2, "paired: " + first.error.toStdString());
+    check(base.moved().empty(), "nothing moved yet");
+    const auto stickOf = [&](const Way &way, const std::string &name) {
+        CrateStick stick(base, name);
+        if (way.browse) {
+            const auto result = stick.save(stick.moveFolder(crate, {"A"}));
+            check(result.error.isEmpty() && result.appliedIds.size() == 1, way.name + ": moved in Browse: " + result.error.toStdString());
+        } else {
+            for (const auto &[format, at] : {std::pair{"rekordbox", way.rekordbox}, std::pair{"onelibrary", way.onelibrary}}) {
+                if (at != crate) {
+                    stick.moveElsewhere(format, "Crate", at.front());
+                }
+            }
+        }
+        if (way.engine != crate) {
+            stick.moveInEngine("Crate", way.engine.front());
+        }
+        return stick;
+    };
+    // Every playlist's path by its id, and its tracks, alike.
+    const auto same = [](const auto &a, const auto &b) {
+        return a.size() == b.size() && std::all_of(a.begin(), a.end(), [&](const auto &one) {
+            const auto at = b.find(one.first);
+            return at != b.end() && at->second.path == one.second.path && at->second.tracks == one.second.tracks;
+        });
+    };
+    for (const Way &way : ways) {
+        for (const std::string reference : {"rekordbox", "onelibrary", "engine"}) {
+            const CrateStick stick = stickOf(way, "moved_one");
+            const std::string tag = way.name + ", following " + reference + ": ";
+            const auto moved = stick.moved();
+            if (moved.size() != 1) {
+                check(false, tag + std::to_string(moved.size()) + " told as moved");
+                fs::remove_all(stick.root);
+                continue;
+            }
+            const std::map<std::string, std::vector<std::string>> places{
+                {"rekordbox", way.rekordbox}, {"onelibrary", way.onelibrary}, {"engine", way.engine}};
+            check(moved.front().places == places, tag + "each library's place is told");
+            check(!moved.front().tracksDiffer, tag + "the tracks are the same");
+            // Before it is settled, Sync makes no second copy.
+            const auto plan = stick.syncPlan();
+            for (const auto &c : plan.playlistsToCreate) {
+                check(c.path != "A/Crate" && c.path != "Crate" && c.path.find("tracks") == std::string::npos,
+                      tag + "Sync would make " + c.path);
+            }
+            const auto copies = stick.copiesOfCrate();
+            const auto before = stick.everyPlaylist();
+            const std::string pairsBefore = stick.bytesOf(stick.pairsFile());
+            const auto change = stick.settle(moved.front(), reference);
+            const auto result = stick.save(change);
+            check(result.error.isEmpty() && result.appliedIds.size() == 1, tag + "saved: " + result.error.toStdString()
+                                                                                + result.notes.join(QStringLiteral(" ")).toStdString());
+            const std::string target = places.at(reference).size() == 1 ? "Crate" : places.at(reference).front() + "/Crate";
+            for (const std::string format : {"rekordbox", "onelibrary", "engine"}) {
+                check(stick.heldAt(format, target, stick.pairs()) == std::multiset<std::string>{"a01.mp3", "a02.mp3"},
+                      tag + format + " has it at " + target);
+            }
+            check(stick.copiesOfCrate() == copies, tag + "no second copy");
+            const auto after = stick.everyPlaylist();
+            for (const auto &[id, was] : before) {
+                const auto now = after.find(id);
+                check(now != after.end() && now->second.tracks == was.tracks, tag + id + " \"" + was.path + "\" keeps its tracks");
+            }
+            const auto pairs = stick.pairs();
+            check(pairs.size() == 2 && std::all_of(pairs.begin(), pairs.end(), [&](const auto &p) { return p.enginePath == target; }),
+                  tag + "both paired with " + target);
+            check(stick.moved().empty() && stick.conflicts().empty(), tag + "settled");
+            const std::vector<std::string> titles = places.at(reference);
+            for (const std::string from : {"rekordbox", "engine", "onelibrary"}) {
+                for (const auto &at : {crate, inA, inB}) {
+                    check(!stick.followFrom(at, from), tag + "no difference left");
+                }
+            }
+            const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
+            check(undone.error.isEmpty() && same(stick.everyPlaylist(), before), tag + "Undo: " + undone.error.toStdString());
+            check(stick.bytesOf(stick.pairsFile()) == pairsBefore, tag + "the pairings as before after Undo");
+            fs::remove_all(stick.root);
+        }
+    }
+    // What the save finds changed since the check: nothing is written, and
+    // the summary says why.
+    const std::vector<std::string> since = {"the folder renamed", "the folder deleted", "another one there", "moved again"};
+    for (const std::string &what : since) {
+        const CrateStick stick = stickOf(ways[4], "moved_since");
+        const auto moved = stick.moved();
+        check(moved.size() == 1, what + ": told");
+        const auto change = moved.empty() ? nullptr : stick.settle(moved.front(), "engine");
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer));
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto a = CrateStick::idIn(rows.playlistTree(), 0, "A");
+            if (what == "the folder renamed") {
+                assert(rows.renamePlaylist(a, "Z"));
+            } else if (what == "the folder deleted") {
+                assert(rows.deletePlaylist(a));
+            } else if (what == "another one there") {
+                rows.createPlaylist(a, "Crate", false);
+            } else {
+                assert(rows.movePlaylist(CrateStick::idIn(rows.playlistTree(), 0, "Crate"),
+                                         CrateStick::idIn(rows.playlistTree(), 0, "B")));
+            }
+            assert(rows.commit());
+        }
+        const auto before = stick.everyPlaylist();
+        const std::string pairsBefore = stick.bytesOf(stick.pairsFile());
+        if (change) {
+            const auto result = stick.save(change);
+            check(result.error.isEmpty(), what + ": no failed save: " + result.error.toStdString());
+            check(result.notes.join(QStringLiteral(" ")).contains(QStringLiteral("\"Crate\" was not moved, nothing was changed for it")),
+                  what + ": said: " + result.notes.join(QStringLiteral(" ")).toStdString());
+        }
+        check(same(stick.everyPlaylist(), before) && stick.bytesOf(stick.pairsFile()) == pairsBefore, what + ": nothing written");
+        fs::remove_all(stick.root);
+    }
+    // A folder that was missing already at the check is made, in Engine too.
+    {
+        const CrateStick stick = stickOf(ways[0], "moved_makes");
+        const auto moved = stick.moved();
+        check(!stick.engineHas("A") && moved.size() == 1, "Engine has no A yet");
+        if (moved.size() == 1) {
+            const auto result = stick.save(stick.settle(moved.front(), "rekordbox"));
+            check(result.error.isEmpty() && stick.enginePaths().contains("A/Crate"), "A is made in Engine");
+        }
+        fs::remove_all(stick.root);
+    }
+    // Both Pioneer libraries move in one change: an old pairing inside the
+    // folder, whose playlist Engine no longer has, goes in both.
+    {
+        const CrateStick stick = stickOf(ways[6], "moved_old_inside");
+        auto pairs = stick.pairs();
+        for (const std::string format : {"rekordbox", "onelibrary"}) {
+            const auto own = std::find_if(pairs.begin(), pairs.end(), [&](const auto &p) { return p.format == format; });
+            assert(own != pairs.end());
+            std::int64_t inner = 0;
+            if (format == "rekordbox") {
+                inner = CrateStick::idIn(infrastructure::rekordbox::PdbRowWriter(pathToUtf8(stick.pdbFile())).playlistTree(),
+                                         own->folderId, "Inner");
+            } else {
+                inner = CrateStick::idIn(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer)).playlistTree(),
+                                         own->folderId, "Inner");
+            }
+            assert(inner != 0);
+            pairs.push_back({format, inner, 987654, 987654, "Crate/Gone"});
+        }
+        std::string error;
+        assert(infrastructure::local::writePlaylistTracksChildren(stick.root, pairs, [](const std::string &) {}, &error));
+        const auto moved = stick.moved();
+        check(moved.size() == 1, "an old pairing inside: told");
+        if (moved.size() == 1) {
+            const auto result = stick.save(stick.settle(moved.front(), "engine"));
+            const auto after = stick.pairs();
+            check(result.error.isEmpty() && after.size() == 2
+                      && std::all_of(after.begin(), after.end(), [](const auto &p) { return p.enginePath == "Crate"; }),
+                  "an old pairing inside goes in both libraries: " + std::to_string(after.size()) + " left "
+                      + result.error.toStdString());
+        }
+        fs::remove_all(stick.root);
+    }
+    // Not one move away: today's rows stay.
+    for (const std::string what : {"another Crate at the place", "renamed too", "no longer the same playlist"}) {
+        const CrateStick stick = stickOf(ways[4], "moved_not");
+        if (what == "another Crate at the place") {
+            stick.engineHolds("Crate", {A03});
+        } else if (what == "renamed too") {
+            stick.renameFolder("Case");
+        } else {
+            auto db = djinterop::engine::load_database(pathToUtf8(stick.engine));
+            auto list = *db.root_playlist_by_name("A")->sub_playlist_by_name("Crate");
+            list.clear_tracks();
+            list.add_track_back(db.tracks_by_relative_path(std::string("../Contents/") + A03).front());  // narrow-ok: ASCII fixture name
+        }
+        check(stick.moved().empty(), what + ": not told as moved");
+        fs::remove_all(stick.root);
+    }
+    // Its child was renamed as well: Library Health's conflict (#411) asks
+    // for one place first, and with that done in Browse all agree.
+    {
+        const CrateStick stick(base, "moved_renamed_child");
+        stick.renameChild("Mine");
+        const auto one = stick.save(stick.moveFolder(crate, {"A"}));
+        check(one.error.isEmpty() && one.appliedIds.size() == 1, "child renamed: moved in Browse: " + one.error.toStdString());
+        const auto asked = stick.conflicts();
+        check(stick.moved().empty() && asked.size() == 1
+                  && asked.front().text.contains(QStringLiteral("first give \"Crate\" the name and place of the folder \"A/Crate\" in Engine DJ")),
+              "child renamed: one conflict, for one place" + (asked.empty() ? std::string() : ": " + asked.front().text.toStdString()));
+        (void)djinterop::engine::load_database(pathToUtf8(stick.engine)).create_root_playlist("A");
+        const auto two = stick.save(std::make_shared<MovePlaylistChange>(pathToQString(stick.pioneer), pathToQString(stick.engine), crate,
+                                                                         std::vector<std::string>{"A"}, std::string(),
+                                                                         QStringList{QStringLiteral("engine")}));
+        check(two.error.isEmpty(), "child renamed: Engine's moved too: " + two.error.toStdString());
+        check(two.appliedIds.size() == 1 && stick.conflicts().empty() && stick.moved().empty(), "child renamed: settled");
+        fs::remove_all(stick.root);
+    }
+    // Its tracks differ too: moved all the same, and said.
+    {
+        const CrateStick stick = stickOf(ways[0], "moved_differ");
+        stick.engineHolds("Crate", {A01, A02, A03});
+        const auto moved = stick.moved();
+        check(moved.size() == 1 && moved.front().tracksDiffer, "other tracks as well are said");
+        fs::remove_all(stick.root);
+    }
+    fs::remove_all(base.root);
+    std::cout << "moved in some libraries: " << failed << " wrong\n";
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     // A stick with room, whatever this computer's disk has: a save on a nearly full disk releases the
@@ -2812,6 +3102,9 @@ int main(int argc, char **argv)
     // The three-library stick.
     const fs::path pdbFixtures = pathFromUtf8(argv[1]);
     const fs::path olFixture = pathFromUtf8(argv[2]);
+    if (argc > 3 && std::string(argv[3]) == "moved") {
+        return movedInSomeLibraries(pdbFixtures, olFixture) == 0 ? 0 : 1;
+    }
     if (argc > 3 && (std::string(argv[3]) == "states" || std::string(argv[3]) == "folders" || std::string(argv[3]) == "advice")) {
         const std::size_t part = argc > 4 ? std::stoul(argv[4]) : 0;
         const std::size_t parts = argc > 5 ? std::stoul(argv[5]) : 1;

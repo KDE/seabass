@@ -1207,6 +1207,55 @@ TestCase {
         compare(stickFixture.sha256(database), before, "Engine's database as it was");
     }
 
+    // #421: Engine has "Holder" in its folder "Shelf", the Pioneer side at
+    // the top level. One row, moved and not missing; it is staged and
+    // unstaged, and never deleted from here.
+    function test_aPlaylistInAnotherFolderIsMovedNotMissing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2,
+                                                   ["Holder", "Holder tracks"]);
+        compare(files.length, 2);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Shelf", "Holder"], files, []), "Engine's Shelf/Holder");
+        const sub = stickFixture.plantPlaylist(stick, "Holder/Sub", ["rekordbox", "onelibrary"], 1, ["Holder", "Sub"]);
+        compare(sub.length, 1);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Shelf", "Holder", "Sub"], sub, []), "Engine's Shelf/Holder/Sub");
+        verify(stickFixture.pairTracksChild(stick, "Holder", "Shelf/Holder", "Shelf/Holder"), "paired");
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const rowsOf = () => controller.playlistDifferences.filter((d) => /Holder$/.test(d.name));
+        compare(rowsOf().length, 1, JSON.stringify(rowsOf()));
+        const row = rowsOf()[0];
+        compare(row.name, "Shelf/Holder");
+        compare(row.references.length, 0, "nothing to follow track by track");
+        compare(row.staged, "", "nothing chosen beforehand");
+        compare(row.places.length, 2, JSON.stringify(row.places));
+        const place = (folder) => row.places.find((p) => p.folder === folder);
+        compare(place("Shelf").format, "engine");
+        compare(place("").libraries.join(), "OneLibrary,rekordbox");
+        compare(place("Shelf").moves.join(), "OneLibrary,rekordbox");
+        controller.deletePlaylistEverywhere("Shelf/Holder");
+        compare(controller.deletingPlaylist, "", "no delete begins");
+        // What is inside goes along with it, and is not missing either.
+        const inside = controller.playlistDifferences.filter((d) => /Holder\/Sub$/.test(d.name));
+        compare(inside.length, 2, JSON.stringify(inside));
+        verify(inside.every((d) => d.heldBy.indexOf("It is inside \"Shelf/Holder\"") === 0), JSON.stringify(inside));
+        controller.alignPlaylist("Shelf/Holder", "engine");
+        compare(controller.errorMessage, "");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        compare(session.pendingCount, 1, "staged");
+        compare(rowsOf()[0].staged, "engine");
+        controller.unstagePlaylist("Shelf/Holder");
+        compare(session.pendingCount, 0, "unstaged");
+        compare(rowsOf()[0].staged, "");
+    }
+
     // #411: the folder "Bag" was Engine's "Holder" when it was paired, and
     // Engine has a "Bag" of its own. Following that one would write into
     // the folder and drop the pairing: its row waits for the conflict.
