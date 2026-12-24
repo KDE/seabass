@@ -305,14 +305,13 @@ EngineTrackFileIndex::EngineTrackFileIndex(std::string databaseRoot, std::string
 
 std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath)
 {
-    std::vector<std::int64_t> spelledAlike;
-    return idsForFile(filePath, spelledAlike);
+    Spellings spellings;
+    return idsForFile(filePath, spellings);
 }
 
-std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath,
-                                                           std::vector<std::int64_t> &spelledAlike)
+std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath, Spellings &spellings)
 {
-    spelledAlike.clear();
+    spellings = {};
     // Live for a save, else from the shared read copy when a read would
     // write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(m_databaseRoot, StickDatabaseRead::IfNoCopy::Make, m_purpose);
@@ -326,7 +325,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
         }
         std::sort(ids.begin(), ids.end());
         // The exact lookup: every row it finds is spelled as the file.
-        spelledAlike = ids;
+        spellings.spelledAlike = ids;
         return ids;
     }
 
@@ -363,16 +362,8 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
 
     std::set<std::int64_t> ids;
     std::set<std::int64_t> alike;
+    std::set<std::int64_t> elsewhere;
     const std::string wanted = keyOf(filePath);
-    // A row's spelling other than the file's (its separators aside) whose
-    // file the stick's folders say is another one, both there.
-    const auto twoFiles = [&](const std::string &joined, const std::string &file) {
-        if (paths::spelledAlike(joined, file)) {
-            return false;
-        }
-        const std::optional<bool> same = paths::sameFileOnStick(joined, file, m_folders);
-        return same.has_value() && !*same;
-    };
     if (!wanted.empty()) {
         if (const auto kept = m_idsByKey.find(wanted); kept != m_idsByKey.end()) {
             for (const std::int64_t id : kept->second) {
@@ -380,11 +371,22 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                     "SELECT path FROM Track WHERE id = ?1", [&](sqlite3_stmt *stmt) { sqlite3_bind_int64(stmt, 1, id); },
                     [&](sqlite3_stmt *stmt) {
                         const std::string joined = readersPath(library, columnText(stmt, 0));
-                        if (keyOf(joined) == wanted && !twoFiles(joined, filePath)) {
+                        if (keyOf(joined) != wanted) {
+                            return;
+                        }
+                        if (paths::spelledAlike(joined, filePath)) {
                             ids.insert(id);
-                            if (paths::spelledAlike(joined, filePath)) {
-                                alike.insert(id);
-                            }
+                            alike.insert(id);
+                            return;
+                        }
+                        // Another spelling: not the file's where the stick's
+                        // folders say it is another file, both there.
+                        const std::optional<bool> same = paths::sameFileOnStick(joined, filePath, m_folders);
+                        if (same != std::optional<bool>(false)) {
+                            ids.insert(id);
+                        }
+                        if (same == std::optional<bool>(true)) {
+                            elsewhere.insert(id);
                         }
                     });
             }
@@ -414,7 +416,8 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
             byPath(disk);
         }
     }
-    spelledAlike.assign(alike.begin(), alike.end());
+    spellings.spelledAlike.assign(alike.begin(), alike.end());
+    spellings.sameFileElsewhere.assign(elsewhere.begin(), elsewhere.end());
     return std::vector<std::int64_t>(ids.begin(), ids.end());
 }
 

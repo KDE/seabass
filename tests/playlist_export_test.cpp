@@ -2515,7 +2515,10 @@ int main(int argc, char **argv)
                 const QString severalNotes = severalSaved.notes.join(QStringLiteral(" | "));
                 expect(severalSaved.error.isEmpty()
                            && severalNotes.contains(QStringLiteral("was not added to \"Spellings 435 twice\" in Engine DJ"))
-                           && severalNotes.contains(QStringLiteral("it has 3 rows for that file")),
+                           && severalNotes.contains(QStringLiteral("it has 3 rows for that file"))
+                           && severalNotes.contains(QStringLiteral("Remove the extra one in Engine DJ, or look in Library "
+                                                                   "Health if its file is missing, then add the track again."))
+                           && !severalNotes.contains(QStringLiteral("Clean Up")),
                        "31h: Engine left alone over two rows spelled alike and a gone one, said in the summary: "
                            + severalNotes.toStdString() + severalSaved.error.toStdString());
                 std::vector<std::string> inTwice;
@@ -2526,6 +2529,64 @@ int main(int argc, char **argv)
                 }
                 expect(inTwice.empty(), "31h: Engine's playlist holds neither row");
                 std::cout << "case 31h with Engine (a gone third row; two rows spelled alike said in the summary) done\n";
+
+                //    A playlist that holds the file by another Engine row,
+                //    one the stick says is that very file (as on a disk
+                //    folding case, here by a folder listing that names only
+                //    the first): adding the file by its own row finds it
+                //    there already, never a second entry beside it (#435
+                //    review, F2).
+                const Exported fresh = exportWith(Setup{{composed, plainName}, {}, {}, {}, {}, false, true});
+                expect(fresh.onBEngine == std::vector<std::string>{composed, plainName}, "31h: Engine gets the file first");
+                const fs::path heldFolder = b.root / pathFromUtf8(folder);
+                plantOn(b.root, other);
+                copyEngineRow(composed, other, "substr(path, 1, length(path) - length(filename)) || '" + other + "'");
+                const std::int64_t otherRow = testing::sqlScalar(
+                    mDb, "SELECT id FROM Track WHERE filename = '" + other + "' AND substr(path, -length('/" + folder + "/" + other
+                             + "')) = '/" + folder + "/" + other + "'");
+                infrastructure::paths::setFolderListingRuleForTesting([&](const fs::path &listed, std::set<std::string> &names) {
+                    if (listed.lexically_normal() == heldFolder.lexically_normal()) {
+                        names.erase(other);
+                    }
+                });
+                const QStringList engineOnly{QStringLiteral("engine")};
+                const std::string held = "Spellings 435 held";
+                const std::string engineLibrary = b.enginePath().toStdString();
+                const auto madeHeld = testing::saveChanges(
+                    {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), held, engineOnly, 1)},
+                    b.pioneerPath(), b.enginePath());
+                const auto heldLists = infrastructure::engine::enginePlaylistIdsAtPath(engineLibrary, held);
+                require(madeHeld.error.isEmpty() && heldLists.size() == 1
+                            && infrastructure::engine::insertIntoEnginePlaylistById(engineLibrary, heldLists.front(), otherRow,
+                                                                                    std::nullopt),
+                        "31h: Engine's playlist holds the other row of the file");
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+                const auto heldSaved = testing::saveChanges(
+                    {std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), held,
+                                                           pathToUtf8(heldFolder / pathFromUtf8(composed)),
+                                                           QStringLiteral("Intro 435"), engineOnly)},
+                    b.pioneerPath(), b.enginePath());
+                infrastructure::paths::setFolderListingRuleForTesting({});
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+                const auto heldNow = infrastructure::engine::engineTrackIdsInPlaylistById(engineLibrary, heldLists.front());
+                expect(heldSaved.error.isEmpty() && heldSaved.skippedIds.size() == 1
+                           && heldNow == std::vector<std::int64_t>{otherRow},
+                       "31h: in Engine's playlist already by the file's other row, not added beside it: "
+                           + std::to_string(heldNow.size()) + " entries " + heldSaved.error.toStdString());
+                std::cout << "case 31h with Engine (held by another row of the same file: not added twice) done\n";
+
+                //    A's track spelled like none of B's rows, beside the gone
+                //    one: left out, and the reason counts and names only the
+                //    two files there (the export's `gone`, #435 review R2).
+                const std::string fourth = "Caf\u00e9 INTRO.mp3";
+                const Exported noneAlike =
+                    exportWith(Setup{{fourth, plainName}, {}, {other, composed, plainName}, {neither}, {}, false, false});
+                const std::string noneWhy = reasonOf(noneAlike, fourth);
+                expect(statusOf(noneAlike, fourth) == PlaylistExportRow::Status::LeftOut && saysWhy(noneAlike, fourth)
+                           && noneWhy.find("two files") != std::string::npos && noneWhy.find(other) != std::string::npos
+                           && noneWhy.find(composed) != std::string::npos && noneWhy.find(neither) == std::string::npos,
+                       "31h: the gone row is neither counted nor named: " + noneWhy);
+                std::cout << "case 31h (spelled like none of B's rows: the gone one not named) done\n";
 
                 // i. A third row on B whose file the stick cannot look at
                 //    (spellingUnsure): which file is which is not told, so

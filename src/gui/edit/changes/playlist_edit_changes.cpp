@@ -3637,20 +3637,34 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
-            std::vector<std::int64_t> spelledAlike;
-            auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spelledAlike);
+            infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+            auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spellings);
             // #435: several rows of the file's key, one of them spelled as
             // the file: that one, as rekordbox and OneLibrary take it. A
             // row whose file is gone is not told from the file's own.
-            if (ids.size() > 1 && spelledAlike.size() == 1) {
-                ids = spelledAlike;
+            std::vector<std::int64_t> sameFileElsewhere;
+            if (ids.size() > 1 && spellings.spelledAlike.size() == 1) {
+                ids = spellings.spelledAlike;
+                sameFileElsewhere = spellings.sameFileElsewhere;
             }
             const std::optional<std::int64_t> listId = engineListId();
+            // The playlist holds the file already by another of its rows,
+            // one the stick says is that very file: in it already, never a
+            // second entry beside it. A row whose file is gone is no such row.
+            const auto heldByAnotherRow = [&]() {
+                if (sameFileElsewhere.empty()) {
+                    return false;
+                }
+                const auto held = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
+                return std::any_of(held.begin(), held.end(), [&](std::int64_t member) {
+                    return std::find(sameFileElsewhere.begin(), sameFileElsewhere.end(), member) != sameFileElsewhere.end();
+                });
+            };
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else if (ids.size() != 1) {
                 // None: Engine does not have the track. Two: which one the
-                // playlist should hold is a guess (Clean Up first).
+                // playlist should hold is a guess.
                 leftAlone.push_back(ids.empty() ? "Engine has no row for the file"
                                                 : "Engine has " + std::to_string(ids.size()) + " rows for the file");
                 if (ids.empty()) {
@@ -3659,14 +3673,16 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     // Never in the log alone: the save's summary says it.
                     noteLeftAlone(ctx, id(),
                                   QStringLiteral("\"%1\" was not added to \"%2\" in %3: it has %4 rows for that file, "
-                                                 "so which one the playlist should hold is not known. Clean Up the "
-                                                 "stick, then add the track again.")
+                                                 "so which one the playlist should hold is not known. Remove the extra "
+                                                 "one in %3, or look in Library Health if its file is missing, then add "
+                                                 "the track again.")
                                       .arg(m_title, QString::fromStdString(m_playlist),
                                            productName(domain::product_names::kEngineDj))
                                       .arg(ids.size()));
                 }
-            } else if (!infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
-                                                                               std::nullopt)) {
+            } else if (heldByAnotherRow()
+                       || !infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
+                                                                                std::nullopt)) {
                 alreadyIn << QStringLiteral("engine");
             } else {
                 session.noteItemApplied();

@@ -171,12 +171,21 @@ public:
     // The rows of `filePath` (absolute). Throws when the library cannot
     // be read.
     std::vector<std::int64_t> idsForFile(const std::string &filePath);
-    // The same, and in `spelledAlike` those of them whose path, joined as
-    // the reader joins it, is spelled exactly as `filePath` (separators
-    // aside): where one file's key has several rows, the one a change
-    // that wants a single row takes, as rekordbox's lookup puts it first
-    // (#435).
-    std::vector<std::int64_t> idsForFile(const std::string &filePath, std::vector<std::int64_t> &spelledAlike);
+    // Of the rows idsForFile() finds, by how each is spelled (#435).
+    struct Spellings
+    {
+        // Those whose path, joined as the reader joins it, is spelled
+        // exactly as the file (separators aside): where one file's key has
+        // several rows, the one a change that wants a single row takes, as
+        // rekordbox's lookup puts it first.
+        std::vector<std::int64_t> spelledAlike;
+        // Those spelled otherwise that the stick's folders say are the
+        // file itself, both there (paths::sameFileOnStick()). A row whose
+        // file is gone, or that the folders cannot tell, is in neither.
+        std::vector<std::int64_t> sameFileElsewhere;
+    };
+    // The same, and in `spellings` how they are spelled.
+    std::vector<std::int64_t> idsForFile(const std::string &filePath, Spellings &spellings);
 
 private:
     std::string m_databaseRoot;
