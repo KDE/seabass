@@ -1301,18 +1301,26 @@ bool LibdjinteropEngineCueWriter::overviewFileThere(const RowNow &now, std::int6
     }
 }
 
+std::optional<bool> mainCueUntouchedIn(const EngineSqlValue &quickCues)
+{
+    if (!holdsCues(quickCues)) {
+        return std::nullopt;
+    }
+    const auto blob = decoded<QuickCuesBlob>(quickCues);
+    if (!blob || !(blob->adjusted_main_cue > 0.0)) {
+        return std::nullopt;
+    }
+    return !blob->is_main_cue_adjusted && blob->adjusted_main_cue == blob->default_main_cue;
+}
+
 std::optional<double> LibdjinteropEngineCueWriter::untouchedMainCueMs(const std::string &trackSourceId)
 {
     std::string error;
     const auto blobs = rowAccess().readCueBlobs(std::stoll(trackSourceId), &error);
-    if (!blobs || !holdsCues(blobs->quickCues)) {
+    if (!blobs || mainCueUntouchedIn(blobs->quickCues) != true) {
         return std::nullopt;
     }
     const auto quickCues = decoded<QuickCuesBlob>(blobs->quickCues);
-    if (!quickCues || quickCues->is_main_cue_adjusted || !(quickCues->adjusted_main_cue > 0.0)
-        || quickCues->adjusted_main_cue != quickCues->default_main_cue) {
-        return std::nullopt;
-    }
     auto track = database().track_by_id(std::stoll(trackSourceId));
     if (!track) {
         return std::nullopt;

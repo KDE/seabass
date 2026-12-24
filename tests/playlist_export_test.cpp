@@ -108,6 +108,7 @@
 #include "nothing_else_running.hpp"
 #include "unlookable.hpp"
 #include <djinterop/djinterop.hpp>
+#include <djinterop/engine/v3/engine_library.hpp>
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -2736,14 +2737,17 @@ int main(int argc, char **argv)
     std::cout << "case 32 (Engine's cues at a guessed sample rate: rekordbox's instead, else left out; both said) done\n";
 
     // 33. A track whose Engine row on A holds nothing but the main cue its
-    //     analysis put on the first beat, a few hundred ms in, as every
-    //     track a player analysed and nobody cued there has (#465), and
-    //     rekordbox's hot cues: B gets rekordbox's in every library, Engine
-    //     too, and no cue where Engine's main cue was.
-    {
+    //     analysis put on the first beat, as every track a player analysed
+    //     and nobody cued there has (#465), here 1.4 s in, and rekordbox's
+    //     hot cues: B gets rekordbox's in every library, Engine too, and no
+    //     cue where Engine's main cue was. The row tells the main cue was
+    //     never moved, wherever it lies.
+    // 34. The same track with its main cue set by hand at 8 s (the stand-in
+    //     file plays 10): a cue the DJ set, so Engine's go along.
+    const auto mainCueAlone = [&](const std::string &name, double mainCueMs, bool untouched) {
         bareAgain();
         const domain::Track cued = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
-        require(!cued.cues.empty(), "33: rekordbox has cues of the track");
+        require(!cued.cues.empty(), name + ": rekordbox has cues of the track");
         // Its file a stand-in that tells its sample rate again (case 32
         // left one that tells none).
         {
@@ -2753,10 +2757,10 @@ int main(int argc, char **argv)
             tag.resize(128, '\0');
             std::ofstream(file, std::ios::binary | std::ios::app) << tag;
         }
-        constexpr double MainCueMs = 300.0;
+        std::int64_t rowId = 0;
         {
             auto rows = djinterop::engine::load_database(a.engineUtf8()).tracks_by_relative_path("../" + first);
-            require(rows.size() == 1, "33: the track's row in A's Engine library");
+            require(rows.size() == 1, name + ": the track's row in A's Engine library");
             auto &row = rows.front();
             row.set_sample_rate(44100.0);
             auto pads = row.hot_cues();
@@ -2764,13 +2768,23 @@ int main(int argc, char **argv)
                 pad.reset();
             }
             row.set_hot_cues(pads);
-            row.set_main_cue(MainCueMs * 44.1);
+            row.set_main_cue(mainCueMs * 44.1);
+            rowId = row.id();
+        }
+        // As the player's analysis leaves it: at its default place, not
+        // marked as adjusted (libdjinterop marks every main cue it sets).
+        {
+            auto performance = djinterop::engine::v3::engine_library::load(a.engineUtf8()).performance_data();
+            auto quickCues = performance.get_quick_cues(rowId);
+            quickCues.is_main_cue_adjusted = !untouched;
+            performance.set_quick_cues(rowId, quickCues);
         }
         LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
         const domain::Track onAEngine = *byPlace(readBack(a).engine, a.root).at(key(first)).front();
         require(onAEngine.cues.size() == 1 && onAEngine.cues.front().kind == domain::CuePoint::Kind::Memory
-                    && onAEngine.cues.front().positionMs < 1000.0 && !domain::anyCueAtAGuess(onAEngine.cues),
-                "33: A's Engine row holds only its main cue, placed for sure (" + std::to_string(onAEngine.cues.size())
+                    && std::fabs(onAEngine.cues.front().positionMs - mainCueMs) < 100.0
+                    && !domain::anyCueAtAGuess(onAEngine.cues),
+                name + ": A's Engine row holds only its main cue, placed for sure (" + std::to_string(onAEngine.cues.size())
                     + " cue(s))");
         const PreparedPlaylistExport ready = staged();
         // (Case 32's other tracks still have Engine cues at a guess.)
@@ -2779,30 +2793,45 @@ int main(int argc, char **argv)
                                 return text.find("only Engine DJ has for") != std::string::npos
                                        && text.find("\"" + cued.title + "\"") != std::string::npos;
                             }),
-               "33: nothing of the track is said to stay behind");
+               name + ": nothing of the track is said to stay behind");
         const auto done = saveOnB(ready);
-        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "33: it saves: " + done.error.toStdString());
-        expectAsOnA(first, "33");
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), name + ": it saves: " + done.error.toStdString());
+        // A's rekordbox cues in every library of B; set by hand, Engine's
+        // own in Engine DJ (below).
+        if (untouched) {
+            expectAsOnA(first, name);
+        }
         const auto onBEngine = byPlace(readBack(b).engine, b.root);
         const auto row = onBEngine.find(key(first));
         const auto near = [&](const std::vector<domain::CuePoint> &cues) {
             return std::any_of(cues.begin(), cues.end(),
                                [&](const domain::CuePoint &cue) { return std::fabs(cue.positionMs - onAEngine.cues.front().positionMs) < 5.0; });
         };
-        expect(row != onBEngine.end() && (!near(row->second.front()->cues) || near(cued.cues)),
-               "33: B's Engine row has no cue where A's main cue was");
         const std::string log = testing::fileBytes(infrastructure::paths::stickOperationLog(b.root));
-        const std::string named = "Engine's cues from " + domain::catalogDisplayName("rekordbox") + " (";
-        const auto line = log.find(named);
-        const std::size_t lineStart = line == std::string::npos ? 0 : log.rfind('\n', line) + 1;
-        expect(line != std::string::npos
-                   && log.substr(lineStart, line - lineStart).find(pathFromUtf8(first).filename().string()) != std::string::npos,
-               "33: B's log names the library Engine's cues came from");
-    }
-    std::cout << "case 33 (Engine's untouched main cue alone: rekordbox's hot cues instead) done\n";
+        const auto namesLibrary = [&](const char *format) {
+            const std::string named = "Engine's cues from " + domain::catalogDisplayName(format) + " (";
+            const auto line = log.find(named);
+            const std::size_t lineStart = line == std::string::npos ? 0 : log.rfind('\n', line) + 1;
+            return line != std::string::npos
+                   && log.substr(lineStart, line - lineStart).find(pathFromUtf8(first).filename().string()) != std::string::npos;
+        };
+        if (untouched) {
+            expect(row != onBEngine.end() && (!near(row->second.front()->cues) || near(cued.cues)),
+                   name + ": B's Engine row has no cue where A's main cue was");
+            expect(namesLibrary("rekordbox"), name + ": B's log names rekordbox as where Engine's cues came from");
+        } else {
+            expect(row != onBEngine.end() && near(row->second.front()->cues),
+                   name + ": B's Engine row has the main cue A's was set to");
+            expect(namesLibrary("engine"), name + ": B's log names Engine DJ as where Engine's cues came from");
+        }
+    };
+    mainCueAlone("33", 1400.0, true);
+    std::cout << "case 33 (Engine's untouched main cue alone, 1.4 s in: rekordbox's hot cues instead) done\n";
+    mainCueAlone("34", 8000.0, false);
+    std::cout << "case 34 (Engine's main cue set by hand at 8 s: Engine's cues go along) done\n";
 
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 33 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 34 failed\n";
         return 1;
     }
     return 0;

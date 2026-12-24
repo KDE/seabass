@@ -620,4 +620,10 @@ std::string engineGridFingerprint(const application::EngineAnalysisColumns &colu
 // cannot be read.
 std::optional<std::string> readEngineOverviewFile(const std::string &engineLibraryPath, const std::string &relative);
 
+// Whether a row's quickCues column (EngineCueBlobs::quickCues) holds its
+// main cue where the player's own analysis put it, nobody having moved it
+// (true; untouchedMainCueMs()'s rule), or one moved or set by hand (false).
+// Nothing where the column holds no main cue or does not decode.
+std::optional<bool> mainCueUntouchedIn(const application::EngineSqlValue &quickCues);
+
 }  // namespace seabass::infrastructure::engine

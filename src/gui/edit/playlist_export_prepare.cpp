@@ -12,6 +12,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <memory>
 #include <set>
 
 #include "application/path_key.hpp"
@@ -32,6 +35,10 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -389,7 +396,57 @@ const domain::CatalogRowRef *rowIn(const domain::Track &track, const std::string
 }
 
 // What A has of a track besides its file, for ImportTrackChange.
-StickTrackSource stickSourceOf(const domain::Track &track, const QString &pioneerRoot, const QString &enginePath)
+// EngineMainCueUntouched for the Engine library at `enginePath` (the
+// folder holding Database2): a row's cue blobs read under the rule of every
+// read of a stick (#342), the answer kept. Each read opens the database and
+// closes it again, unless `heldOpen`: then the first read's hold and
+// connection are kept for as long as the lookup lives, for a caller that
+// asks of every track of the stick at once and takes no other read of it
+// meanwhile. Nothing where the library or the row cannot be read.
+playlist_export_rules::EngineMainCueUntouched mainCueLookupOf(const QString &enginePath, bool heldOpen = false)
+{
+    if (enginePath.isEmpty()) {
+        return {};
+    }
+    struct State
+    {
+        std::string database;
+        std::map<std::string, std::optional<bool>> known;
+        std::shared_ptr<void> hold;
+        std::unique_ptr<infrastructure::engine::EngineAnalysisRowAccess> rows;
+    };
+    auto state = std::make_shared<State>();
+    state->database = pathToUtf8(pathFromUtf8(enginePath.toStdString())
+                                 / std::string(infrastructure::engine::Database2Dir)
+                                 / std::string(infrastructure::engine::MainDbName));
+    return [state, heldOpen](const domain::CatalogRowRef &row) -> std::optional<bool> {
+        if (const auto found = state->known.find(row.sourceId); found != state->known.end()) {
+            return found->second;
+        }
+        std::optional<bool> answer;
+        try {
+            if (!state->rows) {
+                state->hold = infrastructure::holdStickRead(state->database);
+                state->rows = std::make_unique<infrastructure::engine::EngineAnalysisRowAccess>(state->database);
+            }
+            std::string error;
+            if (const auto blobs = state->rows->readCueBlobs(std::stoll(row.sourceId), &error)) {
+                answer = infrastructure::engine::mainCueUntouchedIn(blobs->quickCues);
+            }
+        } catch (const std::exception &) {
+            answer.reset();
+        }
+        if (!heldOpen) {
+            state->rows.reset();
+            state->hold.reset();
+        }
+        state->known.emplace(row.sourceId, answer);
+        return answer;
+    };
+}
+
+StickTrackSource stickSourceOf(const domain::Track &track, const QString &pioneerRoot, const QString &enginePath,
+                               const playlist_export_rules::EngineMainCueUntouched &untouched)
 {
     StickTrackSource source;
     const domain::CatalogRowRef *rekordbox = rowIn(track, "rekordbox");
@@ -411,9 +468,9 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
             source.engineTrackId = -1;
         }
     }
-    source.cues = playlist_export_rules::cuesToTake(track);
-    source.cuesFrom = playlist_export_rules::cuesTakenFrom(track);
-    source.engineCuesStayBehind = playlist_export_rules::engineCuesStayBehind(track);
+    source.cues = playlist_export_rules::cuesToTake(track, untouched);
+    source.cuesFrom = playlist_export_rules::cuesTakenFrom(track, untouched);
+    source.engineCuesStayBehind = playlist_export_rules::engineCuesStayBehind(track, untouched);
     source.title = track.title;
     source.artist = track.artist;
     source.album = track.album;
@@ -502,13 +559,43 @@ namespace
 // main cue Engine's analysis puts on the first beat, a stray press in the
 // first second) has no cues a DJ set and is passed by (#465); only where
 // no library has any other is the choice made as if junk were cues.
-const domain::CatalogRowRef *rowWhoseCuesToTake(const domain::Track &track)
+// Engine's main cue is its one memory cue (not a loop); the main cue as its
+// analysis set it is passed by wherever it lies, one set by hand is a cue a
+// DJ set even in the first second, where `untouched` tells (#465). Asked
+// only where the answer turns on it: no other cue of the row is one a DJ
+// set.
+bool holdsCuesADjSet(const domain::CatalogRowRef &row, const EngineMainCueUntouched &untouched)
 {
+    const auto isMainCue = [](const domain::CuePoint &cue) {
+        return cue.kind == domain::CuePoint::Kind::Memory && !cue.isLoop;
+    };
+    std::vector<domain::CuePoint> others;
+    std::copy_if(row.cues.begin(), row.cues.end(), std::back_inserter(others),
+                 [&](const domain::CuePoint &cue) { return !isMainCue(cue); });
+    if (!domain::withoutJunkCues(others).empty()) {
+        return true;
+    }
+    const bool engineMainCue = row.format == "engine" && others.size() < row.cues.size();
+    const std::optional<bool> mainCueUntouched = engineMainCue && untouched ? untouched(row) : std::nullopt;
+    if (!mainCueUntouched) {
+        return !domain::withoutJunkCues(row.cues).empty();
+    }
+    return !*mainCueUntouched;
+}
+
+const domain::CatalogRowRef *rowWhoseCuesToTake(const domain::Track &track, const EngineMainCueUntouched &given)
+{
+    // With no other library's cues to take instead, Engine's are taken
+    // either way: its row is not asked.
+    const bool othersHaveCues = std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [](const auto &row) {
+        return row.format != "engine" && !row.cues.empty();
+    });
+    const EngineMainCueUntouched untouched = othersHaveCues ? given : EngineMainCueUntouched{};
     for (const bool junkCounts : {false, true}) {
         const domain::CatalogRowRef *guessed = nullptr;
         for (const char *format : {"engine", "rekordbox", "onelibrary"}) {
             const domain::CatalogRowRef *row = rowIn(track, format);
-            if (row == nullptr || row->cues.empty() || (!junkCounts && domain::withoutJunkCues(row->cues).empty())) {
+            if (row == nullptr || row->cues.empty() || (!junkCounts && !holdsCuesADjSet(*row, untouched))) {
                 continue;
             }
             if (!domain::anyCueAtAGuess(row->cues)) {
@@ -525,23 +612,23 @@ const domain::CatalogRowRef *rowWhoseCuesToTake(const domain::Track &track)
 
 }  // namespace
 
-std::vector<domain::CuePoint> cuesToTake(const domain::Track &track)
+std::vector<domain::CuePoint> cuesToTake(const domain::Track &track, const EngineMainCueUntouched &untouched)
 {
-    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track);
+    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track, untouched);
     return row != nullptr ? row->cues : std::vector<domain::CuePoint>{};
 }
 
-std::string cuesTakenFrom(const domain::Track &track)
+std::string cuesTakenFrom(const domain::Track &track, const EngineMainCueUntouched &untouched)
 {
-    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track);
+    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track, untouched);
     return row != nullptr ? row->format : std::string();
 }
 
-bool engineCuesStayBehind(const domain::Track &track)
+bool engineCuesStayBehind(const domain::Track &track, const EngineMainCueUntouched &untouched)
 {
     const domain::CatalogRowRef *engine = rowIn(track, "engine");
     return engine != nullptr && domain::anyCueAtAGuess(domain::withoutJunkCues(engine->cues))
-           && !domain::anyCueAtAGuess(cuesToTake(track));
+           && !domain::anyCueAtAGuess(cuesToTake(track, untouched));
 }
 
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
@@ -732,9 +819,10 @@ StickSourceMoment::Tracks tracksNow(const std::string &libraryPath, const std::v
         tracks.error = "its library in " + joined(missing);
         return tracks;
     }
+    const auto untouched = mainCueLookupOf(enginePath, true);
     for (const domain::Track &track : application::collapseCatalogRows(allRows(read.catalogs))) {
         tracks.byFile[application::normalizedPathKey(track.filePath)].emplace_back(
-            track.filePath, stickSourceOf(track, pioneerRoot, enginePath));
+            track.filePath, stickSourceOf(track, pioneerRoot, enginePath, untouched));
     }
     return tracks;
 }
@@ -1346,6 +1434,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             : QString();
     const QString sourceEngine =
         source.catalogs.engine ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "engine")) : QString();
+    const playlist_export_rules::EngineMainCueUntouched untouched = mainCueLookupOf(sourceEngine);
     moment->stick = request.sourceStick;
     moment->pictureReader = request.pictureReader;
     moment->coverReader = request.coverReader;
@@ -1441,7 +1530,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         cancel.throwIfCancelled();
-        const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine);
+        const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine, untouched);
         if (formats.count("engine") > 0 && domain::anyCueAtAGuess(domain::withoutJunkCues(from.cues))) {
             notCopied[file] =
                 std::string(CuesWithoutAPlace) + ". Check that the file plays, then export the playlist again";
@@ -1544,7 +1633,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         for (const Row &row : prepared.rows) {
             const bool copying = row.status == Row::Status::Copy || (row.status == Row::Status::Unsure && row.choice == "copy");
             if (const auto track = sourceTrackOf.find(row.sourceFile);
-                copying && track != sourceTrackOf.end() && playlist_export_rules::engineCuesStayBehind(*track->second)) {
+                copying && track != sourceTrackOf.end() && playlist_export_rules::engineCuesStayBehind(*track->second, untouched)) {
                 behind.push_back(track->second->title);
             }
         }
@@ -1593,12 +1682,12 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     into.libraries = libraries;
     into.coverReader = request.coverReader;
     into.pictureReader = request.pictureReader;
-    into.stickSource = [&](const std::string &file) -> std::optional<StickTrackSource> {
+    into.stickSource = [&, untouched](const std::string &file) -> std::optional<StickTrackSource> {
         const auto track = sourceTrackOf.find(file);
         if (track == sourceTrackOf.end()) {
             return std::nullopt;
         }
-        StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine);
+        StickTrackSource from = stickSourceOf(*track->second, sourcePioneer, sourceEngine, untouched);
         from.moment = moment;
         const auto stamp = moment->analysisFiles.find(from.analysisFile);
         from.analysisStamp = from.analysisFile.empty()              ? std::string()

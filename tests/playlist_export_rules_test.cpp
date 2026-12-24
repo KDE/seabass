@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/matching_policy.hpp"
 #include "gui/edit/playlist_export_prepare.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
@@ -576,6 +577,68 @@ void rekordboxHotCuesOverEnginesUntouchedMainCue()
     std::cout << "rekordbox's hot cues go along over Engine's untouched main cue OK\n";
 }
 
+// Engine's main cue told apart by its row (#465): as its analysis set it,
+// it is none a DJ set wherever it lies; set by hand, it is one even in the
+// first second. Where the row cannot tell, by its place.
+void mainCueToldByItsRow()
+{
+    using seabass::domain::CuePoint;
+    using seabass::domain::CatalogRowRef;
+    const auto hot = [](int pad, double ms) {
+        CuePoint at;
+        at.kind = CuePoint::Kind::Hot;
+        at.hotCueNumber = pad;
+        at.positionMs = ms;
+        return at;
+    };
+    const auto mainCue = [](double ms) {
+        CuePoint at;
+        at.kind = CuePoint::Kind::Memory;
+        at.positionMs = ms;
+        return at;
+    };
+    const std::vector<CuePoint> djs = {hot(1, 32000.0), hot(2, 64000.0)};
+    const auto trackOf = [&](double mainCueMs) {
+        seabass::domain::Track track;
+        track.catalogRows = {CatalogRowRef{"rekordbox", "1", djs}, CatalogRowRef{"engine", "7", {mainCue(mainCueMs)}}};
+        return track;
+    };
+    const auto told = [](std::optional<bool> answer) {
+        return EngineMainCueUntouched([answer](const CatalogRowRef &row) -> std::optional<bool> {
+            return row.format == "engine" && row.sourceId == "7" ? answer : std::nullopt;
+        });
+    };
+    int failed = 0;
+    const auto check = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAILED: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto fromWith = [&](double ms, std::optional<bool> answer) {
+        return cuesTakenFrom(trackOf(ms), told(answer));
+    };
+    check(fromWith(1400.0, true) == "rekordbox", "an untouched main cue at 1.4 s keeps no hot cues of rekordbox's away");
+    check(fromWith(40000.0, true) == "rekordbox", "nor one at 40 s");
+    check(cuesToTake(trackOf(1400.0), told(true)).size() == djs.size()
+              && cuesToTake(trackOf(1400.0), told(true)).front().kind == CuePoint::Kind::Hot, "rekordbox's hot cues are taken, no main cue with them");
+    check(fromWith(40000.0, false) == "engine", "a main cue set by hand at 40 s is Engine's cue: Engine's go along");
+    check(fromWith(500.0, false) == "engine", "one set by hand in the first second is too");
+    check(fromWith(1400.0, std::nullopt) == "engine" && fromWith(286.0, std::nullopt) == "rekordbox",
+          "where the row cannot tell, by its place as before");
+    check(!engineCuesStayBehind(trackOf(1400.0), told(true)), "nothing said to stay behind");
+    // "Ignore cues at 0:00" off: a cue in the first second is one, but an
+    // untouched main cue there still is not.
+    seabass::domain::MatchingPolicy::set(seabass::domain::MatchingPolicy::DefaultExactMatchSeconds,
+                                         seabass::domain::MatchingPolicy::DefaultCompareAudioSeconds, false);
+    check(fromWith(286.0, true) == "rekordbox", "with the setting off, an untouched main cue at 286 ms is none");
+    check(fromWith(286.0, std::nullopt) == "engine", "with the setting off and no answer, by its place: Engine's");
+    check(fromWith(286.0, false) == "engine", "with the setting off, one set by hand there is Engine's");
+    seabass::domain::MatchingPolicy::reset();
+    require(failed == 0, "Engine's main cue told by its row: " + std::to_string(failed) + " failed");
+    std::cout << "Engine's main cue told by its row OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -596,5 +659,6 @@ int main()
     theTemposThatDiffer();
     cuesOfTheLibraryThatPlacesThem();
     rekordboxHotCuesOverEnginesUntouchedMainCue();
+    mainCueToldByItsRow();
     return 0;
 }

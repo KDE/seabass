@@ -279,6 +279,11 @@ bool importAnyway(double knownSeconds, const std::string *unsureChoice);
 // Returns whether the question is still open.
 bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices);
 
+// Whether the main cue of `engineRow` (a track's Engine row) is where
+// Engine's analysis put it, nobody having moved it (true), one set or moved
+// by hand (false), or cannot be told (nothing).
+using EngineMainCueUntouched = std::function<std::optional<bool>(const domain::CatalogRowRef &engineRow)>;
+
 // The cues that go with a track: Engine's, as its row keeps loops too (they
 // are read on rekordbox's timeline), else rekordbox's, else OneLibrary's.
 // Not Engine's when they were placed at a guessed sample rate (#433), unless
@@ -286,16 +291,19 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
 // A library whose cues are all junk (domain::isJunkCue(): Engine's main cue
 // as its analysis set it, a stray cue in the first second) has none to
 // take while another has cues a DJ set (#465).
-std::vector<domain::CuePoint> cuesToTake(const domain::Track &track);
+// Engine's main cue as its analysis set it is none a DJ set, wherever it
+// lies, and one set or moved by hand is, even in the first second, where
+// `untouched` can tell them apart; where it cannot, by its place as above.
+std::vector<domain::CuePoint> cuesToTake(const domain::Track &track, const EngineMainCueUntouched &untouched = {});
 
 // The library those come from ("engine", "rekordbox", "onelibrary"); empty
 // when no library has a cue.
-std::string cuesTakenFrom(const domain::Track &track);
+std::string cuesTakenFrom(const domain::Track &track, const EngineMainCueUntouched &untouched = {});
 
 // Whether those are another library's because Engine's were placed at a
 // guess: a hot cue or loop only Engine has does not go along. A stray cue
 // in the first second is none to miss.
-bool engineCuesStayBehind(const domain::Track &track);
+bool engineCuesStayBehind(const domain::Track &track, const EngineMainCueUntouched &untouched = {});
 
 // What the overview says of the tracks (`titles`) that is so for.
 std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles);
