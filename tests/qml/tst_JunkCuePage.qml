@@ -890,6 +890,28 @@ TestCase {
         realPlayback.stop();
     }
 
+    // Its other library's side shown by the player: still this row's track,
+    // so the row stays marked and its key pauses rather than loads (#397).
+    function test_aRowStaysMarkedWhileTheOtherSideIsShown() {
+        const page = openScanned();
+        const r = playableRow(page);
+        const format = r.item.format;
+        const other = format === "engine" ? "rekordbox" : "engine";
+        // The audio has to be there for a switch; the row goes by the id.
+        const aFile = Qt.resolvedUrl("../fixtures/beat-click/beats-A-notag-44100.mp3").toString()
+            .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1");
+        realPlayback.load(format, page.pathForFormat(format), r.track.sourceId, aFile, r.track.title,
+                          r.track.artist, "", [], "", false);
+        compare(r.item.isPlaying, true);
+        verify(realPlayback.switchSide(other, "/other/library", "another-id", aFile, r.track.title,
+                                       r.track.artist, "", []), "the same file");
+        compare(realPlayback.currentSourceId, "another-id");
+        compare(r.item.isPlaying, true, "still the track playing");
+        compare(findChild(r.item, "rowCell_artwork").isCurrentTrack, true, "and its key pauses it");
+        realPlayback.stop();
+        compare(r.item.isPlaying, false);
+    }
+
     // A track without a tempo shows one hyphen, never two, as in Browse.
     function test_aMissingTempoShowsAHyphen() {
         const item = rowItem(openScanned(), 0);

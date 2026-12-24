@@ -90,6 +90,25 @@ bool switchTo(PlaybackController &player, const QString &format, const QString &
 const QString Rekordbox = QStringLiteral("rekordbox");
 const QString Engine = QStringLiteral("engine");
 
+struct ListRow
+{
+    QString id;
+    QString file;
+};
+// A track list as a page offers it for the queue; the tempo tells its rows
+// apart: 100, 101 and so on.
+void fill(QStandardItemModel &queue, const QList<ListRow> &rows)
+{
+    queue.setItemRoleNames({{Qt::UserRole, "sourceId"}, {Qt::UserRole + 1, "filePath"}, {Qt::UserRole + 2, "bpm"}});
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        auto *row = new QStandardItem;
+        row->setData(rows[i].id, Qt::UserRole);
+        row->setData(rows[i].file, Qt::UserRole + 1);
+        row->setData(100.0 + static_cast<double>(i), Qt::UserRole + 2);
+        queue.appendRow(row);
+    }
+}
+
 double firstCueMs(const PlaybackController &player)
 {
     return player.cues().first().toMap().value(QStringLiteral("positionMs")).toDouble();
@@ -350,33 +369,154 @@ int main(int argc, char **argv)
         assert(heard.nothing());
     });
 
-    // The queue is rekordbox's: nothing comes next on Engine's side, and
-    // back on rekordbox's the list goes on.
-    runCase("case 9 (the queue goes on after the switch back)", [&] {
+    // A list plays on as if the side had not been switched (#397): it is
+    // rekordbox's, and the track is found in it by rekordbox's id while
+    // Engine's side is shown.
+    const QString track = Rekordbox + QStringLiteral("-7");
+    const QList<ListRow> list{{QStringLiteral("before"), copy}, {track, wav}, {QStringLiteral("after"), copy}};
+    runCase("case 9 (a list: Next after a switch)", [&] {
         QStandardItemModel queue;
-        queue.setItemRoleNames({{Qt::UserRole, "sourceId"}, {Qt::UserRole + 1, "filePath"}});
-        for (const auto &[id, file] : QList<std::pair<QString, QString>>{{Rekordbox + QStringLiteral("-7"), wav},
-                                                                         {QStringLiteral("next"), copy}}) {
-            auto *row = new QStandardItem;
-            row->setData(id, Qt::UserRole);
-            row->setData(file, Qt::UserRole + 1);
-            queue.appendRow(row);
-        }
+        fill(queue, list);
+        PlaybackController player;
+        player.setQueue(&queue, Rekordbox, QString());
+        load(player, Rekordbox, wav, true);
+        assert(player.bpm() == 101.0);
+        settleAt(player, 2000, true);
+        QStringList left;
+        QObject context;
+        QObject::connect(&player, &PlaybackController::advanced, &context, [&](const QString &id) { left << id; });
+        assert(switchTo(player, Engine, wav));
+        assert(player.currentQueueRow() == 1 && player.hasNext() && player.hasPrevious());
+        // A page's row of either library is still the loaded track's.
+        assert(player.loadedIdIn(Rekordbox, QString()) == track);
+        assert(player.loadedIdIn(Engine, QString()) == Engine + QStringLiteral("-7"));
+        // The list's tempo is rekordbox's, not this side's.
+        assert(player.bpm() == 0.0);
+        player.next();
+        assert(player.currentSourceId() == QStringLiteral("after") && player.currentFormat() == Rekordbox);
+        assert(player.bpm() == 102.0);
+        assert(left == QStringList{track});   // as the list's page knows it
+        assert(player.loadedIdIn(Engine, QString()).isEmpty());
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }));
+    });
+
+    runCase("case 10 (a list: Previous after a switch)", [&] {
+        QStandardItemModel queue;
+        fill(queue, list);
         PlaybackController player;
         player.setQueue(&queue, Rekordbox, QString());
         load(player, Rekordbox, wav, false);
-        assert(player.hasNext());
-        settleAt(player, 2000, false);
         assert(switchTo(player, Engine, wav));
-        assert(!player.hasNext());
+        player.previous();
+        assert(player.currentSourceId() == QStringLiteral("before") && player.currentFormat() == Rekordbox);
+    });
+
+    runCase("case 11 (a list: the track ends after a switch, the next one plays)", [&] {
+        QStandardItemModel queue;
+        fill(queue, list);
+        PlaybackController player;
+        player.setQueue(&queue, Rekordbox, QString());
+        load(player, Rekordbox, wav, true);
+        settleAt(player, 58000, true);
+        assert(switchTo(player, Engine, wav));
+        assert(waitUntil([&] { return player.currentSourceId() == QStringLiteral("after"); }));
+        assert(waitUntil([&] { return player.playing() && player.position() > 0; }));
+    });
+
+    runCase("case 12 (a list: switched twice, and there and back twice, then Next)", [&] {
+        for (const int switches : {2, 4}) {
+            QStandardItemModel queue;
+            fill(queue, list);
+            PlaybackController player;
+            player.setQueue(&queue, Rekordbox, QString());
+            load(player, Rekordbox, wav, false);
+            for (int i = 0; i < switches; ++i) {
+                assert(switchTo(player, i % 2 == 0 ? Engine : Rekordbox, wav));
+                assert(player.currentQueueRow() == 1);
+            }
+            assert(player.bpm() == 101.0);
+            player.next();
+            assert(player.currentSourceId() == QStringLiteral("after"));
+        }
+    });
+
+    // Never a wrong track: the row the track is on now, or none.
+    runCase("case 13 (the list changed or replaced after a switch)", [&] {
+        QStandardItemModel queue;
+        fill(queue, list);
+        PlaybackController player;
+        player.setQueue(&queue, Rekordbox, QString());
+        load(player, Rekordbox, wav, false);
+        assert(switchTo(player, Engine, wav));
+        // Filtered, sorted, or another list of the same library.
+        queue.removeRow(0);
+        assert(player.currentQueueRow() == 0 && player.hasNext() && !player.hasPrevious());
+        queue.removeRow(0);
+        assert(player.currentQueueRow() == -1 && !player.hasNext());
+        QStandardItemModel other;
+        fill(other, {{track, wav}, {QStringLiteral("another"), copy}});
+        // Taken away and offered again, as a page does while it scans.
+        player.setQueue(nullptr, QString(), QString());
+        assert(player.currentQueueRow() == -1 && !player.hasNext());
+        player.setQueue(&other, Rekordbox, QString());
+        assert(player.currentQueueRow() == 0 && player.hasNext());
+        // Another stick's list has the same id for another track.
+        player.setQueue(&other, Rekordbox, QStringLiteral("/elsewhere/PIONEER"));
+        assert(player.currentQueueRow() == -1 && !player.hasNext());
+        // Engine's list, with rekordbox's id for another track: found by
+        // Engine's, also back on rekordbox's side.
+        QStandardItemModel engines;
+        fill(engines, {{track, copy}, {QStringLiteral("other"), copy}, {Engine + QStringLiteral("-7"), wav},
+                       {QStringLiteral("engine-after"), copy}});
+        player.setQueue(&engines, Engine, QString());
+        assert(player.currentQueueRow() == 2 && player.bpm() == 0.0);
         assert(switchTo(player, Rekordbox, wav));
-        assert(player.hasNext());
+        assert(player.currentQueueRow() == 2);
+        player.next();
+        assert(player.currentSourceId() == QStringLiteral("engine-after") && player.currentFormat() == Engine);
+    });
+
+    // The same id twice in a list: its first row, as without a switch.
+    runCase("case 14 (the track twice in the list: the same row as before the switch)", [&] {
+        QStandardItemModel queue;
+        fill(queue, {{track, wav}, {QStringLiteral("between"), copy}, {track, wav}, {QStringLiteral("after"), copy}});
+        PlaybackController player;
+        player.setQueue(&queue, Rekordbox, QString());
+        load(player, Rekordbox, wav, false);
+        const int row = player.currentQueueRow();
+        assert(row == 0);
+        assert(switchTo(player, Engine, wav));
+        assert(player.currentQueueRow() == row);
+    });
+
+    runCase("case 15 (a load, a plain file or a stop ends what the switch kept)", [&] {
+        QStandardItemModel queue;
+        fill(queue, list);
+        PlaybackController player;
+        const auto switched = [&] {
+            player.setQueue(&queue, Rekordbox, QString());
+            load(player, Rekordbox, wav, false);
+            assert(switchTo(player, Engine, wav));
+            assert(player.currentQueueRow() == 1);
+        };
+        // The queue is offered again each time: only the track is asked.
+        switched();
+        load(player, Engine, wav, false);
+        player.setQueue(&queue, Rekordbox, QString());
+        assert(player.currentQueueRow() == -1 && player.loadedIdIn(Rekordbox, QString()).isEmpty());
+        switched();
+        player.loadFile(Engine, QString(), wav, QStringLiteral("recording"), QString());
+        player.setQueue(&queue, Rekordbox, QString());
+        assert(player.currentQueueRow() == -1 && player.loadedIdIn(Rekordbox, QString()).isEmpty());
+        switched();
+        player.stop();
+        assert(player.currentQueueRow() == -1 && player.loadedIdIn(Rekordbox, QString()).isEmpty());
     });
 
 #ifdef Q_OS_LINUX
     // A desktop applet starts a new track id at 0: the id stays while the
     // audio does. No session bus is needed for what the service holds.
-    runCase("case 10 (MPRIS: the same track id, the new side's title)", [&] {
+    runCase("case 16 (MPRIS: the same track id, the new side's title)", [&] {
         PlaybackController player;
         seabass::gui::MprisService service(&player);
         const auto *mpris = service.findChild<seabass::gui::MprisPlayerAdaptor *>();

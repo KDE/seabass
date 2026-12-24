@@ -889,6 +889,16 @@ TestCase {
         compare(page.showPlayingTrackDetails(), true);
         compare(page.trackPanelOpen, true, "the pane opens");
         compare(pane.trackSourceId, "17", "on the playing track");
+        // Its Engine side shown: still this list's track (#397).
+        const aFile = Qt.resolvedUrl("../fixtures/beat-click/beats-A-notag-44100.mp3").toString()
+            .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1");
+        page.playRow(Object.assign({}, row, {filePath: aFile}));
+        verify(realPlayback.switchSide("engine", "/elsewhere/Engine Library", "3", aFile, "Its Engine Side", "Someone", "", []));
+        compare(pane.isLoadedTrack, true, "the pane keeps showing it as the loaded one");
+        page.trackPanelOpen = false;
+        compare(page.canShowPlayingTrackDetails(), true);
+        compare(page.showPlayingTrackDetails(), true);
+        compare(pane.trackSourceId, "17", "by this library's id");
         // A recording is no track of a library: no details to show.
         realPlayback.loadFile("rekordbox", page.currentPath(), "/nonexistent/rec.wav", "Rec", "Own Recordings");
         page.trackPanelOpen = false;

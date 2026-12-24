@@ -285,6 +285,10 @@ TestCase {
             {tag: "the same id in the other format", player: makeLoadedPlayer("rekordbox", "42"), expected: false},
             // Nor is an id a track's name across two sticks of one format.
             {tag: "the same id on another stick", player: makeLoadedPlayer("engine", "42", "/media/OTHER/Engine Library"), expected: false},
+            // Loaded as this track, its rekordbox side shown (#397).
+            {tag: "the other library's side is shown", player: Object.assign(makeLoadedPlayer("rekordbox", "7", "/media/MAIN/PIONEER"),
+                {loadedIdIn: (format, path) => format === "engine" && path === "/media/MAIN/Engine Library" ? "42" : ""}),
+             expected: true},
             {tag: "nothing loaded", player: {waveformFor: function() { return []; }, beatTicksFor: function() { return []; },
                                              cuesOnGridTimeline: (format, path, cues) => cues},
              expected: false},

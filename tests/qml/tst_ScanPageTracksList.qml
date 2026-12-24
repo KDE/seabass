@@ -1963,6 +1963,23 @@ TestCase {
         compare(lane.shown, 1, "with no gap");
     }
 
+    // Its other library's side shown by the player: still this row's track
+    // (#397).
+    function test_aRowStaysMarkedWhileTheOtherSideIsShown() {
+        const t = makeZoomPage(5);
+        const row = trackRow(t, 3);
+        const aFile = Qt.resolvedUrl("../fixtures/beat-click/beats-A-notag-44100.mp3").toString()
+            .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1");
+        realPlayback.load(t.page.format, t.page.currentPath(), row.sourceId, aFile, "", "", "", [], "", false);
+        compare(row.isPlaying, true);
+        const other = t.page.format === "engine" ? "rekordbox" : "engine";
+        verify(realPlayback.switchSide(other, "/other/library", "another-id", aFile, "", "", "", []), "the same file");
+        compare(row.isPlaying, true, "still the track playing");
+        compare(trackRow(t, 4).isPlaying, false);
+        realPlayback.stop();
+        compare(row.isPlaying, false);
+    }
+
     function test_aRowStartingToPlayKeepsItsHeightAndTheListInPlace() {
         const t = makeZoomPage(30);
         for (const stop of [0, 2, 4]) {
