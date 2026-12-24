@@ -494,7 +494,7 @@ private:
     // The ids stageAgain() staged last. One no longer in m_changes may
     // stay here: only those staged count.
     std::set<QString> m_stagedAgainIds;
-    // How many of those the undo under way dropped, said if it fails.
+    // How many of those the undo under way dropped, said when it ends.
     int m_droppedForUndo = 0;
     void noteDroppedForUndo(QVariantMap &summary, bool undone);
     QStringList m_lastSkippedIds;

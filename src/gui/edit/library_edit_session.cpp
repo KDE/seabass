@@ -2884,15 +2884,21 @@ void LibraryEditSession::declineUndoQuestion()
 void LibraryEditSession::noteDroppedForUndo(QVariantMap &summary, bool undone)
 {
     const int dropped = std::exchange(m_droppedForUndo, 0);
-    if (dropped == 0 || undone) {
+    if (dropped == 0) {
         return;
     }
-    const QString said = dropped == 1
-                             ? QStringLiteral("One edit that was staged again after the last save is not staged any more. "
-                                              "Set it again if you still want it.")
-                             : QStringLiteral("%1 edits that were staged again after the last save are not staged any "
-                                              "more. Set them again if you still want them.")
-                                   .arg(dropped);
+    // The page said it was staged again, so its going is said too.
+    const QString said = undone
+        ? (dropped == 1 ? QStringLiteral("The edit staged again after that save was taken back with it. Set it again if "
+                                         "you still want it.")
+                        : QStringLiteral("The %1 edits staged again after that save were taken back with it. Set them "
+                                         "again if you still want them.")
+                              .arg(dropped))
+        : (dropped == 1 ? QStringLiteral("One edit that was staged again after the last save is not staged any more. Set "
+                                         "it again if you still want it.")
+                        : QStringLiteral("%1 edits that were staged again after the last save are not staged any more. "
+                                         "Set them again if you still want them.")
+                              .arg(dropped));
     const QString notes = summary.value(QStringLiteral("notes")).toString();
     summary[QStringLiteral("notes")] = notes.isEmpty() ? said : notes + QLatin1Char('\n') + said;
 }
