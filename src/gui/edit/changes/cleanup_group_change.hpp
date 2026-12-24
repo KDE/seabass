@@ -13,6 +13,12 @@
 namespace seabass::gui
 {
 
+// What the files say of carrying a plan out (#434): not while the copy it keeps
+// has no file and a copy it removes may still be the one that plays. With
+// every file gone there is nothing to lose, and the plan is Fine.
+enum class KeptCopyFile { Fine, Missing, CannotTell };
+KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan);
+
 // One duplicate group cleaned up: the doomed copies' cues merged onto the
 // survivor, its missing bpm/key/artwork filled in from whichever copy has
 // each, the doomed rows removed with their playlists repointed at the
@@ -35,12 +41,14 @@ public:
     QStringList doomedRowFormats() const;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool notesWhyLeftAlone() const override { return m_keptFileHeld; }
 
 private:
     QString m_format;
     QString m_path;
     domain::DuplicateCleanupPlan m_plan;
     int m_itemCountHint;
+    bool m_keptFileHeld = false;
 };
 
 }  // namespace seabass::gui

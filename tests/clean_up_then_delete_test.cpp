@@ -472,9 +472,11 @@ void plantKeptAndCopy(const fs::path &stick, const seabass::domain::Track &origi
     row.date = "2026-12-24";
     row.pathOnStick = "/Contents/spellings/" + kept.deviceLibrary;
     row.fileSizeBytes = 4000000;
+    row.bitrate = 320;
     pdb.addTrack(row);
     row.pathOnStick = "/Contents/spellings/other copy.mp3";
     row.fileSizeBytes = 3000000;
+    row.bitrate = 128;
     pdb.addTrack(row);
     if (!pdb.commit()) {
         fail("export.pdb was not written: " + pdb.commitRefusal());
@@ -571,6 +573,151 @@ void thirdSpellingNotOffered(const fs::path &scratch)
         return;
     }
     expectHeld(stick, what, "spell a file name in different ways");
+}
+
+// The export.pdb row ids of the two planted copies.
+QStringList spelledRows(const fs::path &stick)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    QStringList ids;
+    for (const auto &track : seabass::application::ScanLibrary(rekordbox).execute()) {
+        if (track.title == "Spelled track") {
+            ids << QString::fromStdString(track.sourceId);
+        }
+    }
+    return ids;
+}
+
+void planByHand(CleanupController &controller, const fs::path &stick, const std::string &what)
+{
+    const QStringList ids = spelledRows(stick);
+    if (ids.size() != 2) {
+        fail(what + ": expected the two planted rows, got " + std::to_string(ids.size()));
+    }
+    controller.planManualMerge(QStringLiteral("rekordbox"), pathToQString(stick / "PIONEER"), ids[0], ids[1]);
+    waitIdle(controller);
+}
+
+// #434: the copy a clean-up would keep, the better one by its row, has no file,
+// or one that cannot be read. No spelling is involved, and the other copy is
+// the one that plays.
+void keptFileNotOffered(const fs::path &scratch, bool unreadable)
+{
+    const std::string what = unreadable ? "a kept copy whose file cannot be read" : "a kept copy whose file is missing";
+    const std::string said = unreadable ? "could not be read" : "is not on the stick";
+    const fs::path stick = fs::canonical(scratch) / (unreadable ? "STICK-unreadable" : "STICK-missing");
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", unreadable ? "kept.mp3" : ""});
+    if (unreadable) {
+        // A link that leads to itself: something is there, and no look at it
+        // says what.
+        const fs::path kept = stick / "Contents" / "spellings" / "kept.mp3";
+        fs::remove(kept);
+        std::error_code ec;
+        fs::create_symlink(kept, kept, ec);
+        if (ec) {
+            std::cout << "SKIPPED where a link cannot be made: " << what << std::endl;
+            return;
+        }
+    }
+    expectHeld(stick, what, said);
+
+    CleanupController controller;
+    planByHand(controller, stick, what);
+    if (!controller.plansModel()->plans().empty()
+        || !controller.errorMessage().contains(QString::fromStdString(said))) {
+        fail(what + ": picked by hand, planned " + std::to_string(controller.plansModel()->plans().size()) + " "
+             + controller.errorMessage().toStdString());
+    }
+    std::cout << what << " is not planned by hand either OK\n";
+}
+
+// #434: with both files there, or neither, no playing copy is at stake: the
+// group is offered and saved as before.
+void stillOffered(const fs::path &scratch, bool filesThere)
+{
+    const std::string what = filesThere ? "a group with every file there" : "a group with every file missing";
+    const fs::path stick = fs::canonical(scratch) / (filesThere ? "STICK-all" : "STICK-none");
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", filesThere ? "kept.mp3" : ""});
+    if (!filesThere) {
+        fs::remove(stick / "Contents" / "spellings" / "other copy.mp3");
+    }
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (controller.plansModel()->plans().size() != 1 || controller.groupsLeftOut() != 0) {
+        fail(what + ": " + std::to_string(controller.plansModel()->plans().size()) + " groups offered, "
+             + controller.audioComparisonNote().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty() || spelledRows(stick).size() != 1) {
+        fail(what + ": the save left " + std::to_string(spelledRows(stick).size()) + " rows, "
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    std::cout << what << " is offered and saved OK, listed for deletion:";
+    for (const std::string &path : listed(controller, stick)) {
+        std::cout << " " << path;
+    }
+    std::cout << std::endl;
+}
+
+// #434: the kept copy's file goes after the group was staged: the save looks
+// again and leaves the group.
+void keptFileGoneBeforeSave(const fs::path &scratch, bool byHand)
+{
+    const std::string what = byHand ? "a hand-picked pair whose kept file goes before the save"
+                                    : "a group whose kept file goes before the save";
+    const fs::path stick = fs::canonical(scratch) / (byHand ? "STICK-gone-hand" : "STICK-gone");
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path copy = stick / "Contents" / "spellings" / "other copy.mp3";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    if (byHand) {
+        planByHand(controller, stick, what);
+    } else {
+        controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+        waitIdle(controller);
+    }
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": expected the group to be offered first, " + controller.errorMessage().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    const std::string before = catalogsNaming(stick, copy);
+    fs::remove(stick / "Contents" / "spellings" / "kept.mp3");
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    if (catalogsNaming(stick, copy) != before || spelledRows(stick).size() != 2
+        || listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0) {
+        fail(what + ": the save changed the group: the other copy was named by \"" + before + "\", now \""
+             + catalogsNaming(stick, copy) + "\"");
+    }
+    const std::string notes = summary.value(QStringLiteral("notes")).toString().toStdString();
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty()
+        || notes.find("\"Spelled track\" was left as it was") == std::string::npos
+        || notes.find("is not on the stick") == std::string::npos
+        || summary.value(QStringLiteral("skipped")).toInt() < 1
+        || summary.value(QStringLiteral("leftAloneNoted")) != summary.value(QStringLiteral("leftAlone"))) {
+        fail(what + ": the save says " + notes + " "
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    std::cout << what << " is left alone and the save says so OK\n";
 }
 
 }  // namespace
@@ -843,5 +990,11 @@ int main(int argc, char **argv)
     deadRowNotOffered(scratch, true);
     deadRowNotOffered(scratch, false);
     thirdSpellingNotOffered(scratch);
+    keptFileNotOffered(scratch, false);
+    keptFileNotOffered(scratch, true);
+    stillOffered(scratch, true);
+    stillOffered(scratch, false);
+    keptFileGoneBeforeSave(scratch, false);
+    keptFileGoneBeforeSave(scratch, true);
     return EXIT_SUCCESS;
 }

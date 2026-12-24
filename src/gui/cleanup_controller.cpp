@@ -985,6 +985,18 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             if (plan.toRemove.empty()) {
                 continue;
             }
+            // Nor one that would keep a copy whose file is not there: a
+            // copy removed may be the only one that plays (#434). Which
+            // copy is kept is chosen by what the libraries say of each.
+            if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+                (kept == KeptCopyFile::Missing ? result.missingHeld : result.unreadableKeptHeld)
+                    .push_back(plan.survivor);
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << "("
+                                  << QString::fromStdString(plan.survivor.artist) << "): the copy it would keep,"
+                                  << QString::fromStdString(plan.survivor.filePath)
+                                  << (kept == KeptCopyFile::Missing ? ", is not there" : ", could not be read");
+                continue;
+            }
             // Not offered at all, rather than offered-but-unchecked like
             // `differs` and `hasUnpreservableDataAtRisk`. Those two are
             // judgement calls a DJ may overrule; this one has no correct
@@ -1100,7 +1112,16 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         result.pairsNotLinedUp = alignment->unknownCount();
         result.alignmentDecoding = infrastructure::audio::audioDecoding();
         alignment->save();
-        result.plans = {domain::DuplicateCleanupPlanner::plan(groups[0])};
+        auto plan = domain::DuplicateCleanupPlanner::plan(groups[0]);
+        if (const KeptCopyFile kept = keptCopyFile(plan); kept != KeptCopyFile::Fine) {
+            result.errorMessage = kept == KeptCopyFile::Missing
+                ? "The file of the track that would be kept is not on the stick, so both were left as they are. Deal "
+                  "with the missing file in Library Health."
+                : "The file of the track that would be kept could not be read from the stick, so both were left as "
+                  "they are. Check the stick, then try again.";
+            return result;
+        }
+        result.plans = {std::move(plan)};
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
     } catch (const std::exception &e) {
@@ -1162,9 +1183,9 @@ std::pair<qlonglong, qlonglong> stickSpace(const QString &libraryPath)
     return {static_cast<qlonglong>(info.capacity), static_cast<qlonglong>(info.available)};
 }
 
-// What the page says about the groups held back for how a file name is
-// spelled (#432, #434). `held` is not empty.
-QString spellingHeldText(const std::vector<domain::Track> &held)
+// "The group of copies of X by Y is not offered", or how many and the first of
+// them. `held` is not empty.
+QString groupsNotOfferedText(const std::vector<domain::Track> &held)
 {
     const domain::Track &first = held.front();
     QString name = QLatin1Char('"')
@@ -1172,13 +1193,35 @@ QString spellingHeldText(const std::vector<domain::Track> &held)
     if (!first.artist.empty()) {
         name += QStringLiteral(" by ") + QString::fromStdString(first.artist);
     }
-    const bool one = held.size() == 1;
-    const QString which = one
+    return held.size() == 1
         ? QStringLiteral("The group of copies of %1 is not offered").arg(name)
         : QStringLiteral("%1 groups of copies are not offered, the first of them %2").arg(held.size()).arg(name);
+}
+
+// What the page says about the groups held back for a missing file (#434).
+QString missingHeldText(const std::vector<domain::Track> &held)
+{
+    return groupsNotOfferedText(held)
+        + QStringLiteral(": the file of the copy that would be kept is not on the stick. Deal with the missing file "
+                         "in Library Health, then scan again.");
+}
+
+// And for a file that could not be read. `held` is not empty.
+QString unreadableKeptText(const std::vector<domain::Track> &held)
+{
+    return groupsNotOfferedText(held)
+        + QStringLiteral(": the file of the copy that would be kept could not be read from the stick. Check the "
+                         "stick, then scan again.");
+}
+
+// What the page says about the groups held back for how a file name is
+// spelled (#432, #434). `held` is not empty.
+QString spellingHeldText(const std::vector<domain::Track> &held)
+{
+    const bool one = held.size() == 1;
     const QString remedy = one ? QStringLiteral("Remove that track and add it again")
                                : QStringLiteral("Remove those tracks and add them again");
-    return which
+    return groupsNotOfferedText(held)
         + QStringLiteral(": the libraries on this stick spell a file name in different ways, and Seabass cannot tell "
                          "that every spelling leads to the same file. ")
         + remedy
@@ -1418,8 +1461,21 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
         m_audioComparisonNote += spellingHeldText(result.spellingHeld);
     }
+    if (!result.missingHeld.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += missingHeldText(result.missingHeld);
+    }
+    if (!result.unreadableKeptHeld.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += unreadableKeptText(result.unreadableKeptHeld);
+    }
     m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
-                                       + result.spellingHeld.size());
+                                       + result.spellingHeld.size() + result.missingHeld.size()
+                                       + result.unreadableKeptHeld.size());
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still
     // listed (the change itself lives in the session).

@@ -814,6 +814,29 @@ TestCase {
                 mixedFormatsNote: "", alignmentNote: ""};
     }
 
+    // #434: groups the scan left out are not "none found", and no tick.
+    function test_groupsLeftOutAreNotCalledNone() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const empty = findChild(page, "nothingToCleanUp");
+        verify(empty !== null);
+        compare(empty.tone, "good");
+        compare(empty.iconName, "checkmark");
+        fake.audioComparisonNote = "The group of copies of \"A Song\" by An Artist is not offered: the libraries on "
+            + "this stick spell a file name in different ways, and Seabass cannot tell that every spelling leads to "
+            + "the same file. Remove that track and add it again in rekordbox and Engine DJ Desktop, then scan again.";
+        fake.groupsLeftOut = 1;
+        compare(empty.tone, "info");
+        compare(empty.iconName, "help-about");
+        verify(empty.text.indexOf("none of them can be offered") >= 0, empty.text);
+        if (screenshotDir) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/CleanupPage-left-out.png");
+        }
+    }
+
     // A playlist that is not on the stick falls back to all tracks. One
     // that reads like another is refused, and stays (#324): the page must
     // not run over the whole library in its place, taking the reason away.

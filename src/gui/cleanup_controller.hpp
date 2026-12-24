@@ -301,6 +301,10 @@ struct CleanupTaskResult
     // Of each group held back for how its file name is spelled, the row that
     // showed it (#434).
     std::vector<domain::Track> spellingHeld;
+    // Of each group held back for the copy it would keep, that copy: its file
+    // is not there, or could not be read (keptCopyFile(), #434).
+    std::vector<domain::Track> missingHeld;
+    std::vector<domain::Track> unreadableKeptHeld;
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 

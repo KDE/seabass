@@ -1138,6 +1138,7 @@ Page {
             }
 
             EmptyState {
+                objectName: "nothingToCleanUp"
                 visible: plansListView.count === 0 && !cleanupController.busy
                     && cleanupController.errorMessage.length === 0
                 // No tick while the note above names groups left out.

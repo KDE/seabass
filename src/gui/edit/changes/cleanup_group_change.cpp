@@ -23,6 +23,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -336,6 +337,28 @@ bool writesToCatalog(const domain::DuplicateCleanupPlan &plan)
 // A plan that writes to no catalog backs nothing up. It is a line in the
 // pending-deletion manifest and nothing else, so declaring files for it
 // would have Undo restore files this save never touched.
+KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
+{
+    const auto look = [](const std::string &utf8Path) {
+        try {
+            return infrastructure::lookAt(pathFromUtf8(utf8Path));
+        } catch (const std::exception &) {
+            return infrastructure::Looked{};  // cannot tell
+        }
+    };
+    const infrastructure::Looked kept = look(plan.survivor.filePath);
+    if (kept.isFile()) {
+        return KeptCopyFile::Fine;
+    }
+    if (kept.cannotTell()) {
+        return KeptCopyFile::CannotTell;
+    }
+    const bool anotherMayPlay = std::any_of(plan.toRemove.begin(), plan.toRemove.end(), [&](const domain::Track &t) {
+        return !look(t.filePath).notThere();
+    });
+    return anotherMayPlay ? KeptCopyFile::Missing : KeptCopyFile::Fine;
+}
+
 std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) const
 {
     if (!writesToCatalog(m_plan)) {
@@ -403,6 +426,28 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
 ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 {
     const auto &plan = m_plan;
+
+    // Looked at again, before anything of the group is recorded or written:
+    // the file may have gone since the scan (#434).
+    const KeptCopyFile kept = keptCopyFile(plan);
+    m_keptFileHeld = kept != KeptCopyFile::Fine;
+    if (m_keptFileHeld) {
+        const QString title = QString::fromStdString(
+            plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title);
+        ctx.addSummaryNote(
+            (kept == KeptCopyFile::Missing
+                 ? QStringLiteral("\"%1\" was left as it was: the file of the copy that would be kept is not on the "
+                                  "stick, so none of its copies was removed. Deal with the missing file in Library "
+                                  "Health, then scan again.")
+                 : QStringLiteral("\"%1\" was left as it was: the file of the copy that would be kept could not be "
+                                  "read from the stick, so none of its copies was removed. Check the stick, then scan "
+                                  "again."))
+                .arg(title));
+        ctx.log().record("cleanup: left the group alone, the kept copy's file "
+                         + std::string(kept == KeptCopyFile::Missing ? "is not there: " : "could not be read: ")
+                         + plan.survivor.filePath);
+        return ChangeOutcome::leaveAlone();
+    }
 
     // Decided for EVERY catalog before ANY of them is written. A collapsed
     // file carries one row per catalog and removing it means removing all
