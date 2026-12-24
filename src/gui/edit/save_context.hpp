@@ -375,7 +375,10 @@ public:
     // (a side store it is the first to write), and Undo Last Save then
     // removes it (BackupTarget::removeOnRestoreIfAbsent, which filesToBackup
     // declares; this covers a file a change could not declare up front).
-    // Returns true when a backup or an absent note was made now.
+    // Returns true when a backup or an absent note was made now. Either
+    // way the caller may write `file` straight onto the stick once this
+    // returns: a file in the undo copy running alongside waits for that
+    // copy here (joinUndoCopy(), which throws when the copy failed).
     bool backupOnceRemovable(const std::string &file, const std::string &label);
     // Backs every target up in one pass, grouped by label, before the save
     // applies anything. One archive per label rather than one append per

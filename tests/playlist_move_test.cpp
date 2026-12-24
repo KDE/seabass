@@ -20,6 +20,7 @@
 // playlist. A refusal or a failed write leaves all three as they were.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +44,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/local/engine_folder_marks.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -2068,6 +2070,125 @@ int main(int argc, char **argv)
                        "OneLibrary already has a playlist or folder that reads \"F2/New\"",
                        "Engine DJ already has a playlist or folder that reads \"F2/New\""});
         std::cout << "case 35 (a move or a new folder onto another's spelling) done\n";
+    }
+
+    // 36. #436: a save of playlist edits alone takes its undo copy
+    //     alongside, and the folder-marks file is in it, but the marks are
+    //     written straight onto the stick. Their write waits for that copy:
+    //     the copy waits 300 ms here, so a write that did not wait would
+    //     land first.
+    {
+        const std::string alongside = "taken while the changes were applied to local copies";
+        const auto logOf = [](const Stick &k) { return readWhole(k.root / "Seabass" / "seabass.log"); };
+        const auto delayed = [&](const Stick &k, std::vector<std::shared_ptr<PendingChange>> changes) {
+            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(300));
+            const SaveLoopResult r = save(k, std::move(changes));
+            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+            return r;
+        };
+        const auto infoAt = [](const Stick &k, std::int64_t id) {
+            for (const auto &info : infrastructure::engine::listEnginePlaylists(pathToUtf8(k.library))) {
+                if (info.id == id) {
+                    return std::optional<domain::EnginePlaylistInfo>(info);
+                }
+            }
+            return std::optional<domain::EnginePlaylistInfo>();
+        };
+
+        // a. The first folder on an Engine-only stick: the marks file is
+        //    not there yet, so the copy notes it absent.
+        {
+            const Stick k = stick("marks-alongside-first", Libs{false, false, true});
+            made.push_back(k.root);
+            check(!fs::exists(marksFileOf(k)), "marks alongside, first folder: no store before the save");
+            const SaveLoopResult r = delayed(k, {folder(k, "M")});
+            check(r.error.isEmpty() && r.appliedIds.size() == 1,
+                  "marks alongside, first folder: created (got \"" + r.error.toStdString() + "\")");
+            check(logOf(k).find(alongside) != std::string::npos,
+                  "marks alongside, first folder: precondition, the undo copy ran alongside");
+            const std::int64_t id = enginePlaylistId(k, "M");
+            check(id > 0 && infrastructure::engine::engineMarkedFolderIds(pathToUtf8(k.library)) == std::set<std::int64_t>{id},
+                  "marks alongside, first folder: M is made and marked");
+            const SaveLoopResult u = undo(k, r.backups);
+            check(u.error.isEmpty(), "marks alongside, first folder: the undo (got \"" + u.error.toStdString() + "\")");
+            check(!fs::exists(marksFileOf(k)), "marks alongside, first folder: Undo removed the store the save made");
+        }
+
+        // b. A folder Seabass made earlier, moved and renamed: Undo Last
+        //    Save takes the marks file back byte for byte, and the folder
+        //    reads as a folder again where it was.
+        {
+            const Stick k = stick("marks-alongside-move", Libs{false, false, true});
+            made.push_back(k.root);
+            const SaveLoopResult made2 = save(k, {folder(k, "A"), folder(k, "B")});
+            check(made2.error.isEmpty(), "marks alongside, move: A and B made (got \"" + made2.error.toStdString() + "\")");
+            const std::string before = readWhole(marksFileOf(k));
+            const std::int64_t aId = enginePlaylistId(k, "A");
+            const std::int64_t bId = enginePlaylistId(k, "B");
+            check(marksOf(k).size() == 2, "marks alongside, move: A and B marked");
+            const SaveLoopResult r = delayed(
+                k, {move(k, "B", "A", ""),
+                    std::make_shared<RenamePlaylistChange>(k.pioneerQ, k.libraryQ, "A/B", "C", k.list)});
+            check(r.error.isEmpty() && r.appliedIds.size() == 2,
+                  "marks alongside, move: moved and renamed (got \"" + r.error.toStdString() + "\")");
+            check(logOf(k).find(alongside) != std::string::npos,
+                  "marks alongside, move: precondition, the undo copy ran alongside");
+            const auto afterMove = infoAt(k, bId);
+            check(afterMove && afterMove->path == "A/C" && afterMove->folder, "marks alongside, move: B is A/C, a folder");
+            const SaveLoopResult u = undo(k, r.backups);
+            check(u.error.isEmpty(), "marks alongside, move: the undo (got \"" + u.error.toStdString() + "\")");
+            infrastructure::StickReadSnapshots::instance().forget();
+            check(readWhole(marksFileOf(k)) == before, "marks alongside, move: Undo put the marks file back byte for byte");
+            const auto back = infoAt(k, bId);
+            check(back && back->path == "B" && back->folder,
+                  "marks alongside, move: after Undo B is at the top level and reads as a folder (got "
+                      + (back ? back->path + (back->folder ? ", a folder" : ", a playlist") : std::string("no row"))
+                      + ")");
+            const auto a = infoAt(k, aId);
+            check(a && a->folder, "marks alongside, move: after Undo A reads as a folder");
+
+            // The last mark gone removes the file: the same wait, and Undo
+            // brings the file back. A delete leaves its mark; the next
+            // create prunes the marks whose rows are gone.
+            const SaveLoopResult d = delayed(
+                k, {dropFolder(k, "B"), dropFolder(k, "A"),
+                    std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, "Plain", k.list)});
+            check(d.error.isEmpty() && d.appliedIds.size() == 3,
+                  "marks alongside, delete: both deleted, Plain made (got \"" + d.error.toStdString() + "\")");
+            check(!fs::exists(marksFileOf(k)), "marks alongside, delete: no marks left, no store");
+            const SaveLoopResult ud = undo(k, d.backups);
+            check(ud.error.isEmpty(), "marks alongside, delete: the undo (got \"" + ud.error.toStdString() + "\")");
+            infrastructure::StickReadSnapshots::instance().forget();
+            check(readWhole(marksFileOf(k)) == before, "marks alongside, delete: Undo put the marks file back byte for byte");
+        }
+
+        // c. The undo copy fails (a file where the backups folder goes):
+        //    the save refuses before the marks are written, and m.db and
+        //    the marks file are the bytes they were.
+        {
+            const Stick k = stick("marks-alongside-fails", Libs{false, false, true});
+            made.push_back(k.root);
+            const SaveLoopResult r0 = save(k, {folder(k, "A")});
+            check(r0.error.isEmpty(), "marks alongside, copy fails: A made (got \"" + r0.error.toStdString() + "\")");
+            const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForStickRoot(pathToUtf8(k.root)));
+            fs::remove_all(backups);
+            std::ofstream(backups) << "in the way";
+            const fs::path file = marksFileOf(k);
+            const fs::path mdb = k.library / "Database2" / "m.db";
+            const std::string marksBefore = readWhole(file);
+            const std::string mdbBefore = readWhole(mdb);
+            // Marked old: a write, and a write put back, both move it.
+            const auto old = fs::last_write_time(file) - std::chrono::hours(48);
+            fs::last_write_time(file, old);
+            const SaveLoopResult r = delayed(k, {folder(k, "Fresh")});
+            check(r.error.contains(QStringLiteral("could not back up before saving")),
+                  "marks alongside, copy fails: the save refuses (got \"" + r.error.toStdString() + "\")");
+            check(readWhole(file) == marksBefore && fs::last_write_time(file) == old,
+                  "marks alongside, copy fails: the marks file was not written");
+            check(readWhole(mdb) == mdbBefore, "marks alongside, copy fails: m.db unchanged");
+            check(enginePlaylistId(k, "Fresh") == -1, "marks alongside, copy fails: no folder Fresh");
+        }
+        std::cout << "case 36 (folder marks written straight on the stick wait for the undo copy alongside) done\n";
     }
 
     if (g_failures != 0) {

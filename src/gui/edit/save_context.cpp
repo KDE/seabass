@@ -1539,7 +1539,9 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     // whole save, registered at the join, before the stick is written.
     // Who asks may go on reading the file, but not write it: what writes a
     // catalog of the stick joins the copy first (FormatWriteSession, the
-    // OneLibrary writer, landHeldWrites(), runFinishHooks()).
+    // OneLibrary writer, landHeldWrites(), runFinishHooks()). A file
+    // written straight onto the stick does not pass through any of those,
+    // so its writer must join first itself, as backupOnceRemovable() does.
     if (m_undoCopyPending.contains(application::normalizedPathKey(file))) {
         if (m_undoCopyAwaited.insert(application::normalizedPathKey(file)).second) {
             log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
@@ -1600,10 +1602,19 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
         return false;
     }
     if (m_undoCopyPending.contains(application::normalizedPathKey(file))) {
-        // In the undo copy being taken: that copy is the one for the
-        // whole save, registered at the join, before the stick is written.
-        protectForThisChange(file);
-        return false;
+        // In the undo copy being taken, but unlike a catalog this file is
+        // written straight onto the stick right after (the Engine folder
+        // marks), not through a writer that joins first. So join here: a
+        // copy still running would otherwise find the file already
+        // written, and either refuse to note it absent or keep the new
+        // bytes as the old ones (#436). A copy that failed throws from the
+        // join, before the caller writes anything.
+        joinUndoCopy();
+        if (m_backedUp.contains(application::normalizedPathKey(file))) {
+            protectForThisChange(file);
+            return false;
+        }
+        // Not in the copy after all: the ordinary way below.
     }
     std::error_code ec;
     // Absent only when the filesystem says so; a stat that failed is not
