@@ -107,8 +107,8 @@ struct EngineGridAndCues
 {
     // Off: the row plays no grid, so no cue point was set against one.
     bool hasGrid = false;
-    // Nothing when they cannot be read, or the row records no sample rate
-    // to place them by.
+    // Nothing when they cannot be read. Where neither the row nor its file
+    // gives a sample rate to place them by, gridAndCuesOf() throws.
     std::optional<std::vector<domain::CuePoint>> cues;
     // The main cue the player set by itself and nobody moved.
     std::optional<double> untouchedMainCueMs;

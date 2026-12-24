@@ -51,6 +51,7 @@
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -937,6 +938,33 @@ int main(int argc, char **argv)
         check(restored.outcome == application::EngineAnalysisRestoreResult::Outcome::Restored,
               "12e. restored: outcome " + std::to_string(int(restored.outcome)));
         check(snapshot(stick, 15) == afterFill, "12e. the row as the player left it, its waveform byte for byte");
+    }
+
+    // 12g. #430 with #433: a row that records no sample rate has its cue
+    // points placed at its file's, and compared there. With no rate at all
+    // they cannot be told, and the grid check says so.
+    {
+        const auto cueAt = [](const application::EngineGridAndCues &row, double ms) {
+            return row.cues && std::ranges::any_of(*row.cues, [ms](const domain::CuePoint &cue) {
+                return std::abs(cue.positionMs - ms) < 1.0;
+            });
+        };
+        const Stick stick = freshStick("grid-cues-no-row-rate");
+        exec(stick.mdb, "UPDATE PerformanceData SET trackData = NULL WHERE trackId = 15");
+        LibdjinteropEngineCueWriter writer(pathToUtf8(stick.library));
+        writer.setSampleRateSource([](const std::string &) { return std::optional<double>(48000.0); });
+        const auto fromFile = writer.gridAndCuesOf("15");
+        check(fromFile.hasGrid && cueAt(fromFile, 28800.0), "12g. cue points placed at the file's sample rate");
+
+        LibdjinteropEngineCueWriter unrated(pathToUtf8(stick.library));
+        unrated.setSampleRateSource([](const std::string &) { return std::optional<double>(); });
+        std::vector<domain::Beat> beats;
+        for (int i = 0; i < 400; ++i) {
+            beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        check(application::gridKeptForCues(unrated, "15", {}, beats)
+                  == std::optional(application::BeatGridWriteResult::Outcome::CuesNotCompared),
+              "12g. with no sample rate anywhere the grid is left as it cannot be compared");
     }
 
     // 12f. What was kept of a row whose flag is down over the player's

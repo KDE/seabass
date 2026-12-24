@@ -2743,19 +2743,6 @@ application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const 
         row.cues = std::move(cues);
         return row;
     }
-    // storedCues() places them at 44.1 kHz where the row records no rate: a
-    // guess, not where they are.
-    bool rateRecorded = false;
-    try {
-        const auto track = database().track_by_id(std::stoll(trackSourceId));
-        const auto rate = track ? track->sample_rate() : std::nullopt;
-        rateRecorded = rate && *rate > 0.0;
-    } catch (const std::exception &) {
-        // not recorded, as far as can be told
-    }
-    if (!rateRecorded) {
-        return row;
-    }
     const double readShiftMs = storedCuesShiftMs(trackSourceId);
     for (domain::CuePoint &cue : *cues) {
         cue.positionMs += readShiftMs;
