@@ -1527,29 +1527,8 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
                                           const std::optional<CuePoint> &cue, bool moves)
 {
     int64_t links = 0;
-    // rekordbox's other ways of saying the place, which writeCueRows()
-    // leaves NULL too: of a cue that goes elsewhere they are not true.
-    std::string places;
-    {
-        // Without case, as SQLite has names: one of them is
-        // OutFileOffsetInBlock in rekordbox's own exports.
-        const auto lower = [](std::string text) {
-            for (char &c : text) {
-                c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-            }
-            return text;
-        };
-        SqlCipherStatement columns(db, "PRAGMA table_info(cue)");
-        while (columns.step()) {
-            const std::string name = columns.columnText(1);
-            for (const char *way : {"150FramePerSec", "MpegFrameNumber", "MpegAbs", "DecodingStartFramePosition",
-                                    "FileOffsetInBlock", "NumberOfSampleInBlock"}) {
-                if (lower(name) == lower(std::string("in") + way) || lower(name) == lower(std::string("out") + way)) {
-                    places += ", " + name + " = NULL";
-                }
-            }
-        }
-    }
+    // Of a cue that goes elsewhere they are not true, as in writeCueRows().
+    const std::string places = placeColumnResetsSql(db);
     const int64_t usec = cue ? static_cast<int64_t>(cue->positionMs * 1000.0) : 0;
     const std::string comment = cue ? domain::withoutTrailingNuls(cue->comment) : std::string();
     const auto bindComment = [&](SqlCipherStatement &statement, int index) {
