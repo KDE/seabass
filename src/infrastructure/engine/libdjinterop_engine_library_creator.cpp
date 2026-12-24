@@ -1651,8 +1651,10 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                 // constant BPM. Not a substitute for a real per-beat grid --
                 // see this class's own doc comment for why that's out of
                 // scope for now -- but gives Engine something to quantize/
-                // sync against rather than nothing at all.
-                if (hasGrid) {
+                // sync against rather than nothing at all. Not at a guessed
+                // rate where there are cues to place: it would become the
+                // row's own.
+                if (hasGrid && (cueRate || track.cues.empty())) {
                     double secondsPerBeat = 60.0 / track.bpm;
                     double totalBeats = track.durationSeconds / secondsPerBeat;
                     int64_t sampleCount = static_cast<int64_t>(track.durationSeconds * sampleRate);

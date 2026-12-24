@@ -249,6 +249,10 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         result.importNotRecorded = rekordbox.hasRekordboxLibrary && !creation.rekordboxImportRecorded;
         result.memoryCuesDroppedByLeadInShift = creation.memoryCuesDroppedByLeadInShift;
         result.loopsDroppedByLeadInShift = creation.loopsDroppedByLeadInShift;
+        // The sentence names five; the log names every one.
+        for (const std::string &title : creation.cuesLeftWithoutRate) {
+            qWarning("Created without its cue points, its sample rate is not known: %s", title.c_str());
+        }
         result.cuesLeftWithoutRate = QString::fromStdString(
             infrastructure::engine::describeCuesLeftWithoutRate(creation.cuesLeftWithoutRate));
         for (const auto &entry : creation.playlistsRenamed) {
