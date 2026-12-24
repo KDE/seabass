@@ -1328,10 +1328,10 @@ TestCase {
         wrongLevel.state.levelIndex = 2;
         const ended = JSON.parse(JSON.stringify(good));
         ended.state.status = "over";
-        const short = JSON.parse(JSON.stringify(good));
-        short.state.items = [5];
+        const tooShort = JSON.parse(JSON.stringify(good));
+        tooShort.state.items = [5];
         const junk = [null, undefined, 5, "text", [], {}, { version: 1 }, { version: 1, state: 7 },
-                      wrongVersion, noVersion, badFish, badEnemies, missing, wrongLevel, ended, short];
+                      wrongVersion, noVersion, badFish, badEnemies, missing, wrongLevel, ended, tooShort];
         for (let i = 0; i < junk.length; ++i) {
             const s = fresh();
             const before = JSON.stringify(Logic.serialize(s));
