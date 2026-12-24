@@ -680,6 +680,26 @@ void testRecordSeabassWrites()
 
 }  // namespace
 
+void testKeepValueDeclined()
+{
+    // #440: a value kept from the previous record takes its declined entry
+    // with it, so an answer remembered with a write that did not land (a
+    // rating answered "keep Engine's", MetadataEdit::rememberAs) is not.
+    const NextInput in = nextInput();
+    assert(in.previous.declined.count("rating:" + Two) == 1);
+    RekordboxBaseline next = baselineFrom(in.now, in.playlists, 200, stickRelative, lowerKey);
+    next.declined["rating:" + One] = "kept 3 over rating:4";
+    next.declined["rating:" + Two] = "kept 2 over rating:5";
+    next.declined["comment:" + Three] = "h3";
+    seabass::domain::keepPreviousItems(next, &in.previous, {"rating:" + One, "rating:" + Two});
+    assert(next.declined.count("rating:" + One) == 0 && "none before: the answer goes");
+    assert(next.declined.at("rating:" + Two) == in.previous.declined.at("rating:" + Two) && "previous's comes back");
+    assert(next.declined.at("comment:" + Three) == "h3" && "another item's stays");
+    seabass::domain::keepPreviousItems(next, nullptr, {"comment:" + Three});
+    assert(next.declined.count("comment:" + Three) == 0);
+    std::cout << "keepPreviousItems (a kept value takes its declined entry with it) OK\n";
+}
+
 int main()
 {
     testTracksCarriedWithUnknownOrigin();
@@ -690,6 +710,7 @@ int main()
     testNextBaseline();
     testKeepMemberOrder();
     testKeepOrder();
+    testKeepValueDeclined();
     testRecordSeabassWrites();
     testReusedPlaylistKey();
     std::cout << "rekordbox_baseline_test: all passed\n";

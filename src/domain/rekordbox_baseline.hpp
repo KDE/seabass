@@ -341,7 +341,9 @@ std::string seabassCommentMarker(const std::string &comment);
 //               next's order
 //   rating, comment, cue
 //               the value on every row of the track next has; a cue is
-//               every cue of that key, with its origin
+//               every cue of that key, with its origin; and the
+//               declined entry of the key, previous's or none (an
+//               answer remembered with the value, #440)
 //
 // Tracks and playlists are settled before members, members before
 // orders, and orders before values, whatever the order of `keys`.

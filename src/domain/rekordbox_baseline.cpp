@@ -606,6 +606,15 @@ void keepValue(RekordboxBaseline &next, const RekordboxBaseline *previous, const
             break;
         }
     }
+    // An answer remembered with the value (MetadataEdit::rememberAs, a
+    // declined entry of the value's key) goes back with it: the value did
+    // not land, so neither did the answer, and the item is asked again as
+    // before (#440).
+    if (previous && previous->declined.count(text)) {
+        next.declined[text] = previous->declined.at(text);
+    } else {
+        next.declined.erase(text);
+    }
 }
 
 }  // namespace
