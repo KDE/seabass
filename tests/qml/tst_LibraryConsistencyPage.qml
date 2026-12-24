@@ -44,6 +44,9 @@ TestCase {
             property bool sampleRateFillStaged: false
             property bool playerWillOfferImport: false
             property bool importMarkStaged: false
+            property int chooseCount: 0
+            property var chosen: []
+            function chooseCopy(row, copy) { chosen = [row, copy]; }
             function markRekordboxImported() { importMarkStaged = true; }
             function unstageRekordboxImportMark() { importMarkStaged = false; }
             function fillSampleRates() { sampleRateFillStaged = true; }
@@ -331,7 +334,7 @@ TestCase {
     function test_aRepairChangedSinceItWasChosenIsMarkedAndLeftOut() {
         const track = {title: "A track", artist: "An artist", filePath: "/a.mp3", cues: [], playlists: [],
                        durationMs: 0, sourceId: "1", artworkPath: "", format: "onelibrary"};
-        const issue = (changed) => ({kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: [track],
+        const issue = (changed) => ({kind: "missing", format: "onelibrary", survivor: {}, copies: [], brokenTracks: [track],
                                      cueMergeNeeded: false, cuesCannotBeLinedUp: false, heldBack: "",
                                      staged: false, stagedDescription: "", changedSinceChosen: changed});
         const controller = createTemporaryObject(controllerComponent, testCase, {
@@ -433,7 +436,7 @@ TestCase {
         const tracks = data.paths.map((path, i) => ({title: "A track", artist: "An artist", filePath: path, cues: [],
             playlists: [], durationMs: 0, sourceId: String(i + 1), artworkPath: "", format: "onelibrary"}));
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
-            {kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: tracks, cueMergeNeeded: false,
+            {kind: "missing", format: "onelibrary", survivor: {}, copies: [], brokenTracks: tracks, cueMergeNeeded: false,
              cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
              changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
@@ -459,7 +462,7 @@ TestCase {
                        durationMs: 0, sourceId: "1", artworkPath: "", format: "engine"};
         // Plain arrays, so brokenTracks is one, as the real model gives it.
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
-            {kind: "missing", format: "engine", survivor: {}, brokenTracks: [track], cueMergeNeeded: false,
+            {kind: "missing", format: "engine", survivor: {}, copies: [], brokenTracks: [track], cueMergeNeeded: false,
              cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
              changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
@@ -499,7 +502,7 @@ TestCase {
         const broken = {title: "A track", artist: "An artist", filePath: "/Contents/gone.mp3", cues: [],
                         playlists: [], durationMs: 0, sourceId: "2", artworkPath: "", format: "rekordbox"};
         const controller = createTemporaryObject(controllerComponent, testCase, {issues: [
-            {kind: "held", format: "rekordbox", survivor: kept, brokenTracks: [broken], cueMergeNeeded: false,
+            {kind: "held", format: "rekordbox", survivor: kept, copies: [], brokenTracks: [broken], cueMergeNeeded: false,
              cuesCannotBeLinedUp: false, heldBack: why, staged: false, stagedDescription: "",
              changedSinceChosen: false}]});
         const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
@@ -558,6 +561,50 @@ TestCase {
                            {playlists: [{name: "Warmup", position: 9}]}];
         compare(page.playlistsLeftShort("missing", twoCopies, null).length, 1);
 
+        page.destroy();
+        wait(0);
+    }
+
+    // Two healthy files could be the missing one: the page shows where
+    // each is and keeps the one the person picks (#449).
+    function test_severalPossibleCopiesAreLeftToThePerson() {
+        const track = (id, path) => ({title: "A track", artist: "An artist", filePath: path, cues: [], playlists: [],
+            durationMs: 0, sourceId: id, artworkPath: "", format: "engine"});
+        var controller = createTemporaryObject(controllerComponent, testCase, {chooseCount: 1, issues: [
+            {kind: "choose", format: "engine", survivor: {},
+             copies: [track("1", "/stick/Music/House/track.mp3"), track("2", "/stick/Music/Techno/track.mp3")],
+             brokenTracks: [track("3", "/stick/Music/Old/track.mp3")], cueMergeNeeded: false,
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+        var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        waitForRendering(page);
+        verify(findText(page, "1 row needs you to choose a copy") !== null);
+        verify(findText(page, "CHOOSE") !== null);
+        const orphan = findButton(page, "Delete Orphaned Entry");
+        verify(orphan === null || !orphan.visible, "the row is not offered for deletion");
+        const open = findChild(page, "chooseCopyButton");
+        verify(open !== null && open.visible);
+        open.clicked();
+        const all = (item, name, out) => {
+            if (item.objectName === name && item.visible) {
+                out.push(item);
+            }
+            for (const child of item.children) {
+                all(child, name, out);
+            }
+            return out;
+        };
+        tryVerify(() => all(page, "keepThisCopyButton", []).length === 2, 5000, "one button for each healthy copy");
+        compare(all(page, "copyPathLabel", []).map(label => label.text),
+                ["/stick/Music/House/track.mp3", "/stick/Music/Techno/track.mp3", "/stick/Music/Old/track.mp3"]);
+        verify(!open.visible, "the row is open");
+        if (screenshotDir) {
+            waitForRendering(page);
+            wait(500);
+            grabImage(page).save(screenshotDir + "/LibraryConsistencyPage-choose-copy.png");
+        }
+        all(page, "keepThisCopyButton", [])[1].clicked();
+        compare(controller.chosen, [0, 1]);
         page.destroy();
         wait(0);
     }

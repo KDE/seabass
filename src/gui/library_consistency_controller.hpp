@@ -77,6 +77,7 @@ public:
         CueMergeNeededRole,
         CuesCannotBeLinedUpRole,
         HeldBackRole,
+        CopiesRole,
         // This issue's repair/deletion is staged in the edit session.
         StagedRole,
         StagedDescriptionRole,
@@ -104,6 +105,7 @@ public:
     void removeIssueAt(int index);
     const std::vector<domain::LibraryConsistencyIssue> &issues() const { return m_issues; }
     void setStaged(int index, bool staged, const QString &description);
+    void chooseCopy(int index, int copy);
     void clearStaged();
     int count() const { return static_cast<int>(m_issues.size()); }
 
@@ -468,6 +470,8 @@ private:
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(int repairableCount READ repairableCount NOTIFY issuesChanged)
+    // Rows waiting for the person to say which copy to keep (#449).
+    Q_PROPERTY(int chooseCount READ chooseCount NOTIFY issuesChanged)
     // What the "do all of it" buttons have left to do. Distinct from the
     // counts above, which say what the check found: a button that has
     // staged everything it can offer is a button with nothing behind it,
@@ -694,6 +698,7 @@ public:
     // is null for anything outside the visible/cache range, which would
     // silently undercount on a long list.
     int repairableCount() const;
+    int chooseCount() const;
     int unstagedRepairableCount() const { return m_model.repairableUnstaged(); }
     int changedRepairableCount() const { return m_model.repairableChangedSinceChosen(); }
     int unstagedJunkCueCount() const { return m_junkCueModel.unstagedCount(); }
@@ -816,6 +821,7 @@ public:
     Q_INVOKABLE void repairAll();
     // Same, scoped to the single issue at index.
     Q_INVOKABLE void repairOne(int index);
+    Q_INVOKABLE void chooseCopy(int index, int copy);
     // Stages deleting a single Missing issue's broken row(s), OneLibrary
     // only (see class comment). No-op for a rekordbox/Engine issue.
     Q_INVOKABLE void deleteOrphan(int index);
@@ -993,6 +999,7 @@ private:
     // OneLibrary too.
     std::set<std::string> filesWithClusteredCues() const;
     int indexOfIssueKey(const QString &issueKey) const;
+    int chooseAsStaged(const QString &issueKey);
     int indexOfJunkKey(const QString &junkKey) const;
     void setScanningFormat(const QString &format);
     void setScanPhase(const QString &phase);

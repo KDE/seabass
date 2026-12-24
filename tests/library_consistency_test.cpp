@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <cctype>
 #include <iostream>
 
 #include "domain/library_consistency.hpp"
@@ -156,6 +157,110 @@ int main()
         assert(issue->kind == LibraryConsistencyIssue::Kind::Missing);
         assert(issue->brokenGroup.size() == 2);
         std::cout << "case 6 (every copy broken, Missing, nothing to survive onto) OK\n";
+    }
+
+    // #449: several healthy copies of a missing file. One is taken only
+    // when it alone has the missing file's name, and its size where the
+    // library records it. Otherwise the person chooses.
+    const auto sized = [](Track t, const std::string &path, std::uint64_t bytes) {
+        t.filePath = path;
+        t.catalogFileBytes = bytes;
+        return t;
+    };
+    const auto copyOf = [&](const std::string &id, const std::string &folder, const std::string &name,
+                            std::uint64_t bytes) {
+        return sized(makeTrack(id, name, "Song", "Artist", 200.0), "/stick/" + folder + "/" + name, bytes);
+    };
+    const Track gone = copyOf("9", "old", "song.mp3", 5000);
+    const auto only = [&](const std::vector<Track> &healthy, const std::vector<Track> &broken) {
+        const auto issues = LibraryConsistencyChecker::check(healthy, broken);
+        assert(issues.size() == 1);
+        return issues.front();
+    };
+
+    // 7: the second copy alone has the name and size.
+    {
+        const auto issue = only({copyOf("1", "a", "song_1.mp3", 5000), copyOf("2", "b", "Song.MP3", 5000)}, {gone});
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Repairable);
+        assert(issue.survivor && issue.survivor->sourceId == "2");
+        assert(issue.copies.size() == 2);
+        std::cout << "case 7 (the one copy with the name and size is taken, not the first) OK\n";
+    }
+    // 8: none has the name, two have it, or the named one has another size.
+    for (const auto &healthy : std::vector<std::vector<Track>>{
+             {copyOf("1", "a", "song_1.mp3", 5000), copyOf("2", "b", "song_2.mp3", 5000)},
+             {copyOf("1", "a", "song.mp3", 5000), copyOf("2", "b", "song.mp3", 5000)},
+             {copyOf("1", "a", "song.mp3", 4000), copyOf("2", "b", "song_1.mp3", 5000)},
+             {copyOf("1", "a", "song.mp3", 0), copyOf("2", "b", "song_1.mp3", 5000)}}) {
+        const auto issue = only(healthy, {gone});
+        assert(issue.kind == LibraryConsistencyIssue::Kind::ChooseCopy);
+        assert(!issue.survivor && issue.survivorCues.empty());
+        assert(issue.copies.size() == 2);
+    }
+    std::cout << "case 8 (no single copy with the name and size: left for the person) OK\n";
+    // 9: the library records no size for the missing file: the name decides.
+    {
+        const auto issue = only({copyOf("1", "a", "song_1.mp3", 5000), copyOf("2", "b", "song.mp3", 4000)},
+                                {copyOf("9", "old", "song.mp3", 0)});
+        assert(issue.survivor && issue.survivor->sourceId == "2");
+        std::cout << "case 9 (no size recorded for the missing file: the name decides) OK\n";
+    }
+    // 10: Device Library Plus holds the recorded size in fileSizeBytes.
+    {
+        const auto plus = [&](const std::string &id, const std::string &folder, std::uint64_t bytes) {
+            Track t = copyOf(id, folder, "song.mp3", 0);
+            t.fileSizeBytes = bytes;
+            return t;
+        };
+        const auto issue = only({plus("1", "a", 4000), plus("2", "b", 5000)}, {plus("9", "old", 5000)});
+        assert(issue.survivor && issue.survivor->sourceId == "2");
+        std::cout << "case 10 (a size recorded as the row's file size counts) OK\n";
+    }
+    // 11: two missing files of one track that point at different copies.
+    {
+        const auto issue = only({copyOf("1", "a", "song.mp3", 5000), copyOf("2", "b", "other.mp3", 6000)},
+                                {gone, copyOf("8", "old", "other.mp3", 6000)});
+        assert(issue.kind == LibraryConsistencyIssue::Kind::ChooseCopy);
+        std::cout << "case 11 (missing files pointing at different copies: left for the person) OK\n";
+    }
+    // 12: one file under two rows is one copy.
+    {
+        const std::vector<Track> healthy{copyOf("1", "a", "song_1.mp3", 5000), copyOf("2", "a", "song_1.mp3", 5000)};
+        const auto issue = only(healthy, {gone});
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Repairable && issue.survivor->sourceId == "1");
+        assert(issue.copies.size() == 1 && issue.copies[0].size() == 2);
+        // Spelled two ways, it is the caller's path key that says so.
+        Track upper = healthy[1];
+        upper.filePath = "/stick/A/song_1.mp3";
+        const auto keyed = LibraryConsistencyChecker::check({healthy[0], upper}, {gone}, [](const std::string &path) {
+            std::string key = path;
+            for (char &c : key) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            return key;
+        });
+        assert(keyed.size() == 1 && keyed[0].copies.size() == 1);
+        std::cout << "case 12 (one file under two rows is one copy) OK\n";
+    }
+    // 13: the person's choice is classified like any other copy, and the
+    // copy not chosen has no say in it.
+    {
+        CuePoint drop{CuePoint::Kind::Hot, 1, 5000.0, "#ff0000", "drop"};
+        CuePoint other{CuePoint::Kind::Hot, 1, 9000.0, "#00ff00", "other"};
+        Track first = copyOf("1", "a", "song_1.mp3", 5000);
+        first.cues = {other};
+        Track second = copyOf("2", "b", "song_2.mp3", 5000);
+        second.cues = {drop};
+        Track lost = gone;
+        lost.cues = {drop};
+        auto issue = only({first, second}, {lost});
+        assert(issue.kind == LibraryConsistencyIssue::Kind::ChooseCopy);
+        LibraryConsistencyChecker::chooseCopy(issue, 1);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Repairable && issue.survivor->sourceId == "2");
+        assert(issue.survivorCues.empty());
+        LibraryConsistencyChecker::chooseCopy(issue, 0);
+        assert(issue.kind == LibraryConsistencyIssue::Kind::Conflict && issue.survivor->sourceId == "1");
+        std::cout << "case 13 (the chosen copy decides between repair and conflict) OK\n";
     }
 
     std::cout << "All library_consistency_test cases passed.\n";

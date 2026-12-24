@@ -179,6 +179,8 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
             return QStringLiteral("missing");
         case LibraryConsistencyIssue::Kind::Held:
             return QStringLiteral("held");
+        case LibraryConsistencyIssue::Kind::ChooseCopy:
+            return QStringLiteral("choose");
         }
         return {};
     case FormatRole:
@@ -198,6 +200,13 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
         return issue.cuesCannotBeLinedUp;
     case HeldBackRole:
         return QString::fromStdString(issue.heldBack);
+    case CopiesRole: {
+        QVariantList list;
+        for (const auto &copy : issue.copies) {
+            list << brokenTrackToMap(copy.front());
+        }
+        return list;
+    }
     case StagedRole:
         return static_cast<size_t>(index.row()) < m_stagedDescriptions.size()
             && !m_stagedDescriptions[static_cast<size_t>(index.row())].isEmpty();
@@ -221,6 +230,7 @@ QHash<int, QByteArray> LibraryConsistencyIssueListModel::roleNames() const
         {CueMergeNeededRole, "cueMergeNeeded"},
         {CuesCannotBeLinedUpRole, "cuesCannotBeLinedUp"},
         {HeldBackRole, "heldBack"},
+        {CopiesRole, "copies"},
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
         {ChangedSinceChosenRole, "changedSinceChosen"},
@@ -322,6 +332,16 @@ void LibraryConsistencyIssueListModel::removeIssueAt(int index)
     m_issues.erase(m_issues.begin() + index);
     m_stagedDescriptions.erase(m_stagedDescriptions.begin() + index);
     endRemoveRows();
+}
+
+void LibraryConsistencyIssueListModel::chooseCopy(int index, int copy)
+{
+    if (index < 0 || static_cast<size_t>(index) >= m_issues.size() || copy < 0
+        || static_cast<size_t>(copy) >= m_issues[static_cast<size_t>(index)].copies.size()) {
+        return;
+    }
+    domain::LibraryConsistencyChecker::chooseCopy(m_issues[static_cast<size_t>(index)], static_cast<size_t>(copy));
+    emit dataChanged(this->index(index), this->index(index));
 }
 
 void LibraryConsistencyIssueListModel::setStaged(int index, bool staged, const QString &description)
@@ -1189,7 +1209,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 break;
             }
         }
-        result.issues = domain::LibraryConsistencyChecker::check(healthy, broken);
+        result.issues = domain::LibraryConsistencyChecker::check(
+            healthy, broken, [](const std::string &file) { return application::normalizedPathKey(file); });
         holdRepairsOneLibraryRefuses(result.issues, format, path);
 
         if (lastLeg) {
@@ -1901,6 +1922,9 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
         // still listed (the change itself lives in the session).
         for (const auto &[key, info] : m_stagedIssues) {
             int index = indexOfIssueKey(key);
+            if (index < 0) {
+                index = chooseAsStaged(key);
+            }
             if (index >= 0) {
                 m_model.setStaged(index, true, info.description);
             }
@@ -1958,6 +1982,17 @@ int LibraryConsistencyController::repairableCount() const
     return n;
 }
 
+int LibraryConsistencyController::chooseCount() const
+{
+    int n = 0;
+    for (const auto &issue : m_model.issues()) {
+        if (issue.kind == LibraryConsistencyIssue::Kind::ChooseCopy) {
+            n++;
+        }
+    }
+    return n;
+}
+
 bool LibraryConsistencyController::writing() const
 {
     return m_session && m_session->writing();
@@ -1974,6 +2009,27 @@ int LibraryConsistencyController::indexOfIssueKey(const QString &issueKey) const
     for (size_t i = 0; i < issues.size(); ++i) {
         if (issueKeyFor(issues[i]) == issueKey) {
             return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+// A rescan lists a row the person chose a copy for as undecided again, and
+// the staged repair's key names the copy: choose it again.
+int LibraryConsistencyController::chooseAsStaged(const QString &issueKey)
+{
+    const auto &issues = m_model.issues();
+    for (size_t i = 0; i < issues.size(); ++i) {
+        if (issues[i].kind != LibraryConsistencyIssue::Kind::ChooseCopy) {
+            continue;
+        }
+        for (size_t copy = 0; copy < issues[i].copies.size(); ++copy) {
+            auto chosen = issues[i];
+            domain::LibraryConsistencyChecker::chooseCopy(chosen, copy);
+            if (issueKeyFor(chosen) == issueKey) {
+                m_model.chooseCopy(static_cast<int>(i), static_cast<int>(copy));
+                return static_cast<int>(i);
+            }
         }
     }
     return -1;
@@ -2364,17 +2420,38 @@ void LibraryConsistencyController::repairAll()
         const auto held = std::count_if(m_model.issues().begin(), m_model.issues().end(), [](const auto &issue) {
             return issue.kind == LibraryConsistencyIssue::Kind::Held;
         });
+        const int choose = chooseCount();
         const int left = m_model.repairableChangedSinceChosen();
         setStagedStatusMessage(
             QStringLiteral("Staged %1 repair(s). Press Save to write them to the stick.").arg(staged)
             + (held == 0 ? QString()
                          : QStringLiteral(" %1 held back, each row says why.").arg(held))
+            + (choose == 0 ? QString()
+                           : QStringLiteral(" I left %1 %2 for you, because more than one copy could replace the missing "
+                                            "file. Open each one and choose the copy to keep.")
+                                 .arg(choose)
+                                 .arg(choose == 1 ? QStringLiteral("row") : QStringLiteral("rows")))
             + (left == 0   ? QString()
                : left == 1 ? QStringLiteral(" 1 changed on the stick since you chose it. Look at it, then stage it on its own.")
                            : QStringLiteral(" %1 changed on the stick since you chose them. Look at them, then stage each "
                                             "on its own.")
                                  .arg(left)));
     }
+}
+
+void LibraryConsistencyController::chooseCopy(int index, int copy)
+{
+    if (busy() || writing()) {
+        return;
+    }
+    const auto &issues = m_model.issues();
+    if (index < 0 || static_cast<size_t>(index) >= issues.size()
+        || m_stagedIssues.count(issueKeyFor(issues[static_cast<size_t>(index)])) != 0) {
+        return;
+    }
+    setErrorMessage({});
+    m_model.chooseCopy(index, copy);
+    emit issuesChanged();
 }
 
 void LibraryConsistencyController::repairOne(int index)

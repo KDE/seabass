@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,6 +43,10 @@ struct LibraryConsistencyIssue
         // belongs to another file or cannot be read (#444). Never staged by
         // Repair All. Set by the page's scan, never by check().
         Held,
+        // Several healthy files could replace the missing one and none is
+        // the only one with its name and size (#449). No survivor until
+        // the person chooses: chooseCopy().
+        ChooseCopy,
     };
 
     Kind kind = Kind::Missing;
@@ -54,6 +60,9 @@ struct LibraryConsistencyIssue
     bool cuesCannotBeLinedUp = false;
     // Held only: why, in the words the page shows.
     std::string heldBack;
+    // The healthy files that could replace the missing one, each with all
+    // its rows. Set whenever there is a healthy sibling.
+    std::vector<std::vector<Track>> copies;
 };
 
 // Pure classification: no filesystem or database access. Callers split a
@@ -68,8 +77,15 @@ struct LibraryConsistencyIssue
 class LibraryConsistencyChecker
 {
 public:
-    static std::vector<LibraryConsistencyIssue> check(const std::vector<Track> &healthyTracks,
-                                                        const std::vector<Track> &brokenTracks);
+    // pathKey says which spellings of a path are one file
+    // (application::normalizedPathKey); unset, only equal ones are.
+    static std::vector<LibraryConsistencyIssue>
+    check(const std::vector<Track> &healthyTracks, const std::vector<Track> &brokenTracks,
+          const std::function<std::string(const std::string &)> &pathKey = {});
+
+    // Makes issue.copies[copy] the survivor, and says what that leaves to
+    // do: Repairable or Conflict.
+    static void chooseCopy(LibraryConsistencyIssue &issue, std::size_t copy);
 };
 
 }  // namespace seabass::domain

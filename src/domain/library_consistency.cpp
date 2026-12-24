@@ -5,6 +5,8 @@
 #include "domain/library_consistency.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <set>
 
 #include "domain/duplicate_cue_consolidation.hpp"
@@ -15,8 +17,109 @@
 namespace seabass::domain
 {
 
-std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks,
-                                                                        const std::vector<Track> &brokenTracks)
+namespace
+{
+
+bool sameFileName(const std::string &a, const std::string &b)
+{
+    return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) {
+        return std::tolower(x) == std::tolower(y);
+    });
+}
+
+// The size the library records. Device Library Plus holds it in
+// fileSizeBytes; for a file that is gone nothing else can have filled that.
+std::uint64_t recordedSize(const Track &t)
+{
+    return t.catalogFileBytes != 0 ? t.catalogFileBytes : t.fileSizeBytes;
+}
+
+// The one copy every missing row points at by file name, and by size where
+// the library records it. A guess is not made: none, or two, is nullopt.
+std::optional<std::size_t> namedCopy(const std::vector<Track> &broken, const std::vector<std::vector<Track>> &copies)
+{
+    std::optional<std::size_t> chosen;
+    for (const auto &gone : broken) {
+        std::optional<std::size_t> found;
+        for (std::size_t i = 0; i < copies.size(); ++i) {
+            const bool matches = std::any_of(copies[i].begin(), copies[i].end(), [&gone](const Track &row) {
+                return sameFileName(gone.filename, row.filename)
+                    && (recordedSize(gone) == 0 || recordedSize(gone) == recordedSize(row));
+            });
+            if (!matches) {
+                continue;
+            }
+            if (found) {
+                return std::nullopt;
+            }
+            found = i;
+        }
+        if (!found || (chosen && chosen != found)) {
+            return std::nullopt;
+        }
+        chosen = found;
+    }
+    return chosen;
+}
+
+}  // namespace
+
+void LibraryConsistencyChecker::chooseCopy(LibraryConsistencyIssue &issue, std::size_t copy)
+{
+    const std::vector<Track> &rows = issue.copies.at(copy);
+    const Track &survivor = rows.front();
+
+    // Only what this repair touches: a copy not chosen keeps its own cues.
+    DuplicateGroup group;
+    group.tracks = rows;
+    group.tracks.insert(group.tracks.end(), issue.brokenGroup.begin(), issue.brokenGroup.end());
+
+    const ConsolidationPlan cuePlan = DuplicateCueConsolidator::plan(group);
+    // The broken rows' files are gone, so their audio can never be
+    // lined up with the survivor's, and the survivor is always another
+    // file: a cue of theirs has no known place on it (DuplicateGroup::
+    // cueShiftsMeasured). When a broken row carries cues worth keeping
+    // that the survivor does not already hold as they stand, the row
+    // goes to a person like a conflict, rather than having them copied
+    // over unmoved or thrown away with the row. A row whose cues the
+    // survivor holds already (a file moved, its old row left behind)
+    // crosses nothing and is repaired as before.
+    const std::vector<CuePoint> survivorCues = withoutJunkCues(survivor.cues);
+    bool brokenAddsCues = false;
+    for (const auto &t : issue.brokenGroup) {
+        const std::vector<CuePoint> cues = withoutJunkCues(t.cues);
+        brokenAddsCues = brokenAddsCues
+            || (!cues.empty() && !cueSetsEqual(survivorCues, cues, cueToleranceMsFor(survivor.bpm, t.bpm)));
+    }
+    const bool cuesWouldCross = cuePlan.kind == ConsolidationPlan::Kind::Unaligned && brokenAddsCues;
+    // Cues that could not be read may be ones the survivor lacks.
+    const bool cuesUnknown = std::any_of(group.tracks.begin(), group.tracks.end(),
+                                         [](const Track &t) { return t.cuesDamaged; });
+
+    issue.survivor = survivor;
+    issue.survivorCues.clear();
+    issue.survivorCuesFrom.clear();
+    issue.cuesCannotBeLinedUp = false;
+    if (cuePlan.kind == ConsolidationPlan::Kind::Conflict || cuesWouldCross || cuesUnknown) {
+        issue.kind = LibraryConsistencyIssue::Kind::Conflict;
+        issue.cuesCannotBeLinedUp = cuesWouldCross;
+    } else {
+        issue.kind = LibraryConsistencyIssue::Kind::Repairable;
+        // Only a real write if the authoritative cue set turned out
+        // to live on a broken sibling rather than the survivor
+        // itself. When the survivor is already the (or an
+        // equally-)cued copy, there's nothing to merge onto it.
+        if (cuePlan.kind == ConsolidationPlan::Kind::Unambiguous && cuePlan.source &&
+            cuePlan.source->sourceId != survivor.sourceId) {
+            issue.survivorCues = cuePlan.source->cues;
+            issue.survivorCuesFrom = cuePlan.source->sourceId;
+        }
+    }
+}
+
+std::vector<LibraryConsistencyIssue>
+LibraryConsistencyChecker::check(const std::vector<Track> &healthyTracks, const std::vector<Track> &brokenTracks,
+                                 const std::function<std::string(const std::string &)> &pathKey)
 {
     std::set<std::string> brokenIds;
     for (const auto &t : brokenTracks) {
@@ -54,51 +157,23 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
             continue;
         }
 
-        // More than one healthy row matching the same broken row(s)
-        // would itself be a duplicate Clean Up should have already
-        // consolidated. Picking the first is a reasonable, clearly-
-        // logged simplification rather than fabricating a merge across
-        // multiple healthy candidates.
-        Track survivor = healthyInGroup.front();
-
-        ConsolidationPlan cuePlan = DuplicateCueConsolidator::plan(group);
         LibraryConsistencyIssue issue;
-        // The broken rows' files are gone, so their audio can never be
-        // lined up with the survivor's, and the survivor is always another
-        // file: a cue of theirs has no known place on it (DuplicateGroup::
-        // cueShiftsMeasured). When a broken row carries cues worth keeping
-        // that the survivor does not already hold as they stand, the row
-        // goes to a person like a conflict, rather than having them copied
-        // over unmoved or thrown away with the row. A row whose cues the
-        // survivor holds already (a file moved, its old row left behind)
-        // crosses nothing and is repaired as before.
-        const std::vector<CuePoint> survivorCues = withoutJunkCues(survivor.cues);
-        bool brokenAddsCues = false;
-        for (const auto &t : brokenInGroup) {
-            const std::vector<CuePoint> cues = withoutJunkCues(t.cues);
-            brokenAddsCues = brokenAddsCues
-                || (!cues.empty() && !cueSetsEqual(survivorCues, cues, cueToleranceMsFor(survivor.bpm, t.bpm)));
-        }
-        const bool cuesWouldCross = cuePlan.kind == ConsolidationPlan::Kind::Unaligned && brokenAddsCues;
         issue.brokenGroup = std::move(brokenInGroup);
-        issue.survivor = survivor;
-        // Cues that could not be read may be ones the survivor lacks.
-        const bool cuesUnknown = std::any_of(group.tracks.begin(), group.tracks.end(),
-                                             [](const Track &t) { return t.cuesDamaged; });
-        if (cuePlan.kind == ConsolidationPlan::Kind::Conflict || cuesWouldCross || cuesUnknown) {
-            issue.kind = LibraryConsistencyIssue::Kind::Conflict;
-            issue.cuesCannotBeLinedUp = cuesWouldCross;
-        } else {
-            issue.kind = LibraryConsistencyIssue::Kind::Repairable;
-            // Only a real write if the authoritative cue set turned out
-            // to live on a broken sibling rather than the survivor
-            // itself. When the survivor is already the (or an
-            // equally-)cued copy, there's nothing to merge onto it.
-            if (cuePlan.kind == ConsolidationPlan::Kind::Unambiguous && cuePlan.source &&
-                cuePlan.source->sourceId != survivor.sourceId) {
-                issue.survivorCues = cuePlan.source->cues;
-                issue.survivorCuesFrom = cuePlan.source->sourceId;
+        std::map<std::string, std::size_t> copyOfFile;
+        for (const auto &row : healthyInGroup) {
+            const std::string file = pathKey ? pathKey(row.filePath) : row.filePath;
+            const auto [at, added] = copyOfFile.try_emplace(file, issue.copies.size());
+            if (added) {
+                issue.copies.emplace_back();
             }
+            issue.copies[at->second].push_back(row);
+        }
+        if (issue.copies.size() == 1) {
+            chooseCopy(issue, 0);
+        } else if (const auto named = namedCopy(issue.brokenGroup, issue.copies)) {
+            chooseCopy(issue, *named);
+        } else {
+            issue.kind = LibraryConsistencyIssue::Kind::ChooseCopy;
         }
         issues.push_back(std::move(issue));
     }

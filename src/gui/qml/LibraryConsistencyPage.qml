@@ -105,13 +105,17 @@ HealthCheckPage {
     function playlistSentence(kind, brokenTracks, survivor) {
         const names = root.playlistsLeftShort(kind, brokenTracks, survivor);
         if (names.length === 0) {
-            return kind === "missing"
+            return kind === "missing" || kind === "choose"
                 ? ""
                 : "Every playlist this row was in also holds the copy being kept, so no set loses a track.";
         }
         const listed = names.slice(0, 4).join(", ")
             + (names.length > 4 ? " and " + (names.length - 4) + " more" : "");
         const plural = names.length === 1 ? "playlist" : "playlists";
+        if (kind === "choose") {
+            return "This row is in " + names.length + " " + plural + ": " + listed
+                + ". The copy you keep takes its place.";
+        }
         return kind === "missing"
             ? "Leaves a gap in " + names.length + " " + plural + ": " + listed
             : "The copy being kept is not in " + names.length + " " + plural + " this row was in: " + listed;
@@ -127,7 +131,12 @@ HealthCheckPage {
         title: "Stage repairing " + root.plural((consistencyController?.repairableCount ?? 0) - changed, "row", "rows") + "?"
         headline: "Merges any cues these rows have onto their already-valid survivor (only where the "
             + "survivor doesn't already have them), then removes the broken row."
-        detailText: "Nothing is written until you press Save; everything is backed up first."
+        detailText: (consistencyController?.chooseCount > 0
+                ? root.plural(consistencyController.chooseCount, "row", "rows")
+                    + " with more than one possible copy " + (consistencyController.chooseCount === 1 ? "is" : "are")
+                    + " left for you to choose. "
+                : "")
+            + "Nothing is written until you press Save; everything is backed up first."
             + (changed === 0 ? ""
                 : changed === 1 ? " 1 row changed on the stick since you chose it and is left out. Look at it, then "
                     + "repair it on its own."
@@ -333,6 +342,13 @@ HealthCheckPage {
                 ? "Every row on this stick has its file."
                 : "I found " + root.plural(issueListView.count, "row", "rows") + " with a missing file, across every catalog on this stick"
         }
+        Label {
+            objectName: "chooseCopyNote"
+            visible: consistencyController?.chooseCount > 0
+            text: root.plural(consistencyController?.chooseCount, "row needs", "rows need")
+                + " you to choose a copy"
+            color: Theme.conflictText
+        }
         Item { Layout.fillWidth: true }
         Label {
             objectName: "stagedIssuesNote"
@@ -358,7 +374,8 @@ HealthCheckPage {
                 ? "The safe repairs left changed on the stick since you chose them. Look at them, then repair each on its own."
                 : consistencyController?.unstagedRepairableCount === 0 && consistencyController?.repairableCount > 0
                 ? "Every safe repair is staged already. Press Save to write them."
-                : "Repair every entry with an exact healthy match. Conflicts are left for you."
+                : "Repair every entry with one clear copy. Conflicts, and rows with several possible copies, "
+                    + "are left for you."
             onClicked: confirmRepairAllDialog.open()
         }
     }
@@ -396,6 +413,7 @@ HealthCheckPage {
             required property string format
             required property var survivor
             required property var brokenTracks
+            required property var copies
             required property bool cueMergeNeeded
             required property bool cuesCannotBeLinedUp
             required property string heldBack
@@ -406,16 +424,26 @@ HealthCheckPage {
             property bool expanded: false
 
             readonly property color kindColor: kind === "repairable" ? Theme.good
-                : (kind === "conflict" || kind === "held" ? Theme.conflictText : Theme.danger)
+                : (kind === "missing" ? Theme.danger : Theme.conflictText)
             readonly property string kindLabel: kind === "repairable" ? "REPAIRABLE"
-                : (kind === "conflict" ? "CONFLICT" : (kind === "held" ? "HELD" : "MISSING"))
-            // Survivor first (when there is one), then every broken
+                : (kind === "conflict" ? "CONFLICT"
+                   : (kind === "held" ? "HELD" : (kind === "choose" ? "CHOOSE" : "MISSING")))
+            // More than one healthy file could be the missing one: each
+            // is shown with its place on the stick and can be kept.
+            readonly property int copyCount: copies ? copies.length : 0
+            readonly property bool severalCopies: copyCount > 1
+            // The healthy copies first (the survivor alone, or each one
+            // there is to choose from), then every broken
             // copy -- what the expanded detail view below iterates,
             // and how "isSurvivor" (the only one enabled for Play,
             // since the others' files are known missing) is decided.
             readonly property var detailTracks: {
                 var list = [];
-                if (issueDelegate.survivor && issueDelegate.survivor.sourceId) {
+                if (issueDelegate.severalCopies) {
+                    for (var c = 0; c < issueDelegate.copyCount; c++) {
+                        list.push(issueDelegate.copies[c]);
+                    }
+                } else if (issueDelegate.survivor && issueDelegate.survivor.sourceId) {
                     list.push(issueDelegate.survivor);
                 }
                 for (var i = 0; i < issueDelegate.brokenTracks.length; i++) {
@@ -451,6 +479,10 @@ HealthCheckPage {
                             label: issueDelegate.kindLabel
                             badgeColor: issueDelegate.kindColor
                             tooltipText: {
+                            if (issueDelegate.kind === "choose") {
+                                return "More than one copy could replace this missing file, and I can't tell which "
+                                    + "from the file name and size. Open this row and choose the copy to keep.";
+                            }
                             if (issueDelegate.kind === "repairable") {
                                 var t = "Matches existing copy \"" + issueDelegate.survivor.title + " - "
                                     + issueDelegate.survivor.artist + "\".";
@@ -545,6 +577,12 @@ HealthCheckPage {
                         text: "Unstage"
                         enabled: !consistencyController?.busy && !consistencyController?.writing
                         onClicked: consistencyController?.unstageIssue(issueDelegate.index)
+                    }
+                    Button {
+                        objectName: "chooseCopyButton"
+                        visible: issueDelegate.kind === "choose" && !issueDelegate.expanded
+                        text: "Choose..."
+                        onClicked: issueDelegate.expanded = true
                     }
                     Button {
                         visible: issueDelegate.kind === "repairable" && !issueDelegate.staged
@@ -665,8 +703,13 @@ HealthCheckPage {
                             Layout.fillWidth: true
                             required property var modelData
                             required property int index
-                            readonly property bool isSurvivor: index === 0
-                                && issueDelegate.survivor && issueDelegate.survivor.sourceId === modelData.sourceId
+                            // A healthy copy, whose file is there to play.
+                            readonly property bool isHealthy: issueDelegate.severalCopies
+                                ? index < issueDelegate.copyCount : isSurvivor
+                            readonly property bool isSurvivor: (issueDelegate.severalCopies
+                                    ? index < issueDelegate.copyCount : index === 0)
+                                && issueDelegate.survivor !== undefined
+                                && issueDelegate.survivor.sourceId === modelData.sourceId
 
                             ColumnLayout {
                                 anchors.fill: parent
@@ -686,7 +729,7 @@ HealthCheckPage {
                                         playSource: ({format: issueDelegate.format,
                                                       libraryPath: root.pathForFormat(issueDelegate.format),
                                                       sourceId: trackFrame.modelData.sourceId})
-                                        playFilePath: trackFrame.isSurvivor ? trackFrame.modelData.filePath || "" : ""
+                                        playFilePath: trackFrame.isHealthy ? trackFrame.modelData.filePath || "" : ""
                                         trackFilePath: trackFrame.modelData.filePath || ""
                                         unavailableText: "No local file: this copy's file is missing"
                                         playText: "Play this copy of the track"
@@ -697,7 +740,8 @@ HealthCheckPage {
                                             trackFrame.modelData.cues)
                                     }
                                     Label {
-                                        text: (trackFrame.isSurvivor ? "Kept copy: " : "Broken copy: ")
+                                        text: (trackFrame.isSurvivor ? "Kept copy: "
+                                                : (trackFrame.isHealthy ? "Possible copy: " : "Broken copy: "))
                                             + trackFrame.modelData.title + " - " + trackFrame.modelData.artist
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
@@ -706,9 +750,9 @@ HealthCheckPage {
                                         text: "Play"
                                         icon.source: Theme.iconUrl("media-playback-start")
                                         icon.color: enabled ? Theme.text : Theme.textMuted
-                                        enabled: trackFrame.isSurvivor && trackFrame.modelData.filePath.length > 0
+                                        enabled: trackFrame.isHealthy && trackFrame.modelData.filePath.length > 0
                                         ToolTip.visible: hovered
-                                        ToolTip.text: trackFrame.isSurvivor
+                                        ToolTip.text: trackFrame.isHealthy
                                             ? "Play this copy of the track"
                                             : "No local file: this copy's file is missing"
                                         onClicked: root.playbackController.load(issueDelegate.format,
@@ -717,6 +761,26 @@ HealthCheckPage {
                                             trackFrame.modelData.artist, trackFrame.modelData.artworkPath,
                                             trackFrame.modelData.cues)
                                     }
+                                    Button {
+                                        objectName: "keepThisCopyButton"
+                                        visible: issueDelegate.severalCopies && trackFrame.isHealthy
+                                            && !trackFrame.isSurvivor && !issueDelegate.staged
+                                        text: "Keep This One"
+                                        enabled: !consistencyController?.busy && !consistencyController?.writing
+                                        onClicked: consistencyController?.chooseCopy(issueDelegate.index,
+                                                                                     trackFrame.index)
+                                    }
+                                }
+                                // Copies of one track carry one title: where
+                                // each file is tells them apart.
+                                Label {
+                                    objectName: "copyPathLabel"
+                                    Layout.fillWidth: true
+                                    visible: issueDelegate.severalCopies && text.length > 0
+                                    text: trackFrame.modelData.filePath || ""
+                                    elide: Text.ElideMiddle
+                                    font.pointSize: Theme.fontSmall
+                                    color: Theme.textMuted
                                 }
                                 WaveformView {
                                     // A 40 px card: the lines behind the bars only.
