@@ -575,12 +575,12 @@ TestCase {
     }
 
     // Remember this export stays modal (#371): a short save of the record
-    // alone, pressed on a stick in step with its export whose record is an
-    // export behind; said by the page's toast, never on the bar.
+    // alone, pressed on a stick in step with its export that has no record
+    // yet; said by the page's toast, never on the bar.
     function test_rememberExportStaysModal() {
         const url = Qt.resolvedUrl("../fixtures/testshark_t73").toString();
         const t73 = decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
-        const stick = stickFixture.t73InStepRecordBehind(t73);
+        const stick = stickFixture.t73InStepWithoutRecord(t73);
         verify(stick.length > 0, "the in-step stick must assemble");
         const page = createTemporaryObject(pageComponent, testCase,
             {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -832,24 +832,17 @@ TestCase {
         tryVerify(() => opened === 1);
     }
 
-    // A record older than the stick's export, both libraries level: the
-    // same button, saying why, so one click brings the record up to date.
-    function test_matchingLibrariesWithAnOldRecordOfferToRememberTheExport() {
+    // A record older than the stick's export, both libraries level: nothing
+    // to press, the next save on the stick brings it up to date (#451).
+    function test_matchingLibrariesWithAnOldRecordOfferNothing() {
         const fake = createTemporaryObject(matchingControllerComponent, testCase,
-                                           {rows: stickFixture.emptyExportSyncRows(), canRememberExport: true,
+                                           {rows: stickFixture.emptyExportSyncRows(),
                                             baselineSequence: 15836, currentSequence: 15851});
         const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
         verify(page !== null);
         waitForRendering(page);
         compare(findChild(page.header, "stageButton").visible, false, "nothing to stage");
-        const row = findChild(page.header, "rememberRow");
-        verify(row.visible, "the page offers to bring the record up to date");
-        compare(findChild(row, "rememberExportText").text,
-                "Seabass's record of this stick is from export 15836, older than the stick's export 15851. "
-                + "Nothing differs, so remembering this export brings the record up to date.");
-        mouseClick(findChild(row, "rememberExportButton"));
-        compare(fake.rememberCalls, 1);
-        compare(fake.stageCalls, 0);
+        compare(findChild(page.header, "rememberRow").visible, false, "nor to remember");
     }
 
     // Without a record: its own button, saying what it does, and the toast

@@ -1606,22 +1606,21 @@ bool RekordboxExportSyncController::canStage() const
     return record.anyTicked || !record.declined.empty() || record.answeredWithoutAWrite;
 }
 
-// Nothing to write or decide, and the stick's record is missing or
-// older than export.pdb: nothing else ever brings it forward, so the
-// badge would keep asking for a sync this page has nothing for.
+// Nothing to write or decide, and the stick has no record yet. One that is
+// only older than export.pdb moves on with the next save on the stick,
+// whichever it is (recordOriginLedger, #451).
 bool RekordboxExportSyncController::canRememberExport() const
 {
     if (!m_analysis || !m_analysis->proposal.empty()) {
         return false;
     }
-    const auto &proposal = m_analysis->proposal;
-    return !proposal.hasBaseline || proposal.baselineSequence != proposal.currentSequence;
+    return !m_analysis->proposal.hasBaseline;
 }
 
 void RekordboxExportSyncController::rememberExport()
 {
     if (busy() || !canRememberExport()) {
-        return;  // only for matching libraries, and a record missing or behind
+        return;  // only for matching libraries, and a stick without a record
     }
     attachSession();
     LibraryEditSession *s = session();
@@ -1647,14 +1646,9 @@ void RekordboxExportSyncController::rememberExport()
         return baselineStickRelativePath(root, filePath);
     };
     const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
-    // From the old record where there is one, so what it declined, and the
-    // answers it remembers, stay declined.
-    std::map<std::string, std::string> declined = record.declined;
-    carryRememberedAnswers(analysis.stickRoot, analysis.rekordbox,
-                           analysis.baseline ? &*analysis.baseline : nullptr, record.applied, declined);
-    domain::RekordboxBaseline next = domain::nextBaseline(
-        analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox, analysis.rekordboxPlaylists,
-        analysis.currentSequence, record.offered, record.applied, declined, stickRelativeOf, pathKeyOf);
+    domain::RekordboxBaseline next =
+        domain::nextBaseline(nullptr, analysis.rekordbox, analysis.rekordboxPlaylists, analysis.currentSequence,
+                             record.offered, record.applied, record.declined, stickRelativeOf, pathKeyOf);
     // Said as what the user knows of the export, not as "1 record".
     const auto tracks = static_cast<int>(next.tracks.size());
     const auto playlists = static_cast<int>(

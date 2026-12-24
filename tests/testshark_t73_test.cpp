@@ -858,6 +858,10 @@ void testSaveUndoSave()
 
 // --- in sync (#97) -----------------------------------------------------
 
+// A save that has nothing to do with this page: a playlist made in Engine.
+void saveSomethingElse(const testing::EngineChangeStick &stick);
+void undoOwn(const testing::EngineChangeStick &stick);
+
 void testInSync()
 {
     // The record at 128 and Engine after save 2: nothing to do.
@@ -877,10 +881,9 @@ void testInSync()
         std::cout << "insync: with the record, nothing to stage and nothing saved OK\n";
     }
 
-    // The record behind the stick (export 120), both libraries level: the
-    // stick card says "record out of date" and leads here, and nothing but
-    // Remember this export ever brings the record forward. One click,
-    // saved through the session (backed up first), from the old record.
+    // The record behind the stick (export 120), both libraries level: no
+    // button for it, the next save on the stick brings the record forward
+    // (#451), backed up first.
     {
         const auto stick = makeStick("t73_insync_behind", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
         {
@@ -897,24 +900,19 @@ void testInSync()
         analyze(controller, stick);
         assert(controller.hasBaseline() && controller.proposalEmpty() && controller.baselineSequence() == 120
                && controller.currentSequence() == 128);
-        assert(controller.canRememberExport() && "an empty page with a record behind offers Remember this export");
+        assert(!controller.canRememberExport() && "the stick has a record: no button");
         LibraryEditSession *session = sessionOf(stick);
         assert(!session->canUndo());
-        QSignalSpy recorded(&controller, &RekordboxExportSyncController::recordSaved);
-        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         controller.rememberExport();
-        assert(session->writing() && "saved at once");
-        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
-        waitUntilIdle(controller);
-        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        assert(session->pendingCount() == 0 && !session->writing());
+        const std::string old = fileBytes(recordOf(stick));
+        saveSomethingElse(stick);
         std::string error;
         const auto now = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
         assert(error.empty() && now && now->pdbSequence == 128 && "the record is at the stick's export");
-        assert(recorded.size() == 1);
-        assert(session->canUndo() && "backed up first: Undo Last Save takes it back");
-        assert(controller.hasBaseline() && controller.proposalEmpty() && !controller.canRememberExport()
-               && "current now: nothing more to remember");
-        std::cout << "insync: a record behind the stick, Remember this export brings it to export 128 OK\n";
+        undoOwn(stick);
+        assert(fileBytes(recordOf(stick)) == old && "Undo Last Save takes it back");
+        std::cout << "insync: a record behind the stick, the next save brings it to export 128 OK\n";
     }
 
     // The same, with two answers in the old record. One still holds: B07's
@@ -922,8 +920,8 @@ void testInSync()
     // none in rekordbox, answered "keep Engine's" at rekordbox's "none",
     // which rekordbox still has. The planner leaves it out and the page is
     // empty. The other is outdated: B08's rating was answered at 4 stars in
-    // rekordbox, which both libraries have since dropped. Remember carries
-    // the first, with the record's 3 stars, and drops the second.
+    // rekordbox, which both libraries have since dropped. The next save
+    // carries the first, with the record's 3 stars, and drops the second.
     {
         const auto stick = makeStick("t73_insync_behind_declines", "m-after-R3d.db",
                                      "rekordbox-baseline-export128.tsv.gz");
@@ -953,14 +951,9 @@ void testInSync()
         }
         RekordboxExportSyncController controller;
         analyze(controller, stick);
-        assert(controller.hasBaseline() && controller.proposalEmpty() && controller.canRememberExport()
+        assert(controller.hasBaseline() && controller.proposalEmpty()
                && "B07's answer still holds, B08 is level: nothing on the page");
-        LibraryEditSession *session = sessionOf(stick);
-        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
-        controller.rememberExport();
-        assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
-        waitUntilIdle(controller);
-        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        saveSomethingElse(stick);
         std::string error;
         const auto now = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
         assert(error.empty() && now && now->pdbSequence == 128);
@@ -969,11 +962,10 @@ void testInSync()
         assert(now->findTrack(b07)->rating == 3 && "with the value it kept");
         assert(now->declined.count(outdatedKey) == 0 && "the outdated answer drops");
         assert(!now->findTrack(b08)->rating && "B08 advances to the value both libraries have");
-        assert(session->canUndo());
         // Analysed again on the new record: still nothing to ask.
         analyze(controller, stick);
         assert(controller.proposalEmpty() && !controller.canRememberExport());
-        std::cout << "insync: Remember on a record behind keeps the answer that holds, drops the outdated one OK\n";
+        std::cout << "insync: a save with a record behind keeps the answer that holds, drops the outdated one OK\n";
     }
 
     // No record yet: the first visit after Create Engine Library.
@@ -5470,6 +5462,14 @@ public:
         return outcome;
     }
 };
+
+void saveSomethingElse(const testing::EngineChangeStick &stick)
+{
+    Changes changes;
+    changes.push_back(std::make_unique<seabass::gui::CreatePlaylistChange>(
+        stick.pioneerPath(), stick.enginePath(), "Something Else", QStringList{QStringLiteral("engine")}));
+    saveOwn(stick, std::move(changes));
+}
 
 void undoOwn(const testing::EngineChangeStick &stick)
 {

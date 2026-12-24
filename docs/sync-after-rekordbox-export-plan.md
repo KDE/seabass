@@ -328,12 +328,28 @@ A record older than export.pdb with nothing for the library shows no
 badge (2026-12-24, #451): it is Seabass's own bookkeeping, and the page
 had nothing for the user to settle. The page says where only cues
 differ, cues Engine alone has among them, and links to Sync Cue Points.
-An empty page with a record behind offers Remember this export
-(`canRememberExport`), made from the old record and saved at once
-through the session. `"cues"`
+The record catches up by itself, with the next save on the stick
+whichever it is: when the plan then has nothing for the library, the
+record takes the export as it is, and the cue, grid and waveform items,
+the refusals and every recorded cue stay as they were, so they are asked
+again. Nothing is written for it on plugging in or opening a page.
+Remember this export is offered only where there is no record yet
+(`canRememberExport`). `"cues"`
 is now only the no-record counter test. The badge's Tracks stage pairs
 by cached durations, so in rare cases its pairing can differ from the
 page's Full one.
+
+**What a save of Seabass's own leaves in the record (2026-12-24, #457):**
+the save loop reads export.pdb's tracks and playlists before its first
+write and after its commit; what differs is the save's own. Each such
+item (a playlist's existence and path, a member, an order, a track) goes
+into the record where Engine has it the same way after the save
+(`domain::adoptSaveChanges`). What rekordbox changed before the save is
+in both reads and stays open, in the same playlist too; what reached
+rekordbox alone is still to be synced. Before this, only the sequence
+moved, and the next sync took Seabass's own delete for rekordbox's and
+undid what the player had done since. When either read fails the save
+counts and the record stays whole as it was, its sequence too.
 
 ## Domain
 

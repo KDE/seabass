@@ -2252,35 +2252,12 @@ public:
         return m_roots.last();
     }
 
-    // The TESTSHARK stick in step with its export, its record one export
-    // behind (as testshark_t73_test's "t73_insync_behind"): Sync after
-    // rekordbox Export has nothing to do and offers Remember this export.
-    Q_INVOKABLE QString t73InStepRecordBehind(const QString &fixtureRoot)
+    // The TESTSHARK stick in step with its export and without a record yet
+    // (as testshark_t73_test's "t73_insync_first"): Sync after rekordbox
+    // Export has nothing to do and offers Remember this export.
+    Q_INVOKABLE QString t73InStepWithoutRecord(const QString &fixtureRoot)
     {
-        namespace fs = std::filesystem;
-        const QString root = t73StickCopy(fixtureRoot, QStringLiteral("m-after-R3d.db"));
-        if (root.isEmpty()) {
-            return {};
-        }
-        const fs::path stick = seabass::pathFromUtf8(root.toStdString());
-        const fs::path record = seabass::infrastructure::paths::stickRekordboxBaseline(stick);
-        std::error_code ec;
-        fs::create_directories(record.parent_path(), ec);
-        fs::copy_file(seabass::pathFromUtf8(fixtureRoot.toStdString()) / "baseline" / "rekordbox-baseline-export128.tsv.gz",
-                      record, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            return {};
-        }
-        std::string error;
-        auto old = seabass::infrastructure::local::readRekordboxBaseline(stick, &error);
-        if (!old || !error.empty()) {
-            return {};
-        }
-        old->pdbSequence = 120;
-        if (!seabass::infrastructure::local::writeRekordboxBaseline(stick, *old, [](const std::string &) {}, &error)) {
-            return {};
-        }
-        return root;
+        return t73StickCopy(fixtureRoot, QStringLiteral("m-after-R3d.db"));
     }
 
     // Takes Engine rows off a stick copy (removeEngineTrackRows), as a
