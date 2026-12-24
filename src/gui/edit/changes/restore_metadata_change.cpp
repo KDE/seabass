@@ -640,10 +640,12 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
 }
 
 void RestoreMetadataChange::setOneLibraryRatingAsRead(
-    std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead)
+    std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead,
+    infrastructure::onelibrary::OneLibraryRatingNever never)
 {
     m_checkOneLibraryRating = true;
     m_oneLibraryRatingAsRead = std::move(asRead);
+    m_oneLibraryRatingNever = never;
 }
 
 namespace
@@ -664,11 +666,26 @@ QString starsWords(const std::optional<int64_t> &stars)
 QString ratingSinceReadNote(const std::string &title,
                             infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead since,
                             const infrastructure::onelibrary::OneLibraryRatingsAsRead &asRead,
-                            const infrastructure::onelibrary::OneLibraryRatingsAsRead &found)
+                            const infrastructure::onelibrary::OneLibraryRatingsAsRead &found,
+                            infrastructure::onelibrary::OneLibraryRatingNever never)
 {
     using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
+    using Never = infrastructure::onelibrary::OneLibraryRatingNever;
     const QString name = QString::fromStdString(title);
     const QString again = QStringLiteral(" Look at it again on this page and choose anew.");
+    const QString exportAgain =
+        QStringLiteral(" To change it, set the rating in rekordbox and export to this stick again.");
+    // A rating the page could never read, said as the page's row says it:
+    // choosing anew cannot help.
+    if (since == RatingSinceRead::Unreadable && never == Never::NoRatingColumn) {
+        return QStringLiteral("%1 was left alone: OneLibrary on this stick keeps no ratings.").arg(name) + exportAgain;
+    }
+    if (since == RatingSinceRead::Unreadable && never == Never::TwoSpellings) {
+        return QStringLiteral("%1 was left alone: OneLibrary lists it under two other spellings of its file name, so "
+                              "Seabass cannot tell which rating is its.")
+                   .arg(name)
+            + exportAgain;
+    }
     // Unreadable already when the page read it: choosing anew cannot help.
     if (since == RatingSinceRead::Unreadable
         && std::any_of(asRead.begin(), asRead.end(), [](const auto &r) { return !r.readable; })) {
@@ -943,7 +960,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
         const RatingSinceRead since = *annotation.ratingLeftAlone;
         ctx.addSummaryNote(ratingSinceReadNote(title, since, m_oneLibraryRatingAsRead ? *m_oneLibraryRatingAsRead : infrastructure::onelibrary::OneLibraryRatingsAsRead{},
-                                               annotation.ratingFound));
+                                               annotation.ratingFound, m_oneLibraryRatingNever));
         ctx.log().record(std::string(LogTag) + ": left the rating of \"" + title + "\" (" + m_format.toStdString()
                          + ", id=" + sourceId + ") alone: OneLibrary's "
                          + (since == RatingSinceRead::Unreadable    ? "rating could not be read again at Save"

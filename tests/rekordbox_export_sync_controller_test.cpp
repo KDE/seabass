@@ -3185,7 +3185,8 @@ void testSlashNameCreate(const fs::path &fixture)
 //       NoRatingColumn: OneLibrary's content table has no rating column:
 //         the row says the save leaves the rating alone and what helps
 //         instead, and is not ticked (choosing anew cannot help); ticked,
-//         it is left alone in both halves;
+//         it is left alone in both halves, and the summary says why and
+//         what helps, as the row did, not "choose anew";
 //       TwoSpellings: OneLibrary lists the file under two other spellings,
 //         which a write refuses: the same;
 //       Offered: that "keep Engine's" answered and remembered before, so the
@@ -3657,8 +3658,17 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         break;
     case RatingSince::NoRatingColumn:
     case RatingSince::TwoSpellings:
-        // Ticked anyway: left alone in both halves, as the row said.
-        assert(notes.contains(title + QStringLiteral(" was left alone:")));
+        // Ticked anyway: left alone in both halves, and said as the row
+        // said it, not "choose anew".
+        assert(notes.contains(
+            title
+            + (since == RatingSince::NoRatingColumn
+                   ? QStringLiteral(" was left alone: OneLibrary on this stick keeps no ratings.")
+                   : QStringLiteral(" was left alone: OneLibrary lists it under two other spellings of its file name, "
+                                    "so Seabass cannot tell which rating is its."))
+            + QStringLiteral(" To change it, set the rating in rekordbox and export to this stick again.")));
+        assert(!notes.contains(again) && "choosing anew cannot help a rating that can never be read");
+        assert(!notes.contains(QStringLiteral("could not be read again at Save")));
         assert(!pdbRating() && "export.pdb is left as it was");
         break;
     case RatingSince::Offered:

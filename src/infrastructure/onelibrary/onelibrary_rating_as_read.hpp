@@ -61,6 +61,11 @@ inline bool oneRatingOf(const OneLibraryRatingsAsRead &rows, std::optional<int64
     return true;
 }
 
+// Why a file's rating in OneLibrary can never be read: none of these,
+// a content table without a rating column, or the file's rows in two
+// other spellings.
+enum class OneLibraryRatingNever { No, NoRatingColumn, TwoSpellings };
+
 // What oneLibraryRatingsOf() could not read, for good: a save leaves
 // these ratings alone however often it is tried.
 struct OneLibraryRatingsLeftOut
@@ -69,6 +74,14 @@ struct OneLibraryRatingsLeftOut
     bool noRatingColumn = false;
     // The files whose rows are in two other spellings, as passed in.
     std::set<std::string> twoSpellings;
+
+    // Why `filePath`'s rating can never be read, as passed in.
+    OneLibraryRatingNever of(const std::string &filePath) const
+    {
+        return noRatingColumn                  ? OneLibraryRatingNever::NoRatingColumn
+            : twoSpellings.count(filePath) != 0 ? OneLibraryRatingNever::TwoSpellings
+                                                : OneLibraryRatingNever::No;
+    }
 };
 
 // The ratings of `filePaths` (absolute, on the stick) in the stick's

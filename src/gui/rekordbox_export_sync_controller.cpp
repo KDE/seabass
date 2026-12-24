@@ -138,6 +138,8 @@ struct RekordboxExportSyncAnalysis
     std::map<std::string, infrastructure::onelibrary::OneLibraryRatingsAsRead> oneLibraryRatings;
     bool oneLibrary = false;
     bool oneLibraryRatingsRead = false;
+    // The ratings it can never give, and why: the save names the reason.
+    infrastructure::onelibrary::OneLibraryRatingsLeftOut oneLibraryRatingsLeftOut;
     QString errorMessage;
     bool cancelled = false;
 };
@@ -775,7 +777,7 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
         return;
     }
     result.oneLibrary = true;
-    infrastructure::onelibrary::OneLibraryRatingsLeftOut leftOut;
+    infrastructure::onelibrary::OneLibraryRatingsLeftOut &leftOut = result.oneLibraryRatingsLeftOut;
     try {
         result.oneLibraryRatings = infrastructure::onelibrary::oneLibraryRatingsOf(pioneer, files, &leftOut);
         // No rating column: nothing was read, and the save leaves the
@@ -830,11 +832,13 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
         "rating is its, and a save leaves its rating alone in rekordbox and in OneLibrary. To change it, set the "
         "rating in rekordbox and export to this stick again.";
     const auto oneLibraryOtherwise = [&](const MetadataEdit &m) -> std::optional<Otherwise> {
-        if (leftOut.noRatingColumn) {
+        switch (leftOut.of(m.rekordbox.filePath)) {
+        case infrastructure::onelibrary::OneLibraryRatingNever::NoRatingColumn:
             return Otherwise{noRatingColumnText, false, true};
-        }
-        if (leftOut.twoSpellings.count(m.rekordbox.filePath) != 0) {
+        case infrastructure::onelibrary::OneLibraryRatingNever::TwoSpellings:
             return Otherwise{twoSpellingsText, false, true};
+        case infrastructure::onelibrary::OneLibraryRatingNever::No:
+            break;
         }
         const auto found = result.oneLibraryRatings.find(m.rekordbox.filePath);
         if (found == result.oneLibraryRatings.end() || found->second.empty()) {
@@ -2269,6 +2273,8 @@ void RekordboxExportSyncController::stageSelected()
             // read, or the track not told apart: nullopt.
             const bool checkRating = !toEngine && proposal.ratingOffered;
             std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> ratingAsRead;
+            const infrastructure::onelibrary::OneLibraryRatingNever never =
+                analysis.oneLibraryRatingsLeftOut.of(proposal.stickTrack.filePath);
             if (checkRating && !analysis.oneLibrary) {
                 ratingAsRead.emplace();
             } else if (checkRating && analysis.oneLibraryRatingsRead) {
@@ -2278,12 +2284,12 @@ void RekordboxExportSyncController::stageSelected()
                 }
             }
             planned.push_back({group, toEngine,
-                               [format, path, id, proposal, description, checkRating,
-                                ratingAsRead](int hint) -> std::unique_ptr<PendingChange> {
+                               [format, path, id, proposal, description, checkRating, ratingAsRead,
+                                never](int hint) -> std::unique_ptr<PendingChange> {
                                    auto inner = std::make_unique<RestoreMetadataChange>(format, path, q(id), proposal,
                                                                                         hint);
                                    if (checkRating) {
-                                       inner->setOneLibraryRatingAsRead(ratingAsRead);
+                                       inner->setOneLibraryRatingAsRead(ratingAsRead, never);
                                    }
                                    return std::make_unique<PageChange>(std::move(inner),
                                                                        PageChange::Said{{}, description, {}, {}});

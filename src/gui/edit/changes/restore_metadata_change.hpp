@@ -71,8 +71,11 @@ public:
     // as read, the rating goes into export.pdb and OneLibrary; changed or
     // unreadable, into neither, and the save's summary names the track.
     // Not set, or for a proposal with cues, the rating is written as it
-    // always was.
-    void setOneLibraryRatingAsRead(std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead);
+    // always was. `never`: why the page could never read it (no rating
+    // column, two other spellings), which the note left at Save names.
+    void setOneLibraryRatingAsRead(std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> asRead,
+                                   infrastructure::onelibrary::OneLibraryRatingNever never =
+                                       infrastructure::onelibrary::OneLibraryRatingNever::No);
 
 private:
     QString m_format;
@@ -94,6 +97,8 @@ private:
     // #440: see setOneLibraryRatingAsRead().
     bool m_checkOneLibraryRating = false;
     std::optional<infrastructure::onelibrary::OneLibraryRatingsAsRead> m_oneLibraryRatingAsRead;
+    infrastructure::onelibrary::OneLibraryRatingNever m_oneLibraryRatingNever =
+        infrastructure::onelibrary::OneLibraryRatingNever::No;
     // The last apply() left the rating alone, with a note saying why.
     bool m_ratingLeftAlone = false;
 };
