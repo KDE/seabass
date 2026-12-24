@@ -987,15 +987,16 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
     }
     const bool changed = setKeysIncluded({start.header.key}, included);
     if (included && !m_changed.isEmpty()) {
-        // Taken again, with what the tick brought along.
+        // Taken again: the item itself. What the tick brought along is
+        // ticked too, and keeps its mark for the person to see.
         bool forgot = false;
         for (const auto &row : m_rows) {
-            if (row.changedSinceChosen && row.included) {
+            if (row.changedSinceChosen && row.included && row.header.key == start.header.key) {
                 forgot = m_changed.forget(markKeysOf(row)) || forgot;
             }
         }
         if (forgot) {
-            applyChangedMarks();
+            showChangedMarks();
         }
     }
     return changed;
@@ -1040,17 +1041,28 @@ bool RekordboxExportSyncListModel::changedSinceChosen(int index) const
         && m_rows[static_cast<std::size_t>(index)].changedSinceChosen;
 }
 
-void RekordboxExportSyncListModel::applyChangedMarks()
+void RekordboxExportSyncListModel::showChangedMarks()
 {
     bool moved = false;
-    std::vector<std::string> keys;
     for (auto &row : m_rows) {
-        const bool written = writable(row.section);
-        const bool marked = !m_changed.isEmpty() && !row.staged && (written || row.section == Section::Conflicts)
-            && m_changed.hasAny(markKeysOf(row));
+        const bool marked = !m_changed.isEmpty() && !row.staged
+            && (writable(row.section) || row.section == Section::Conflicts) && m_changed.hasAny(markKeysOf(row));
         moved = moved || marked != row.changedSinceChosen;
         row.changedSinceChosen = marked;
-        if (marked && written) {
+    }
+    if (m_bulk || !moved) {
+        return;
+    }
+    emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ChangedSinceChosenRole});
+    emit countsChanged();
+}
+
+void RekordboxExportSyncListModel::applyChangedMarks()
+{
+    showChangedMarks();
+    std::vector<std::string> keys;
+    for (const auto &row : m_rows) {
+        if (row.changedSinceChosen && writable(row.section)) {
             keys.push_back(row.header.key);
         }
     }
@@ -1061,18 +1073,14 @@ void RekordboxExportSyncListModel::applyChangedMarks()
             row.untickedByMark = row.untickedByMark || (row.changedSinceChosen && !row.included);
         }
     }
-    if (m_bulk || !moved || m_rows.empty()) {
-        return;
-    }
-    emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ChangedSinceChosenRole});
-    emit countsChanged();
 }
 
 std::set<std::string> RekordboxExportSyncListModel::keysBringingMarked() const
 {
     std::set<std::string> keys;
     for (const auto &row : m_rows) {
-        if (row.changedSinceChosen) {
+        // Not one ticked already, through a row that needs it.
+        if (row.changedSinceChosen && !row.included) {
             keys.insert(row.header.key);
         }
     }
@@ -1427,7 +1435,7 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
     const int conflictUid = at.uid;
     // Answered again: chosen, on what the stick holds now.
     if (at.changedSinceChosen && m_changed.forget(markKeysOf(at))) {
-        applyChangedMarks();
+        showChangedMarks();
     }
     std::vector<std::string> keys;
     for (const auto &conflict : conflicts) {
@@ -2158,7 +2166,9 @@ void RekordboxExportSyncListModel::clearStaged()
         emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {StagedRole, StagedDescriptionRole});
     }
     if (!m_changed.isEmpty()) {
-        applyChangedMarks();  // no longer hidden by the staging
+        // No longer hidden by the staging. The ticks stay, those of marked
+        // rows a tick brought along too.
+        showChangedMarks();
     }
 }
 

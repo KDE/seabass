@@ -116,7 +116,8 @@ public:
         // A save left this row's change alone because the stick had
         // changed since it was chosen (#425): not ticked, and neither its
         // section's checkbox nor a side for all takes it, until it is
-        // ticked, or answered, on its own.
+        // ticked, or answered, on its own. Ticked through a row that needs
+        // it, it still says so.
         ChangedSinceChosenRole,
     };
 
@@ -326,7 +327,10 @@ private:
     // `byHand` false: a mark unticks them, not the person.
     bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
     static QStringList markKeysOf(const Row &row);
-    // The keys no "all" button may tick: the marked rows' and, by
+    // Which rows show the mark, no tick touched: a marked row may be
+    // ticked, through one that needs it.
+    void showChangedMarks();
+    // The keys no "all" button may tick: the unticked marked rows' and, by
     // dependsOn, those of the rows a tick of which would bring one.
     std::set<std::string> keysBringingMarked() const;
     // The rows held back for an answer to the conflict row `conflictUid`
