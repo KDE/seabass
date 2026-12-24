@@ -66,6 +66,12 @@ public:
         // Everything this row would put in the store, in words, for the
         // opened-up detail. See storesSummaryOf().
         StoresSummaryRole,  // "new", "4 cues", "rating" -- what this row would change
+        // What of the backup it would replace, as a sentence; empty where
+        // nothing goes.
+        ReplacesNoteRole,
+        // Something of that may be another stick's: in the warning colour,
+        // and left by Select All.
+        ReplacesAnotherSticksRole,
         StagedRole,
         CuesRole,        // the stick's cues, as WaveformView draws them
         DurationMsRole,
@@ -87,7 +93,9 @@ public:
     // sourceIndexOfRow() is the one place the two schemes meet.
     void setStaged(int index, bool staged);
     bool isStaged(int index) const;
-    void stageAll();
+    // Leaves the rows that would replace what another stick may have
+    // brought, and returns how many it left.
+    int stageAll();
     // Unstages the proposals in the picked playlist (all where none is),
     // the scope Select All stages: the rows hidden by the picker are not
     // the picker's to clear.

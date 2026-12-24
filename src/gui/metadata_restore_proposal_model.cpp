@@ -34,15 +34,6 @@ QString catalogName(const std::string &format)
     return QString::fromStdString(format);
 }
 
-// "a", "a and b", "a, b and c".
-QString spokenList(const QStringList &items)
-{
-    if (items.size() <= 1) {
-        return items.join(QString());
-    }
-    return items.mid(0, items.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + items.last();
-}
-
 QString analysisNote(const domain::RestoreAnalysisOffer &offer)
 {
     using Kind = domain::RestoreAnalysisOffer::Kind;
@@ -90,7 +81,7 @@ QString cueFileNote(const MetadataRestoreProposal &proposal, bool analysesCompar
         }
     }
     gone.removeDuplicates();
-    const QString where = spokenList(gone);
+    const QString where = metadataSpokenList(gone);
     if (gone.isEmpty() || (!proposal.cuesOffered && !(proposal.cuesConflict && brought))) {
         return {};
     }
@@ -240,8 +231,8 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     } else if (what.isEmpty() && !proposal.padsOpen()) {
         text = QStringLiteral("Restoring writes nothing to this track.");
     } else if (!what.isEmpty()) {
-        text = QStringLiteral("Restoring writes the stored %1 to this track on the stick").arg(spokenList(what));
-        text += catalogs.isEmpty() ? QStringLiteral(".") : QStringLiteral(", in %1.").arg(spokenList(catalogs));
+        text = QStringLiteral("Restoring writes the stored %1 to this track on the stick").arg(metadataSpokenList(what));
+        text += catalogs.isEmpty() ? QStringLiteral(".") : QStringLiteral(", in %1.").arg(metadataSpokenList(catalogs));
     }
     if (proposal.padsOpen()) {
         text = QStringList{text, padsNote(proposal), QStringLiteral("The cues go back once you choose one.")}
@@ -265,7 +256,7 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     }
     if (proposal.commentOffered && commentHasSomewhereToGo && catalogs.contains(QStringLiteral("DeviceLibrary"))) {
         text += QStringLiteral(" The comment goes only to %1: DeviceLibrary has no room for one.")
-                    .arg(spokenList(commentCatalogs));
+                    .arg(metadataSpokenList(commentCatalogs));
     }
     if (proposal.commentOffered && !commentHasSomewhereToGo) {
         text += QStringLiteral(" Its comment stays behind: DeviceLibrary has no room to add one.");

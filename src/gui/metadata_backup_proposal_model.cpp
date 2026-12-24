@@ -37,28 +37,26 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
     if (proposal.cuesOffered) {
         const int added = proposal.cuesAdded();
         if (added > 0) {
-            parts << QStringLiteral("+%1 %2").arg(added).arg(added == 1 ? QStringLiteral("cue")
-                                                                        : QStringLiteral("cues"));
-        } else {
-            // Offered but adding nothing means the same number of cues
-            // in different places, which is a replacement and has to say
-            // so: "+0 cues" reads as "nothing happens".
-            parts << QStringLiteral("replaces %1").arg(proposal.storedCueCount);
+            parts << QLatin1Char('+') + metadataCounted(added, "cue");
+        } else if (proposal.replaced.cues == 0) {
+            // "+0 cues" reads as "nothing happens". Cues in other places
+            // are named at the end, as what they replace.
+            parts << QStringLiteral("cues");
         }
     }
-    if (proposal.engineCuesOffered) {
+    if (proposal.engineCuesOffered && proposal.replaced.engineCues == 0) {
         parts << QStringLiteral("Engine's own cues");
     }
-    if (proposal.ratingOffered) {
+    if (proposal.ratingOffered && !proposal.replaced.rating) {
         parts << QStringLiteral("rating");
     }
-    if (proposal.commentOffered) {
+    if (proposal.commentOffered && proposal.replaced.comment.empty()) {
         parts << QStringLiteral("comment");
     }
     if (proposal.playlistsOffered) {
         parts << QStringLiteral("playlists");
     }
-    if (proposal.playCountOffered) {
+    if (proposal.playCountOffered && !proposal.replaced.playCount) {
         parts << QStringLiteral("play count");
     }
     if (proposal.artworkOffered) {
@@ -68,9 +66,13 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
         parts << QStringLiteral("cue timing");
     }
     if (proposal.identityRefresh) {
-        // Last, and one word: it is the least interesting reason a row
-        // is here, and the commonest one to be here alongside.
+        // One word: it is the least interesting reason a row is here,
+        // and the commonest one to be here alongside.
         parts << QStringLiteral("details");
+    }
+    // Last, as it is a list of its own.
+    if (const QString replaces = metadataReplacesText(proposal.replaced); !replaces.isEmpty()) {
+        parts << replaces;
     }
     return parts.join(QStringLiteral(", "));
 }
@@ -107,6 +109,8 @@ QHash<int, QByteArray> BackupProposalListModel::roleNames() const
         {StoredFromRole, "storedFrom"},
         {ChangeSummaryRole, "changeSummary"},
         {StoresSummaryRole, "storesSummary"},
+        {ReplacesNoteRole, "replacesNote"},
+        {ReplacesAnotherSticksRole, "replacesAnotherSticks"},
         {StagedRole, "staged"},
         {CuesRole, "cues"},
         {DurationMsRole, "durationMs"},
@@ -212,6 +216,11 @@ QVariant BackupProposalListModel::data(const QModelIndex &index, int role) const
         return QString::fromStdString(proposal.storedFrom);
     case StoresSummaryRole:
         return storesSummaryOf(proposal);
+    case ReplacesNoteRole:
+        return metadataReplacesNote(proposal.replaced, proposal.storedCueCount,
+                                    QStringLiteral("Backing up replaces what the backup has"));
+    case ReplacesAnotherSticksRole:
+        return proposal.replaced.conflict;
     case ChangeSummaryRole:
         return changeSummaryOf(proposal);
     case StagedRole:
@@ -272,10 +281,10 @@ void BackupProposalListModel::setStaged(int index, bool staged)
     }
 }
 
-void BackupProposalListModel::stageAll()
+int BackupProposalListModel::stageAll()
 {
     if (m_proposals.empty()) {
-        return;
+        return 0;
     }
     // Every proposal in the picked playlist, or every one when none is
     // picked -- the picker says what this backup is for, as the Restore
@@ -285,14 +294,25 @@ void BackupProposalListModel::stageAll()
     // is of, and must not silently narrow what Select All acts on, because
     // the difference is invisible the moment the search is cleared. The
     // tooltip says both. What is already staged outside the playlist stays.
+    //
+    // A track whose tick would replace a value that may be another
+    // stick's is decided by itself (#460); one ticked by hand stays ticked.
+    // A value this stick brought itself is only brought up to date.
+    int left = 0;
     for (std::size_t i = 0; i < m_proposals.size(); ++i) {
-        if (inPlaylist(m_proposals[i])) {
+        if (!inPlaylist(m_proposals[i]) || m_staged[i]) {
+            continue;
+        }
+        if (m_proposals[i].replaced.conflict) {
+            ++left;
+        } else {
             m_staged[i] = true;
         }
     }
     if (!m_visible.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1), {StagedRole});
     }
+    return left;
 }
 
 void BackupProposalListModel::unstageAll()

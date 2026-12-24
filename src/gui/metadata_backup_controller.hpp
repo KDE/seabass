@@ -405,6 +405,8 @@ public:
     // proposal list meet, rather than being something each call site has
     // to remember.
     Q_INVOKABLE void toggleStagedForAdd(int row);
+    // Leaves tracks that would replace what another stick may have brought,
+    // and says how many (actionFeedback).
     Q_INVOKABLE void stageAllForAdd();
     Q_INVOKABLE void unstageAllForAdd();
 
@@ -584,6 +586,9 @@ private:
     // can name its source and a rescan can repeat it.
     QString m_sourceLibraryPath;
     QString m_sourceLibraryId;
+    // strongStickIdentityAt(the stick) as the list was read, empty when it
+    // has none: whose values are its own (#460). Never shown, never logged.
+    QString m_sourceStrongId;
     QString m_sourceStickLabel;
     // The last scan's whole stick reading; see MetadataBackupScanResult.
     std::vector<domain::Track> m_stickTracks;

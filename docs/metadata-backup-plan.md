@@ -185,6 +185,34 @@ rating again on the newest stick: the stick in between lists its own for
 backup, and Restore Metadata does not offer to replace it there. Nothing is
 taken unasked, and once it is backed up the newest stick offers its own again.
 
+Unasked, because one tick takes every value of the track that wins (#460). A
+row therefore names each value of the backup that goes ("replaces 1 cue, 4
+stars and the comment"). That covers cues, Engine's own cues, rating, comment
+and a play count that goes down. A play count that goes up, playlists, and
+the title, artist and other details are what a backup is meant to keep fresh,
+and do not count as replaced; nor do cues the stick has all of, and more.
+
+A value that came from this same stick is only brought up to date, and Select
+All takes the track. A value from another stick, or whose stick is not known,
+is a conflict: the row is in the warning colour, and Select All leaves it to
+be ticked by hand. A play count is named and never a conflict, as no one sets
+it.
+
+Which stick each value was taken from is in `field_sources`, beside
+`field_dates` and holding by the same `authored_at`. A row's `library_id` does
+not say it: that is the last stick the row was stored from. Only a stick that
+can be told apart from every other is recorded, by its file system's UUID, its
+hardware serial or a folder's path; one with just a label and a size is not
+known. The id is never shown and never logged. As with the dates, a value a
+second stick has as well stays the first one's, so when it is changed on the
+second it is asked about once, and is the second's after that.
+
+The table is filled once, when a store that lacks it is opened to be written.
+If every row names one and the same stick, and no analysis or cue record is
+from another, all values are that stick's. Otherwise only the values of rows
+that were stored a single time are known. A store that can only be read has no
+table, and none of its values is known.
+
 `authored_at` is the date of the newest stick any of a row's values was taken
 from, and never goes back when an older stick fills a blank. No field is
 compared by it while the row has its `field_dates`. It speaks for all fields

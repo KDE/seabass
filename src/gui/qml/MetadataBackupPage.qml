@@ -736,6 +736,10 @@ Page {
                             + "Picking a stick lists the tracks a backup would actually add to or update in "
                             + "the store, and nothing else. A track the store already holds everything for is "
                             + "counted, not listed: it is not a decision anyone needs to make.\n\n"
+                            + "A track that would replace a value the backup already has says which one. "
+                            + "If the backup has that value from this same stick, it is an ordinary update. "
+                            + "If it has it from another stick, or Seabass cannot tell from which, the row is "
+                            + "in the warning colour and Select All leaves it, so you decide by ticking it.\n\n"
                             + "## How a track is recognised\n\n"
                             + "On its title, artist and length, the same rule Seabass uses to match tracks "
                             + "between rekordbox and Engine everywhere else, falling back to the filename "
@@ -907,9 +911,10 @@ Page {
                 ? (controller.canLoadMore
                     ? "Mark every track loaded so far for deletion. Scroll to the end of the list to load the rest."
                     : "Mark every track in the list for deletion from the Metadata Backup")
-                : (controller.selectedPlaylist.length > 0
+                : ((controller.selectedPlaylist.length > 0
                     ? "Stage every track in “" + controller.selectedPlaylist + "”, including any the search is hiding"
                     : "Stage every track on this stick's list, including any the search is hiding")
+                   + ". Tracks that would replace something another stick may have brought are left as they are")
             summary: {
                 if (!controller.browsingStore) {
                     if (controller.stagedAddCount > 0) {
@@ -961,10 +966,11 @@ Page {
                 required property int cuesAdded
                 required property bool cuesConflict
                 required property bool cuesOffered
-                required property int storedCueCount
                 required property string cueSummary
                 required property string changeSummary
                 required property string storesSummary
+                required property string replacesNote
+                required property bool replacesAnotherSticks
                 required property bool staged
                 required property var cues
                 required property real durationMs
@@ -1047,16 +1053,18 @@ Page {
                 cueBadgeLabel: proposalRow.changeSummary.length > 0
                     ? proposalRow.changeSummary
                     : proposalRow.cueCount + (proposalRow.cueCount === 1 ? " cue" : " cues")
-                cueBadgeColor: proposalRow.isNew ? Theme.good
-                             : (proposalRow.cuesConflict ? Theme.warnIcon : Theme.good)
+                // Also without cues: a rating or a comment that goes has
+                // to be said there too.
+                cueBadgeShown: proposalRow.cueCount > 0 || proposalRow.replacesNote.length > 0
+                cueBadgeTooltip: [proposalRow.replacesNote, proposalRow.cueSummary].filter(s => s.length > 0).join("\n\n")
+                // The warning colour is for exactly the rows Select All leaves.
+                cueBadgeColor: proposalRow.replacesAnotherSticks ? Theme.warnIcon : Theme.good
                 detailNote: proposalRow.isNew
                     ? "The backup has never seen this track."
-                    : (proposalRow.cuesConflict && proposalRow.cuesOffered
-                        ? "The backup has " + proposalRow.storedCueCount
-                          + " cues of its own for this track. Backing up replaces them."
-                        : (proposalRow.cuesConflict
-                            ? "The backup's own cues are staying: this stick's did not beat them."
-                            : ""))
+                    : [proposalRow.replacesNote,
+                       proposalRow.cuesConflict && !proposalRow.cuesOffered
+                           ? "The backup's own cues are staying: this stick's did not beat them."
+                           : ""].filter(s => s.length > 0).join(" ")
 
                 onSelectionToggled: controller.toggleStagedForAdd(proposalRow.index)
                 onExpandToggled: root.expandedProposalPath =
@@ -1278,7 +1286,10 @@ Page {
         z: 900
     }
 
-    MessagePopup { id: messagePopup }
+    MessagePopup {
+        id: messagePopup
+        objectName: "messagePopup"
+    }
 
     UnsavedChangesDialog {
         id: unsavedDialog

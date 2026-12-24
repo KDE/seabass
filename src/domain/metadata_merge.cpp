@@ -87,6 +87,14 @@ bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &
     });
 }
 
+int cuesGoneFrom(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs)
+{
+    const double closeMs = std::min(toleranceMs, CueFallbackToleranceMs);
+    return static_cast<int>(std::count_if(before.begin(), before.end(), [&](const CuePoint &cue) {
+        return !everyCueIn({cue}, after, closeMs);
+    }));
+}
+
 namespace
 {
 

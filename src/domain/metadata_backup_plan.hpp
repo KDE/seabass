@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::domain
@@ -100,6 +101,9 @@ struct MetadataBackupProposal
     // How many of stickTrack.cues are for Engine alone.
     int engineCueCount = 0;
 
+    // What the store would lose by it (#460).
+    ReplacedValues replaced;
+
     // A track the store would keep as it is: every field either matches
     // or lost to the stored copy. Kept out of the list the page shows,
     // because a backup that would do nothing to it is not a decision
@@ -163,6 +167,9 @@ struct MetadataBackupPlan
 // seconds since the epoch (0 if unknown); the stored side brings its own
 // Track::datesOfFields(). An unknown time never beats a known one.
 //
+// `origins` says which stick each stored value came from. Without them every
+// value replaced counts as another stick's (ReplacedValues::conflict).
+//
 // Deliberately does not decide what to store. It says what would change
 // and lets the caller choose which of those to hand to
 // MetadataStore::store(), which stays the authority: it applies the same
@@ -179,6 +186,6 @@ struct MetadataBackupPlan
 // current. The restore direction has the same seam, for the same reason.
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
-                                       std::int64_t stickModifiedAt);
+                                       std::int64_t stickModifiedAt, const KnownOrigins &origins = {});
 
 }  // namespace seabass::domain

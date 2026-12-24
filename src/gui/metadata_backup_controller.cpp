@@ -94,7 +94,7 @@ QStringList analysisProblemsForPage(const std::vector<std::string> &problems)
 // the store read. After a backup it is the backup's own bar, continued
 // from where the store left it (`continuing`), so the page sees one bar
 // from "Storing" to the refreshed list.
-MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProgressReporter> reporter,
+MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std::shared_ptr<QtProgressReporter> reporter,
                                       application::CancellationToken cancel,
                                       std::optional<ContinuedBar> continuing,
                                       infrastructure::local::AnalysisBackupOptions analysisOptions)
@@ -162,6 +162,9 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // on domain::Track so nothing in the matching or merging can
         // reach for it.
         const auto stickLabels = store.stickLabelsByTrackId();
+        // Whose values a backup would replace (#460). For what the page
+        // says and Select All leaves, not for the merging either.
+        const domain::KnownOrigins origins{strongId.toStdString(), store.valueOriginsBySourceId()};
         progress.finish();
         result.storedTrackCount = static_cast<int>(storedTracks.size());
 
@@ -174,8 +177,8 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // consults it only where nothing else separates two copies, but
         // where it does the answer turns on it, so it is read from the
         // files rather than assumed.
-        result.plan =
-            domain::planMetadataBackup(stickTracks, storedTracks, catalogsLastModified(libraryPath.toStdString()));
+        result.plan = domain::planMetadataBackup(stickTracks, storedTracks,
+                                                 catalogsLastModified(libraryPath.toStdString()), origins);
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
@@ -267,7 +270,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
 // itself. The result carries the bar for the re-read to continue.
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
                                        std::vector<domain::Track> analysisScope, QString libraryPath, QString libraryId, QString stickLabel,
-                                       infrastructure::local::AnalysisBackupOptions analysisOptions,
+                                       QString strongId, infrastructure::local::AnalysisBackupOptions analysisOptions,
                                        bool analysesOfScope, std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
 {
@@ -293,6 +296,7 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         source.stickRoot = pathFromQString(libraryPath).parent_path();
         source.libraryId = libraryId.toStdString();
         source.stickLabel = stickLabel.toStdString();
+        source.strongId = strongId.toStdString();
         // Read from the files, not from the rows: the merge rule's last
         // step needs to know whether this stick has been worked on since
         // an entry was stored, and a catalog's mtime is the only date a
@@ -951,10 +955,11 @@ void MetadataBackupController::launchScan(std::optional<ContinuedBar> continuing
     // list for the stick the page left can never land under this one.
     auto reporter = makeReporter(m_scan.speaksForNext());
     const QString stickRoot = stickRootOf(libraryPath);
+    m_sourceStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(stickRoot);
     m_scan.start(
         libraryPath, stickRoot,
-        [libraryPath, reporter, continuing, analysisOptions = stickAnalysisOptions()](application::CancellationToken cancel) {
-            return runScanTask(libraryPath, reporter, cancel, continuing, analysisOptions);
+        [libraryPath, strongId = m_sourceStrongId, reporter, continuing, analysisOptions = stickAnalysisOptions()](application::CancellationToken cancel) {
+            return runScanTask(libraryPath, strongId, reporter, cancel, continuing, analysisOptions);
         },
         {
             [this](MetadataBackupScanResult &&result) { onScanFinished(std::move(result)); },
@@ -994,6 +999,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_unreadCuesNote.clear();
     m_sourceLibraryPath.clear();
     m_sourceLibraryId.clear();
+    m_sourceStrongId.clear();
     m_sourceStickLabel.clear();
     m_playlist.clear();
     m_playlistNames.clear();
@@ -1231,10 +1237,21 @@ void MetadataBackupController::toggleStagedForAdd(int row)
 
 void MetadataBackupController::stageAllForAdd()
 {
-    m_proposalModel.stageAll();
+    const int left = m_proposalModel.stageAll();
     m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
     m_analysesUnstagedByHand = false;
     emit selectionChanged();
+    if (left > 0) {
+        emit actionFeedback(left == 1
+                                ? QStringLiteral("1 track was left as it is: backing it up would replace cues, a "
+                                                 "rating or a comment in the backup that may come from another stick. "
+                                                 "Tick it by hand to back it up.")
+                                : QStringLiteral("%1 tracks were left as they are: backing them up would replace cues, "
+                                                 "ratings or comments in the backup that may come from another stick. "
+                                                 "Tick them by hand to back them up.")
+                                      .arg(left),
+                            false);
+    }
 }
 
 void MetadataBackupController::unstageAllForAdd()
@@ -1344,14 +1361,14 @@ void MetadataBackupController::beginSave()
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
         [keepAwake, readMark = m_storeReadMark, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
-         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
-         scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
+         libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, strongId = m_sourceStrongId,
+         analysisOptions = stickAnalysisOptions(), scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
             }
             return runStoreTask(tracks, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
-                                analysisOptions, scopeAnalyses, reporter, cancel);
+                                strongId, analysisOptions, scopeAnalyses, reporter, cancel);
         }));
 }
 

@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/library_file_name.hpp"
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/junk_cue.hpp"
@@ -191,6 +192,64 @@ bool addTables(sqlite3 *db, const std::string &sql)
         }
     }
     return readOnly;
+}
+
+// Which stick each value of a row was taken from (#460), beside field_dates
+// and by the same rule: it holds only while the row has the authored_at it was
+// written beside. Empty is not known.
+constexpr const char *FieldSourcesTable = R"sql(
+    CREATE TABLE IF NOT EXISTS field_sources (
+        track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        authored_at TEXT NOT NULL,
+        cues_from TEXT NOT NULL,
+        engine_cues_from TEXT NOT NULL,
+        rating_from TEXT NOT NULL,
+        comment_from TEXT NOT NULL,
+        play_count_from TEXT NOT NULL
+    );
+        )sql";
+
+// Fills the table of a store that comes without it, with what its rows can
+// prove. Once, as it is made: later a second stick's rows look the same as
+// those of one the store has always had.
+//
+// - A store that has only ever seen one stick has every value from it. Its
+//   rows all name that stick, and so do the analyses and cue records kept by
+//   stick. A stick before it leaves no trace where this one has since stored
+//   every row again. That is let pass: this one is then its successor, and
+//   its value was weighed against each of the other's.
+// - Otherwise a row stored once has every value from the stick it names; one
+//   stored again names the last stick, whichever its values came from.
+//
+// By the library id, never the label, and only one that is a stick's alone.
+void fillFieldSources(sqlite3 *db)
+{
+    std::set<std::string> sticks;
+    const auto collect = [&](const char *sql) {
+        Stmt named(db, sql);
+        while (named.step()) {
+            sticks.insert(named.columnText(0));
+        }
+    };
+    // With '' for a row that names none; an analysis without one is only
+    // from before they were kept by stick.
+    collect("SELECT DISTINCT coalesce(library_id, '') FROM tracks");
+    for (const char *table : {"analyses", "cue_origins"}) {
+        if (hasColumn(db, table, "stick")) {
+            collect(("SELECT DISTINCT stick FROM " + std::string(table) + " WHERE stick <> ''").c_str());
+        }
+    }
+    const bool onlyOne = sticks.size() == 1;
+    for (const std::string &stick : sticks) {
+        if (stick.empty() || application::isLabelKeyedLibraryId(stick)) {
+            continue;
+        }
+        Stmt fill(db, "INSERT OR IGNORE INTO field_sources SELECT id, authored_at, library_id, library_id, library_id, "
+                      "library_id, library_id FROM tracks WHERE library_id = ? AND (? OR first_seen = updated_at)");
+        fill.bind(1, stick);
+        fill.bind(2, onlyOne ? 1 : 0);
+        fill.run();
+    }
 }
 
 // How a track is spelled for display once it is off the stick.
@@ -889,6 +948,23 @@ void MetadataStore::openAndMigrate()
             readOnly |= addTables(m_db, sql);
         }
     }
+    // Made and filled in one, or the next open would find it made and empty.
+    // A store that cannot be written has none, and knows of no value where it
+    // came from.
+    if (!hasColumn(m_db, "field_sources", "authored_at")) {
+        exec(m_db, "BEGIN");
+        try {
+            if (addTables(m_db, FieldSourcesTable)) {
+                readOnly = true;
+            } else {
+                fillFieldSources(m_db);
+            }
+            exec(m_db, "COMMIT");
+        } catch (...) {
+            sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+            throw;
+        }
+    }
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_match_key ON tracks(match_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_fallback_key ON tracks(fallback_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS cues_by_track ON cues(track_id);");
@@ -1470,6 +1546,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             insert.bind(21, authoredNow);
             insert.run();
             id = sqlite3_last_insert_rowid(m_db);
+            keepValueOrigins(id, authoredNow, domain::ValueOrigins::all(source.strongId));
             summary.tracksAdded++;
         }
 
@@ -1583,6 +1660,12 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                          writePlayCount ? takenAt : dates.playCount};
                 const std::int64_t newest = std::max(takenAt, storedModifiedAt);
                 const std::string authored = isoTimestampFromEpoch(newest);
+                // Whose each value is (#460): read before the row's
+                // authored_at moves, which is what it holds by.
+                domain::ValueOrigins from = valueOriginsFor(id);
+                from = {writeCues ? source.strongId : from.cues, writeEngineCues ? source.strongId : from.engineCues,
+                        writeRating ? source.strongId : from.rating, writeComment ? source.strongId : from.comment,
+                        writePlayCount ? source.strongId : from.playCount};
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
                 set.bind(1, authored);
                 set.bindInt64(2, id);
@@ -1601,6 +1684,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                     }
                     keep.run();
                 }
+                keepValueOrigins(id, authored, from);
             }
         }
 
@@ -1752,6 +1836,50 @@ std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t tra
         return std::nullopt;
     }
     return domain::StoredDates{kept.columnInt64(0), kept.columnInt64(1), kept.columnInt64(2), kept.columnInt64(3), kept.columnInt64(4)};
+}
+
+domain::ValueOrigins MetadataStore::valueOriginsFor(std::int64_t trackId)
+{
+    Stmt kept(m_db, "SELECT k.cues_from, k.engine_cues_from, k.rating_from, k.comment_from, k.play_count_from "
+                    "FROM field_sources k JOIN tracks t ON t.id = k.track_id "
+                    "WHERE k.track_id = ? AND k.authored_at = t.authored_at");
+    kept.bindInt64(1, trackId);
+    if (!kept.step()) {
+        return {};
+    }
+    return {kept.columnText(0), kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4)};
+}
+
+std::map<std::string, domain::ValueOrigins> MetadataStore::valueOriginsBySourceId()
+{
+    std::map<std::string, domain::ValueOrigins> origins;
+    Stmt kept(m_db, "SELECT k.track_id, k.cues_from, k.engine_cues_from, k.rating_from, k.comment_from, k.play_count_from "
+                    "FROM field_sources k JOIN tracks t ON t.id = k.track_id WHERE k.authored_at = t.authored_at");
+    while (kept.step()) {
+        origins.emplace(std::to_string(kept.columnInt64(0)),
+                        domain::ValueOrigins{kept.columnText(1), kept.columnText(2), kept.columnText(3), kept.columnText(4),
+                                             kept.columnText(5)});
+    }
+    return origins;
+}
+
+void MetadataStore::keepValueOrigins(std::int64_t trackId, const std::string &authoredAt, const domain::ValueOrigins &origins)
+{
+    Stmt clear(m_db, "DELETE FROM field_sources WHERE track_id = ?");
+    clear.bindInt64(1, trackId);
+    clear.run();
+    if (origins == domain::ValueOrigins{}) {
+        return;
+    }
+    Stmt keep(m_db, "INSERT INTO field_sources (track_id, authored_at, cues_from, engine_cues_from, rating_from, "
+                    "comment_from, play_count_from) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    keep.bindInt64(1, trackId);
+    keep.bind(2, authoredAt);
+    int at = 3;
+    for (const std::string &from : {origins.cues, origins.engineCues, origins.rating, origins.comment, origins.playCount}) {
+        keep.bind(at++, from);
+    }
+    keep.run();
 }
 
 void MetadataStore::replaceDatCues(std::int64_t trackId, const std::optional<std::vector<CuePoint>> &cues,

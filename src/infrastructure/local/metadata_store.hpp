@@ -19,6 +19,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/library_reader.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 
@@ -34,6 +35,10 @@ struct MetadataSource
     std::filesystem::path stickRoot;  // to reduce absolute paths to stick-relative ones
     std::string libraryId;            // application::StickIdentity::libraryId()
     std::string stickLabel;           // for display only
+    // application::StickIdentity::strongId(), empty when the stick has none:
+    // what each value taken from it is recorded as coming from. libraryId is
+    // no such thing: without a UUID it is the label and the capacity.
+    std::string strongId;
     // When this stick's catalogs were last written, in seconds since the
     // epoch, 0 when it could not be read. The merge rule's last step
     // needs a date for the incoming side, and a catalog file's mtime is
@@ -211,6 +216,13 @@ public:
         std::string stickLabel;
     };
     std::map<std::int64_t, StickSource> stickSourcesByTrackId();
+
+    // Which stick each value of a row was taken from (#460), by the
+    // Track::sourceId readAll() gives. The two above say where the row was
+    // seen last, which is not where its values came from. A row nothing is
+    // known of is left out. Not on domain::Track either, as no merge rule
+    // may turn on it.
+    std::map<std::string, domain::ValueOrigins> valueOriginsBySourceId();
 
     // Total bytes of copied cover art, for the page that has to say what
     // this feature costs on disk.
@@ -544,6 +556,10 @@ private:
                                            const std::map<std::string, int> &countByFallbackKey);
     // The row's Track::storedDates.
     std::optional<domain::StoredDates> fieldDatesFor(std::int64_t trackId);
+    // As valueOriginsBySourceId(), of one row; all unknown where nothing is kept.
+    domain::ValueOrigins valueOriginsFor(std::int64_t trackId);
+    // Replaces them, for the row as authored at `authoredAt`.
+    void keepValueOrigins(std::int64_t trackId, const std::string &authoredAt, const domain::ValueOrigins &origins);
     // The row's whole cue list replaced by `cues`.
     void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, const std::string &table = "cues");
     // Track::datCues with Track::datCuesFile, or none kept (#377).

@@ -61,6 +61,8 @@ Rectangle {
     property string cueTooltip: ""
     property string cueBadgeLabel: delegate.cueCount + (delegate.cueCount === 1 ? " cue" : " cues")
     property color cueBadgeColor: Theme.good
+    // Off for a track without cues, unless a page's badge says more.
+    property bool cueBadgeShown: delegate.cueCount > 0
     // What hovering the cue badge says; the cue list unless a page has more to say.
     property string cueBadgeTooltip: delegate.cueTooltip
     // What hovering the title says, when a page has something to say about
@@ -410,7 +412,7 @@ Rectangle {
 
             StatusBadge {
                 objectName: "cueBadge"
-                visible: delegate.cueCount > 0
+                visible: delegate.cueBadgeShown
                 label: delegate.cueBadgeLabel
                 badgeColor: delegate.cueBadgeColor
                 // Where the cue list lives now. It used to be visible

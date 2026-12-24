@@ -12,6 +12,7 @@
 
 #include <vector>
 
+#include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
@@ -38,6 +39,73 @@ inline QString metadataDurationText(double seconds)
     }
     const int total = static_cast<int>(seconds + 0.5);
     return QStringLiteral("%1:%2").arg(total / 60).arg(total % 60, 2, 10, QLatin1Char('0'));
+}
+
+// "a", "a and b", "a, b and c".
+inline QString metadataSpokenList(const QStringList &items)
+{
+    if (items.size() <= 1) {
+        return items.join(QString());
+    }
+    return items.mid(0, items.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + items.last();
+}
+
+// "1 cue", "4 cues".
+inline QString metadataCounted(int count, const char *one)
+{
+    return QStringLiteral("%1 %2%3").arg(count).arg(QLatin1String(one), count == 1 ? QString() : QStringLiteral("s"));
+}
+
+// "replaces 1 cue, 4 stars and the comment": what is there now and would go.
+// Empty where nothing goes.
+inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
+{
+    QStringList gone;
+    if (replaced.cues > 0) {
+        gone << metadataCounted(replaced.cues, "cue");
+    }
+    if (replaced.engineCues > 0) {
+        gone << QStringLiteral("%1 of Engine's own cues").arg(replaced.engineCues);
+    }
+    if (replaced.rating) {
+        gone << metadataCounted(*replaced.rating, "star");
+    }
+    if (replaced.playCount) {
+        gone << metadataCounted(*replaced.playCount, "play");
+    }
+    if (!replaced.comment.empty()) {
+        gone << QStringLiteral("the comment");
+    }
+    return gone.isEmpty() ? QString() : QStringLiteral("replaces ") + metadataSpokenList(gone);
+}
+
+// The same as a sentence that starts with `opening`, with the comment's text,
+// which a badge has no room for. `cueCount` is how many cues are there now.
+inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int cueCount, const QString &opening)
+{
+    QStringList gone;
+    if (replaced.cues > 0) {
+        gone << (replaced.cues < cueCount ? QStringLiteral("%1 of its %2 cues").arg(replaced.cues).arg(cueCount)
+                                          : QStringLiteral("its ") + metadataCounted(replaced.cues, "cue"));
+    }
+    if (replaced.engineCues > 0) {
+        gone << QStringLiteral("%1 of Engine's own cues").arg(replaced.engineCues);
+    }
+    if (replaced.rating) {
+        gone << QStringLiteral("its ") + metadataCounted(*replaced.rating, "star");
+    }
+    if (replaced.playCount) {
+        gone << QStringLiteral("its ") + metadataCounted(*replaced.playCount, "play");
+    }
+    if (!replaced.comment.empty()) {
+        gone << QStringLiteral("its comment “%1”").arg(QString::fromStdString(replaced.comment).simplified());
+    }
+    if (gone.isEmpty()) {
+        return {};
+    }
+    // Concatenated: a comment may hold a "%1" of its own.
+    return opening + QStringLiteral(": ") + metadataSpokenList(gone) + QLatin1Char('.')
+        + (replaced.conflict ? QStringLiteral(" Some of that may come from another stick.") : QString());
 }
 
 // Every cue on a line, for the hover tooltip on a row's cue badge. Built

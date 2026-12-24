@@ -108,7 +108,7 @@ int MetadataBackupProposal::cuesAdded() const
 
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
-                                       std::int64_t stickModifiedAt)
+                                       std::int64_t stickModifiedAt, const KnownOrigins &origins)
 {
     MetadataBackupPlan plan;
 
@@ -187,6 +187,16 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesOffered =
             backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs);
         proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt.engineCues, toleranceMs);
+        if (proposal.cuesOffered) {
+            proposal.replaced.cues = cuesGoneFrom(storedCues, stickCues, toleranceMs);
+        }
+        if (proposal.engineCuesOffered) {
+            // One that rekordbox has now as well moves to the shared cues.
+            std::vector<CuePoint> after = split.engine;
+            const std::vector<CuePoint> &shared = proposal.cuesOffered ? stickCues : storedCues;
+            after.insert(after.end(), shared.begin(), shared.end());
+            proposal.replaced.engineCues = cuesGoneFrom(withoutJunkCues(stored->engineCues), after, toleranceMs);
+        }
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }
@@ -201,15 +211,34 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         // ---- rating ----
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
         proposal.ratingOffered = takeIncomingRating(stick.rating, stored->rating, stickModifiedAt, storedAt.rating);
+        if (proposal.ratingOffered && proposal.ratingConflict) {
+            proposal.replaced.rating = stored->rating;
+        }
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
         proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt.comment);
+        if (proposal.commentOffered && proposal.commentConflict) {
+            proposal.replaced.comment = stored->comment;
+        }
 
         // ---- play count ----
         proposal.playCountOffered =
             takeIncomingPlayCount(stick.playCount, stored->playCount, stickModifiedAt, storedAt.playCount);
+        // A count only goes up with playing, so a lower one is another
+        // stick's, and the higher one is lost.
+        if (proposal.playCountOffered && stored->playCount && *stored->playCount > *stick.playCount) {
+            proposal.replaced.playCount = stored->playCount;
+        }
+
+        // ---- whose values go ----
+        const ValueOrigins from = origins.of(stored->sourceId);
+        const ReplacedValues &gone = proposal.replaced;
+        proposal.replaced.conflict = (gone.cues > 0 && !origins.isThisStick(from.cues))
+            || (gone.engineCues > 0 && !origins.isThisStick(from.engineCues))
+            || (gone.rating && !origins.isThisStick(from.rating))
+            || (!gone.comment.empty() && !origins.isThisStick(from.comment));
 
         // ---- playlist membership ----
         // Compared as a set of names, which is what store() writes and
