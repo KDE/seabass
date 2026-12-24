@@ -55,6 +55,10 @@ public:
         // shifted or could not be lined up; empty when they all line up
         // as they are.
         AlignmentNoteRole,
+        // A save left this group's copy alone because the stick had
+        // changed since it was chosen (#425): Stage All Fixable leaves it
+        // out until it is staged on its own.
+        ChangedSinceChosenRole,
     };
 
     explicit ConsolidationPlanListModel(QObject *parent = nullptr);
@@ -87,6 +91,13 @@ public:
     int planCount() const override { return static_cast<int>(m_plans.size()); }
     // A group's identity across rescans: its member track ids, sorted.
     QString planKeyAt(int index) const override;
+    // The group's own key and each of its tracks: a group that gained or
+    // lost a copy is still the one that was chosen.
+    QStringList markKeysAt(int index) const override;
+    bool changedSinceChosen(int index) const override;
+
+protected:
+    void applyChangedMarks() override;
 
 private:
     std::vector<domain::ConsolidationPlan> m_plans;
@@ -177,6 +188,8 @@ public:
 
     // Stage copying the one cued copy's cues onto the rest of the group.
     Q_INVOKABLE void applyOne(int index);
+    // Every fixable group but those changed on the stick since they were
+    // chosen, which are left to applyOne(); the message counts them.
     Q_INVOKABLE void applyAllUnambiguous();
 
     // Manual override for a Conflict group: stages copying sourceTrackId's

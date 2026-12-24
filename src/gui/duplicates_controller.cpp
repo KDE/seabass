@@ -270,6 +270,8 @@ QVariant ConsolidationPlanListModel::data(const QModelIndex &index, int role) co
         return row < m_stagedDescriptions.size() ? m_stagedDescriptions[row] : QString();
     case AlignmentNoteRole:
         return alignmentNote(plan.group);
+    case ChangedSinceChosenRole:
+        return changedSinceChosen(index.row());
     default:
         return {};
     }
@@ -287,6 +289,7 @@ QHash<int, QByteArray> ConsolidationPlanListModel::roleNames() const
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
         {AlignmentNoteRole, "alignmentNote"},
+        {ChangedSinceChosenRole, "changedSinceChosen"},
     };
 }
 
@@ -325,7 +328,8 @@ void ConsolidationPlanListModel::setStaged(int index, bool staged, const QString
         return;
     }
     m_stagedDescriptions[static_cast<size_t>(index)] = staged ? description : QString();
-    emit dataChanged(this->index(index), this->index(index), {StagedRole, StagedDescriptionRole});
+    emit dataChanged(this->index(index), this->index(index),
+                     {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
 }
 
 void ConsolidationPlanListModel::clearStaged()
@@ -476,6 +480,33 @@ QString ConsolidationPlanListModel::planKeyAt(int index) const
     }
     ids.sort();
     return ids.join('+');
+}
+
+QStringList ConsolidationPlanListModel::markKeysAt(int index) const
+{
+    if (index < 0 || static_cast<size_t>(index) >= m_plans.size()) {
+        return {};
+    }
+    // Each with its library: the ids of two libraries are the same numbers.
+    QStringList keys{planKeyAt(index)};
+    for (const auto &t : m_plans[static_cast<size_t>(index)].group.tracks) {
+        keys << QString::fromStdString(t.format + ":" + t.sourceId);
+    }
+    return keys;
+}
+
+bool ConsolidationPlanListModel::changedSinceChosen(int index) const
+{
+    return index >= 0 && static_cast<size_t>(index) < m_stagedDescriptions.size()
+        && m_stagedDescriptions[static_cast<size_t>(index)].isEmpty() && StagedPlanModel::changedSinceChosen(index);
+}
+
+void ConsolidationPlanListModel::applyChangedMarks()
+{
+    // No tick here to take away: Stage All Fixable asks for the mark.
+    if (!m_plans.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_plans.size()) - 1), {ChangedSinceChosenRole});
+    }
 }
 
 // The base wires the session's state and staged-change signals; the only
@@ -702,8 +733,13 @@ void DuplicatesController::applyAllUnambiguous()
     setStatusMessage({});
     const auto &plans = m_model.plans();
     int staged = 0;
+    int leftOut = 0;
     for (size_t i = 0; i < plans.size(); ++i) {
         if (plans[i].kind == ConsolidationPlan::Kind::Unambiguous) {
+            if (m_model.changedSinceChosen(static_cast<int>(i))) {
+                ++leftOut;
+                continue;
+            }
             stageCopy(static_cast<int>(i), {*plans[i].source, plans[i].targets, plans[i].targetShiftMs});
             staged++;
             if (session() && !session()->lockHeld()) {
@@ -711,9 +747,18 @@ void DuplicatesController::applyAllUnambiguous()
             }
         }
     }
+    const QString left = leftOut == 0 ? QString()
+        : leftOut == 1
+        ? QStringLiteral("1 group changed on the stick since you chose it. Look at it, then stage it on its own.")
+        : QStringLiteral("%1 groups changed on the stick since you chose them. Look at them, then stage each on its "
+                         "own.")
+              .arg(leftOut);
     if (staged > 0) {
         setStagedStatusMessage(
-            QStringLiteral("Staged %1 group(s). Press Save to copy the cues onto the stick.").arg(staged));
+            QStringLiteral("Staged %1 group(s). Press Save to copy the cues onto the stick.").arg(staged)
+            + (left.isEmpty() ? QString() : QStringLiteral(" ") + left));
+    } else if (!left.isEmpty()) {
+        setStatusMessage(left);
     }
 }
 
