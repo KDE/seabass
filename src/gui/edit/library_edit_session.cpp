@@ -987,6 +987,7 @@ void LibraryEditSession::beginSave()
         m_savingHalf = SaveHalf::First;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
+        m_firstHalfChangedSinceStagedIds.clear();
         m_firstHalfFoundDoneIds.clear();
         m_firstHalfReorderedIds.clear();
         // Each half's share of the one bar by its units, one more each for
@@ -2081,6 +2082,7 @@ void LibraryEditSession::onSaveFinished()
     };
     QStringList appliedToTell = result.appliedIds;
     QStringList skippedIds = result.skippedIds;
+    QStringList changedSinceStagedIds = result.changedSinceStagedIds;
 
     if (m_savingHalf == SaveHalf::First) {
         // The tree edits run only over the other edits all saved: they name
@@ -2091,11 +2093,13 @@ void LibraryEditSession::onSaveFinished()
         if (finished && !stopped && !otherEditsLeft) {
             m_firstHalfSummary = summary;
             m_firstHalfSkippedIds = skippedIds;
+            m_firstHalfChangedSinceStagedIds = changedSinceStagedIds;
             m_firstHalfFoundDoneIds = foundDoneIds;
             m_firstHalfReorderedIds = reorderedIds;
             // Asked by whoever hears of these now (changeApplied): this
             // half's, until the whole click is in.
             m_lastSkippedIds = skippedIds;
+            m_lastChangedSinceStagedIds = changedSinceStagedIds;
             m_lastFoundDoneIds = foundDoneIds;
             m_lastReorderedIds = reorderedIds;
             for (const QString &id : std::as_const(appliedToTell)) {
@@ -2125,6 +2129,7 @@ void LibraryEditSession::onSaveFinished()
                 addTreeEditsNotTriedNote(summary, TreeEditsNotTried::Cancelled);
                 m_firstHalfSummary.clear();
                 m_firstHalfSkippedIds.clear();
+                m_firstHalfChangedSinceStagedIds.clear();
                 m_firstHalfFoundDoneIds.clear();
                 m_firstHalfReorderedIds.clear();
                 m_savingHalf = SaveHalf::None;
@@ -2141,6 +2146,7 @@ void LibraryEditSession::onSaveFinished()
                            {"alreadyDone", 0}, {"reordered", 0},       {"cancelled", false},
                            {"error", refusal}, {"rolledBack", false}};
                 skippedIds.clear();
+                changedSinceStagedIds.clear();
                 foundDoneIds.clear();
                 reorderedIds.clear();
             }
@@ -2170,10 +2176,12 @@ void LibraryEditSession::onSaveFinished()
     if (m_savingHalf == SaveHalf::Second) {
         summary = bothHalvesSummary(m_firstHalfSummary, summary);
         skippedIds = m_firstHalfSkippedIds + skippedIds;
+        changedSinceStagedIds = m_firstHalfChangedSinceStagedIds + changedSinceStagedIds;
         foundDoneIds = m_firstHalfFoundDoneIds + foundDoneIds;
         reorderedIds = m_firstHalfReorderedIds + reorderedIds;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
+        m_firstHalfChangedSinceStagedIds.clear();
         m_firstHalfFoundDoneIds.clear();
         m_firstHalfReorderedIds.clear();
     }
@@ -2285,6 +2293,7 @@ void LibraryEditSession::onSaveFinished()
     m_sourceReads.reset();
     setWriting(false);
     m_lastSkippedIds = skippedIds;
+    m_lastChangedSinceStagedIds = changedSinceStagedIds;
     m_lastFoundDoneIds = foundDoneIds;
     m_lastReorderedIds = reorderedIds;
     for (const QString &id : std::as_const(appliedToTell)) {
@@ -2666,6 +2675,7 @@ void LibraryEditSession::endCarryOn(const QString &error, bool cancelled, bool r
     m_sourceReads.reset();
     setWriting(false);
     m_lastSkippedIds.clear();
+    m_lastChangedSinceStagedIds.clear();
     m_lastFoundDoneIds.clear();
     m_lastReorderedIds.clear();
     emit pendingChanged();

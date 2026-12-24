@@ -693,6 +693,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (outcome.leftAlone) {
             result.leftAloneIds << change->id();
         }
+        if (outcome.skipped && outcome.reason == LeftAloneReason::ChangedSinceStaged) {
+            result.changedSinceStagedIds << change->id();
+        }
         ctx.progress().tick(itemsTick(++done));
     }
 
@@ -775,6 +778,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.skippedIds.clear();
         result.leftAloneIds.clear();
         result.damagedRowIds.clear();
+        result.changedSinceStagedIds.clear();
     }
     // Only when nothing actually failed: a warning saying "the changes are
     // applied, do not save again" beside an error that clears appliedIds
@@ -846,6 +850,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.skippedIds.clear();
         result.leftAloneIds.clear();
         result.damagedRowIds.clear();
+        result.changedSinceStagedIds.clear();
         if (result.error.isEmpty()) {
             result.error = *finish.error;
         }

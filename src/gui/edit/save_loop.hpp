@@ -67,6 +67,10 @@ struct SaveLoopResult
     // for what the summary says of them: neither did the stick change
     // after the scan, nor was Sync unsure.
     QStringList damagedRowIds;
+    // The part of skippedIds not written because the stick held something
+    // else than they were chosen on (LeftAloneReason::ChangedSinceStaged):
+    // their page can offer them again. Never one of damagedRowIds.
+    QStringList changedSinceStagedIds;
     // The change that failed, if any (it and everything after it stay
     // pending). When writing the rows the changes before had held for
     // export.pdb failed (SaveContext::landHeldWrites()), the last of those

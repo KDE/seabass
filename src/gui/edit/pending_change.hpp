@@ -57,6 +57,17 @@ struct RekordboxWrite
     std::optional<std::string> comment;
 };
 
+// Why a change was skipped or left alone, as far as the page it was chosen
+// on does something about it (#425).
+enum class LeftAloneReason {
+    // Nothing the page can offer again by itself: damaged, unreadable or
+    // gone, or nothing left to do.
+    Other,
+    // What it was chosen on holds something else on the stick now, and
+    // that was read: the page can show it and offer the change again.
+    ChangedSinceStaged,
+};
+
 struct ChangeOutcome
 {
     bool ok = false;
@@ -79,10 +90,18 @@ struct ChangeOutcome
     // staged, and the save ends as one cancelled just before it. Only for a
     // change no part of whose unit has landed (SaveContext::unitBegun()).
     bool cancelled = false;
+    // Of a skipped or left-alone one (SaveLoopResult::changedSinceStagedIds).
+    LeftAloneReason reason = LeftAloneReason::Other;
 
     static ChangeOutcome success() { return {true, {}, false, false, false}; }
-    static ChangeOutcome skip() { return {true, {}, true, false, false}; }
-    static ChangeOutcome leaveAlone() { return {true, {}, true, true, false}; }
+    static ChangeOutcome skip(LeftAloneReason reason = LeftAloneReason::Other)
+    {
+        return {true, {}, true, false, false, reason};
+    }
+    static ChangeOutcome leaveAlone(LeftAloneReason reason = LeftAloneReason::Other)
+    {
+        return {true, {}, true, true, false, reason};
+    }
     static ChangeOutcome failure(QString error) { return {false, std::move(error), false, false, false}; }
     static ChangeOutcome cancel() { return {true, {}, false, false, true}; }
 };

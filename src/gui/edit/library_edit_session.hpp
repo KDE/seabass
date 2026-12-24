@@ -314,6 +314,10 @@ public:
     // they are off the pending list, so a page that shows what was
     // written asks this first.
     QStringList lastSkippedIds() const { return m_lastSkippedIds; }
+    // Of those, the ones not written because the stick held something else
+    // than they were chosen on (LeftAloneReason::ChangedSinceStaged): the
+    // page can offer them again from a fresh read.
+    QStringList lastChangedSinceStagedIds() const { return m_lastChangedSinceStagedIds; }
     // Of those, the ones whose change found what it was for there already
     // (PendingChange::foundDone): a page saying what the save did tells
     // them apart from the skips (#410: "Already in ..., nothing added").
@@ -482,6 +486,7 @@ private:
     QFutureWatcher<infrastructure::backup::StickSpace> m_stickSpaceWatcher;
     std::vector<std::shared_ptr<PendingChange>> m_changes;
     QStringList m_lastSkippedIds;
+    QStringList m_lastChangedSinceStagedIds;
     QStringList m_lastFoundDoneIds;
     QStringList m_lastReorderedIds;
     std::vector<UndoableBackup> m_lastBackups;
@@ -606,6 +611,7 @@ private:
     // The first half's summary and skipped ids while the second runs.
     QVariantMap m_firstHalfSummary;
     QStringList m_firstHalfSkippedIds;
+    QStringList m_firstHalfChangedSinceStagedIds;
     QStringList m_firstHalfFoundDoneIds;
     QStringList m_firstHalfReorderedIds;
     // One bar for both halves (#58): each half's own count is drawn into
