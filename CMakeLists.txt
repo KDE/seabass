@@ -1677,6 +1677,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/remove_unused_files_change.cpp
         src/gui/edit/changes/track_field_edit_change.hpp
         src/gui/edit/changes/track_field_edit_change.cpp
+        src/gui/edit/changes/cue_pad_change.hpp
+        src/gui/edit/changes/cue_pad_change.cpp
         src/gui/edit/changes/track_rows.hpp
         src/gui/edit/changes/track_rows.cpp
         src/gui/edit/changes/level_cue_table_change.cpp
