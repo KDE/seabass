@@ -5296,6 +5296,39 @@ if(TARGET seabass_edit)
         set_tests_properties(rekordbox_export_sync_controller_test PROPERTIES TIMEOUT 1200)
     endif()
 
+    # The monkey test, stage 1: seeded random steps on a scratch copy of
+    # the two-catalog fixture (playlist edits saved through the session,
+    # Sync with its default ticks, a player change and a rekordbox change
+    # made with Seabass's own writers, a new session, a look). Every
+    # catalog is read around each step and checked against what the step
+    # may touch; a failure is shrunk and printed as a replay line. The
+    # default run is 3 seeds of 25 steps, about two minutes; set
+    # SEABASS_MONKEY_SEEDS and SEABASS_MONKEY_STEPS for a longer one.
+    add_executable(monkey_test
+        src/gui/rekordbox_export_sync_controller.hpp
+        src/gui/rekordbox_export_sync_controller.cpp
+        src/gui/rekordbox_export_sync_list_model.hpp
+        src/gui/rekordbox_export_sync_list_model.cpp
+        src/gui/staged_cue_edit_controller.hpp
+        src/gui/staged_cue_edit_controller.cpp
+        src/gui/sync_plan_list_model.hpp
+        src/gui/sync_plan_list_model.cpp
+        tests/monkey_test.cpp
+    )
+    target_include_directories(monkey_test PRIVATE src tests)
+    target_link_libraries(monkey_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Gui
+        Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME monkey_test COMMAND monkey_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(monkey_test PROPERTIES LABELS "integration;monkey"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        set_tests_properties(monkey_test PROPERTIES TIMEOUT 2400)
+    else()
+        # A shrink after a failure replays up to 40 times.
+        set_tests_properties(monkey_test PROPERTIES TIMEOUT 1200)
+    endif()
+
     # Metadata Backup's beat grids and waveforms through its controller
     # (#149): every stored track on the stick, not only the ones stored, a
     # Save offered when only analyses changed, and how long the GUI path
