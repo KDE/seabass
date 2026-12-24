@@ -692,6 +692,13 @@ int main(int argc, char **argv)
                 check(!model->changedSinceChosen(1 - unreadIndex), "11: and unticked it is a track like any other");
                 model->markChangedSinceChosen(0);
                 model->markChangedSinceChosen(1);
+                // Told as an undo and a discard tell it: neither takes a
+                // mark, as the change was on the stick before the save.
+                emit session->changeApplied(QStringLiteral("undo:last-save"));
+                emit session->pendingChanged();
+                check(model->changedSinceChosen(0) && model->changedSinceChosen(1), "11: an undo leaves the marks");
+                emit session->changesDiscarded();
+                check(model->changedSinceChosen(0) && model->changedSinceChosen(1), "11: a discard leaves the marks");
                 said.clear();
                 controller.stageAll();
                 check(said == QStringList{QStringLiteral("2 tracks changed on the stick since you chose them. Look at them, "

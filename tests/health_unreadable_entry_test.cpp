@@ -312,6 +312,21 @@ int main(int argc, char **argv)
               "one is marked, and not counted among those to stage: "
                   + std::to_string(health.changedRepairableCount()) + ", " + std::to_string(health.unstagedRepairableCount()));
 
+        // Undo Last Save goes back to just before the save, when the change
+        // was there already. Told as an undo tells it: this save wrote nothing.
+        emit session->changeApplied(QStringLiteral("undo:last-save"));
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the page is done");
+        check(static_cast<int>(repairable().size()) == all && health.changedRepairableCount() == 1,
+              "an undo leaves the mark: " + std::to_string(health.changedRepairableCount()));
+
+        // Nor does a discard take it.
+        health.repairAll();
+        check(health.unstagedRepairableCount() == 0, "the others are staged: " + std::to_string(session->pendingCount()));
+        session->discard();
+        check(health.changedRepairableCount() == 1 && health.unstagedRepairableCount() == all - 1,
+              "a discard leaves the mark: " + std::to_string(health.changedRepairableCount()) + ", "
+                  + std::to_string(health.unstagedRepairableCount()));
+
         health.repairAll();
         int left = -1;
         int staged = 0;

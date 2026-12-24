@@ -26,7 +26,7 @@
 //           alone stays listed
 //   marked  a track left alone because the DJ set a cue on it meanwhile
 //           is listed again and marked; Select All leaves it out until it
-//           is ticked on its own (#425)
+//           is ticked on its own (#425), after a discard and an undo too
 //   playlist narrows the list only: Select All, Select None and the save
 //           take in what it does not show//
 // usage: cue_alignment_placement_test FIXTURE_DIR CASE
@@ -237,6 +237,17 @@ void testPlace()
     p = firstPoint(c, key);
     check(!p.value(QStringLiteral("placed")).toBool() && p.value(QStringLiteral("targetMs")).toDouble() < 0,
           "the cue is as listed");
+}
+
+void undoAndWait(const Stick &stick)
+{
+    LibraryEditSession *session = sessionOf(stick);
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->undoLastSave();
+    check(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }), "the undo finished");
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    check(summary.value(QStringLiteral("error")).toString().isEmpty(),
+          "undone without error: " + summary.value(QStringLiteral("error")).toString().toStdString());
 }
 
 void saveAndWait(const Stick &stick, int written = 2)
@@ -451,6 +462,31 @@ void testMarked()
     c.tickAll(true);
     check(c.stagedCount() == 2 && !rowMap(c, key).value(QStringLiteral("staged")).toBool(), "and leaves the marked one");
     check(marked(key), "which keeps its mark");
+
+    // Discarded, the mark is still there, and Select All leaves it again.
+    sessionOf(stick)->discard();
+    check(c.stagedCount() == 0 && marked(key) && c.tickableCount() == 2, "a discard leaves the mark");
+    c.tickAll(true);
+    check(c.stagedCount() == 2 && marked(key), "and Select All the marked one after it");
+
+    // The others saved and that undone: the stick is as it was before that
+    // save, with the DJ's hot cue on it.
+    int points = 0;
+    for (int i = 0; i < c.tracks()->count(); ++i) {
+        const QVariantMap row = c.tracks()->get(i);
+        points += row.value(QStringLiteral("staged")).toBool() ? row.value(QStringLiteral("offCount")).toInt() : 0;
+    }
+    saveAndWait(stick, points);
+    waitIdle(c);
+    check(rowOf(c, key) >= 0 && marked(key), "still marked after a save of the others");
+    undoAndWait(stick);
+    waitIdle(c);
+    check(rowOf(c, key) >= 0 && marked(key), "an undo leaves the mark");
+    check(c.tickableCount() == 2 && c.stagedCount() == 0, "Select All has the two others again");
+    c.tickAll(true);
+    check(c.stagedCount() == 2 && !rowMap(c, key).value(QStringLiteral("staged")).toBool(),
+          "and leaves the marked one after the undo");
+
     c.setTicked(rowOf(c, key), true);
     check(c.stagedCount() == 3 && !marked(key) && c.tickableCount() == 3, "ticked on its own, it is chosen again");
     sessionOf(stick)->discard();

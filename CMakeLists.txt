@@ -5968,8 +5968,8 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(cue_offset_repair_test PRIVATE seabass_taglib)
     endif()
-    foreach(_cue_offset_case classify repair unknown player loops order marked handles mixed pairing sync origins
-            origins-left-alone origins-refused origins-undo origins-shift)
+    foreach(_cue_offset_case classify repair unknown player loops order marked marked-undo handles mixed pairing sync
+            origins origins-left-alone origins-refused origins-undo origins-shift)
         add_test(NAME cue_offset_repair_${_cue_offset_case}_test COMMAND cue_offset_repair_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cue_offset_case})
         set_tests_properties(cue_offset_repair_${_cue_offset_case}_test PROPERTIES LABELS "integration"

@@ -1278,19 +1278,26 @@ void changedGroupMarked(const fs::path &scratch)
     if (model->included(0)) {
         fail(what + ": Select All ticked it");
     }
+    // Undo Last Save goes back to just before the save, when the change was
+    // there already. Told as an undo tells it: this save wrote nothing.
+    emit session->changeApplied(QStringLiteral("undo:last-save"));
+    waitIdle(controller);
+    if (model->plans().size() != 1 || !model->changedSinceChosen(0) || model->included(0)) {
+        fail(what + ": after an undo it is not marked any more, or ticked");
+    }
     controller.setIncluded(0, true);
     if (!model->included(0) || model->changedSinceChosen(0) || controller.changedSinceChosenCount() != 0) {
         fail(what + ": ticked on its own, it is not chosen again");
     }
-    // Discarded, nothing is left of what was chosen, the marks included.
+    // A mark stays through a discard, and the group is not ticked under it.
     controller.apply();
     if (session->pendingCount() == 0) {
         fail(what + ": it could not be staged again: " + controller.errorMessage().toStdString());
     }
     model->markChangedSinceChosen(model->markKeysAt(0));
     session->discard();
-    if (model->changedSinceChosen(0)) {
-        fail(what + ": still marked after a discard");
+    if (!model->changedSinceChosen(0) || model->included(0)) {
+        fail(what + ": after a discard it is not marked any more, or ticked");
     }
     std::cout << what << " is listed again, marked and not ticked OK\n";
 }

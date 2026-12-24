@@ -191,10 +191,11 @@ void matchDuplicateCues(const fs::path &fixture)
     controller.applyOne(1);
     check(controller.stagedCount() == 2 && !model->changedSinceChosen(1), "Match: staged on its own, it is chosen again");
 
-    // Discarded, nothing is marked any more.
+    // A mark stays through a discard: the stick is as it was.
     model->markChangedSinceChosen(model->markKeysAt(1));
     session->discard();
-    check(controller.stagedCount() == 0 && !model->changedSinceChosen(1), "Match: a discard clears it");
+    check(controller.stagedCount() == 0 && model->changedSinceChosen(1) && !model->changedSinceChosen(0),
+          "Match: a discard leaves the mark");
 
     // Nothing but marked groups: still said, not silently nothing.
     model->markChangedSinceChosen(model->markKeysAt(0) + model->markKeysAt(1));
