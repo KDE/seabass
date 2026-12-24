@@ -5,6 +5,7 @@
 // A file is what duplicates; a catalog row is one catalog's record of
 // one. Everything here is a case where confusing the two would have made
 // a real stick's cleanup wrong.
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -492,6 +493,48 @@ int main()
             assert(files.size() == 2 && files[0].spellingUnsure && files[1].spellingUnsure);
             std::cout << "paths that cannot be looked at stay apart, unsure OK\n";
         }
+        std::filesystem::remove_all(folder);
+    }
+
+    // A disk that folds case, holding two names the composed form of an accent
+    // tells apart: a third spelling, listed by neither, gets "same" from both
+    // (#434). The answers are given here, as no test disk gives them; the
+    // files are there to be looked at.
+    {
+        const auto folder = testing::scratchRoot() / "seabass_collapse_third";
+        std::filesystem::remove_all(folder);
+        std::filesystem::create_directories(folder);
+        std::vector<std::string> paths;
+        for (const char *name : {"a.mp3", "A.mp3", "a.MP3"}) {
+            std::ofstream(folder / name) << 'a';
+            paths.push_back(pathToUtf8(folder / name));
+        }
+        const std::string &one = paths[0];
+        const std::string &two = paths[1];
+        const std::string &third = paths[2];
+        const application::SameFile answers = [&](const std::string &a, const std::string &b) {
+            return std::optional<bool>(a == third || b == third);
+        };
+
+        for (const auto &order : {std::vector<std::string>{one, two, third}, std::vector<std::string>{third, one, two},
+                                  std::vector<std::string>{one, third, two}}) {
+            const auto files = application::collapseCatalogRows({row("rekordbox", "11", order[0], "Sorry", 200.0, 256),
+                                                                 row("onelibrary", "33", order[1], "Sorry", 200.0, 256),
+                                                                 row("engine", "22", order[2], "Sorry", 200.0, 0)},
+                                                                answers);
+            // The two names stay two, and no file they could be is sure. Asked
+            // last, the third spelling stands alone; else it is in the first
+            // file.
+            assert(files.size() == (order.back() == third ? 3 : 2));
+            assert(std::all_of(files.begin(), files.end(), [](const Track &f) { return f.spellingUnsure; }));
+        }
+        std::cout << "a spelling taken for two files is unsure, in any order OK\n";
+
+        assert(!application::spellingNamed({one, two}, third, answers));
+        assert(application::spellingNamed({one, two}, third, [&](const std::string &a, const std::string &) {
+                   return std::optional<bool>(a == two);
+               }) == std::optional<std::size_t>(1));
+        std::cout << "a path taken for two files names neither OK\n";
         std::filesystem::remove_all(folder);
     }
 

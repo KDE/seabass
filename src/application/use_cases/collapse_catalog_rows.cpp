@@ -110,13 +110,22 @@ struct SpelledFile
     bool missing = false;  // opens nothing, and goes with a file that opens
 };
 
+SameFile orAskTheStick(const SameFile &same, infrastructure::paths::FolderNames &folders)
+{
+    if (same) {
+        return same;
+    }
+    return [&folders](const std::string &a, const std::string &b) {
+        return infrastructure::paths::sameFileOnStick(a, b, folders);
+    };
+}
+
 // The key ignores letter case and the composed form of accents, so a
 // case-sensitive or exFAT stick can hold two files under one key (#432).
-std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings,
-                                        infrastructure::paths::FolderNames &folders)
+std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spellings, const SameFile &sameFile)
 {
     std::vector<SpelledFile> told(spellings.size());
-    std::vector<std::size_t> opening;  // one spelling for each file that opens
+    std::vector<std::vector<std::size_t>> opening;  // the spellings of each file that opens
     std::vector<std::size_t> opensNothing;
     bool unlooked = false;
     std::size_t files = 0;
@@ -137,19 +146,34 @@ std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spelling
             continue;
         }
         bool unsure = false;
-        const auto same = std::find_if(opening.begin(), opening.end(), [&](std::size_t other) {
-            const auto answer = infrastructure::paths::sameFileOnStick(spellings[other], spellings[i], folders);
-            if (!answer) {
-                unsure = true;
-                told[other].unsure = true;
+        std::vector<std::vector<std::size_t> *> taken;  // the files a spelling of which is this one
+        bool apart = false;  // and another spelling of such a file is not
+        for (std::vector<std::size_t> &file : opening) {
+            bool yes = false;
+            bool no = false;
+            for (const std::size_t other : file) {
+                const auto answer = sameFile(spellings[other], spellings[i]);
+                yes = yes || answer == std::optional<bool>(true);
+                no = no || answer == std::optional<bool>(false);
+                if (!answer && other == file.front()) {
+                    unsure = true;
+                    told[other].unsure = true;
+                }
             }
-            return answer == std::optional<bool>(true);
-        });
-        if (same != opening.end()) {
-            told[i] = {told[*same].file, unsure};
+            if (yes) {
+                taken.push_back(&file);
+                apart = apart || no;
+            }
+        }
+        if (taken.size() == 1 && !apart) {
+            told[i] = {told[taken.front()->front()].file, unsure};
+            taken.front()->push_back(i);
         } else {
-            told[i] = {files++, unsure};
-            opening.push_back(i);
+            for (const std::vector<std::size_t> *file : taken) {
+                told[file->front()].unsure = true;
+            }
+            told[i] = {files++, unsure || !taken.empty()};
+            opening.push_back({i});
         }
     }
     // A spelling that opens nothing is no second file to take a row from: it
@@ -157,7 +181,7 @@ std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spelling
     // Beside two files, which one it means is not known.
     for (const std::size_t i : opensNothing) {
         if (opening.size() == 1 && !unlooked) {
-            told[i] = {told[opening.front()].file, false, true};
+            told[i] = {told[opening.front().front()].file, false, true};
         } else if (opening.empty() && !unlooked) {
             told[i] = {files, false};
         } else {
@@ -177,7 +201,8 @@ std::size_t alikeAt(const std::vector<std::string> &spellings, const std::string
 
 }  // namespace
 
-std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellings, const std::string &path)
+std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellings, const std::string &path,
+                                         const SameFile &same)
 {
     if (spellings.size() == 1) {
         return 0;
@@ -186,12 +211,17 @@ std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellin
         return alike;
     }
     infrastructure::paths::FolderNames folders;
+    const SameFile sameFile = orAskTheStick(same, folders);
+    std::optional<std::size_t> named;
     for (std::size_t i = 0; i < spellings.size(); ++i) {
-        if (infrastructure::paths::sameFileOnStick(spellings[i], path, folders) == std::optional<bool>(true)) {
-            return i;
+        if (sameFile(spellings[i], path) == std::optional<bool>(true)) {
+            if (named) {
+                return std::nullopt;
+            }
+            named = i;
         }
     }
-    return std::nullopt;
+    return named;
 }
 
 std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Track> rows)
@@ -205,7 +235,7 @@ std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Trac
     return rows;
 }
 
-std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> &rows)
+std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> &rows, const SameFile &same)
 {
     // The rows of one path key, and where each of its files went.
     struct Keyed
@@ -241,9 +271,10 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
     }
     // The stick is asked only where a key is spelled more than one way.
     infrastructure::paths::FolderNames folders;
+    const SameFile sameFile = orAskTheStick(same, folders);
     for (Keyed &group : keyed) {
         if (group.spellings.size() > 1) {
-            group.told = tellFilesApart(group.spellings, folders);
+            group.told = tellFilesApart(group.spellings, sameFile);
         }
     }
 
