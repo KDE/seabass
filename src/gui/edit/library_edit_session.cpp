@@ -1668,6 +1668,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             SaveStickWatch stickWatch(speedRoot, writeKey);
             try {
                 save_activity::stage(QStringLiteral("worker: running the changes"));
+                if (secondHalf) {
+                    ctx->noteUndoneWithTheSaveBefore();
+                }
                 result = runSaveLoop(changes, *ctx);
             } catch (const std::exception &e) {
                 // Nobody knows how far it got: the backups and the note

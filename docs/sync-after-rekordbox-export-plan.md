@@ -357,6 +357,15 @@ are still open. A sync from the page keeps what it refused out of the
 record in the same way: the members and order of a refused playlist, and
 the rating, comment and cues of a file Engine has twice.
 
+Known limit: a change that cannot be synced yet does not hold the
+sequence back, so the badge is quiet: there is nothing a sync could do.
+That goes for two Engine playlists at one path, another title there, two
+Engine rows of one file, a file not on the stick, a folder where a
+playlist should be, a delete held up by what is inside, and a tracks
+folder that cannot be told. The record keeps the item open, and the page
+offers it once the obstacle is gone; the badge says so only after
+rekordbox's next export.
+
 ## Domain
 
 New `src/domain/rekordbox_baseline.{hpp,cpp}` (types, `baselineFrom`,

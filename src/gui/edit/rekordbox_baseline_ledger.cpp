@@ -131,13 +131,20 @@ std::vector<domain::Track> readEngineRows(const SaveContext &ctx)
 
 using PairedRows = std::map<const domain::Track *, const domain::Track *>;  // rekordbox's by Engine's
 
+// `before`: Engine's playlists before the save; nullptr for a save that left
+// export.pdb alone, where nothing of rekordbox's is the save's own.
 domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::vector<domain::Track> &engine,
-                                        const PairedRows &paired)
+                                        const PairedRows &paired, const std::map<std::string, std::int64_t> *before)
 {
     domain::EngineAfterSave out;
     for (const auto &node : side.facts.enginePlaylists) {
+        bool putHere = false;
+        if (before != nullptr) {
+            const auto was = before->find(node.path);
+            putHere = was == before->end() || was->second != node.id;
+        }
         const auto [it, first] = out.playlists.try_emplace(
-            node.path, domain::EngineAfterSave::Node{node.folder, node.countAtPath, {}, node.titles});
+            node.path, domain::EngineAfterSave::Node{node.folder, node.countAtPath, {}, node.titles, putHere});
         if (!first) {
             it->second.count = std::max(it->second.count + 1, node.countAtPath);
         }
@@ -175,11 +182,14 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
 void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
                          const RekordboxSide &side, const PairedRows &paired)
 {
-    // Not one that Engine lacks: it does not go in, and every save of a
-    // stick with an import still to be synced would read it again.
+    // Not one that Engine lacks or has with another rating or comment: it
+    // does not go in, and every save would read it again.
     std::set<const domain::Track *> inEngine;
     for (const auto &[engineRow, rekordboxRow] : paired) {
-        inEngine.insert(rekordboxRow);
+        if (domain::effectiveRating(engineRow->rating) == domain::effectiveRating(rekordboxRow->rating)
+            && engineRow->comment == rekordboxRow->comment) {
+            inEngine.insert(rekordboxRow);
+        }
     }
     std::vector<domain::Track> fresh;
     for (const auto &track : side.tracks) {
@@ -238,7 +248,11 @@ std::set<std::string> answersThatHold(const RekordboxSide &side, const domain::R
 // The number and the rows' own facts as rekordbox has them now, once
 // nothing of its library is left to sync (#451). What the record has
 // otherwise than rekordbox stays so: a refusal says why it cannot be
-// synced yet, and is offered once that is out of the way.
+// synced yet, and is offered once that is out of the way. The badge, which
+// looks at the sequence alone, is quiet about it until rekordbox's next
+// export: two Engine playlists at a path or another title there, two rows
+// of a file, a file not on the stick, a folder where a playlist should be,
+// a delete held up by what is inside, a tracks folder that cannot be told.
 void moveToThisExport(domain::RekordboxBaseline &record, const domain::RekordboxBaseline &now)
 {
     record.pdbSequence = now.pdbSequence;
@@ -262,7 +276,11 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
         return;
     }
     try {
-        start.side = asRecord(readRekordboxSide(ctx));
+        const RekordboxSide side = readRekordboxSide(ctx);
+        for (const auto &node : side.facts.enginePlaylists) {
+            start.enginePlaylists.emplace(node.path, node.id);
+        }
+        start.side = asRecord(side);
     } catch (const std::exception &e) {
         start.sideError = e.what();
     }
@@ -424,7 +442,8 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             domain::RekordboxBaseline now = asRecord(side);
             fillCuesOfNewTracks(ctx, now, *baseline, side, paired);
             const auto adopted =
-                domain::adoptAgreed(*baseline, moved ? *start.side : now, now, engineAfterSave(side, engine, paired),
+                domain::adoptAgreed(*baseline, moved ? *start.side : now, now,
+                                    engineAfterSave(side, engine, paired, moved ? &start.enginePlaylists : nullptr),
                                     answersThatHold(side, *baseline));
             tookOver = adopted.taken > 0;
             itemsNote = "; took over " + std::to_string(adopted.taken)
@@ -512,7 +531,9 @@ void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool we
         return;  // the last also for a save that took no backup, which nothing needs to be said of
     }
     std::string line = infrastructure::local::RecordInStepLogLine;
-    if (ctx.saveFailed() ? start.inStepBefore : start.inStep) {
+    // Of a click saved in two halves, an undo takes back both: what counts
+    // is how the first found the record, and its line says that.
+    if (ctx.saveFailed() || ctx.undoneWithTheSaveBefore() ? start.inStepBefore : start.inStep) {
         line += infrastructure::local::RecordInStepBefore;
     }
     ctx.log().record(line);

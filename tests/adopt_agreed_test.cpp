@@ -63,6 +63,17 @@ EngineAfterSave engineAs(const RekordboxBaseline &side)
     return out;
 }
 
+// Engine after a save into both that found the two alike as `before`.
+EngineAfterSave savedInBoth(const RekordboxBaseline &before, const RekordboxBaseline &after)
+{
+    EngineAfterSave out = engineAs(after);
+    for (auto &[path, node] : out.playlists) {
+        const BaselinePlaylist *was = before.findPlaylistByPath(path);
+        node.putHereBySave = !was || was->id != after.findPlaylistByPath(path)->id;
+    }
+    return out;
+}
+
 std::string text(const RekordboxBaseline &side)
 {
     std::string out;
@@ -105,7 +116,7 @@ void testBothSides()
 {
     const auto base = side(T, {{1, 0, "L", {"a", "b", "c"}}, {2, 0, "F", {}, true}, {3, 2, "F/In", {"d"}}});
     const auto both = [&](const char *name, const RekordboxBaseline &after) {
-        check(name, base, base, after, engineAs(after), after);
+        check(name, base, base, after, savedInBoth(base, after), after);
     };
     both("nothing", base);
     both("made", side(T, {{1, 0, "L", {"a", "b", "c"}}, {2, 0, "F", {}, true}, {3, 2, "F/In", {"d"}}, {4, 2, "F/New", {"b", "a"}}}));
@@ -182,7 +193,8 @@ void testWaitingRekordboxChange()
           engineAs(side(T, {{1, 0, "L", {"a", "b"}}, {2, 0, "New", {}}})), record, {"playlist:1"});
     // A track rekordbox added earlier, everything else untouched.
     check("an import waits", side({"a"}, {}), side({"a", "b"}, {}), side({"a", "b"}, {{1, 0, "New", {"a", "b"}}}),
-          engineAs(side({"a"}, {{1, 0, "New", {"a"}}})), side({"a"}, {{1, 0, "New", {"a"}}}), {"track:b", "member:1:b"});
+          savedInBoth(side({"a"}, {}), side({"a"}, {{1, 0, "New", {"a"}}})), side({"a"}, {{1, 0, "New", {"a"}}}),
+          {"track:b", "member:1:b"});
 }
 
 // A save that leaves export.pdb alone: rekordbox before is rekordbox after.
@@ -268,6 +280,29 @@ void testNotClear()
     // Deleted, and another made under its name: Engine still has the old.
     still("made anew under the name", record, side(T, {{5, 0, "L", {"c"}}}), engineAs(record), record,
           {"playlist:5", "playlist:1"});
+    // The same two by a save into rekordbox alone: its own changes, and
+    // Engine still has the old state.
+    check("names swapped by the save", two, two, swapped, engineAs(two), two, {"playlist:1", "playlist:2"});
+    const auto three = side(T, {{1, 0, "L", {"a", "b"}}, {2, 0, "M", {"c"}}, {3, 0, "X", {"d"}}});
+    const auto turned = side(T, {{1, 0, "X", {"a", "b"}}, {2, 0, "L", {"c"}}, {3, 0, "M", {"d"}}});
+    check("three names turned by the save", three, three, turned, engineAs(three), three,
+          {"playlist:1", "playlist:2", "playlist:3"});
+    const auto anew = side(T, {{5, 0, "L", {"c"}}});
+    check("made anew by the save", record, record, anew, engineAs(record), record, {"playlist:5", "playlist:1"});
+    check("made where Engine has one", side(T, {}), side(T, {}), anew, engineAs(record), side(T, {}), {"playlist:5"});
+    // Into both: Engine's at the path is the save's too, whatever another
+    // difference in the list.
+    auto put = engineAs(side(T, {{5, 0, "L", {"c", "d"}}}));
+    put.playlists["L"].putHereBySave = true;
+    check("made anew in both", record, record, anew, put, anew);
+    auto turnedBoth = engineAs(turned);
+    turnedBoth.playlists["X"].members = {"a", "b", "d"};
+    turnedBoth.playlists["L"].members = {"c", "d"};
+    turnedBoth.playlists["M"].members = {"d", "a"};
+    for (auto &[path, node] : turnedBoth.playlists) {
+        node.putHereBySave = true;
+    }
+    check("three names turned in both", three, three, turned, turnedBoth, turned);
     // Each library's own new one of the name.
     still("two new ones of a name", side(T, {}), side(T, {{1, 0, "New", {"a", "b"}}}),
           engineAs(side(T, {{1, 0, "New", {"a", "c"}}})), side(T, {}), {"playlist:1"});

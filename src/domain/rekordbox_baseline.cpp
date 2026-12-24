@@ -967,10 +967,8 @@ private:
             const BaselineTrack *was = m_before.findTrack(row.pathKey);
             const EngineAfterSave::Track *theirs = engineTrack(row.pathKey);
             if (!m_record.findTrack(row.pathKey)) {
-                const bool alike = theirs
-                    && (!was
-                        || (effectiveRating(row.rating) == effectiveRating(theirs->rating)
-                            && row.comment == theirs->comment));
+                const bool alike = theirs && effectiveRating(row.rating) == effectiveRating(theirs->rating)
+                    && row.comment == theirs->comment;
                 if (alike) {
                     made.push_back(&row);
                 }
@@ -1042,8 +1040,8 @@ private:
 
     // Engine's playlist of the record is not at its path any more. Where
     // another of rekordbox's playlists has the path now, Engine's one there
-    // is that one only if the save made it so or it holds the same tracks:
-    // two names swapped in rekordbox alone look the same from here.
+    // is that one only if the save made it so in both or it holds the same
+    // tracks: two names swapped in rekordbox alone look the same from here.
     bool leftItsPath(const BaselinePlaylist &mine, bool own) const
     {
         const auto there = m_engine.playlists.find(mine.path);
@@ -1052,7 +1050,7 @@ private:
         }
         const BaselinePlaylist *other = m_after.findPlaylistByPath(mine.path);
         return other
-            && (own
+            && ((own && there->second.putHereBySave)
                 || (other->id != mine.id && !other->folder && there->second.count == 1 && isKind(there->second, false)
                     && sameList(*other, there->second)));
     }
@@ -1087,7 +1085,7 @@ private:
                 path ? engineAt(*path, recordTitles(playlist->parentId, title)) : nullptr;
             bool take = node && isKind(*node, playlist->folder);
             if (!mine) {
-                take = take && (own || playlist->folder || sameList(*playlist, *node));
+                take = take && ((own && node->putHereBySave) || playlist->folder || sameList(*playlist, *node));
                 if (take) {
                     BaselinePlaylist made;
                     made.id = playlist->id;

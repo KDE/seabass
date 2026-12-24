@@ -727,6 +727,9 @@ public:
     // it (RekordboxBaseline::authorUnknown); no unless said.
     void noteRecordInStep(bool inStep) { m_recordInStep = inStep; }
     bool recordInStep() const { return m_recordInStep; }
+    // The second half of one click: Undo Last Save takes back the first too.
+    void noteUndoneWithTheSaveBefore() { m_undoneWithTheSaveBefore = true; }
+    bool undoneWithTheSaveBefore() const { return m_undoneWithTheSaveBefore; }
 
     // A sentence for the save's summary, beside its count: what part of
     // the save did that the count's unit cannot say (the beat grids and
@@ -1045,6 +1048,7 @@ private:
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
     bool m_recordInStep = false;
+    bool m_undoneWithTheSaveBefore = false;
     QStringList m_summaryNotes;
     QStringList m_playlistOrderers;
     QStringList m_oneLibraryWrittenUnchecked;

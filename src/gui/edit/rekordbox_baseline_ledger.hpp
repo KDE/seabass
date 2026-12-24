@@ -68,6 +68,8 @@ struct BaselineAtSaveStart
     // one when the save has nothing to write there.
     std::optional<domain::RekordboxBaseline> side;
     std::string sideError;
+    // Engine's playlists at that time, read with `side`: path to id.
+    std::map<std::string, std::int64_t> enginePlaylists;
 };
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 // Fills `start.side`. For a save that may write export.pdb on a stick with

@@ -410,6 +410,8 @@ struct EngineAfterSave
         int count = 1;  // more than one node at the path: which is meant is not known
         std::vector<std::string> members;
         std::vector<std::string> titles;  // top level first; empty when not known
+        // The save made this one or put it at this path; not known is no.
+        bool putHereBySave = false;
     };
     std::map<std::string, Track> tracks;
     std::map<std::string, Node> playlists;
@@ -437,7 +439,10 @@ struct AdoptedChanges
 // What differs between them is the save's own. That decides only where both
 // having it does not say enough:
 // - A playlist new to the record, or one whose old path another playlist
-//   has now, is taken whole or not at all, unless the save made it so.
+//   has now, is taken whole or not at all, unless the save made it so in
+//   both: a save into rekordbox alone leaves Engine's old one at the path.
+// - A track new to the record is taken only with its rating and comment
+//   alike.
 // - A playlist whose name or place is still open, and which shares no track
 //   with the recorded one or has its old path taken by another: the id may
 //   be another playlist's by now. Its list is taken whole where both have

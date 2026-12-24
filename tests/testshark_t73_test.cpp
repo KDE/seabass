@@ -6098,6 +6098,52 @@ void testOwnSaves()
             wrong.push_back("a rename over an open one");
         }
     }
+    // Two names swapped, and a playlist made anew under its name, by one
+    // save into rekordbox alone: Engine still has the old state.
+    {
+        const auto stick = makeStick("t73_own_swapped", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::string Other = "T73 Swap";
+        save(stick, then(create(Other), put(Other, "N1")), both);
+        const d::RekordboxBaseline record = recordNow(stick);
+        save(stick, then(then(rename(List, "T73 Aside"), rename(Other, List)), rename("T73 Aside", Other)),
+             {QStringLiteral("rekordbox")});
+        const d::RekordboxBaseline after = recordNow(stick);
+        for (const auto &list : record.playlists) {
+            const auto *now = after.findPlaylist(list.id);
+            if (!now || now->path != list.path || now->members != list.members) {
+                wrong.push_back("names swapped in rekordbox alone: " + list.path);
+            }
+        }
+        (void)look(stick, "names swapped in rekordbox alone");
+    }
+    {
+        const auto stick = makeStick("t73_own_anew", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const d::RekordboxBaseline record = recordNow(stick);
+        save(stick, then(drop(List), then(create(List), put(List, "N1"))), {QStringLiteral("rekordbox")});
+        const auto was = record.findPlaylistByPath(List);
+        const d::RekordboxBaseline now = recordNow(stick);
+        const auto is = now.findPlaylistByPath(List);
+        if (!is || is->id != was->id || is->members != was->members) {
+            wrong.push_back("made anew in rekordbox alone");
+        }
+        (void)look(stick, "made anew in rekordbox alone");
+    }
+    // Made anew in both, and a track put into rekordbox's alone: the new
+    // playlist is in the record, and only that track is still to be synced.
+    {
+        const auto stick = makeStick("t73_own_anew_both", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        Changes changes;
+        drop(List)(stick, changes, both);
+        create(List)(stick, changes, both);
+        put(List, "N1")(stick, changes, {QStringLiteral("rekordbox")});
+        saveOwn(stick, std::move(changes));
+        const Keys open = look(stick, "made anew in both, a track in rekordbox alone");
+        const d::RekordboxBaseline now = recordNow(stick);
+        const auto is = now.findPlaylistByPath(List);
+        if (!is || !is->members.empty() || open.size() != 1 || open[0].rfind("member:", 0) != 0) {
+            wrong.push_back("made anew in both, a track in rekordbox alone");
+        }
+    }
     // In a playlist whose new name in rekordbox is still open, one edit in
     // two saves: taken back on the player, only the name is ticked. So too
     // with another difference in the list still open.
@@ -6229,6 +6275,34 @@ void testOwnSaves()
         assert(!authorKnown(stick));
         save(stick, rename("T73 Older", List), {QStringLiteral("engine")});
         assert(look(stick, "an older undo").empty() && "asked, not ticked");
+    }
+    // The same record brought up to date by the first half of a click saved
+    // in two: the undo takes back both, and the old record is no more in
+    // step than the click found it.
+    {
+        const auto stick = makeStick("t73_older_halves", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::string record = fileBytes(recordOf(stick));
+        save(stick, rename(List, "T73 Older"), both);
+        std::ofstream(recordOf(stick), std::ios::binary | std::ios::trunc) << record;
+        std::ofstream(logOf(stick), std::ios::app) << "2026-12-20T10:00:00  playlist-rename: backed up 4 file(s) -> x\n";
+        assert(!authorKnown(stick));
+        const auto linesInStep = [&] {
+            const std::string log = fileBytes(logOf(stick));
+            const std::string line = seabass::infrastructure::local::RecordInStepLogLine;
+            int count = 0;
+            for (std::size_t at = log.find(line); at != std::string::npos; at = log.find(line, at + 1)) {
+                ++count;
+            }
+            return count;
+        };
+        const int before = linesInStep();
+        save(stick, then(put(New, "B04"), createFolder), both);  // folders go second
+        assert(authorKnown(stick) && linesInStep() == before + 2 && "precondition: saved in two halves");
+        undoOwn(stick);
+        assert(fileBytes(recordOf(stick)) == record);
+        assert(!authorKnown(stick) && "undone: as little in step as before the click");
+        save(stick, rename("T73 Older", List), {QStringLiteral("engine")});
+        assert(look(stick, "undone in two halves").empty() && "asked, not ticked");
     }
     // Changed in rekordbox's library alone: still to be synced, and the
     // same playlist changed in both beside it is not (the mixed case).
