@@ -2842,10 +2842,7 @@ std::vector<std::pair<std::int64_t, std::int64_t>> oneLibraryCueTableOf(const St
 // `sinceRead`: the damage comes after the page read the track, so the save
 // finds it changed since (#424): left alone, named, nothing written,
 // whatever the damage. Otherwise the page reads the stick as it is.
-// `saysWhy`: the summary says where and why; without, only that it names
-// the track.
-void copyOntoOneLibrary(const std::string &name, OneLibraryDamage damage, bool leftAlone, bool sinceRead = false,
-                        bool saysWhy = true)
+void copyOntoOneLibrary(const std::string &name, OneLibraryDamage damage, bool leftAlone, bool sinceRead = false)
 {
     const Stick stick = freshStick(name);
     PathRow row = pathRow(stick, "onelibrary");
@@ -2888,10 +2885,15 @@ void copyOntoOneLibrary(const std::string &name, OneLibraryDamage damage, bool l
     } else if (leftAlone) {
         check(result.leftAloneIds.contains(change->id()),
               name + ": the track is left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
-        check(saysWhy ? notes.contains(QStringLiteral("left alone on OneLibrary"))
-                      && notes.contains(QStringLiteral("analysis file for cue points"))
-                      : notes.contains(QString::fromStdString(row.asRead->title)),
+        check(notes.contains(QStringLiteral("left alone on OneLibrary"))
+                  && notes.contains(QStringLiteral("analysis file for cue points is damaged or empty")),
               name + ": the summary says where and why: " + notes.toStdString());
+        // Damaged when the page read it, so neither changed since nor gone,
+        // and said once.
+        check(!notes.contains(QStringLiteral("changed on the stick"))
+                  && !notes.contains(QStringLiteral("not on the stick any more"))
+                  && notes.count(QStringLiteral("was left alone")) == 1,
+              name + ": the summary says only that: " + notes.toStdString());
         check((fs::exists(ext) ? readAll(ext) : "gone") == extBefore && readAll(dat) == datBefore,
               name + ": the analysis files are byte for byte as they were");
         check(table == tableBefore, name + ": the cue table is as it was: " + std::to_string(table.size()) + " rows");
@@ -2908,12 +2910,8 @@ void copyOntoOneLibrary(const std::string &name, OneLibraryDamage damage, bool l
 void damagedOneLibrary()
 {
     // A 0-byte .DAT of the row's own analysis: left alone, the note names
-    // OneLibrary.
-    // Since #424 the summary says its cues changed since they were read,
-    // which is not so: the .DAT was 0 bytes when the page read it. Until
-    // that text is put right, only that it names the track is checked.
-    copyOntoOneLibrary("damaged_onelibrary", {.emptyDat = true}, /*leftAlone=*/true, /*sinceRead=*/false,
-                       /*saysWhy=*/false);
+    // OneLibrary and the damage.
+    copyOntoOneLibrary("damaged_onelibrary", {.emptyDat = true}, /*leftAlone=*/true);
     // A missing .EXT fails nothing on OneLibrary: the writer passes the
     // analysis file by and writes the cue table alone, as before #291.
     copyOntoOneLibrary("damaged_onelibrary_ext_gone", {.extGone = true}, /*leftAlone=*/false);
@@ -2996,12 +2994,13 @@ void damagedCleanupSecondary()
     check(result.leftAloneIds.contains(change->id()),
           name + ": the group is left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
     const QString notes = result.notes.join(QLatin1Char(' '));
-    // Since #424 the summary says its OneLibrary cues changed since they
-    // were read, which is not so: the .DAT was 0 bytes when the page read
-    // it. Until that text is put right, only that it names the track is
-    // checked.
-    check(notes.contains(QString::fromStdString(rbRow.asRead->title)),
-          name + ": the summary names it: " + notes.toStdString());
+    // The .DAT was 0 bytes when the page read it: damaged, not changed
+    // since, and said once.
+    check(notes.contains(QStringLiteral("left alone on OneLibrary: its analysis file for cue points is damaged or empty"))
+              && notes.contains(QStringLiteral("none of its copies was removed")),
+          name + ": the summary says where and that nothing was removed: " + notes.toStdString());
+    check(!notes.contains(QStringLiteral("changed on the stick")) && notes.count(QStringLiteral("was left alone")) == 1,
+          name + ": the summary says only that: " + notes.toStdString());
     check(rowsOfFile(stick, File) == 2, name + ": no copy is removed");
     check(readAll(rbExt) == rbExtBefore && readAll(rbDat) == rbDatBefore,
           name + ": rekordbox's analysis files are byte for byte as they were");
