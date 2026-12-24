@@ -1129,14 +1129,16 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
             } catch (const std::logic_error &) {
                 continue;  // not a row id: not a track of this catalog
             }
-            // The rate and the cues are read again only from blobs that are
-            // sound; a row with a damaged one keeps the cues it was read
-            // with, and says why.
-            if (const auto damaged = damagedRows.find(id); damaged != damagedRows.end()) {
-                constexpr EngineBlobs needed =
-                    engine_blobs_for::trackData | engine_blobs_for::quickCues | engine_blobs_for::loops;
-                if ((damaged->second & needed) != 0) {
-                    m_progress->warn(damagedBlobWarning(id, track->title, damaged->second & needed));
+            // The cues are read again only from blobs that are sound; a row
+            // with a damaged one keeps the cues it was read with, and says
+            // why. A damaged trackData holds no rate, so the file is asked,
+            // as the writer does (#433).
+            const auto damaged = damagedRows.find(id);
+            const EngineBlobs damage = damaged == damagedRows.end() ? 0 : damaged->second;
+            if (damage != 0) {
+                constexpr EngineBlobs needed = engine_blobs_for::quickCues | engine_blobs_for::loops;
+                if ((damage & needed) != 0) {
+                    m_progress->warn(damagedBlobWarning(id, track->title, damage & needed));
                     continue;
                 }
             }
@@ -1147,7 +1149,9 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
                 }
                 std::optional<double> stored;
                 try {
-                    stored = row->sample_rate();
+                    if ((damage & engine_blobs_for::trackData) == 0) {
+                        stored = row->sample_rate();
+                    }
                 } catch (const std::exception &e) {
                     failOnLock(e);
                     // Unreadable is no rate, as readTracks() takes it.
