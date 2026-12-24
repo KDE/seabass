@@ -529,14 +529,16 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // export.pdb buffer with the others', where rolling the change
             // back does not reach them, and the next landing would write
             // them.
+            const auto *unknownRate = dynamic_cast<const infrastructure::engine::UnknownEngineRateError *>(&e);
+            const QString reason = QString::fromStdString(unknownRate ? unknownRate->reason() : e.what());
             if (sharesAKey(change->unitKeys(), landedKeys)) {
                 outcome = ChangeOutcome::failure(
-                    QString::fromStdString(e.what())
+                    reason
                     + QStringLiteral(". Other parts of the same change had been written already, so the save "
                                      "puts everything back."));
             } else if (change->sharesHeldWrites()) {
                 outcome = ChangeOutcome::failure(
-                    QString::fromStdString(e.what())
+                    reason
                     + QStringLiteral(". Its rows for export.pdb are held with the rest of the save's and cannot be "
                                      "taken back alone, so the save puts everything back."));
             } else {
@@ -545,7 +547,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     // Already rolled back: the failure path below must not
                     // roll back again.
                     damagedRowSkipped = true;
-                    outcome = ChangeOutcome::failure(QString::fromStdString(e.what()) + QStringLiteral("; ")
+                    outcome = ChangeOutcome::failure(reason + QStringLiteral("; ")
                                                      + *undoError);
                 } else {
                     // Left alone, not an ordinary skip: nothing of it is on
@@ -558,7 +560,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     damagedRowSkipped = true;
                     skippedUnitKeys << change->unitKeys();
                     ctx.log().record("save: skipped \"" + change->description().toStdString() + "\": " + e.what());
-                    if (dynamic_cast<const infrastructure::engine::UnknownEngineRateError *>(&e)) {
+                    if (unknownRate) {
                         ctx.addSummaryNote(QString::fromStdString(e.what()) + QLatin1Char('.'));
                     } else {
                         damagedUnitKeys << change->unitKeys();
