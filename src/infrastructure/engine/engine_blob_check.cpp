@@ -317,6 +317,44 @@ bool engineBlobDecodable(EngineBlob column, std::string_view bytes)
 
 }  // namespace internal
 
+namespace
+{
+
+std::string unknownRateSentence(const std::string &title, UnknownEngineRateError::Why why)
+{
+    using Why = UnknownEngineRateError::Why;
+    const char *file = "";
+    const char *next = "";
+    switch (why) {
+    case Why::Streaming:
+        file = "and a track of a streaming service has no audio file to read it from";
+        next = "Load the track once on a player or in Engine DJ, then try again";
+        break;
+    case Why::NamesNoFile:
+        file = "and names no audio file to read it from";
+        next = "Add the track to the library again in Engine DJ, then try again";
+        break;
+    case Why::FileGone:
+        file = "and its audio file is not on the stick";
+        next = "Put the file back on the stick, then try again";
+        break;
+    case Why::FileSaysNothing:
+        file = "and it could not be read from the audio file";
+        next = "Load the track once on a player or in Engine DJ, then try again. If it does not load there, copy its "
+               "file to the stick again";
+        break;
+    }
+    return "\"" + title + "\" was left alone, nothing of it was changed: Engine's library does not hold its sample rate, "
+        + file + ", so Seabass cannot tell where its cue points belong. " + next;
+}
+
+}  // namespace
+
+UnknownEngineRateError::UnknownEngineRateError(const std::string &title, Why why)
+    : DamagedEngineRowError(unknownRateSentence(title, why))
+{
+}
+
 bool engineBlobGuardFailureReadsUnchecked(const std::string &error)
 {
     std::string lower(error);

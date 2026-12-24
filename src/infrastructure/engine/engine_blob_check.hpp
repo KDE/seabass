@@ -165,4 +165,16 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// The same answer for a row whose cue positions cannot be told (#433):
+// Engine stores samples, the row holds no sample rate (no player has
+// analysed it, or its trackData is damaged) and its audio file gives none.
+// what() is the sentence for the user, without its full stop; what to do
+// next depends on why the file could not say.
+class UnknownEngineRateError : public DamagedEngineRowError
+{
+public:
+    enum class Why { Streaming, NamesNoFile, FileGone, FileSaysNothing };
+    UnknownEngineRateError(const std::string &title, Why why);
+};
+
 }  // namespace seabass::infrastructure::engine

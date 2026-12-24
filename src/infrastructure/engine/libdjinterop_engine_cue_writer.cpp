@@ -25,8 +25,10 @@
 #include <djinterop/engine/v3/loops_blob.hpp>
 #include <djinterop/engine/v3/quick_cues_blob.hpp>
 
+#include "application/ports/cancellation_token.hpp"
 #include "domain/engine_overview.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/require_lookable_database.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -231,7 +233,7 @@ void LibdjinteropEngineCueWriter::writeEngineStoredCues(const std::string &track
     writeCues(trackSourceId, cues, std::nullopt, CuePositions::EngineStored);
 }
 
-std::optional<double> LibdjinteropEngineCueWriter::knownShiftMsOf(djinterop::track &track)
+std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const
 {
     std::string relative;
     try {
@@ -240,18 +242,113 @@ std::optional<double> LibdjinteropEngineCueWriter::knownShiftMsOf(djinterop::tra
         // No path names no file: what it is cannot be told.
     }
     if (relative.empty()) {
+        return {};
+    }
+    const std::string &audioRoot = m_audioRoot.empty() ? m_engineLibraryPath : m_audioRoot;
+    return pathToUtf8((pathFromUtf8(audioRoot) / pathFromUtf8(relative)).lexically_normal());
+}
+
+namespace
+{
+
+bool usableRate(const std::optional<double> &rate)
+{
+    return rate && std::isfinite(*rate) && *rate > 0.0;
+}
+
+}  // namespace
+
+std::optional<double> LibdjinteropEngineCueWriter::rowRateOf(djinterop::track &track, EngineBlobs damaged) const
+{
+    // A damaged trackData is not decoded at all, and one libdjinterop
+    // throws on says as little.
+    if (contains(damaged, EngineBlob::TrackData)) {
+        return std::nullopt;
+    }
+    try {
+        const std::optional<double> rate = track.sample_rate();
+        return usableRate(rate) ? rate : std::nullopt;
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
+bool LibdjinteropEngineCueWriter::isStreaming(djinterop::track &track)
+{
+    // Engine 1.x has its database elsewhere, and no streaming tracks.
+    return std::filesystem::exists(pathFromUtf8(databaseFile())) && rowAccess().isStreaming(track.id());
+}
+
+std::optional<double> LibdjinteropEngineCueWriter::cueRateOf(djinterop::track &track, EngineBlobs damaged)
+{
+    if (const auto stored = rowRateOf(track, damaged)) {
+        return stored;
+    }
+    // A streaming row's path names a cache on some other computer; whatever
+    // is there on this stick is not its file. As the reader has it.
+    const std::string file = audioFileOf(track);
+    if (file.empty() || isStreaming(track)) {
+        return std::nullopt;
+    }
+    if (const auto asked = m_fileRates.find(file); asked != m_fileRates.end()) {
+        return asked->second;
+    }
+    if (m_sampleRateSource) {
+        try {
+            if (const auto rate = m_sampleRateSource(file); usableRate(rate)) {
+                return m_fileRates[file] = rate;
+            }
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &) {
+            // It cannot say; the file's start may.
+        }
+    }
+    const std::optional<int> rate = audio::sampleRateOfTrack(file);
+    return m_fileRates[file] = rate && *rate > 0 ? std::optional<double>(*rate) : std::nullopt;
+}
+
+double LibdjinteropEngineCueWriter::requiredCueRateOf(djinterop::track &track, EngineBlobs damaged)
+{
+    if (const auto rate = cueRateOf(track, damaged)) {
+        return *rate;
+    }
+    std::string title;
+    try {
+        title = track.title().value_or("");
+    } catch (const std::exception &) {
+    }
+    using Why = UnknownEngineRateError::Why;
+    const std::filesystem::path file = pathFromUtf8(audioFileOf(track));
+    std::error_code ec;
+    const Why why = isStreaming(track)                        ? Why::Streaming
+                    : file.empty()                            ? Why::NamesNoFile
+                    : std::filesystem::exists(file, ec) || ec ? Why::FileSaysNothing
+                                                              : Why::FileGone;
+    throw UnknownEngineRateError(title.empty() ? pathToUtf8(file.filename()) : title, why);
+}
+
+void LibdjinteropEngineCueWriter::requireCueRate(const std::string &trackSourceId)
+{
+    if (auto track = database().track_by_id(std::stoll(trackSourceId))) {
+        (void)requiredCueRateOf(*track, refuseDamagedBlobs(*track, 0, "sample rate not read"));
+    }
+}
+
+std::optional<double> LibdjinteropEngineCueWriter::knownShiftMsOf(djinterop::track &track)
+{
+    const std::string filePath = audioFileOf(track);
+    if (filePath.empty()) {
         return std::nullopt;
     }
     // A file that is not an MP3 has no lead-in to correct for: none,
     // whatever the setting.
-    if (!domain::hasMp3Extension(relative)) {
+    if (!domain::hasMp3Extension(filePath)) {
         return 0.0;
     }
     if (!m_leadInSource) {
         return std::nullopt;
     }
-    const std::string &audioRoot = m_audioRoot.empty() ? m_engineLibraryPath : m_audioRoot;
-    const std::string filePath = pathToUtf8((pathFromUtf8(audioRoot) / pathFromUtf8(relative)).lexically_normal());
     // An MP3 with the correction off is moved by nothing, but its true
     // shift is not known.
     if (!shiftsCueTimeline(filePath, {})) {
@@ -296,17 +393,14 @@ std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::stored
     }
     // Through the guard a write goes through: libdjinterop's inflate does
     // not come back from every damaged blob (a truncated quickCues spins).
-    (void)refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
-    // The rule writeCues() takes a rate by when it is given none.
-    double sampleRate = 44100.0;
-    try {
-        if (auto rate = track->sample_rate(); rate && *rate > 0.0) {
-            sampleRate = *rate;
-        }
-    } catch (const std::exception &) {
-        // the default above
+    const EngineBlobs damaged =
+        refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
+    // The rate writeCues() takes when it is given none. A row without cues
+    // has no position to tell, so neither a rate nor its file is needed.
+    if (!rowRateOf(*track, damaged) && engineRowCues(*track, 1.0).empty()) {
+        return std::vector<domain::CuePoint>{};
     }
-    return engineRowCues(*track, sampleRate);
+    return engineRowCues(*track, requiredCueRateOf(*track, damaged));
 }
 
 void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
@@ -324,25 +418,12 @@ void LibdjinteropEngineCueWriter::writeCues(const std::string &trackSourceId,
     const EngineBlobs damaged =
         refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not written");
 
-    // The caller's rate when it read one from the file. Otherwise the
-    // row's: some tracks' sample_rate() throws even though set_hot_cues()
-    // below works fine (same libdjinterop decoder quirk documented in the
-    // Engine reader: it lives in a different blob than the one hot cues
-    // use). Fall back to 44.1kHz; see libdjinterop_engine_reader.cpp
-    // for the same reasoning. A damaged trackData is not read at all, and
-    // falls back the same way.
-    double sampleRate = 44100.0;
-    if (knownSampleRate) {
-        sampleRate = *knownSampleRate;
-    } else if (!contains(damaged, EngineBlob::TrackData)) {
-        try {
-            if (auto rate = track->sample_rate()) {
-                sampleRate = *rate;
-            }
-        } catch (const std::exception &) {
-            // fall back to the default above
-        }
-    }
+    // The caller's rate when it read one from the file, else the row's,
+    // else the file's; with none, nothing is written (#433). Clearing a row
+    // places nothing and needs no rate.
+    const double sampleRate = knownSampleRate ? *knownSampleRate
+                              : cues.empty()  ? 1.0
+                                              : requiredCueRateOf(*track, damaged);
 
     // The cues arrive on rekordbox's timeline; an MP3's are moved back
     // onto Engine's (#50, engine_cue_timeline.hpp), by the shift the
@@ -1150,15 +1231,15 @@ std::optional<double> LibdjinteropEngineCueWriter::untouchedMainCueMs(const std:
     if (!track) {
         return std::nullopt;
     }
-    double sampleRate = 44100.0;
+    // As storedCues(); a damaged row, or a rate nobody knows, is no answer.
     try {
-        if (const auto rate = track->sample_rate(); rate && *rate > 0.0) {
-            sampleRate = *rate;
-        }
+        const auto rate = cueRateOf(*track, refuseDamagedBlobs(*track, 0, "main cue not read"));
+        return rate ? std::optional<double>(quickCues->adjusted_main_cue / *rate * 1000.0) : std::nullopt;
+    } catch (const application::OperationCancelled &) {
+        throw;
     } catch (const std::exception &) {
-        // the default above
+        return std::nullopt;
     }
-    return quickCues->adjusted_main_cue / sampleRate * 1000.0;
 }
 
 struct LibdjinteropEngineCueWriter::GridMarkPlan

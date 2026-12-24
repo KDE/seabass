@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,8 +59,20 @@ public:
     using LeadInSource = std::function<std::optional<domain::Mp3LeadIn>(const std::string &filePath)>;
     void setLeadInSource(LeadInSource source) { m_leadInSource = std::move(source); }
 
+    // Who to ask for a file's sample rate when the row holds none, before
+    // the writer reads the start of the file itself (#433). That it always
+    // does, so a caller that sets nothing never writes at a guess; a source
+    // adds what the start does not say (an M4A's rate) and a cache.
+    using SampleRateSource = std::function<std::optional<double>(const std::string &filePath)>;
+    void setSampleRateSource(SampleRateSource source) { m_sampleRateSource = std::move(source); }
+
+    // Throws UnknownEngineRateError when cues could not be placed on this
+    // row: neither it nor its file gives a rate. For a change to ask before
+    // it writes anything, in any library. Quiet for a row that is not there.
+    void requireCueRate(const std::string &trackSourceId);
+
     // The Engine Library folder the rows' relative paths resolve against
-    // when the writer reads a file's lead-in. The library path by default.
+    // when the writer reads a file's lead-in or sample rate. The library path by default.
     // A save that writes through FormatWriteSession's scratch copy opens
     // the database there, where no audio exists, and passes the real
     // library folder (FormatWriteSession::realRoot()) here; without it
@@ -83,7 +96,7 @@ public:
     // moved it since: at its default place, and not marked as adjusted. Every
     // main cue Seabass writes is marked, and so is one set on the player. On
     // the timeline and at the rate of storedCues(). Nothing for any other
-    // row, or one that cannot be read.
+    // row, or one that cannot be read or whose rate is not known.
     std::optional<double> untouchedMainCueMs(const std::string &trackSourceId);
 
     // Memory cues left out, over every write so far, because the lead-in
@@ -120,10 +133,11 @@ public:
     void writeHotCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues) override;
 
     // The row's cues as they are now, on Engine's own timeline (nothing
-    // added), at the rate a write would use: the row's, else 44.1 kHz.
+    // added), at the rate a write would use: the row's, else its file's.
     // What a write checks the cues it read against before it writes over
     // them. Nothing when the row is not there; throws DamagedEngineRowError
-    // when its cue blobs are damaged, as a write does.
+    // when its cue blobs are damaged, as a write does, and
+    // UnknownEngineRateError when it has cues and no rate can be told.
     std::optional<std::vector<domain::CuePoint>> storedCues(const std::string &trackSourceId);
 
     // The complete set of the row's cues as Engine's own stored positions:
@@ -138,10 +152,9 @@ public:
     void writeEngineStoredCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues);
 
     // The same write at a sample rate the caller read from the audio file,
-    // for a row that does not record one: a row waiting for the player's
-    // analysis has no trackData, and writeHotCues() would then place
-    // every cue at its 44.1 kHz guess, 9% early in a 48 kHz file. A rate
-    // of 0 or less is refused (std::invalid_argument).
+    // for a row that does not record one, which writeHotCues() would read
+    // from the file again. A rate of 0 or less is refused
+    // (std::invalid_argument).
     void writeHotCuesAtSampleRate(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues,
                                   double sampleRateHz);
 
@@ -378,6 +391,18 @@ private:
     // takes 0 off those, and their cues may still be on rekordbox's
     // timeline, so a write never takes the mark off them.
     std::optional<double> knownShiftMsOf(djinterop::track &track);
+    // The row's audio file under the audio root, empty when it names none.
+    std::string audioFileOf(djinterop::track &track) const;
+    // A streaming service's track: its path names no file on this stick.
+    bool isStreaming(djinterop::track &track);
+    // The one place a cue's sample rate comes from (#433): the row's own
+    // (rowRateOf(), nothing when `damaged` holds its trackData or it cannot
+    // be read), else its file's, else none. Never a guess: a 48 kHz file's
+    // cues written at 44.1 kHz play 8% early. The last throws
+    // UnknownEngineRateError instead of answering none.
+    std::optional<double> rowRateOf(djinterop::track &track, EngineBlobs damaged) const;
+    std::optional<double> cueRateOf(djinterop::track &track, EngineBlobs damaged);
+    double requiredCueRateOf(djinterop::track &track, EngineBlobs damaged);
     std::string databaseFile() const;
     // setOverviewFileRoot()'s folder, else the library's.
     std::string overviewFileRoot() const;
@@ -512,6 +537,10 @@ private:
     std::shared_ptr<LeadInShiftDrops> m_drops;
     std::optional<djinterop::database> m_database;
     LeadInSource m_leadInSource;
+    SampleRateSource m_sampleRateSource;
+    // What each file said, "nothing" too: a change asks more than once, and
+    // a file is a slow read on a stick.
+    std::map<std::string, std::optional<double>> m_fileRates;
     std::function<void()> m_beforeBeatGridWrite;
     OverviewFileSink m_overviewFileSink;
     OverviewFileRemover m_overviewFileRemover;

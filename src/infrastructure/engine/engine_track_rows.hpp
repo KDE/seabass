@@ -278,6 +278,9 @@ public:
     // The row's cue blobs, over the reads' connection. nullopt with *error
     // when the database or the row cannot be read.
     [[nodiscard]] std::optional<EngineCueBlobs> readCueBlobs(std::int64_t trackId, std::string *error);
+    // Whether the row is a streaming service's (Track::streamingSource),
+    // whose path names no file of the stick. Throws when it cannot tell.
+    [[nodiscard]] bool isStreaming(std::int64_t trackId);
     // clearThirdPartySource: also set the row's thirdPartySourceId to NULL
     // where it is 1, in the same transaction; any other value is left.
     // The column is 1 on a row Engine's rekordbox import made and no

@@ -923,6 +923,35 @@ std::optional<EngineAnalysisRow> EngineAnalysisRowAccess::read(std::int64_t trac
     return row;
 }
 
+bool EngineAnalysisRowAccess::isStreaming(std::int64_t trackId)
+{
+    auto &c = *m_connections;
+    if (!c.reader) {
+        auto opened = std::make_unique<Connection>(m_file, SQLITE_OPEN_READONLY);
+        if (!opened->ok()) {
+            throw std::runtime_error("could not open " + m_file + ": " + opened->why());
+        }
+        c.reader = std::move(opened);
+    }
+    if (!hasColumn(c.reader->handle(), "Track", "streamingSource")) {
+        return false;  // a schema from before streaming tracks
+    }
+    sqlite3_stmt *stmt = nullptr;
+    int step = sqlite3_prepare_v2(c.reader->handle(), "SELECT coalesce(streamingSource, '') <> '' FROM Track WHERE id = ?1;",
+                                  -1, &stmt, nullptr);
+    if (step == SQLITE_OK) {
+        sqlite3_bind_int64(stmt, 1, trackId);
+        step = sqlite3_step(stmt);
+    }
+    const bool streaming = step == SQLITE_ROW && sqlite3_column_int(stmt, 0) == 1;
+    sqlite3_finalize(stmt);
+    if (step != SQLITE_ROW && step != SQLITE_DONE) {
+        throw std::runtime_error("could not read track id=" + std::to_string(trackId) + ": "
+                                 + sqlite3_errmsg(c.reader->handle()));
+    }
+    return streaming;
+}
+
 std::optional<EngineCueBlobs> EngineAnalysisRowAccess::readCueBlobs(std::int64_t trackId, std::string *error)
 {
     if (error == nullptr) {
