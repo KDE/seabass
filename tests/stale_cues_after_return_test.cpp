@@ -97,6 +97,7 @@
 // as macros names sqlcipher_dyn.hpp (through the OneLibrary writer) declares.
 #include "engine_change_fixture.hpp"
 #include "engine_rates_fixture.hpp"
+#include "nothing_else_running.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -1397,6 +1398,7 @@ void timingCase(const fs::path &fixture)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path scratch = testing::scratchRoot() / "stale_cues_after_return_home";
     std::error_code ec;

@@ -6495,7 +6495,8 @@ endif()
     endif()
     add_test(NAME engine_cue_rate_test COMMAND engine_cue_rate_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
-    set_tests_properties(engine_cue_rate_test PROPERTIES TIMEOUT 300)
+    # 25 s alone; near 300 s under a full -j8 run on a busy machine.
+    set_tests_properties(engine_cue_rate_test PROPERTIES TIMEOUT 600)
 
     add_executable(copy_cues_mirror_test tests/copy_cues_mirror_test.cpp)
     target_include_directories(copy_cues_mirror_test PRIVATE src)

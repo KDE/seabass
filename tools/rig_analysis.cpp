@@ -2712,6 +2712,7 @@ void copiesKeepNames(Check &check, const fs::path &fixture)
         lookAgain(stick, 0);
         const std::map<std::string, std::string> before{{one.name, rig::readFile(stick.anlz(one, "EXT"))},
                                                         {two.name, rig::readFile(stick.anlz(two, "EXT"))}};
+        int leftAlone = 0;
         {
             App app(stick);
             CleanupController cleanup;
@@ -2730,15 +2731,32 @@ void copiesKeepNames(Check &check, const fs::path &fixture)
             need(app.session->pendingCount() > 0, "the copies are staged");
             const std::string said = app.write(false);
             need(said.empty(), "the save: " + said);
+            const QVariantMap summary = app.session->lastSummary();
+            leftAlone = summary.value("leftAlone").toInt() + summary.value("skipped").toInt();
             need(waitUntil([&] { return !cleanup.busy() && !duplicates.busy(); }), "the scan after the save ends");
         }
         Problems words;
+        Problems bothLibraries;
+        if (leftAlone != 0) {
+            bothLibraries.push_back(std::to_string(leftAlone) + " left alone or skipped");
+        }
+        const StickState after = cleanUp ? StickState{} : stateOf(stick);
         int written = 0;
         for (const StickTrack &track : {one, two}) {
             if (rig::readFile(stick.anlz(track, "EXT")) == before.at(track.name)) {
                 continue;
             }
             ++written;
+            // Copy Cues writes OneLibrary's cue table of the copy too.
+            for (const rig::CueEntry &cue : wanted) {
+                const bool inTable = std::any_of(after.cueTable.begin(), after.cueTable.end(), [&](const auto &row) {
+                    return row[0] == "/" + track.path && row[1] == std::to_string(cue.pad)
+                        && std::llabs(std::stoll(row[5]) - std::int64_t{cue.timeMs} * 1000) <= 1000;
+                });
+                if (!cleanUp && !inTable) {
+                    bothLibraries.push_back(track.name + " " + padOf(cue) + " is not in OneLibrary's cue table");
+                }
+            }
             const auto now = modernCues(stick, track);
             for (const rig::CueEntry &cue : wanted) {
                 const auto it = std::find_if(now.begin(), now.end(), [&](const rig::CueEntry &other) { return padOf(other) == padOf(cue); });
@@ -2752,6 +2770,12 @@ void copiesKeepNames(Check &check, const fs::path &fixture)
             words.push_back(std::to_string(written) + " copies were written, not one");
         }
         check.none(cleanUp ? "cleanup-keeps-names" : "duplicate-copies-keep-names", words);
+        if (!cleanUp) {
+            if (written == 0) {
+                bothLibraries.push_back("nothing was written");
+            }
+            check.none("duplicate-copies-in-both-libraries", bothLibraries);
+        }
     }
 }
 
@@ -2825,7 +2849,7 @@ int run(const std::string &id, const fs::path &fixture)
     } else if (id == "A10") {
         names = {"names-and-colours-back", "a-name-typed-since-stays", "no-name-the-player-made-up", "only-rekordboxs-own-cues",
                  "engines-cues-back", "second-time-changes-nothing",
-                 "cleanup-keeps-names", "duplicate-copies-keep-names"};
+                 "cleanup-keeps-names", "duplicate-copies-keep-names", "duplicate-copies-in-both-libraries"};
         body = [&](Check &check) {
             metadataComesBack(check, fixture);
             copiesKeepNames(check, fixture);
