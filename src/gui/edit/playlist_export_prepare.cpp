@@ -525,12 +525,12 @@ std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
         names += " and " + std::to_string(titles.size() - Named) + " more";
     }
     if (titles.size() == 1) {
-        return "Hot cues and loops that only Engine DJ has for " + names
+        return "Any hot cues and loops that only Engine DJ has for " + names
                + " stay behind: the sample rate of its file could not be read, so where they belong is not known. The cue "
                  "points of its other library go along. To take Engine DJ's instead, load the track once on a player or in "
                  "Engine DJ, then export the playlist again.";
     }
-    return "Hot cues and loops that only Engine DJ has for " + std::to_string(titles.size())
+    return "Any hot cues and loops that only Engine DJ has for " + std::to_string(titles.size())
            + " tracks stay behind: the sample rate of their files could not be read, so where they belong is not known. The "
              "cue points of their other library go along. To take Engine DJ's instead, load the tracks once on a player or "
              "in Engine DJ, then export the playlist again. The tracks are: "
