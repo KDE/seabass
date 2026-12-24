@@ -27,8 +27,8 @@
 //    left as they were.
 // 6. A playlist made on the rekordbox side over a current baseline
 //    (#404): no cue, rating or comment written, but export.pdb's sequence
-//    moves, and the baseline follows it, or the badge says "Record out of
-//    date" about Seabass's own save. The tracks are left as they were.
+//    moves, and the baseline follows it, or the record is behind
+//    after Seabass's own save. The tracks are left as they were.
 //    Undo puts the baseline back byte for byte.
 // 7. The same save over a stale baseline: the file is left byte for byte.
 // 8. A playlist made in Engine only: export.pdb does not move, and the
@@ -36,8 +36,8 @@
 // 9. Two rekordbox playlists, the save cancelled after the first: what
 //    landed stands, and the record follows export.pdb's sequence.
 // 10. A rekordbox playlist whose save leaves the record unreadable: the
-//    save stands with a warning that names the badge the stick may show
-//    ("Record out of date"). Undo puts the record back byte for byte.
+//    save stands with a warning that the next sync compares with the older
+//    record. Undo puts the record back byte for byte.
 // 11. Whether the record is there cannot be told: warned, not written over.
 // 12. Engine's database unreadable when the save looks at the import level:
 //    warned, the save stands.
@@ -435,7 +435,7 @@ int main(int argc, char **argv)
         assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
         std::cout << "  warning: " << saved.warning.toStdString() << "\n";
         assert(saved.warning.contains(QStringLiteral("could not be moved on with this save")));
-        assert(saved.warning.contains(QStringLiteral("\"Record out of date\"")));
+        assert(saved.warning.contains(QStringLiteral("Sync after rekordbox Export compares with the older record")));
         assert(!saved.warning.contains(QStringLiteral("cue, rating and comment")));
 
         const SaveLoopResult undone = testing::undoSave(saved, p.stick.pioneerPath(), p.stick.enginePath());

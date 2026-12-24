@@ -482,7 +482,10 @@ Page {
                         color: Theme.text
                         // In sync once the record is there; before it, the
                         // row below offers to make one.
-                        text: root.controller.proposalEmpty && root.controller.hasBaseline
+                        text: root.controller.proposalEmpty && root.controller.cuesDiffer
+                            ? qsTr("The tracks and playlists in %1 match this stick's %2 library. Only cue points "
+                              + "differ.").arg(FormatLabels.label("engine")).arg(FormatLabels.rekordbox)
+                            : root.controller.proposalEmpty && root.controller.hasBaseline
                             ? "This stick is in sync: Engine already matches its rekordbox library."
                             : root.controller.proposalEmpty
                             ? "Engine already matches this stick's rekordbox library."
@@ -568,12 +571,13 @@ Page {
                     Layout.leftMargin: Theme.rowSpacing
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: root.controller.onlyCues
+                    visible: root.controller.cuesDiffer
                     elide: Text.ElideRight
                     color: Theme.textMuted
                     textFormat: Text.StyledText
                     linkColor: Theme.accent
-                    text: "Only cues differ. <a href=\"sync-cue-points\">Sync Cue Points</a> shows them with waveforms."
+                    text: (root.controller.onlyCues || root.controller.proposalEmpty ? "Only cues differ." : "Cue points differ.")
+                        + " <a href=\"sync-cue-points\">Sync Cue Points</a> shows them with waveforms."
                     onLinkActivated: editHost.requestLeave(() => root.syncCuePointsRequested(
                         root.stickLabel, root.rekordboxPath, root.enginePath))
                     HoverHandler {

@@ -324,14 +324,13 @@ catalogs, with `readEngineUpdateStickFacts`) and says `"library"` when
 that is not a cue's. Engine's own items, refusals and suppressed keys
 do not count. The current-record shortcut is unchanged.
 
-With a record and nothing for the library, a record older than
-export.pdb is `"record"`: the badge reads "Record out of date" and
-leads here (unless the player will offer its import, which is "Sync
-Needed" and Sync Cue Points'), because only this page reads the cues
-against the record in full, and nothing else ever brings a stale record
-forward. An empty page with a record behind offers Remember this export
+A record older than export.pdb with nothing for the library shows no
+badge (2026-12-24, #451): it is Seabass's own bookkeeping, and the page
+had nothing for the user to settle. The page says where only cues
+differ, cues Engine alone has among them, and links to Sync Cue Points.
+An empty page with a record behind offers Remember this export
 (`canRememberExport`), made from the old record and saved at once
-through the session; the save's refresh then clears the badge. `"cues"`
+through the session. `"cues"`
 is now only the no-record counter test. The badge's Tracks stage pairs
 by cached durations, so in rare cases its pairing can differ from the
 page's Full one.

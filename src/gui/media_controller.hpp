@@ -107,8 +107,7 @@ public:
         ReadOnlyRole,
         // What Sync after Rekordbox Export would do for this stick, for
         // the stick card's badge: "" (nothing, or not known yet), "cues"
-        // (rekordbox exported since Seabass's record, or without a record
-        // the player would offer its import) or "library" (rekordbox
+        // (without a record, the player would offer its import) or "library" (rekordbox
         // changed tracks, playlists or ratings Engine has not caught up
         // with). application::summarizeEngineUpdate decides, on the
         // Tracks stage the backup advisor reads on insert anyway, in one

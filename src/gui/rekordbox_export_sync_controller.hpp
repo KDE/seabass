@@ -60,9 +60,13 @@ class RekordboxExportSyncController : public StagedCueEditController
     // What the proposal was compared against, and with no earlier record
     // the first run's rule, in full sentences over the sections.
     Q_PROPERTY(QString introText READ introText NOTIFY analysisChanged)
-    // Something to write or decide, and all of it cues: the page links to
-    // Sync Cue Points.
+    // Something to write or decide, and all of it cues.
     Q_PROPERTY(bool onlyCues READ onlyCues NOTIFY analysisChanged)
+    // Cues differ and nothing in the library does, also where there is
+    // nothing to write (cues Engine alone has, which stay) or something
+    // else is open beside them: the page says so and links to Sync Cue
+    // Points (#451).
+    Q_PROPERTY(bool cuesDiffer READ cuesDiffer NOTIFY analysisChanged)
     // Whether the last analysis has landed (false before the first one,
     // and after one that failed).
     Q_PROPERTY(bool analyzed READ analyzed NOTIFY analysisChanged)
@@ -124,6 +128,7 @@ public:
     qint64 currentSequence() const;
     QString introText() const;
     bool onlyCues() const;
+    bool cuesDiffer() const;
     bool analyzed() const { return m_analysis != nullptr; }
     QVariantMap sectionCounts() const { return m_model.sectionCounts(); }
     QVariantMap sectionCheckedCounts() const { return m_model.sectionCheckedCounts(); }

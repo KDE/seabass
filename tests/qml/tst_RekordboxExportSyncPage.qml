@@ -759,6 +759,7 @@ TestCase {
             property bool writing: false
             property bool canUndo: false
             property bool onlyCues: false
+            property bool cuesDiffer: false
             property bool proposalEmpty: true
             property bool canRememberExport: false
             property bool hasBaseline: true
@@ -811,9 +812,28 @@ TestCase {
         verify(save === null || !save.visible, "no save");
     }
 
-    // A record older than the stick's export, both libraries level (the
-    // stick card's "record out of date" badge leads here): the same
-    // button, saying why, so one click brings the record up to date.
+    // Nothing to write, and cues that differ all the same (set on a player,
+    // so Engine's own and kept): the page says so and links to Sync Cue
+    // Points instead of looking empty (#451).
+    function test_matchingLibrariesWithOnlyCuesDifferentSaySo() {
+        const fake = createTemporaryObject(matchingControllerComponent, testCase,
+                                           {rows: stickFixture.emptyExportSyncRows(), cuesDiffer: true});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        waitForRendering(page);
+        compare(findChild(page.header, "explanationLabel").text,
+                "The tracks and playlists in Engine DJ match this stick's rekordbox library. Only cue points differ.");
+        const link = findChild(page.header, "syncCuePointsLink");
+        verify(link.visible);
+        verify(link.text.indexOf("Only cues differ. <a href=\"sync-cue-points\">") === 0, link.text);
+        let opened = 0;
+        page.syncCuePointsRequested.connect(() => opened++);
+        link.linkActivated("sync-cue-points");
+        tryVerify(() => opened === 1);
+    }
+
+    // A record older than the stick's export, both libraries level: the
+    // same button, saying why, so one click brings the record up to date.
     function test_matchingLibrariesWithAnOldRecordOfferToRememberTheExport() {
         const fake = createTemporaryObject(matchingControllerComponent, testCase,
                                            {rows: stickFixture.emptyExportSyncRows(), canRememberExport: true,
@@ -1040,6 +1060,7 @@ TestCase {
             property bool writing: false
             property bool canUndo: false
             property bool onlyCues: false
+            property bool cuesDiffer: false
             property bool proposalEmpty: false
             property bool canRememberExport: false
             property bool hasBaseline: true

@@ -133,6 +133,7 @@ TestCase {
             property bool canUndo: false
             property int undoCalls: 0
             property bool onlyCues: false
+            property bool cuesDiffer: false
             property bool proposalEmpty: true
             property bool canRememberExport: false
             property bool hasBaseline: true

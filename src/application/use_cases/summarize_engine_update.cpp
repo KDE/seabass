@@ -16,8 +16,6 @@ std::string engineUpdateNeedName(EngineUpdateNeed need)
         return "cues";
     case EngineUpdateNeed::Library:
         return "library";
-    case EngineUpdateNeed::Record:
-        return "record";
     case EngineUpdateNeed::None:
         break;
     }
@@ -27,10 +25,11 @@ std::string engineUpdateNeedName(EngineUpdateNeed need)
 bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &p)
 {
     // A cue's by its key's prefix, as EngineUpdateProposal::onlyCues()
-    // tells them; a refusal by its two empty sides (nothing to choose).
+    // tells them; a beat grid's or a waveform's too, which only the page
+    // asks; a refusal by its two empty sides (nothing to choose).
     const bool libraryConflict = std::any_of(p.conflicts.begin(), p.conflicts.end(), [](const auto &c) {
         const bool refusal = c.rekordboxChoice.empty() && c.engineChoice.empty();
-        return !refusal && c.header.key.rfind("cue:", 0) != 0;
+        return !refusal && c.header.key.rfind("cue:", 0) != 0 && c.header.key.rfind("analysis:", 0) != 0;
     });
     return libraryConflict || !p.playlistsToCreate.empty() || !p.tracksToAdd.empty() || !p.playlistsToRename.empty()
         || !p.membership.empty() || !p.metadataToEngine.empty() || !p.playlistsToDelete.empty()
@@ -43,8 +42,7 @@ EngineUpdateNeed summarizeEngineUpdate(const domain::EngineUpdateProposal &track
         return EngineUpdateNeed::Library;
     }
     if (tracksStagePlan.hasBaseline) {
-        return tracksStagePlan.currentSequence != tracksStagePlan.baselineSequence ? EngineUpdateNeed::Record
-                                                                                   : EngineUpdateNeed::None;
+        return EngineUpdateNeed::None;  // a record behind the export is Seabass's own bookkeeping
     }
     return tracksStagePlan.currentSequence != engineCounter ? EngineUpdateNeed::Cues : EngineUpdateNeed::None;
 }

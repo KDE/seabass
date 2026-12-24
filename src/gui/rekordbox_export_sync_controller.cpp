@@ -29,6 +29,7 @@
 #include "application/use_cases/copy_beat_grids.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "application/use_cases/summarize_engine_update.hpp"
 #include "domain/cue_tolerance.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/metadata_restore.hpp"
@@ -1534,6 +1535,18 @@ void RekordboxExportSyncController::rememberExport()
 bool RekordboxExportSyncController::onlyCues() const
 {
     return m_analysis && m_analysis->proposal.onlyCues();
+}
+
+bool RekordboxExportSyncController::cuesDiffer() const
+{
+    if (!m_analysis || application::engineUpdateTouchesLibrary(m_analysis->proposal)) {
+        return false;
+    }
+    const auto &p = m_analysis->proposal;
+    const auto ofCue = [](const auto &item) { return item.header.key.rfind("cue:", 0) == 0; };
+    return !p.cuesToEngine.empty() || !p.cueMovesToEngine.empty() || !p.cuesToRekordbox.empty()
+        || std::any_of(p.conflicts.begin(), p.conflicts.end(), ofCue)
+        || std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(), ofCue);
 }
 
 QString RekordboxExportSyncController::analysisKey() const

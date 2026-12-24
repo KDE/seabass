@@ -95,7 +95,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
                          "rekordbox baseline (%1). Sync after %2 Export will not know Seabass wrote them, and asks rather "
                          "than restores.")
         : QStringLiteral("The record of this stick's last %2 export could not be moved on with this save (%1). The "
-                         "stick may show \"Record out of date\" until the next Sync after %2 Export.");
+                         "next Sync after %2 Export compares with the older record.");
 
     // A record that could not be looked at is said when the save had
     // something for it, and nothing is written over it.

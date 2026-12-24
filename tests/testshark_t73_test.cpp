@@ -129,6 +129,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/engine_library_creation_task.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/sync_controller.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
@@ -5238,6 +5239,198 @@ void testKindChangedRefused()
     std::cout << "kindrefused: nothing of a refused folder is made, and it is refused again OK\n";
 }
 
+// --- leftover (#451) ---------------------------------------------------
+
+// What the stick card's badge says of the stick.
+std::string badgeOf(const testing::EngineChangeStick &stick)
+{
+    const auto reading = seabass::gui::MediaController::readEngineUpdate(
+        stick.pioneerPath().toStdString(), stick.enginePath().toStdString(), {});
+    assert(reading.error.isEmpty());
+    return reading.engineUpdate.toStdString();
+}
+
+// Badge and page on one stick, as printed facts.
+void sayBadgeAndPage(const std::string &name, const testing::EngineChangeStick &stick,
+                     RekordboxExportSyncController &page)
+{
+    std::cout << name << ": badge \"" << badgeOf(stick) << "\", record " << page.baselineSequence() << " of "
+              << page.currentSequence() << ", empty " << page.proposalEmpty() << ", onlyCues " << page.onlyCues()
+              << ", cuesDiffer " << page.cuesDiffer()
+              << ", ticked " << page.checkedCount() << ", canStage " << page.canStage() << ", canRemember "
+              << page.canRememberExport() << "\n";
+    for (const Row &row : page.rows()->rows()) {
+        std::cout << "  " << (row.included ? "[x] " : "[ ] ") << "section " << static_cast<int>(row.section) << " "
+                  << row.kind.toStdString() << " " << row.header.key << ": " << row.header.reasonText << "\n";
+    }
+}
+
+// Both libraries level but for what `change` does, the record at export
+// 120 of 128.
+testing::EngineChangeStick makeStickBehind(const std::string &name,
+                                           const std::function<void(d::RekordboxBaseline &)> &change = {})
+{
+    const auto stick = makeStick(name, "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    std::string error;
+    auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty() && record->pdbSequence == 128);
+    record->pdbSequence = 120;
+    if (change) {
+        change(*record);
+    }
+    const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
+        stick.root, *record, [](const std::string &) {}, &error);
+    assert(written && error.empty());
+    (void)written;
+    return stick;
+}
+
+// `track`'s pad 1 on Engine `byMs` later.
+void moveEngineCue(const testing::EngineChangeStick &stick, const std::string &track, double byMs)
+{
+    seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(stick.engine));
+    const std::string id = std::to_string(trackIdOf(stick, track));
+    auto cues = writer.storedCues(id);
+    assert(cues);
+    const auto pad = std::find_if(cues->begin(), cues->end(), [](const d::CuePoint &cue) {
+        return cue.kind == d::CuePoint::Kind::Hot && cue.hotCueNumber == 1;
+    });
+    assert(pad != cues->end());
+    pad->positionMs += byMs;
+    writer.writeEngineStoredCues(id, *cues);
+}
+
+d::BaselineTrack &recordedRow(d::RekordboxBaseline &record, const std::string &name)
+{
+    for (auto &track : record.tracks) {
+        if (track.pathKey.find("t73-" + name + "-") != std::string::npos) {
+            return track;
+        }
+    }
+    assert(false && "the record has the track");
+    std::abort();
+}
+
+// A cue set on the player: `track`'s pad `pad` at `atMs`.
+void addEngineCue(const testing::EngineChangeStick &stick, const std::string &track, int pad, double atMs)
+{
+    seabass::infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(stick.engine));
+    const std::string id = std::to_string(trackIdOf(stick, track));
+    auto cues = writer.storedCues(id);
+    assert(cues);
+    d::CuePoint cue;
+    cue.kind = d::CuePoint::Kind::Hot;
+    cue.hotCueNumber = pad;
+    cue.positionMs = atMs;
+    cues->push_back(cue);
+    writer.writeEngineStoredCues(id, *cues);
+}
+
+// Pad 1 of N1 in the record `byMs` later than both libraries have it.
+void moveRecordedCue(d::RekordboxBaseline &record, double byMs)
+{
+    auto &cues = recordedRow(record, "n1").cues;
+    const auto pad = std::find_if(cues.begin(), cues.end(), [](const d::BaselineCue &cue) {
+        return cue.cue.kind == d::CuePoint::Kind::Hot && cue.cue.hotCueNumber == 1;
+    });
+    assert(pad != cues.end());
+    pad->cue.positionMs += byMs;
+}
+
+// The player's own analysis (B04's) on N1's row, its cues as they are.
+void pretendPlayerAnalysedN1(const testing::EngineChangeStick &stick)
+{
+    const std::string n1 = std::to_string(trackIdOf(stick, "N1"));
+    const std::string b04 = std::to_string(trackIdOf(stick, "B04"));
+    const std::string from = " FROM PerformanceData WHERE trackId = " + b04 + ")";
+    const bool done = testing::sqlExec(stick.db, "UPDATE PerformanceData SET overviewWaveFormData = (SELECT "
+                                                 "overviewWaveFormData" + from + ", beatData = (SELECT beatData" + from
+                                                     + " WHERE trackId = " + n1 + "; UPDATE Track SET isAnalyzed = 1 "
+                                                       "WHERE id = " + n1 + ";");
+    assert(done);
+    (void)done;
+}
+
+void testLeftover()
+{
+    SyncAnalysisPolicy::reset();
+    const std::string N1Key = "contents/seabass test/t73/t73-n1-click-48k-120bpm.flac";
+    const std::string N1Cue = "cue:hot:1:" + N1Key;
+    // A record behind and nothing else: no badge, no word of cues.
+    {
+        const auto stick = makeStickBehind("t73_leftover_none");
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("nothing left", stick, page);
+        assert(badgeOf(stick).empty() && page.proposalEmpty() && !page.cuesDiffer());
+        assert(page.baselineSequence() == 120 && page.currentSequence() == 128 && "the record is behind");
+    }
+    // The stick #451 was seen on: rekordbox never touched it, an earlier
+    // Seabass left the record behind, and cues were set on a player since.
+    // They are offered to rekordbox, and the page says only cues differ.
+    {
+        const auto stick = makeStickBehind("t73_leftover_enginecues");
+        addEngineCue(stick, "N1", 3, 45000);
+        addEngineCue(stick, "B01", 1, 15000);
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("cues set on Engine", stick, page);
+        assert(badgeOf(stick).empty());
+        assert(page.checkedCount() == 2 && page.onlyCues() && page.cuesDiffer());
+    }
+    // One moved on the player: Engine's own, kept, nothing to write. The
+    // page would look empty but for the link.
+    {
+        const auto stick = makeStickBehind("t73_leftover_enginecuemoved");
+        moveEngineCue(stick, "N1", 1500);
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("a cue moved on Engine", stick, page);
+        assert(badgeOf(stick).empty());
+        assert(page.proposalEmpty() && !page.onlyCues() && page.cuesDiffer());
+    }
+    // A cue moved on both sides, beside the same track's grid and waveform.
+    {
+        const auto stick = makeStickBehind("t73_leftover_conflicts", [](d::RekordboxBaseline &record) {
+            moveRecordedCue(record, 3000);
+        });
+        moveEngineCue(stick, "N1", 1500);
+        pretendPlayerAnalysedN1(stick);
+        SyncAnalysisPolicy::set(true, true);
+        SyncAnalysisPolicy::setExperimentalEnabled(true);
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("cue, grid and waveform open", stick, page);
+        assert(badgeOf(stick).empty() && !page.proposalEmpty());
+        assert((conflictKeys(page)
+                == std::set<std::string>{N1Cue, "analysis:grid:" + N1Key, "analysis:waveform:" + N1Key}));
+        assert(!page.onlyCues() && page.cuesDiffer());
+        SyncAnalysisPolicy::reset();
+    }
+    // rekordbox added a track Engine lacks: the badge as before, and the
+    // page speaks of the library, not of cues alone.
+    {
+        const auto stick = makeStickBehind("t73_leftover_newtrack", [](d::RekordboxBaseline &record) {
+            const std::string gone = recordedRow(record, "n1").pathKey;
+            std::erase_if(record.tracks, [&](const auto &track) { return track.pathKey == gone; });
+            for (auto &list : record.playlists) {
+                std::erase(list.members, gone);
+            }
+        });
+        const std::string n1 = std::to_string(trackIdOf(stick, "N1"));
+        const bool removed = testing::sqlExec(stick.db, "DELETE FROM PlaylistEntity WHERE trackId = " + n1
+                                                            + "; DELETE FROM Track WHERE id = " + n1 + ";");
+        assert(removed);
+        (void)removed;
+        addEngineCue(stick, "B01", 1, 15000);  // a cue differs as well
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        sayBadgeAndPage("a new rekordbox track", stick, page);
+        assert(badgeOf(stick) == "library" && !page.cuesDiffer());
+    }
+    std::cout << "leftover OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -5312,6 +5505,8 @@ int main(int argc, char **argv)
         testKindChangedRefused();
     } else if (which == "remembered") {
         testRemembered();
+    } else if (which == "leftover") {
+        testLeftover();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

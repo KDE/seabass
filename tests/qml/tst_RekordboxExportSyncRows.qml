@@ -212,6 +212,7 @@ TestCase {
             property bool writing: false
             property bool canUndo: false
             property bool onlyCues: false
+            property bool cuesDiffer: false
             property bool proposalEmpty: true
             property bool canRememberExport: false
             property bool hasBaseline: true
@@ -331,6 +332,7 @@ TestCase {
             property bool writing: false
             property bool canUndo: false
             property bool onlyCues: false
+            property bool cuesDiffer: false
             property bool proposalEmpty: false
             property bool canRememberExport: false
             property bool hasBaseline: true
