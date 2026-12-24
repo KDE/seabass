@@ -291,17 +291,17 @@ bool stranded(const domain::CuePoint &cue, const std::vector<double> &engineBeat
 
 }  // namespace
 
-GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &engineBeats,
-                          const std::vector<double> &rekordboxBeats)
+GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &cuesGridBeats,
+                          const std::vector<double> &newBeats)
 {
-    if (engineBeats.size() < 2) {
+    if (cuesGridBeats.size() < 2) {
         const bool anySet = std::any_of(cues.begin(), cues.end(), [](const domain::CuePoint &cue) {
             return cue.positionMs > 0.0 || (cue.isLoop && cue.loopEndMs > 0.0);
         });
         return anySet ? GridOverCues::CannotTell : GridOverCues::GoesIn;
     }
     const bool any = std::any_of(cues.begin(), cues.end(), [&](const domain::CuePoint &cue) {
-        return stranded(cue, engineBeats, rekordboxBeats);
+        return stranded(cue, cuesGridBeats, newBeats);
     });
     return any ? GridOverCues::OffTheBeat : GridOverCues::GoesIn;
 }

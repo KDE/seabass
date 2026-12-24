@@ -138,14 +138,14 @@ enum class GridOverCues {
     // Engine's beats are not known: unsure is left alone.
     CannotTell,
 };
-// Each cue point, and each loop's end, for itself: one on a beat of Engine's
-// grid (within CueCountsAsOnBeatMs) would be taken off the beat where
-// rekordbox's grid leaves it more than CueOnBeatToleranceMs further from a
-// beat than it is today. One further than that from Engine's beats loses
-// nothing. Positions at or below 0 are no cue point anyone set; the player's untouched main cue is the
+// Each cue point, and each loop's end, for itself. cuesGridBeats is the grid
+// the cue points were set on, newBeats the grid going in: one on a beat of the
+// first (within CueCountsAsOnBeatMs) would be taken off the beat where the
+// second leaves it more than CueOnBeatToleranceMs further from a beat than it
+// is today. One further than that from the first's beats loses nothing. Positions at or below 0 are no cue point anyone set; the player's untouched main cue is the
 // caller's to leave out (withoutMainCueAt()).
-GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &engineBeats,
-                          const std::vector<double> &rekordboxBeats);
+GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &cuesGridBeats,
+                          const std::vector<double> &newBeats);
 
 // Whether copying rekordbox's cue points first would let the grid in: each
 // cue point gridOverCues() objects to is a hot cue or loop on a pad where
