@@ -99,8 +99,9 @@ class Package(CMakePackageBase):
         self.subinfo.options.configure.args += ["-DSEABASS_PUBLISHED_BUILD=ON"]
         # Joysticks and gamepads in the game: SDL3 from Craft (libs/libsdl3,
         # a pinned version and checksum), the same 3.4.16 the Linux tarball
-        # builds. ON, so that a build machine without it fails at configure
-        # instead of making a keyboard-only package that says nothing.
+        # builds. ON, and this is a published build, so a build machine without
+        # SDL3 fails at configure (CMakeLists.txt) instead of making a
+        # keyboard-only package that says nothing.
         self.subinfo.options.configure.args += ["-DSEABASS_SDL3=ON"]
         # The channel the app reports and checks for updates on, which
         # CMake defaults to "dev". The rule is tools/release-version.sh's

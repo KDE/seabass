@@ -1199,10 +1199,13 @@ find_package(Qt6 6.8 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 
 # --- SDL3: optional, joystick / gamepad support for the built-in game ---
 #
 # Without SDL3 everything builds and the game is keyboard-only; the KDE
-# CI image has no SDL3 and must keep building. -DSEABASS_SDL3=OFF (or
-# -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON) forces it off. The packages we make
-# (Craft blueprint, linux:package, the macOS script) ship SDL3 and check the
-# configure output for "joystick support built", so they fail without it.
+# CI image has no SDL3 and must keep building. -DSEABASS_SDL3=OFF forces it
+# off (CMAKE_DISABLE_FIND_PACKAGE_SDL3 alone does not: the pkg-config
+# fallback below still finds a system SDL3). The packages we make
+# (Craft blueprint, linux:package, the macOS script) ship SDL3: a published
+# build (SEABASS_PUBLISHED_BUILD) with the option ON refuses to configure
+# without it, like the FFmpeg decoder below, so no package quietly loses
+# its gamepads. A package that wants none says -DSEABASS_SDL3=OFF.
 option(SEABASS_SDL3 "Build joystick and gamepad support (needs SDL3)" ON)
 set(SEABASS_HAVE_SDL3 OFF)
 if(SEABASS_SDL3)
@@ -1220,6 +1223,13 @@ if(SEABASS_SDL3)
             endif()
         endif()
     endif()
+endif()
+if(SEABASS_SDL3 AND NOT SEABASS_HAVE_SDL3 AND SEABASS_PUBLISHED_BUILD)
+    message(FATAL_ERROR
+        "A published build (SEABASS_PUBLISHED_BUILD) was asked for with joystick support "
+        "(SEABASS_SDL3, on by default), but SDL3 was not found. Give the build SDL3's development "
+        "files (Craft: libs/libsdl3; Linux and macOS packages: tools/*sdl3* and the macOS script), "
+        "or pass -DSEABASS_SDL3=OFF to make a keyboard-only package on purpose.")
 endif()
 if(SEABASS_HAVE_SDL3)
     message(STATUS "Game controllers: SDL3 found, joystick support built")
