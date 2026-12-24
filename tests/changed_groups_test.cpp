@@ -190,6 +190,9 @@ void matchDuplicateCues(const fs::path &fixture)
 
     controller.applyOne(1);
     check(controller.stagedCount() == 2 && !model->changedSinceChosen(1), "Match: staged on its own, it is chosen again");
+    session->discard();
+    check(controller.stagedCount() == 0 && !model->changedSinceChosen(1), "Match: and stays so when that is discarded");
+    controller.applyOne(1);
 
     // A mark stays through a discard: the stick is as it was.
     model->markChangedSinceChosen(model->markKeysAt(1));
