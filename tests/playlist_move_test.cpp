@@ -2076,15 +2076,29 @@ int main(int argc, char **argv)
     //     alongside, and the folder-marks file is in it, but the marks are
     //     written straight onto the stick. Their write waits for that copy:
     //     the copy waits 300 ms here, so a write that did not wait would
-    //     land first.
+    //     land first. Only while m.db is edited on its local scratch copy:
+    //     written straight on the stick, Engine joins the copy first itself
+    //     (FormatWriteSession), and the marks would wait anyway.
     {
         const std::string alongside = "taken while the changes were applied to local copies";
+        const std::string engineOnCopy = "engine update(s) to a local scratch copy first";
         const auto logOf = [](const Stick &k) { return readWhole(k.root / "Seabass" / "seabass.log"); };
+        // What the log gained since `from` (its length before a save).
+        const auto logSince = [&](const Stick &k, std::size_t from) {
+            const std::string log = logOf(k);
+            return from < log.size() ? log.substr(from) : std::string();
+        };
+        // Back to no delay however the save ends, a throw included.
+        struct UndoCopyDelay
+        {
+            UndoCopyDelay() { SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(300)); }
+            ~UndoCopyDelay() { SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0)); }
+            UndoCopyDelay(const UndoCopyDelay &) = delete;
+            UndoCopyDelay &operator=(const UndoCopyDelay &) = delete;
+        };
         const auto delayed = [&](const Stick &k, std::vector<std::shared_ptr<PendingChange>> changes) {
-            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(300));
-            const SaveLoopResult r = save(k, std::move(changes));
-            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
-            return r;
+            const UndoCopyDelay delay;
+            return save(k, std::move(changes));
         };
         const auto infoAt = [](const Stick &k, std::int64_t id) {
             for (const auto &info : infrastructure::engine::listEnginePlaylists(pathToUtf8(k.library))) {
@@ -2106,6 +2120,8 @@ int main(int argc, char **argv)
                   "marks alongside, first folder: created (got \"" + r.error.toStdString() + "\")");
             check(logOf(k).find(alongside) != std::string::npos,
                   "marks alongside, first folder: precondition, the undo copy ran alongside");
+            check(logOf(k).find(engineOnCopy) != std::string::npos,
+                  "marks alongside, first folder: precondition, m.db was edited on its scratch copy");
             const std::int64_t id = enginePlaylistId(k, "M");
             check(id > 0 && infrastructure::engine::engineMarkedFolderIds(pathToUtf8(k.library)) == std::set<std::int64_t>{id},
                   "marks alongside, first folder: M is made and marked");
@@ -2180,13 +2196,53 @@ int main(int argc, char **argv)
             // Marked old: a write, and a write put back, both move it.
             const auto old = fs::last_write_time(file) - std::chrono::hours(48);
             fs::last_write_time(file, old);
+            const std::size_t logFrom = logOf(k).size();
             const SaveLoopResult r = delayed(k, {folder(k, "Fresh")});
+            check(logSince(k, logFrom).find(engineOnCopy) != std::string::npos,
+                  "marks alongside, copy fails: precondition, m.db was edited on its scratch copy");
             check(r.error.contains(QStringLiteral("could not back up before saving")),
                   "marks alongside, copy fails: the save refuses (got \"" + r.error.toStdString() + "\")");
             check(readWhole(file) == marksBefore && fs::last_write_time(file) == old,
                   "marks alongside, copy fails: the marks file was not written");
             check(readWhole(mdb) == mdbBefore, "marks alongside, copy fails: m.db unchanged");
             check(enginePlaylistId(k, "Fresh") == -1, "marks alongside, copy fails: no folder Fresh");
+        }
+
+        // d. The marks are written, then the save fails later, at the
+        //    commit of m.db's scratch copy (a folder where its new copy is
+        //    written beside it): the save goes back, and the marks file is
+        //    the bytes it was.
+        {
+            const Stick k = stick("marks-alongside-later-fails", Libs{false, false, true});
+            made.push_back(k.root);
+            const SaveLoopResult r0 = save(k, {folder(k, "A"), folder(k, "B")});
+            check(r0.error.isEmpty(), "marks alongside, later failure: A and B made (got \"" + r0.error.toStdString() + "\")");
+            const fs::path file = marksFileOf(k);
+            const fs::path mdb = k.library / "Database2" / "m.db";
+            const std::string marksBefore = readWhole(file);
+            const std::string mdbBefore = readWhole(mdb);
+            const fs::path obstacle = k.library / "Database2" / "m.db.tmp-seabass-write";
+            fs::create_directories(obstacle / "in the way");
+            const auto old = fs::last_write_time(file) - std::chrono::hours(48);
+            fs::last_write_time(file, old);
+            const std::size_t logFrom = logOf(k).size();
+            const SaveLoopResult r = delayed(k, {move(k, "B", "A", "")});
+            fs::remove_all(obstacle);
+            const std::string log = logSince(k, logFrom);
+            check(!r.error.isEmpty(), "marks alongside, later failure: the save fails");
+            check(log.find(engineOnCopy) != std::string::npos && log.find(alongside) != std::string::npos,
+                  "marks alongside, later failure: precondition, m.db on its scratch copy, the undo copy alongside");
+            check(log.find("could not back up before saving") == std::string::npos,
+                  "marks alongside, later failure: precondition, the undo copy itself did not fail");
+            check(r.error.contains(QStringLiteral("failed to commit the scratch-built engine database")),
+                  "marks alongside, later failure: it failed at m.db's commit (got \"" + r.error.toStdString() + "\")");
+            // Marked old before the save: moved, the marks were written
+            // and then put back, not left alone.
+            check(fs::last_write_time(file) != old, "marks alongside, later failure: precondition, the marks were written");
+            check(readWhole(file) == marksBefore, "marks alongside, later failure: the marks file put back byte for byte");
+            check(readWhole(mdb) == mdbBefore, "marks alongside, later failure: m.db unchanged");
+            const auto b = infoAt(k, enginePlaylistId(k, "B"));
+            check(b && b->path == "B" && b->folder, "marks alongside, later failure: B where it was, a folder");
         }
         std::cout << "case 36 (folder marks written straight on the stick wait for the undo copy alongside) done\n";
     }
