@@ -759,15 +759,18 @@ function hiHarpoonItem() {
 }
 
 function hiHarpoonShot() {
+    // Thicker shaft, a gold barbed tip and fletching, so it reads on any water.
     const rows = [
         "....................hh..",
-        "...................hhh..",
-        "rr.rssssssssssssshhhhhh.",
-        "rr.rbbbbbbbbbbbbbhhhhhh.",
-        "...................hhh..",
+        "...................hhhh.",
+        "..r.................hhh",
+        "rrr.ssssssssssssssshhhhh",
+        "rrr.bbbbbbbbbbbbbbbhhhhh",
+        "..r.................hhh",
+        "...................hhhh.",
         "....................hh.."
     ]
-    return toRects(rows, { r: "#c0565f", s: "#e8eef2", b: "#8a9fb0", h: "#ffffff" }, 0.5)
+    return toRects(rows, { r: "#ff7a6a", s: "#ffffff", b: "#a9c4d4", h: "#ffe066" }, 0.5)
 }
 
 // The finished set, built once.

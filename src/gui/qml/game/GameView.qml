@@ -758,19 +758,41 @@ FocusScope {
     }
 
     // The bubble the fish spits: a clear ring with a bright glint.
+    // The player's own shots must stand out on every water: a dark outline,
+    // a bright core, and a short trail behind.
     function bubbleShot(ctx, x, y) {
         const cx = Math.round(x * 2) / 2
         const cy = Math.round(y * 2) / 2
-        ctx.fillStyle = "#6fb8d8"
-        ctx.fillRect(cx - 1, cy - 2, 2, 0.5)
-        ctx.fillRect(cx - 1, cy + 1.5, 2, 0.5)
-        ctx.fillRect(cx - 2, cy - 1, 0.5, 2)
-        ctx.fillRect(cx + 1.5, cy - 1, 0.5, 2)
-        ctx.fillStyle = "rgba(191,233,247,0.25)"
-        ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3)
+        // Trail: three fading dots behind (shots travel to the right).
+        for (let i = 1; i <= 3; ++i) {
+            const tx = cx - 3 - i * 3
+            ctx.fillStyle = "#04121e"
+            ctx.fillRect(tx - 1.5, cy - 1.5, 3, 3)
+            ctx.fillStyle = i === 1 ? "#ffffff" : (i === 2 ? "#bff3ff" : "#7fd8f0")
+            ctx.fillRect(tx - 1, cy - 1, 2, 2)
+        }
+        // Dark outline, cyan ring, white core.
+        ctx.fillStyle = "#04121e"
+        ctx.fillRect(cx - 3.5, cy - 2.5, 7, 5)
+        ctx.fillRect(cx - 2.5, cy - 3.5, 5, 7)
+        ctx.fillStyle = "#35c4ee"
+        ctx.fillRect(cx - 3, cy - 2, 6, 4)
+        ctx.fillRect(cx - 2, cy - 3, 4, 6)
         ctx.fillStyle = "#ffffff"
-        ctx.fillRect(cx - 1.5, cy - 1.5, 1, 0.5)
-        ctx.fillRect(cx - 1.5, cy - 1, 0.5, 0.5)
+        ctx.fillRect(cx - 2, cy - 2, 4, 4)
+        ctx.fillStyle = "#bff3ff"
+        ctx.fillRect(cx - 1, cy - 1, 2, 2)
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(cx - 2, cy - 2, 1, 1)
+    }
+
+    // A sprite with a dark outline all round it.
+    function outlined(ctx, list, ox, oy) {
+        const dark = list.map(r => [r[0], r[1], r[2], r[3], "#04121e"])
+        for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+            rects(ctx, dark, ox + d[0] * 0.5, oy + d[1] * 0.5, 0)
+        }
+        rects(ctx, list, ox, oy, 0)
     }
 
     function rects(ctx, list, ox, oy, flipWidth) {
@@ -1393,7 +1415,13 @@ FocusScope {
                 ctx.fillStyle = "#bfe9f7"
                 for (const s of g.shots) {
                     if (s.harpoon) {
-                        canvas.rects(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1, 0)
+                        for (let i = 1; i <= 3; ++i) {
+                            ctx.fillStyle = "#04121e"
+                            ctx.fillRect(Math.round(s.x - cam) - 8 - i * 4, Math.round(s.y) - 0.5, 3, 2)
+                            ctx.fillStyle = i === 1 ? "#ffffff" : "#8fdcf2"
+                            ctx.fillRect(Math.round(s.x - cam) - 7.5 - i * 4, Math.round(s.y), 2, 1)
+                        }
+                        canvas.outlined(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1.5)
                         continue
                     }
                     canvas.bubbleShot(ctx, s.x - cam, s.y)
