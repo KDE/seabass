@@ -64,6 +64,8 @@ FocusScope {
     // window has no black frame. The scale need not be a whole number.
     // The title fish swims above the menu column at any window size (picture pixels).
     readonly property real titleFishY: Math.max(2, Math.floor((titleColumn.y - viewport.y) / pixelScale) - 28)
+    // Canvas pixels per world unit (hi-bit: two).
+    readonly property int detail: 2
     readonly property real pixelScale: Math.max(1, Math.min(width / Levels.width, height / Levels.height))
 
     property var held: ({})
@@ -689,9 +691,12 @@ FocusScope {
 
         Canvas {
             id: canvas
-            width: Levels.width + 1
-            height: Levels.height
-            scale: root.pixelScale
+            // The world stays 320x180 units; the canvas holds DETAIL pixels per
+            // unit and onPaint scales the context, so the logic is untouched.
+            readonly property int worldW: Levels.width + 1
+            width: worldW * root.detail
+            height: Levels.height * root.detail
+            scale: root.pixelScale / root.detail
             transformOrigin: Item.TopLeft
             x: -root.paintedShift
             renderTarget: Canvas.Image
@@ -704,7 +709,7 @@ FocusScope {
                 const fx = g.fish.x - cam
                 const fy = g.fish.y
                 ctx.fillStyle = "rgba(2,8,14," + Logic.deathDarkness(g) + ")"
-                ctx.fillRect(0, 0, width, height)
+                ctx.fillRect(0, 0, worldW, Levels.height)
                 if (Logic.deathFlash(g)) {
                     const jolt = (t & 1) ? 2 : -2
                     canvas.rects(ctx, (t >> 1) & 1 ? Sprites.fishFlash : Sprites.fish[0], fx + jolt, fy, 0)
@@ -743,7 +748,7 @@ FocusScope {
                 for (const r of list) {
                     ctx.fillStyle = r[4]
                     const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
-                    ctx.fillRect(Math.round(ox + x), Math.round(oy + r[1]), r[2], r[3])
+                    ctx.fillRect(Math.round((ox + x) * root.detail) / root.detail, Math.round((oy + r[1]) * root.detail) / root.detail, r[2], r[3])
                 }
             }
 
@@ -796,7 +801,7 @@ FocusScope {
                 if (b.type === "orca") {
                     if (b.phase === "warn" && b.dying === 0) {
                         ctx.fillStyle = "rgba(255,80,80," + blink + ")"
-                        ctx.fillRect(0, Math.round(b.warnY + b.h / 2), canvas.width, 1)
+                        ctx.fillRect(0, Math.round(b.warnY + b.h / 2), canvas.worldW, 1)
                     }
                     if (b.dying > 0 && ((t >> 1) & 1)) {
                         return
@@ -987,14 +992,14 @@ FocusScope {
                 if (kind === "sand") {
                     // Ripples in the sand, a few shells and pebbles.
                     ctx.fillStyle = th.floorSpeckles[1]
-                    for (let x = -8; x < canvas.width + 8; x += 4) {
+                    for (let x = -8; x < canvas.worldW + 8; x += 4) {
                         const wx = Math.floor((x + cam) / 4)
                         if (wx % 5 === 0) {
                             ctx.fillRect(x, top + 5 + (wx * 3) % 4, 9, 1)
                             ctx.fillRect(x + 3, top + 6 + (wx * 3) % 4, 5, 1)
                         }
                     }
-                    for (let x = -8; x < canvas.width + 8; x += 4) {
+                    for (let x = -8; x < canvas.worldW + 8; x += 4) {
                         const wx = Math.floor((x + cam) / 4)
                         const y = top + 9 + (wx * 5) % 6
                         if (wx % 11 === 3) {
@@ -1013,7 +1018,7 @@ FocusScope {
                     }
                 } else if (kind === "moss") {
                     ctx.fillStyle = th.floorSpeckles[0]
-                    for (let x = -8; x < canvas.width + 8; x += 3) {
+                    for (let x = -8; x < canvas.worldW + 8; x += 3) {
                         const wx = Math.floor((x + cam) / 3)
                         if (wx % 4 === 1) {
                             ctx.fillRect(x, top - 1, 1, 2)
@@ -1024,7 +1029,7 @@ FocusScope {
                 } else if (kind === "silt") {
                     // Purple glints in the mud.
                     ctx.fillStyle = th.floorSpeckles[0]
-                    for (let x = -8; x < canvas.width + 8; x += 5) {
+                    for (let x = -8; x < canvas.worldW + 8; x += 5) {
                         const wx = Math.floor((x + cam) / 5)
                         if (wx % 9 === 2) {
                             ctx.fillRect(x, top + 4 + (wx * 7) % 10, 2, 2)
@@ -1032,7 +1037,7 @@ FocusScope {
                     }
                 } else if (kind === "steel") {
                     // Wreck debris: plates, a pipe, a bit of rust.
-                    for (let x = -16; x < canvas.width + 16; x += 4) {
+                    for (let x = -16; x < canvas.worldW + 16; x += 4) {
                         const wx = Math.floor((x + cam) / 4)
                         const y = top + 3 + (wx * 5) % 9
                         if (wx % 13 === 2) {
@@ -1117,6 +1122,7 @@ FocusScope {
 
             onPaint: {
                 const ctx = getContext("2d")
+                ctx.setTransform(root.detail, 0, 0, root.detail, 0, 0)
                 ctx.imageSmoothingEnabled = false
                 if (root.inEnding) {
                     Scenery.setWidth(Levels.width)
@@ -1135,7 +1141,7 @@ FocusScope {
                 const sliding = playing && !(g.cave && g.cave.active)
                 const cam = sliding ? Math.floor(camF) : camF
                 const shift = sliding ? Math.round((camF - cam) * root.pixelScale) : 0
-                Scenery.setWidth(sliding ? canvas.width : Levels.width)
+                Scenery.setWidth(sliding ? canvas.worldW : Levels.width)
                 root.paintedCamI = sliding ? cam : 0
                 root.paintedShift = shift
                 root.paintCount += 1
@@ -1146,7 +1152,7 @@ FocusScope {
                 const bands = th.bands
                 for (let i = 0; i < bands.length; i++) {
                     ctx.fillStyle = bands[i]
-                    ctx.fillRect(0, i * 30, canvas.width, 30)
+                    ctx.fillRect(0, i * 30, canvas.worldW, 30)
                 }
                 // Light rays from the surface.
                 ctx.fillStyle = th.ray
@@ -1162,7 +1168,7 @@ FocusScope {
                 }
                 // Surface shimmer.
                 ctx.fillStyle = th.shimmer
-                for (let x = 0; x < canvas.width; x += 4) {
+                for (let x = 0; x < canvas.worldW; x += 4) {
                     ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
                 }
                 // Far rocks, or the jagged cliffs and the old wreck of the deep.
@@ -1207,8 +1213,8 @@ FocusScope {
                 }
                 // Floor, with speckles.
                 ctx.fillStyle = th.floor
-                ctx.fillRect(0, Levels.floorTop, canvas.width, Levels.height - Levels.floorTop)
-                for (let x = 0; x < canvas.width; x += 7) {
+                ctx.fillRect(0, Levels.floorTop, canvas.worldW, Levels.height - Levels.floorTop)
+                for (let x = 0; x < canvas.worldW; x += 7) {
                     const wx = Math.floor(x + cam)
                     ctx.fillStyle = (wx * 7) % 3 ? th.floorSpeckles[0] : th.floorSpeckles[1]
                     ctx.fillRect(x, Levels.floorTop + 2 + (wx * 13) % 12, 2, 1)
@@ -1240,7 +1246,7 @@ FocusScope {
                 ctx.fillStyle = th.rock
                 for (const r of level.rocks) {
                     const rx = r[0] - cam
-                    if (rx > -r[1] && rx < canvas.width) {
+                    if (rx > -r[1] && rx < canvas.worldW) {
                         for (let s = 0; s < r[2]; s += 2) {
                             const inset = Math.round(s * r[1] / (r[2] * 2.6))
                             ctx.fillRect(Math.round(rx + inset), Levels.floorTop - s - 2, r[1] - inset * 2, 2)
@@ -1278,7 +1284,7 @@ FocusScope {
                     }
                 }
                 const gx = level.length - 30 - cam
-                if (gx > -10 && gx < canvas.width) {
+                if (gx > -10 && gx < canvas.worldW) {
                     ctx.fillStyle = "rgba(255,216,74," + (0.55 + 0.25 * Math.sin(t / 8)) + ")"
                     ctx.fillRect(Math.round(gx), 0, 3, Levels.floorTop)
                     ctx.fillRect(Math.round(gx + 20), 0, 3, Levels.floorTop)
@@ -1415,9 +1421,9 @@ FocusScope {
     // world does, so they have their own canvas that never slides.
     Canvas {
         id: overlay
-        width: Levels.width
-        height: Levels.height
-        scale: root.pixelScale
+        width: Levels.width * root.detail
+        height: Levels.height * root.detail
+        scale: root.pixelScale / root.detail
         transformOrigin: Item.TopLeft
         x: viewport.x
         y: viewport.y
@@ -1471,7 +1477,8 @@ FocusScope {
 
         onPaint: {
             const ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
+            ctx.setTransform(root.detail, 0, 0, root.detail, 0, 0)
+            ctx.clearRect(0, 0, Levels.width, Levels.height)
             if (root.inWorld) {
                 overlay.paintHud(ctx, root.game)
             }
