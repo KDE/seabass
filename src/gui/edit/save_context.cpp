@@ -994,7 +994,9 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 noteRecordFiles(absent);
             }
             log().record(label + ": backed up " + std::to_string(files.size()) + " file(s) -> " + record.path);
+            const auto syncStarted = std::chrono::steady_clock::now();
             syncBackupLine();
+            noteChangeTimeNotEdit(secondsSince(syncStarted));
             for (const std::string &file : absent) {
                 log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
                              + " is not there yet; undoing this save removes it");
@@ -1595,7 +1597,9 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         noteChangeTimeNotEdit(secondsSince(started));
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
+    const auto syncStarted = std::chrono::steady_clock::now();
     syncBackupLine();
+    noteChangeTimeNotEdit(secondsSince(syncStarted));
     m_backedUp[application::normalizedPathKey(file)] = record.id;
     // Last, as it also checks that the file is still the one backed up.
     protectForThisChange(file);
