@@ -17,6 +17,7 @@
 #include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -254,12 +255,20 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
     }
     if (!now || !domain::sameCuesAsRead(asRead, *now, AsReadWithinMs, true) || !sameColoursAndLabels(asRead, *now)) {
         m_written = 0;
+        // A damaged analysis file reads as no cues: not a track that changed.
+        const SinceStaged since = whyCuesNotAsRead(ctx, root, m_track, now);
+        if (since == SinceStaged::Damaged) {
+            noteDamagedCueFiles(ctx, m_track.title.empty() ? m_track.filename : m_track.title, m_track.format,
+                                m_track.sourceId, label);
+            return ChangeOutcome::skip(leftAloneReason(since));
+        }
+        const bool changed = since == SinceStaged::Changed;
         const QString title = QString::fromStdString(m_track.title.empty() ? m_track.filename : m_track.title);
-        ctx.addSummaryNote(now ? QStringLiteral("\"%1\" was left alone: its cue points changed after they were read.").arg(title)
-                               : QStringLiteral("\"%1\" was left alone: its cue points could not be read again.").arg(title));
+        ctx.addSummaryNote(changed ? QStringLiteral("\"%1\" was left alone: its cue points changed after they were read.").arg(title)
+                                   : QStringLiteral("\"%1\" was left alone: its cue points could not be read again.").arg(title));
         ctx.log().record(label + ": left \"" + m_track.title + "\" (" + m_track.format + ", id=" + m_track.sourceId
-                         + ") alone: " + (now ? "its cues changed after they were read" : "its cues could not be read again"));
-        return ChangeOutcome::skip(now ? LeftAloneReason::ChangedSinceStaged : LeftAloneReason::Other);
+                         + ") alone: " + (changed ? "its cues changed after they were read" : "its cues could not be read again"));
+        return ChangeOutcome::skip(leftAloneReason(since));
     }
 
     // Where each cue was before Seabass first moved it (#192), recorded

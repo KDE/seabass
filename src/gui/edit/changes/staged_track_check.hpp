@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,15 @@ inline LeftAloneReason leftAloneReason(SinceStaged since)
 }
 SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
                             bool fileGoneIsOwnCase = false);
+
+// The same for a change with a look of its own (Sync, Align Cue Points),
+// once that look found the row's cues are not those it was made from: `now`
+// is what it read, none when nothing could be read. Damaged, FileGone or
+// Unreadable where that is what is known of the row, else Changed; never
+// Same. A damaged analysis file reads as no cues, and must not be taken for
+// a track whose cues somebody took off.
+SinceStaged whyCuesNotAsRead(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
+                             const std::optional<std::vector<domain::CuePoint>> &now);
 
 // Which of a track's annotation fields a change writes.
 struct AnnotationFields

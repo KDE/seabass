@@ -15,7 +15,6 @@
 
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
-#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -373,8 +372,11 @@ void SyncPlanChange::beforeSave(SaveContext &ctx)
             // what it is.
             found.unreadableRow = std::current_exception();
         }
-        found.targetReadable = targetNow.has_value();
-        found.targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
+        if (!found.unreadableRow) {
+            found.target = targetNow && sameCuesAsReadFor(tgt, *targetNow)
+                ? SinceStaged::Same
+                : whyCuesNotAsRead(ctx, targetPath, tgt, targetNow);
+        }
     }
     if (!sourcePath.empty() && !found.unreadableRow) {
         // A damaged source blob reads as unreadable (cuesNow()); a rate
@@ -386,9 +388,11 @@ void SyncPlanChange::beforeSave(SaveContext &ctx)
             found.unreadableRow = std::current_exception();
         }
         const std::optional<std::vector<domain::CuePoint>> copied = sourceCuesCopied();
-        found.sourceReadable = sourceNow.has_value();
-        found.sourceAsRead =
+        const bool sourceAsRead =
             sourceNow && (copied ? stillHolds(src, *copied, *sourceNow) : sameCuesAsReadFor(src, *sourceNow));
+        if (!found.unreadableRow) {
+            found.source = sourceAsRead ? SinceStaged::Same : whyCuesNotAsRead(ctx, sourcePath, src, sourceNow);
+        }
     }
     m_asReadAtStart = found;
 }
@@ -466,21 +470,29 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             std::rethrow_exception(found.unreadableRow);
         }
         const domain::Track &src = source();
-        const bool targetAsRead = found.targetAsRead;
-        const bool sourceAsRead = found.sourceAsRead;
-        if (!targetAsRead || !sourceAsRead) {
-            // Which side, and whether it could not be read at all (a read
-            // error, or the row gone) or holds other cues than were read.
-            const bool unreadable = !found.targetReadable || !found.sourceReadable;
-            const std::string &side = (!found.targetReadable || !targetAsRead) ? targetFormat : src.format;
-            const SinceStaged since = unreadable ? SinceStaged::Unreadable : SinceStaged::Changed;
+        if (found.target != SinceStaged::Same || found.source != SinceStaged::Same) {
+            // Which side, and why: one whose cues are not known (damaged,
+            // gone, unreadable) before one that holds other cues than were
+            // read, as only a track read whole on both sides can be shown
+            // and chosen again.
+            const auto unknown = [](SinceStaged side) {
+                return side != SinceStaged::Same && side != SinceStaged::Changed;
+            };
+            const bool ofTarget = unknown(found.target) || (found.target != SinceStaged::Same && !unknown(found.source));
+            const domain::Track &side = ofTarget ? tgt : src;
+            const SinceStaged since = ofTarget ? found.target : found.source;
+            const QString nothingCopied = ofTarget ? QString() : QStringLiteral("Nothing was copied from it.");
             if (m_leftAloneAsChosen) {
-                const domain::Track &changed = side == targetFormat ? tgt : src;
-                noteChangedSinceStaged(ctx, changed, since, QStringLiteral("cues"), "sync");
+                noteChangedSinceStaged(ctx, side, since, QStringLiteral("cues"), "sync", nothingCopied);
                 m_leftAloneSinceChosen = true;
                 return ChangeOutcome::leaveAlone(leftAloneReason(since));
             }
-            noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
+            if (since == SinceStaged::Damaged) {
+                noteDamagedCueFiles(ctx, side.title.empty() ? side.filename : side.title, side.format, side.sourceId,
+                                    "sync", nothingCopied);
+            } else {
+                noteCuesNotAsRead(ctx, tgt, side.format, since != SinceStaged::Changed, "sync");
+            }
             return ChangeOutcome::skip(leftAloneReason(since));
         }
     }

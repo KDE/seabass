@@ -526,6 +526,28 @@ QString chooseAnewAdvice()
     return QStringLiteral("Look at it again on this page and choose anew.");
 }
 
+SinceStaged whyCuesNotAsRead(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
+                             const std::optional<std::vector<domain::CuePoint>> &now)
+{
+    if (cueFilesDamagedNow(ctx, catalogPath, row)) {
+        return SinceStaged::Damaged;
+    }
+    if (!now) {
+        return SinceStaged::Unreadable;
+    }
+    if (row.format != "engine") {
+        // As rowCuesAsStaged() tells them apart.
+        const AnalysisFileNow file = analysisFileNow(catalogPath, row);
+        if (file == AnalysisFileNow::Damaged && !row.cuesDamaged) {
+            return SinceStaged::Unreadable;
+        }
+        if (file == AnalysisFileNow::Gone && now->empty()) {
+            return SinceStaged::FileGone;
+        }
+    }
+    return SinceStaged::Changed;
+}
+
 QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since)
 {
     const QString name = QString::fromStdString(title);

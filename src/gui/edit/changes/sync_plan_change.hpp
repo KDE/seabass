@@ -14,6 +14,7 @@
 
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
@@ -114,13 +115,12 @@ private:
     bool m_leftAloneAsChosen = false;
     bool m_leftAloneSinceChosen = false;
     // What beforeSave() found for setCheckTargetAsRead(): whether each
-    // side still holds what was read, and whether it could be read at all.
+    // side still holds what was read, and if not, why. As a side that could
+    // not be read until beforeSave() says otherwise.
     struct AsRead
     {
-        bool targetReadable = false;
-        bool targetAsRead = false;
-        bool sourceReadable = false;
-        bool sourceAsRead = false;
+        SinceStaged target = SinceStaged::Unreadable;
+        SinceStaged source = SinceStaged::Unreadable;
         // What the read of a side threw for the save to answer per change
         // (save_loop.cpp): an Engine row with a damaged cue blob as the
         // target, or one at a rate nobody knows as either side (#433).
