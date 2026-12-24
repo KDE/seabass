@@ -598,6 +598,7 @@ TestCase {
         compare(all(page, "copyPathLabel", []).map(label => label.text),
                 ["/stick/Music/House/track.mp3", "/stick/Music/Techno/track.mp3", "/stick/Music/Old/track.mp3"]);
         verify(!open.visible, "the row is open");
+        verify(!all(page, "allGoToTheChosenLabel", []).length, "one missing file needs no such line");
         if (screenshotDir) {
             waitForRendering(page);
             wait(500);
@@ -605,6 +606,32 @@ TestCase {
         }
         all(page, "keepThisCopyButton", [])[1].clicked();
         compare(controller.chosen, [0, 1]);
+        page.destroy();
+        wait(0);
+    }
+
+    // Several missing files in one row all go to the one chosen copy, and
+    // the row says so (#449).
+    function test_oneChoiceCoversEveryMissingFileOfTheRow() {
+        const track = (id, path) => ({title: "A track", artist: "An artist", filePath: path, cues: [], playlists: [],
+            durationMs: 0, sourceId: id, artworkPath: "", format: "engine"});
+        var controller = createTemporaryObject(controllerComponent, testCase, {chooseCount: 1, issues: [
+            {kind: "choose", format: "engine", survivor: {},
+             copies: [track("1", "/stick/Music/House/track.mp3"), track("2", "/stick/Music/Techno/track.mp3")],
+             brokenTracks: [track("3", "/stick/Music/Old/track.mp3"), track("4", "/stick/Music/Older/track.mp3")],
+             cueMergeNeeded: false, cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+        var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        waitForRendering(page);
+        const open = findChild(page, "chooseCopyButton");
+        open.clicked();
+        tryVerify(() => findText(page, "This row holds 2 missing files. All of them go to the copy you keep.") !== null,
+                  5000);
+        if (screenshotDir) {
+            waitForRendering(page);
+            wait(500);
+            grabImage(page).save(screenshotDir + "/LibraryConsistencyPage-choose-several-missing.png");
+        }
         page.destroy();
         wait(0);
     }

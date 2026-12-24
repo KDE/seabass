@@ -669,16 +669,10 @@ void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &
     // On a copy of the database, read-only: the scan leaves the stick as it
     // was, also while a backup holds it.
     std::unique_ptr<infrastructure::onelibrary::OneLibraryCueWriter> plus;
-    for (auto &issue : issues) {
-        if (issue.kind != domain::LibraryConsistencyIssue::Kind::Repairable || !issue.survivor
-            || issue.survivor->filePath.empty()) {
-            continue;
-        }
-        if (!there) {
-            there = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(root);
-        }
-        if (!*there) {
-            return;
+    // Why keeping `keep` would be held back, empty where it would not.
+    const auto whyHeld = [&](const domain::LibraryConsistencyIssue &issue, const std::string &keep) -> std::string {
+        if (keep.empty()) {
+            return {};
         }
         Kept answer = Kept::Fine;
         try {
@@ -690,9 +684,9 @@ void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &
                     if (broken.filePath.empty()) {
                         continue;
                     }
-                    answer = plus->keptRowFor(broken.filePath, issue.survivor->filePath);
+                    answer = plus->keptRowFor(broken.filePath, keep);
                 } else {
-                    answer = plus->keptRowForId(std::stoll(broken.sourceId), issue.survivor->filePath);
+                    answer = plus->keptRowForId(std::stoll(broken.sourceId), keep);
                 }
                 if (keptRowInPlusHolds(answer)) {
                     break;
@@ -701,12 +695,43 @@ void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &
         } catch (const std::exception &) {
             answer = Kept::CannotTell;  // the database did not open
         }
-        if (keptRowInPlusHolds(answer)) {
+        if (!keptRowInPlusHolds(answer)) {
+            return {};
+        }
+        return (keptRowInPlusProblem(answer)
+                + QStringLiteral(", so removing the broken rows could lose the track there. ")
+                + keptRowInPlusRemedy(answer, true))
+            .toStdString();
+    };
+    for (auto &issue : issues) {
+        // Every copy the person could choose is asked about here, so that
+        // choosing one never opens the database (#449).
+        const bool choice = issue.copies.size() > 1;
+        const bool repair = issue.kind == domain::LibraryConsistencyIssue::Kind::Repairable && issue.survivor;
+        if (!choice && !repair) {
+            continue;
+        }
+        if (!there) {
+            there = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(root);
+        }
+        if (!*there) {
+            return;
+        }
+        std::string held;
+        if (choice) {
+            issue.copiesHeldBack.clear();
+            for (const auto &copy : issue.copies) {
+                issue.copiesHeldBack.push_back(whyHeld(issue, copy.front().filePath));
+                if (repair && copy.front().sourceId == issue.survivor->sourceId) {
+                    held = issue.copiesHeldBack.back();
+                }
+            }
+        } else {
+            held = whyHeld(issue, issue.survivor->filePath);
+        }
+        if (!held.empty()) {
             issue.kind = domain::LibraryConsistencyIssue::Kind::Held;
-            issue.heldBack = (keptRowInPlusProblem(answer)
-                              + QStringLiteral(", so removing the broken rows could lose the track there. ")
-                              + keptRowInPlusRemedy(answer, true))
-                                 .toStdString();
+            issue.heldBack = held;
         }
     }
 }
@@ -1929,6 +1954,14 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
                 m_model.setStaged(index, true, info.description);
             }
         }
+        // The other library's row of a staged repair's missing file keeps
+        // the same copy, as it did before the rescan (#449).
+        for (std::size_t i = 0; i < m_model.issues().size(); ++i) {
+            const auto &issue = m_model.issues()[i];
+            if (issue.survivor && m_stagedIssues.count(issueKeyFor(issue)) != 0) {
+                chooseInOtherLibrary(static_cast<int>(i), application::normalizedPathKey(issue.survivor->filePath));
+            }
+        }
         for (const auto &[key, changeId] : m_stagedJunk) {
             int index = indexOfJunkKey(key);
             if (index >= 0) {
@@ -2014,25 +2047,60 @@ int LibraryConsistencyController::indexOfIssueKey(const QString &issueKey) const
     return -1;
 }
 
-// A rescan lists a row the person chose a copy for as undecided again, and
-// the staged repair's key names the copy: choose it again.
+// A rescan forgets which copy the person chose: the row is undecided again,
+// or back on the copy that was picked for them. The staged repair's key names
+// the chosen one, so choose it again.
 int LibraryConsistencyController::chooseAsStaged(const QString &issueKey)
 {
     const auto &issues = m_model.issues();
     for (size_t i = 0; i < issues.size(); ++i) {
-        if (issues[i].kind != LibraryConsistencyIssue::Kind::ChooseCopy) {
+        if (issues[i].copies.size() < 2) {
             continue;
         }
         for (size_t copy = 0; copy < issues[i].copies.size(); ++copy) {
-            auto chosen = issues[i];
-            domain::LibraryConsistencyChecker::chooseCopy(chosen, copy);
-            if (issueKeyFor(chosen) == issueKey) {
+            const domain::Track &keep = issues[i].copies[copy].front();
+            // The cheap look first: choosing plans the cues.
+            if (!issueKey.startsWith(QString::fromStdString(keep.format + ":" + keep.sourceId + "+"))) {
+                continue;
+            }
+            LibraryConsistencyIssue named;
+            named.brokenGroup = issues[i].brokenGroup;
+            named.survivor = keep;
+            if (issueKeyFor(named) == issueKey) {
                 m_model.chooseCopy(static_cast<int>(i), static_cast<int>(copy));
                 return static_cast<int>(i);
             }
         }
     }
     return -1;
+}
+
+std::vector<std::pair<int, int>> LibraryConsistencyController::sameChoiceElsewhere(int index,
+                                                                                   const std::string &file) const
+{
+    const auto &issues = m_model.issues();
+    std::vector<std::pair<int, int>> out;
+    for (const std::size_t other : domain::LibraryConsistencyChecker::otherLibraryRows(
+             issues, static_cast<std::size_t>(index),
+             [](const std::string &path) { return application::normalizedPathKey(path); })) {
+        const auto &copies = issues[other].copies;
+        for (std::size_t copy = 0; copies.size() > 1 && copy < copies.size(); ++copy) {
+            if (application::normalizedPathKey(copies[copy].front().filePath) == file) {
+                out.emplace_back(static_cast<int>(other), static_cast<int>(copy));
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+void LibraryConsistencyController::chooseInOtherLibrary(int index, const std::string &file)
+{
+    for (const auto &[other, copy] : sameChoiceElsewhere(index, file)) {
+        if (m_stagedIssues.count(issueKeyFor(m_model.issues()[static_cast<std::size_t>(other)])) == 0) {
+            m_model.chooseCopy(other, copy);
+        }
+    }
 }
 
 int LibraryConsistencyController::indexOfJunkKey(const QString &junkKey) const
@@ -2342,7 +2410,16 @@ bool LibraryConsistencyController::stageIssue(int index)
     if (!m_session->stage(std::move(change))) {
         return false;  // the session reported the lock refusal; the page shows it
     }
-    m_stagedIssues[key] = {changeId, description};
+    std::set<std::string> files;
+    for (const auto &row : issue.brokenGroup) {
+        files.insert(application::normalizedPathKey(row.filePath));
+    }
+    // A repair also changes its survivor's rows: they take the broken rows'
+    // playlist entries and cues.
+    if (issue.survivor) {
+        files.insert(application::normalizedPathKey(issue.survivor->filePath));
+    }
+    m_stagedIssues[key] = {changeId, description, std::move(files)};
     m_model.forgetChangedSinceChosen(index);
     m_model.setStaged(index, true, description);
     emit issuesChanged();
@@ -2357,17 +2434,10 @@ std::set<std::string> LibraryConsistencyController::filesWithStagedRowChanges() 
             keys.insert(key);
         }
     }
-    for (const auto &issue : m_model.issues()) {
-        if (m_stagedIssues.count(issueKeyFor(issue)) != 0) {
-            for (const auto &row : issue.brokenGroup) {
-                keys.insert(application::normalizedPathKey(row.filePath));
-            }
-            // A repair also changes its survivor's rows: they take the
-            // broken rows' playlist entries and cues.
-            if (issue.survivor) {
-                keys.insert(application::normalizedPathKey(issue.survivor->filePath));
-            }
-        }
+    // Kept with the staged change: its row may not be listed, or be listed
+    // with another copy, while a rescan runs.
+    for (const auto &[key, info] : m_stagedIssues) {
+        keys.insert(info.files.begin(), info.files.end());
     }
     return keys;
 }
@@ -2449,8 +2519,26 @@ void LibraryConsistencyController::chooseCopy(int index, int copy)
         || m_stagedIssues.count(issueKeyFor(issues[static_cast<size_t>(index)])) != 0) {
         return;
     }
+    const auto &copies = issues[static_cast<size_t>(index)].copies;
+    if (copy < 0 || static_cast<size_t>(copy) >= copies.size()) {
+        return;
+    }
     setErrorMessage({});
+    // rekordbox and OneLibrary list one missing file once each, and both must
+    // keep the same copy (#449).
+    const std::string file = application::normalizedPathKey(copies[static_cast<size_t>(copy)].front().filePath);
+    for (const auto &[other, otherCopy] : sameChoiceElsewhere(index, file)) {
+        const auto &row = issues[static_cast<size_t>(other)];
+        if (m_stagedIssues.count(issueKeyFor(row)) != 0 && row.survivor
+            && application::normalizedPathKey(row.survivor->filePath) != file) {
+            setErrorMessage(QStringLiteral("%1 lists the same missing file, and its repair is staged with another "
+                                           "copy. Unstage that repair, then choose again.")
+                                .arg(formatLabel(row.brokenGroup.front().format)));
+            return;
+        }
+    }
     m_model.chooseCopy(index, copy);
+    chooseInOtherLibrary(index, file);
     emit issuesChanged();
 }
 

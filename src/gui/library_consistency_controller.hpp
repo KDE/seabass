@@ -1000,6 +1000,11 @@ private:
     std::set<std::string> filesWithClusteredCues() const;
     int indexOfIssueKey(const QString &issueKey) const;
     int chooseAsStaged(const QString &issueKey);
+    // The other library's rows of the missing file of row `index`, each with
+    // the index of the copy that is `file` (application::normalizedPathKey)
+    // among its own.
+    std::vector<std::pair<int, int>> sameChoiceElsewhere(int index, const std::string &file) const;
+    void chooseInOtherLibrary(int index, const std::string &file);
     int indexOfJunkKey(const QString &junkKey) const;
     void setScanningFormat(const QString &format);
     void setScanPhase(const QString &phase);
@@ -1031,6 +1036,8 @@ private:
     {
         QString changeId;
         QString description;
+        // application::normalizedPathKey of every file whose rows it changes.
+        std::set<std::string> files;
     };
     std::map<QString, StagedInfo> m_stagedIssues;  // issue key -> what is staged for it
     std::map<QString, QString> m_stagedJunk;    // junk key -> change id

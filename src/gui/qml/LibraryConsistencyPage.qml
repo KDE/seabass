@@ -432,6 +432,7 @@ HealthCheckPage {
             // is shown with its place on the stick and can be kept.
             readonly property int copyCount: copies ? copies.length : 0
             readonly property bool severalCopies: copyCount > 1
+            readonly property int missingFileCount: new Set((brokenTracks || []).map(t => t.filePath)).size
             // The healthy copies first (the survivor alone, or each one
             // there is to choose from), then every broken
             // copy -- what the expanded detail view below iterates,
@@ -694,6 +695,18 @@ HealthCheckPage {
                         wrapMode: Text.WordWrap
                         font.pointSize: Theme.fontSmall
                         color: issueDelegate.kind === "missing" ? Theme.warnText : Theme.textMuted
+                    }
+
+                    // One choice covers the whole row, whatever it holds.
+                    Label {
+                        objectName: "allGoToTheChosenLabel"
+                        Layout.fillWidth: true
+                        visible: issueDelegate.severalCopies && issueDelegate.missingFileCount > 1
+                        text: "This row holds " + issueDelegate.missingFileCount
+                              + " missing files. All of them go to the copy you keep."
+                        wrapMode: Text.WordWrap
+                        font.pointSize: Theme.fontSmall
+                        color: Theme.warnText
                     }
 
                     Repeater {

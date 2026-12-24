@@ -63,6 +63,9 @@ struct LibraryConsistencyIssue
     // The healthy files that could replace the missing one, each with all
     // its rows. Set whenever there is a healthy sibling.
     std::vector<std::vector<Track>> copies;
+    // Beside copies: why keeping that one would be held back (#444), empty
+    // where it would not. Filled by the page's scan, never by check().
+    std::vector<std::string> copiesHeldBack;
 };
 
 // Pure classification: no filesystem or database access. Callers split a
@@ -84,8 +87,15 @@ public:
           const std::function<std::string(const std::string &)> &pathKey = {});
 
     // Makes issue.copies[copy] the survivor, and says what that leaves to
-    // do: Repairable or Conflict.
+    // do: Repairable or Conflict, or Held where copiesHeldBack says so.
     static void chooseCopy(LibraryConsistencyIssue &issue, std::size_t copy);
+
+    // The other rows of `issues` that are about a file issues[index] is about
+    // too: rekordbox and OneLibrary list one missing file once each, and a
+    // repair of either takes the row out of both (#449).
+    static std::vector<std::size_t>
+    otherLibraryRows(const std::vector<LibraryConsistencyIssue> &issues, std::size_t index,
+                     const std::function<std::string(const std::string &)> &pathKey = {});
 };
 
 }  // namespace seabass::domain

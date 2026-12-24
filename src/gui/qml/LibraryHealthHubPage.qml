@@ -253,6 +253,7 @@ Page {
 
     readonly property int brokenCount: healthController.issues.count
     readonly property int repairableCount: healthController.repairableCount
+    readonly property int chooseCount: healthController.chooseCount
     readonly property int junkCueCount: healthController.junkCues.count
     readonly property int artworkUnreadableCount: healthController.artworkUnreadableCount
     readonly property int artworkRepairableCount: healthController.artworkRepairableCount
@@ -302,10 +303,20 @@ Page {
             : root.brokenCount + " tracks point at a file that is no longer on the stick.";
         if (root.repairableCount > 0) {
             text += " " + (root.repairableCount === root.brokenCount ? "All of them" : root.repairableCount + " of them")
-                 + " have a healthy copy elsewhere in the same catalog and can be repaired automatically;"
-                 + " the rest need a decision.";
-        } else {
-            text += " None of them has a healthy copy to repair from, so each needs a decision.";
+                 + " have a healthy copy elsewhere in the same catalog and can be repaired automatically.";
+        }
+        // More than one copy could replace the file: not without a copy (#449).
+        if (root.chooseCount > 0) {
+            text += " " + (root.chooseCount === 1 ? "1 needs" : root.chooseCount + " need")
+                 + " a copy chosen, because more than one could replace the missing file.";
+        }
+        const rest = root.brokenCount - root.repairableCount - root.chooseCount;
+        if (rest > 0) {
+            if (rest === root.brokenCount) {
+                text += " None of them can be repaired automatically, so each needs a decision.";
+            } else {
+                text += rest === 1 ? " 1 other needs a decision." : " " + rest + " others need a decision.";
+            }
         }
         if (root.uncheckedText.length > 0) {
             text += " " + root.uncheckedText;
