@@ -2678,7 +2678,12 @@ private:
         const BaselinePlaylist *r = now.findPlaylist(id);
         const BaselinePlaylist *b = child.recorded && base ? base->findPlaylist(id) : nullptr;
         if (child.recorded) {
-            if (!b || !r || b->folder || !membersUnsure(*b, *r)) {
+            if (!b || !r || b->folder) {
+                return std::nullopt;
+            }
+            // Recorded empty, only the name could tell (#456).
+            const bool nothingToTell = !child.nameKept && keptOfHeld(*b, *r).second == 0;
+            if (!nothingToTell && !membersUnsure(*b, *r)) {
                 return std::nullopt;
             }
             const std::set<std::string> has(members.begin(), members.end());
@@ -2691,7 +2696,7 @@ private:
             return std::nullopt;
         }
         const std::string engineName = catalogDisplayName("engine");
-        const std::string list = quoted(child.pair.enginePath);
+        const std::string list = quoted(b ? b->path : child.pair.enginePath);
         std::string why;
         switch (verdict.why) {
         case TracksChildUnsure::ForeignTracks:
@@ -2709,7 +2714,8 @@ private:
         }
         if (child.recorded) {
             const auto [kept, held] = keptOfHeld(*b, *r);
-            why = held == 1 ? std::string("it does not hold the one track Seabass last recorded for it")
+            why = held == 0   ? std::string("Seabass last recorded no tracks for it")
+                : held == 1 ? std::string("it does not hold the one track Seabass last recorded for it")
                             : "it holds " + (kept == 0 ? std::string("none") : std::to_string(kept)) + " of the "
                                   + std::to_string(held) + " tracks Seabass last recorded for it";
         }
@@ -2719,7 +2725,11 @@ private:
         // playlist has to be renamed first does Library Health say which.
         const std::string given = playlistTracksChildName(child.folderName);
         const std::string own = "If it is a playlist of your own, move it out of the folder in Browse. Then sync again";
-        const std::string next = away || (verdict.why == TracksChildUnsure::Moved && at.empty())
+        // Engine's own delete stays, whatever the name (#456).
+        const bool deletedThere = child.recorded && verdict.why == TracksChildUnsure::EngineGone;
+        const std::string next = deletedThere
+            ? list + " was deleted in " + engineName + " and stays so. " + own
+            : away || (verdict.why == TracksChildUnsure::Moved && at.empty())
             ? "Library Health says what to rename if it is still that playlist: check the library there. " + own
             : (verdict.why == TracksChildUnsure::EngineGone ? "If you want " + list + " in " + engineName
                                                             : std::string("If it is still that playlist"))
@@ -4372,6 +4382,18 @@ std::string nodeLeaf(const std::vector<PlaylistInfo> &nodes, const PlaylistInfo 
     return !node.name.empty() ? node.name : !node.titles.empty() ? node.titles.back() : titleBelowParent(nodes, node);
 }
 
+// Whether a child of this name has the one Seabass gave it for the folder's
+// name `folderName`, or for the name Engine's playlist had when paired.
+bool hasSeabassChildName(const std::string &name, const std::string &folderName, const PlaylistTracksChild &pair)
+{
+    if (name == playlistTracksChildName(folderName)) {
+        return true;
+    }
+    const std::string suffix = playlistTracksChildName({});
+    return name.size() > suffix.size() && name.ends_with(suffix)
+        && pairedUnderName(pair.enginePath, name.substr(0, name.size() - suffix.size()));
+}
+
 // Whether the record knows the child as a playlist of its own (#445, an
 // older Seabass synced it so): under another name than Seabass gives a
 // folder's tracks, by the folder's name there or Engine's playlist's.
@@ -4387,13 +4409,8 @@ bool recordedAsItsOwn(const RekordboxBaseline &baseline, const PlaylistTracksChi
     if (name.empty()) {
         return false;
     }
-    if (const BaselinePlaylist *folder = baseline.findPlaylist(folderId);
-        folder && name == playlistTracksChildName(titleBelowParent(lists, *folder))) {
-        return false;
-    }
-    const std::string suffix = playlistTracksChildName({});
-    return !(name.size() > suffix.size() && name.ends_with(suffix)
-             && pairedUnderName(pair.enginePath, name.substr(0, name.size() - suffix.size())));
+    const BaselinePlaylist *folder = baseline.findPlaylist(folderId);
+    return !hasSeabassChildName(name, folder ? titleBelowParent(lists, *folder) : std::string(), pair);
 }
 
 void foldRecordedChild(RekordboxBaseline &baseline, const PlaylistTracksChild &pair, std::uint32_t folderId,
@@ -4456,10 +4473,12 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
         if (folder == playlists.end() || !folder->folder) {
             continue;  // stale: the folder is gone, or its id is a playlist's now
         }
-        const bool folderRecorded = baseline
-            && std::any_of(baseline->playlists.begin(), baseline->playlists.end(), [&](const BaselinePlaylist &p) {
-                   return !p.folder && p.id == folderId && (p.path == pair.enginePath || p.path == folder->path);
-               });
+        // The record has the folder as Engine's playlist, wherever that was:
+        // the pairing's own path does not follow a rename (#455, #456). Ids
+        // rekordbox gave to another folder and its playlist are told by the
+        // tracks (the planner's unsureFolder).
+        const BaselinePlaylist *recordedList = baseline ? baseline->findPlaylist(folderId) : nullptr;
+        const bool folderRecorded = recordedList && !recordedList->folder;
         if (ownPlaylist) {
             if (!folderRecorded) {
                 continue;  // two playlists there, and two here
@@ -4467,10 +4486,12 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
             child = playlists.end();  // the folder's own tracks have no playlist left
         }
         const bool fits = child != playlists.end()
-            && tracksChildFits(pair, folder->path, nodeLeaf(playlists, *folder), nodeLeaf(playlists, *child));
-        if (renamed && renamedNow && child != playlists.end() && (fits || !folderRecorded)) {
+            && (folderRecorded || tracksChildFits(pair, folder->path, nodeLeaf(playlists, *folder), nodeLeaf(playlists, *child)));
+        if (renamed && renamedNow && child != playlists.end()) {
+            const bool nameKept = folderRecorded
+                && hasSeabassChildName(nodeLeaf(playlists, *child), titleBelowParent(baseline->playlists, *recordedList), pair);
             renamed->push_back({pair, folder->path, nodeLeaf(playlists, *folder), child->path,
-                                nodeLeaf(playlists, *child), fits, folderRecorded});
+                                nodeLeaf(playlists, *child), fits, folderRecorded, nameKept});
         }
         if (child != playlists.end() && !fits) {
             continue;  // stale: the ids are another folder's now (reused, or numbered anew)
@@ -4479,7 +4500,7 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
             // Gone only while the folder is still Engine's playlist: at its
             // path, or recorded there (renamed in rekordbox since). Else
             // the folder id is another folder's now, and the pair stale.
-            bool ours = folder->path == pair.enginePath;
+            bool ours = folder->path == pair.enginePath || folderRecorded;
             if (baseline && !ours) {
                 for (const auto &recorded : baseline->playlists) {
                     ours = ours || (recorded.id == folderId && recorded.path == pair.enginePath);

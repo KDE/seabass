@@ -514,6 +514,9 @@ struct RenamedTracksPlaylist
     // The record has the folder as Engine's playlist, so the ids are the
     // pairing's: only what the child holds can still say otherwise.
     bool recorded = false;
+    // The child still has the name Seabass gave it, for the folder's name in
+    // the record or Engine's when paired: only the folder was renamed (#455).
+    bool nameKept = false;
 };
 
 // One Engine playlist or folder as the stick has it.
@@ -594,7 +597,9 @@ struct EngineUpdateInput
 // and left out: whatever is at that id is planned as it is. So is a
 // pair whose ids now name another folder's playlists (export.pdb reuses
 // the ids of deleted playlists, a re-export may number them anew):
-// tracksChildFits() tells them, for the record as for the stick.
+// tracksChildFits() tells them, for the record as for the stick. Where the
+// record has the folder as Engine's playlist the ids are the pairing's,
+// whatever the folder and the child are called now (#455).
 // A child under another name than Seabass gave it goes into `renamed`: only
 // Engine's playlists, or the tracks the baseline has for the folder, tell
 // whether it is still that child (#445). One the baseline knows under

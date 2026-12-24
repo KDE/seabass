@@ -5534,6 +5534,181 @@ int main()
                 assert(m.playlistPath != "A");
             }
         }
+        // #455: X synced before, then renamed in rekordbox, "X tracks" still
+        // in it: a plain rename, never a delete of X beside a new playlist.
+        // The record as made before the fold, and as made after it.
+        const auto renamedX = [&](const std::string &child) {
+            World w = mine("New");
+            w.rekordboxPlaylists[1] = {"New/" + child, false, 11, 10, child};
+            w.rekordbox[0].playlists = {{"New/" + child, 0, 11}};
+            w.rekordbox[1].playlists = {{"New/" + child, 1, 11}};
+            // While New is still a folder, as the reader has the titles.
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            return w;
+        };
+        const auto foldedRecord = [&](const World &w) {
+            World shown = w;
+            foldTracksChildren(shown.rekordbox, shown.rekordboxPlaylists, nullptr, paired);
+            return baselineOf(shown);
+        };
+        const auto onlyRenames = [](const EngineUpdateProposal &p) {
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+            }
+            for (const auto &c : p.playlistsToCreate) {
+                std::cerr << "FAIL: a create of \"" << c.path << "\"\n";
+            }
+            for (const auto &d : p.playlistsToDelete) {
+                std::cerr << "FAIL: a delete of \"" << d.path << "\"\n";
+            }
+            for (const auto &r : p.playlistsToRename) {
+                std::cerr << "  #455: rename \"" << r.fromPath << "\" to \"" << r.toPath << "\""
+                          << (r.header.checkedByDefault ? ", ticked\n" : "\n");
+            }
+            for (const auto &m : p.membership) {
+                std::cerr << "FAIL: " << m.pathKey << " in \"" << m.playlistPath << "\"\n";
+            }
+            return p.conflicts.empty() && p.playlistsToCreate.empty() && p.playlistsToDelete.empty()
+                && p.membership.empty() && p.playlistsToRename.size() == 1 && p.playlistsToRename[0].fromPath == "X"
+                && p.playlistsToRename[0].toPath == "New" && p.playlistsToRename[0].header.checkedByDefault;
+        };
+        for (const bool foldedBefore : {false, true}) {
+            const auto base = foldedBefore ? foldedRecord(pioneer) : baselineOf(pioneer);
+            assert(onlyRenames(folded(renamedX("X tracks"), base, paired)));
+            // Its tracks playlist renamed as well: what it holds tells it.
+            assert(onlyRenames(folded(renamedX("Mine"), base, paired)));
+            // And with the pairing still at the place X was made in.
+            const std::vector<PlaylistTracksChild> old = {{"rekordbox", 10, 11, 1, "Old/X"}};
+            assert(onlyRenames(folded(renamedX("X tracks"), base, old)));
+            assert(onlyRenames(folded(renamedX("Mine"), base, old)));
+            // No playlists inside in Engine any more.
+            World bare = renamedX("X tracks");
+            bare.enginePlaylists = {{"X", false, 1}};
+            bare.enginePlaylists[0].id = 1;
+            bare.rekordboxPlaylists.pop_back();
+            bare.rekordbox[2].playlists.clear();
+            bare.engine[2].playlists.clear();
+            World before = pioneer;
+            before.rekordboxPlaylists.pop_back();
+            before.rekordbox[2].playlists.clear();
+            assert(onlyRenames(folded(bare, foldedBefore ? foldedRecord(before) : baselineOf(before), paired)));
+        }
+        // The ids reused by another folder and its playlist, X recorded:
+        // other tracks under another name are not X's.
+        {
+            World w = renamedX("Set 1");
+            w.rekordbox[0].playlists.clear();
+            w.rekordbox[1].playlists.clear();
+            w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"New/Set 1", 0, 11}}));
+            w.engine.push_back(en("e4", "Music/D.mp3", {}));
+            const auto p = folded(w, foldedRecord(pioneer), paired);
+            for (const auto &r : p.playlistsToRename) {
+                assert(!r.header.checkedByDefault);
+            }
+            for (const auto &d : p.playlistsToDelete) {
+                assert(!d.header.checkedByDefault);
+            }
+            for (const auto &m : p.membership) {
+                assert(m.playlistPath != "X");
+            }
+        }
+        // #456. The folder above X renamed and synced, so the pairing still
+        // has the old path; then "X tracks" renamed: still X's own, never a
+        // second playlist.
+        {
+            const std::vector<PlaylistTracksChild> old = {{"rekordbox", 10, 11, 1, "Old/X"}};
+            const auto p = folded(mine(), foldedRecord(pioneer), old);
+            for (const auto &c : p.playlistsToCreate) {
+                std::cerr << "FAIL: a create of \"" << c.path << "\"\n";
+            }
+            assert(nothingWritten(p) && p.conflicts.empty());
+            // And its tracks playlist deleted: asked, X never another one.
+            World without = mine();
+            without.rekordboxPlaylists.erase(without.rekordboxPlaylists.begin() + 1);
+            without.rekordbox[0].playlists.clear();
+            without.rekordbox[1].playlists.clear();
+            const auto q = folded(without, foldedRecord(pioneer), old);
+            assert(nothingWritten(q) && q.conflicts.size() == 2);
+            for (const auto &c : q.conflicts) {
+                assert(c.header.reason == EngineUpdateReason::TracksChildGone);
+            }
+        }
+        // #456. X recorded empty, its tracks playlist renamed and filled:
+        // nothing recorded tells whose it is, so it is asked. Under the name
+        // Seabass gave it, it is X's.
+        for (const bool named : {false, true}) {
+            World before = pioneer;
+            before.rekordbox[0].playlists.clear();
+            before.rekordbox[1].playlists.clear();
+            World w = mine();
+            w.engine[0].playlists.clear();
+            w.engine[1].playlists.clear();
+            if (named) {
+                w.rekordboxPlaylists = pioneer.rekordboxPlaylists;
+                w.rekordbox = pioneer.rekordbox;
+            }
+            const auto p = folded(w, foldedRecord(before), paired);
+            if (named) {
+                assert(p.conflicts.empty() && p.membership.size() == 2 && p.membership[0].header.checkedByDefault);
+                continue;
+            }
+            assert(nothingWritten(p) && asked(p, 10) == 1 && p.conflicts.size() == 1);
+            std::cout << "  #456: " << p.conflicts[0].header.reasonText << "\n";
+            assert(p.conflicts[0].header.reasonText.find("Seabass last recorded no tracks for it") != std::string::npos);
+            // By the name X has, not the one it was paired under.
+            const auto old = folded(w, foldedRecord(before), {{"rekordbox", 10, 11, 1, "Old/X"}});
+            assert(old.conflicts.size() == 1 && old.conflicts[0].header.reasonText.find("Old/X") == std::string::npos);
+            // Still empty, whatever Engine has in it: nothing to ask about.
+            w.rekordbox[0].playlists.clear();
+            w.rekordbox[1].playlists.clear();
+            w.engine = pioneer.engine;
+            const auto empty = folded(w, foldedRecord(before), paired);
+            assert(nothingWritten(empty) && empty.conflicts.empty());
+        }
+        // Only the folder renamed, now or in an earlier sync: "X tracks" is
+        // still the name Seabass gave it.
+        for (const bool synced : {false, true}) {
+            World w = renamedX("X tracks");
+            w.engine[0].playlists.clear();
+            w.engine[1].playlists.clear();
+            World before = pioneer;
+            before.rekordbox[0].playlists.clear();
+            before.rekordbox[1].playlists.clear();
+            auto base = foldedRecord(before);
+            if (synced) {
+                for (auto &list : base.playlists) {
+                    list.path = "New" + list.path.substr(1);
+                }
+                for (auto &list : w.enginePlaylists) {
+                    list.path = list.path == "X" ? "New" : "New/Sub";
+                }
+                w.engine[2].playlists[0].name = "New/Sub";
+                w.enginePlaylists = seabass::testing::titled(w.enginePlaylists);
+            }
+            const auto p = folded(w, base, paired);
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+            }
+            assert(p.conflicts.empty() && p.membership.size() == 2 && p.playlistsToCreate.empty());
+        }
+        // #456. X deleted in Engine: no name given back brings it back.
+        {
+            World w = mine();
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists.erase(w.enginePlaylists.begin());
+            w.engine[0].playlists.clear();
+            w.engine[1].playlists.clear();
+            w.rekordbox[0].playlists.clear();
+            w.rekordbox[1].playlists.clear();
+            w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"X/Mine", 0, 11}}));
+            w.engine.push_back(en("e4", "Music/D.mp3", {}));
+            const auto p = folded(w, foldedRecord(pioneer), paired);
+            assert(asked(p, 10) == 1);
+            for (const auto &c : p.conflicts) {
+                std::cout << "  #456: " << c.header.reasonText << "\n";
+                assert(c.header.reasonText.find("rename \"Mine\"") == std::string::npos);
+            }
+        }
         // #421: rekordbox has X in "F", Engine at the top level, and no
         // record says so. Not created a second time, nor what is in it:
         // refused, pointing at Library Health. A record of it at "X" makes

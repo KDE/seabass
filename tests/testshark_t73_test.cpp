@@ -6563,6 +6563,58 @@ void testOwnSaves()
     std::cout << "ownsaves OK\n";
 }
 
+// #455, #456: a folder that holds tracks in Engine has them in rekordbox in
+// a playlist Seabass made in it. The folder renamed in rekordbox, that
+// playlist with its old name: one rename, saved, and nothing left; then the
+// playlist renamed as well: still the folder's own tracks.
+void testRenamedFolderWithTracks()
+{
+    using namespace seabass::gui;
+    SyncAnalysisPolicy::reset();
+    const auto stick = makeStick("t73_renamed_folder_tracks", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    const QStringList rekordbox{QStringLiteral("rekordbox")};
+    std::string file;
+    for (const auto &t : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+        if (t.filePath.find("-B01-") != std::string::npos) {
+            file = t.filePath;
+        }
+    }
+    assert(!file.empty());
+    Changes changes;
+    changes.push_back(std::make_unique<AddToPlaylistChange>(stick.pioneerPath(), stick.enginePath(), "T73 Folder", file,
+                                                            QStringLiteral("B01"), both));
+    saveOwn(stick, std::move(changes));
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    sayBadgeAndPage("a track in the folder", stick, page);
+    assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+
+    Changes renamed;
+    renamed.push_back(std::make_unique<RenameFolderChange>(stick.pioneerPath(), stick.enginePath(),
+                                                           std::vector<std::string>{"T73 Folder"}, "T73 Box", rekordbox));
+    saveOwn(stick, std::move(renamed));
+    analyze(page, stick);
+    sayBadgeAndPage("the folder renamed in rekordbox", stick, page);
+    assert(page.rows()->rowCount() == 1 && tickedKeys(page) == std::vector<std::string>{"playlist:4"});
+    assert(page.rows()->rows()[0].kind == QStringLiteral("renamePlaylist"));
+    page.stageSelected();
+    waitForSave(sessionOf(stick), page, false);
+    sayBadgeAndPage("saved", stick, page);
+    assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
+    const auto facts = engineFacts(stick.engine);
+
+    Changes child;
+    child.push_back(std::make_unique<RenamePlaylistChange>(stick.pioneerPath(), stick.enginePath(),
+                                                           "T73 Box/T73 Folder tracks", "Mine", rekordbox));
+    saveOwn(stick, std::move(child));
+    analyze(page, stick);
+    sayBadgeAndPage("then its tracks playlist", stick, page);
+    assert(page.proposalEmpty() && page.rows()->rowCount() == 0 && "no second playlist");
+    assert(sameFacts(facts, engineFacts(stick.engine), "Engine untouched"));
+    std::cout << "renamedfoldertracks OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -6641,6 +6693,8 @@ int main(int argc, char **argv)
         testLeftover();
     } else if (which == "cutoff") {
         testCutOff();
+    } else if (which == "renamedfoldertracks") {
+        testRenamedFolderWithTracks();
     } else if (which == "ownsaves") {
         testOwnSaves();
     } else {
