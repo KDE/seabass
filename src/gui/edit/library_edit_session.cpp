@@ -480,6 +480,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     }
     m_editorOwner = owner;
     const QString id = change->id();
+    m_stagedAgainIds.erase(id);
     bool wasDirty = dirty();
     auto existing = std::find_if(m_changes.begin(), m_changes.end(),
                                  [&](const auto &c) { return c->id() == id; });
@@ -506,6 +507,21 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
         emit stateChanged();
         m_registry->sessionStateChanged();
     }
+    return true;
+}
+
+bool LibraryEditSession::stageAgain(std::unique_ptr<PendingChange> change)
+{
+    // Another page's edits, or this one's staged by the user since, stay.
+    if (!change || hasChange(change->id())
+        || (!m_changes.empty() && !m_editorOwner.isEmpty() && change->owner() != m_editorOwner)) {
+        return false;
+    }
+    const QString id = change->id();
+    if (!stage(std::move(change), false)) {
+        return false;
+    }
+    m_stagedAgainIds.insert(id);
     return true;
 }
 
@@ -565,6 +581,7 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
             continue;
         }
         const QString id = change->id();
+        m_stagedAgainIds.erase(id);
         if (auto existing = indexById.find(id); existing != indexById.end()) {
             m_changes[existing->second] = std::move(change);
         } else {
@@ -896,6 +913,7 @@ void LibraryEditSession::save()
                          {"cancelled", false},
                          {"error", error}};
         if (undoing) {
+            noteDroppedForUndo(m_lastSummary, false);
             // Offered again by its button, as one that failed is: no edit
             // left to save or discard.
             m_changes.clear();
@@ -2283,6 +2301,7 @@ void LibraryEditSession::onSaveFinished()
         summary[QStringLiteral("notes")] =
             std::exchange(m_carryOnNote, {}) + (notes.isEmpty() ? QString() : QLatin1Char('\n') + notes);
     }
+    noteDroppedForUndo(summary, undoRan && finished && !result.cancelled);
     m_lastSummary = summary;
 
     // Cleared before writing turns false, so nothing sees a passive save
@@ -2862,6 +2881,22 @@ void LibraryEditSession::declineUndoQuestion()
     m_undoAllowedOver.clear();
 }
 
+void LibraryEditSession::noteDroppedForUndo(QVariantMap &summary, bool undone)
+{
+    const int dropped = std::exchange(m_droppedForUndo, 0);
+    if (dropped == 0 || undone) {
+        return;
+    }
+    const QString said = dropped == 1
+                             ? QStringLiteral("One edit that was staged again after the last save is not staged any more. "
+                                              "Set it again if you still want it.")
+                             : QStringLiteral("%1 edits that were staged again after the last save are not staged any "
+                                              "more. Set them again if you still want them.")
+                                   .arg(dropped);
+    const QString notes = summary.value(QStringLiteral("notes")).toString();
+    summary[QStringLiteral("notes")] = notes.isEmpty() ? said : notes + QLatin1Char('\n') + said;
+}
+
 void LibraryEditSession::undoLastSave()
 {
     // A yes to the question counts for this press only.
@@ -2873,7 +2908,13 @@ void LibraryEditSession::undoLastSave()
     // by an undo. After an interrupted save the pending changes are the
     // rest of that save, and the page's notice offers to discard them and
     // undo in one press -- saying so, rather than doing it quietly here.
-    if (dirty()) {
+    // Not for edits only stageAgain() staged (#425): nobody chose them
+    // since the save, and they were part of what is undone. Without this
+    // the button would do nothing right after such a save.
+    const bool onlyStagedAgain = !m_interruptedSave && !m_cutOff
+        && std::all_of(m_changes.begin(), m_changes.end(),
+                       [this](const auto &c) { return m_stagedAgainIds.count(c->id()) > 0; });
+    if (dirty() && !onlyStagedAgain) {
         return;
     }
     // After a run cut off by a pull (a save, this undo, or a save found
@@ -2888,8 +2929,15 @@ void LibraryEditSession::undoLastSave()
         restore->allowOver(std::move(allowedOver));
     }
     m_undoAsked.clear();
+    // The undo is staged alone; the dropped ones come back when it cannot be.
+    std::vector<std::shared_ptr<PendingChange>> dropped = std::exchange(m_changes, {});
+    clearOwnerIfClean();
     if (stage(std::move(restore))) {
+        m_droppedForUndo = static_cast<int>(dropped.size());
         save();
+    } else if (!dropped.empty()) {
+        m_editorOwner = dropped.front()->owner();
+        m_changes = std::move(dropped);
     }
 }
 

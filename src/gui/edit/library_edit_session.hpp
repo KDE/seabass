@@ -296,6 +296,11 @@ public:
     // dialog, one staged in the background (a prepare that finished, a
     // setting reconciled) is not, and its caller says it in its own place.
     bool stage(std::unique_ptr<PendingChange> change, bool announceRefusal = true);
+    // Stages again, from a fresh read, an edit the last save left alone
+    // because the stick had changed (#425): the page's doing, not the
+    // user's, so a refusal is quiet. Until the user stages that id again,
+    // Undo Last Save may drop it: it is a leftover of the save undone.
+    bool stageAgain(std::unique_ptr<PendingChange> change);
     // Many at once, all or none, with one pendingChanged() at the end.
     // Staging a thousand one at a time is quadratic twice over -- each
     // stage() scans the list for a duplicate id, and each signal makes
@@ -363,7 +368,8 @@ public:
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
     // then saves -- so undo gets the lock, the progress and the summary
-    // for free.
+    // for free. Refused while anything is staged, apart from edits only
+    // stageAgain() staged, which go: they were part of that save.
     Q_INVOKABLE void undoLastSave();
 
     // Registry plumbing.
@@ -485,6 +491,12 @@ private:
     // going away with it is safe.
     QFutureWatcher<infrastructure::backup::StickSpace> m_stickSpaceWatcher;
     std::vector<std::shared_ptr<PendingChange>> m_changes;
+    // The ids stageAgain() staged last. One no longer in m_changes may
+    // stay here: only those staged count.
+    std::set<QString> m_stagedAgainIds;
+    // How many of those the undo under way dropped, said if it fails.
+    int m_droppedForUndo = 0;
+    void noteDroppedForUndo(QVariantMap &summary, bool undone);
     QStringList m_lastSkippedIds;
     QStringList m_lastChangedSinceStagedIds;
     QStringList m_lastFoundDoneIds;
