@@ -695,9 +695,17 @@ void removeWithoutARate()
 {
     const Library lib = makeLibrary("remove", {{"Stray", File::Missing, {}, {{1, 100.0}, {2, 96000.5}, {3, 480000.0}}},
                                                {"At zero", File::Missing, {}, {{1, 0.0}, {4, 123456.0}}},
-                                               {"Late", File::NotAudio, {}, {{1, 100.0}, {2, 96000.0}}}});
+                                               {"Late", File::NotAudio, {}, {{1, 100.0}, {2, 96000.0}}},
+                                               {"Loop", File::Missing, {}, {{1, 100.0}, {2, 96000.0}}}});
+    // The fourth has a loop on pad 5 and a main cue as well.
+    const auto rowOfLoop = [&lib] { return *djinterop::engine::load_database(lib.utf8()).track_by_id(lib.ids.at("Loop")); };
+    {
+        djinterop::track row = rowOfLoop();
+        row.set_loop_at(4, djinterop::loop{"L5", 200000.5, 296000.5, djinterop::engine::standard_pad_colors::pad_5});
+        row.set_main_cue(48000.0);
+    }
     std::vector<std::shared_ptr<gui::PendingChange>> changes;
-    for (const std::string title : {"Stray", "At zero", "Late"}) {
+    for (const std::string title : {"Stray", "At zero", "Late", "Loop"}) {
         changes.push_back(std::make_shared<gui::RemoveJunkCueChange>(lib.path(), asRead(lib, title), std::vector<CuePoint>{}));
     }
     fileComesBack(lib, "Late");
@@ -709,6 +717,14 @@ void removeWithoutARate()
     checkPad(lib, "At zero", 4, 123456.0, "the cues that stay");
     checkPad(lib, "Late", 1, std::nullopt, "a file that came back");
     checkPad(lib, "Late", 2, 96000.0, "a file that came back");
+    checkPad(lib, "Loop", 1, std::nullopt, "a stray beside a loop");
+    checkPad(lib, "Loop", 2, 96000.0, "a stray beside a loop");
+    const auto loop = rowOfLoop().loops().at(4);
+    check(loop && std::fabs(loop->start_sample_offset - 200000.5) < 0.5 && std::fabs(loop->end_sample_offset - 296000.5) < 0.5,
+          "the loop that stays, from " + (loop ? std::to_string(loop->start_sample_offset) : std::string("nothing")));
+    const auto mainCue = rowOfLoop().main_cue();
+    check(mainCue && std::fabs(*mainCue - 48000.0) < 0.5,
+          "the main cue that stays, at " + (mainCue ? std::to_string(*mainCue) : std::string("nothing")));
     check(result.leftAloneIds.isEmpty(), "none is left alone: " + notesOf(result));
 }
 
