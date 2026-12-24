@@ -60,13 +60,14 @@ public:
     // were each read before the other wrote, so the second finds the cues
     // it read gone and writes nothing, rather than put them back over the
     // first's.
-    // With this on as well, a track left alone by the check is named as one
-    // that changed on the stick after the user chose this
-    // (changedSinceStagedNote()) and counted in the summary as left alone
-    // with a note, and only the look in beforeSave() is taken: a
-    // conflict's chosen cues are staged after the track's other cue write
-    // of the same save and write the complete set over it, which a look in
-    // apply() would take for a change. Sync after Rekordbox Export sets it.
+    // A track left alone by the look in beforeSave() is named as one that
+    // changed on the stick after the user chose this
+    // (changedSinceStagedNote()), for either page. With this on as well it
+    // is counted in the summary as left alone with a note, and only that
+    // look is taken: a conflict's chosen cues are staged after the track's
+    // other cue write of the same save and write the complete set over it,
+    // which a look in apply() would take for a change. Sync after Rekordbox
+    // Export sets it.
     void setLeftAloneAsChosen(bool asChosen) { m_leftAloneAsChosen = asChosen; }
     bool notesWhyLeftAlone() const override { return m_leftAloneSinceChosen; }
 

@@ -482,16 +482,11 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             const domain::Track &side = ofTarget ? tgt : src;
             const SinceStaged since = ofTarget ? found.target : found.source;
             const QString nothingCopied = ofTarget ? QString() : QStringLiteral("Nothing was copied from it.");
+            // One wording for both pages it is staged from.
+            noteChangedSinceStaged(ctx, side, since, QStringLiteral("cues"), "sync", nothingCopied);
             if (m_leftAloneAsChosen) {
-                noteChangedSinceStaged(ctx, side, since, QStringLiteral("cues"), "sync", nothingCopied);
                 m_leftAloneSinceChosen = true;
                 return ChangeOutcome::leaveAlone(leftAloneReason(since));
-            }
-            if (since == SinceStaged::Damaged) {
-                noteDamagedCueFiles(ctx, side.title.empty() ? side.filename : side.title, side.format, side.sourceId,
-                                    "sync", nothingCopied);
-            } else {
-                noteCuesNotAsRead(ctx, tgt, side.format, since != SinceStaged::Changed, "sync");
             }
             return ChangeOutcome::skip(leftAloneReason(since));
         }
