@@ -156,6 +156,10 @@ public:
         // row's words ("Beat grid and waveform from rekordbox"); empty for
         // nothing and on a decision.
         AnalysisRole,
+        // A save left this row's change alone because the stick had
+        // changed since it was chosen (#425): not ticked, and Select All
+        // leaves it out, until it is ticked, or its side picked, again.
+        ChangedSinceChosenRole,
     };
 
     explicit SyncPlanListModel(QObject *parent = nullptr);
@@ -203,8 +207,11 @@ public:
     QString filter() const { return m_filter; }
     bool isPlanVisible(int planIndex) const;
 
+    // Ticking a row marked as changed since it was chosen takes it again,
+    // and its mark goes.
     void setIncluded(int planIndex, bool included);
-    // Only the ready tracks the search shows.
+    // Only the ready tracks the search shows, and no marked one: each of
+    // those is looked at and ticked on its own.
     void setAllIncluded(bool included);
     bool included(int planIndex) const;
     bool isStaged(int planIndex) const;
@@ -228,6 +235,12 @@ public:
     void setStaged(int index, bool staged, const QString &description) override;
     void removePlanAt(int index) override;
     void clearStaged() override;
+    // Both tracks of the pair: read again, its cues may go the other way,
+    // or need a decision.
+    QStringList markKeysAt(int index) const override;
+    bool changedSinceChosen(int index) const override;
+    // The same of a decision.
+    bool conflictChangedSinceChosen(int conflictIndex) const;
 
     static QString cueSummary(const domain::SyncPlan &plan);
     // A track as the rows hand it to QML: side, sourceId, title, file,
@@ -243,6 +256,9 @@ public:
     static QString analysisText(const SyncRowAnalysis &analysis);
     // The cue column of a track that gets only rekordbox's analysis.
     static QString analysisOnlyCueSummary();
+
+protected:
+    void applyChangedMarks() override;
 
 signals:
     // Any count above may have moved. Emitted even when no row did: a
