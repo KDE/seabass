@@ -573,17 +573,23 @@ public:
     int setTempoAndKeyForPath(const std::string &filePath, double bpm, const std::string &keyWhereNone,
                               int *keysWritten = nullptr);
 
-    // Clean Up's kept copy taking what a removed copy gives (#464), into
-    // every content row listing `filePath`: the tempo (bpmx100), the key
+    // Clean Up's kept copy taking what export.pdb's kept row ends up with
+    // (#464), into the content row `contentId`: the tempo (bpmx100), the key
     // (key_id, its row found or made as addTrack() does) and the cover
-    // (image_id; `imagePath` absolute, on the stick) each only where that
-    // column is NULL or 0 at the moment of writing, so a value a DJ set
-    // stays; `playCount` set as export.pdb's is. A column the content table
-    // lacks is skipped. One transaction, read back. Throws
-    // OneLibraryRowMissing when no row lists the file. Returns how many
-    // columns were written.
-    int fillGapsForPath(const std::string &filePath, double bpm, const std::string &key,
-                        const std::string &imagePath, std::optional<int> playCount);
+    // (image_id; `imagePath` absolute) each only where that column is NULL
+    // or 0 at the moment of writing, so a value a DJ set stays; the play
+    // count raised to `playCount` where it holds less, never lowered. Left
+    // out, and named in `leftOut`, never thrown: a cover not on this stick,
+    // a key or image table with other columns than this build knows. A
+    // column the content table lacks is skipped. One transaction, read
+    // back. Throws OneLibraryRowMissing when there is no such row.
+    struct FilledGaps
+    {
+        int written = 0;
+        std::vector<std::string> leftOut;
+    };
+    FilledGaps fillGapsForContent(int64_t contentId, double bpm, const std::string &key, const std::string &imagePath,
+                                  std::optional<int> playCount);
 
     // Every content row listing `filePath`, its tempo (bpmx100) and key
     // (key_id) exactly as stored, nullopt for NULL, and the name of the

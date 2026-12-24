@@ -1353,22 +1353,27 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
           }
         }
 
-        // OneLibrary's kept row: the plan's play count, as export.pdb's, and
-        // the tempo, key and cover of a copy leaving without a OneLibrary row
-        // only where the row has none at Save (#464).
-        if (secondaryFormat == "onelibrary" && !targets.survivorSourceId.empty() && !plan.survivor.filePath.empty()) {
-            const auto gifts = domain::oneLibraryGiftsFor(plan).value_or(domain::OneLibraryGifts{});
-            std::error_code ec;
-            const std::string cover = !gifts.artworkPath.empty()
-                    && fs::is_regular_file(pathFromUtf8(gifts.artworkPath), ec) ? gifts.artworkPath : std::string();
+        // OneLibrary's kept row, by its id: the plan's play count where it
+        // holds fewer, and where it has none the tempo, key and cover
+        // export.pdb's kept row ends up with (#464).
+        if (secondaryFormat == "onelibrary" && !targets.survivorSourceId.empty()) {
+            const auto gifts = domain::oneLibraryGiftsFor(plan, m_format == QLatin1String("rekordbox"))
+                                   .value_or(domain::OneLibraryGifts{});
             try {
-                if ((gifts.bpm > 0.0 || !gifts.key.empty() || !cover.empty() || plan.playCountForSurvivor)
-                    && sharedOneLibraryWriter(ctx, sw.effectiveRoot, sw.realStickRootForOneLib)
-                               .fillGapsForPath(plan.survivor.filePath, gifts.bpm, gifts.key, cover,
-                                                plan.playCountForSurvivor) > 0) {
-                    sw.session.noteItemApplied();
-                    log.record("cleanup: filled the OneLibrary survivor row id=" + targets.survivorSourceId
-                               + " where it had nothing, and set its play count");
+                if (gifts.bpm > 0.0 || !gifts.key.empty() || !gifts.artworkPath.empty() || plan.playCountForSurvivor) {
+                    const auto filled = sharedOneLibraryWriter(ctx, sw.effectiveRoot, sw.realStickRootForOneLib)
+                                            .fillGapsForContent(std::stoll(targets.survivorSourceId), gifts.bpm,
+                                                                gifts.key, gifts.artworkPath,
+                                                                plan.playCountForSurvivor);
+                    for (const std::string &what : filled.leftOut) {
+                        log.record("cleanup: left out of the OneLibrary survivor row id=" + targets.survivorSourceId
+                                   + ": " + what);
+                    }
+                    if (filled.written > 0) {
+                        sw.session.noteItemApplied();
+                        log.record("cleanup: filled the OneLibrary survivor row id=" + targets.survivorSourceId
+                                   + " where it had nothing, and raised its play count");
+                    }
                 }
             } catch (const std::exception &e) {
                 log.record("cleanup: OneLibrary fields not written for \"" + plan.survivor.title + "\": " + e.what());

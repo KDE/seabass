@@ -609,28 +609,62 @@ bool givesOneLibrary(const Track &removed)
     return !removed.isUnreferenced && rowIdIn(removed, "onelibrary").empty() && !rowIdIn(removed, "rekordbox").empty();
 }
 
-std::optional<OneLibraryGifts> oneLibraryGiftsFor(const DuplicateCleanupPlan &plan)
+std::optional<OneLibraryGifts> oneLibraryGiftsFor(const DuplicateCleanupPlan &plan, bool pdbTakesDonors)
 {
-    if (rowIdIn(plan.survivor, "onelibrary").empty()) {
+    if (rowIdIn(plan.survivor, "onelibrary").empty()
+        || std::none_of(plan.toRemove.begin(), plan.toRemove.end(), givesOneLibrary)) {
         return std::nullopt;
     }
+    // A track's export.pdb row: its own fields when uncollapsed and read
+    // from export.pdb, nothing when it has none.
+    const auto pdbRow = [](const Track &track) -> std::optional<CatalogRowRef> {
+        for (const auto &row : track.catalogRows) {
+            if (row.format == "rekordbox") {
+                return row;
+            }
+        }
+        if (track.catalogRows.empty() && track.format == "rekordbox") {
+            CatalogRowRef row;
+            row.bpm = track.bpm;
+            row.key = track.key;
+            row.artworkPath = track.artworkPath;
+            return row;
+        }
+        return std::nullopt;
+    };
     OneLibraryGifts gifts;
-    bool any = false;
-    for (const Track &removed : plan.toRemove) {
-        if (!givesOneLibrary(removed)) {
-            continue;
-        }
-        any = true;
-        double bpm = removed.bpm;
-        for (const auto &row : removed.catalogRows) {
-            bpm = row.format == "rekordbox" && row.bpm > 0.0 ? row.bpm : bpm;
-        }
-        gifts.bpm = gifts.bpm > 0.0 ? gifts.bpm : bpm;
-        gifts.key = gifts.key.empty() ? removed.key : gifts.key;
-        gifts.artworkPath = gifts.artworkPath.empty() ? removed.artworkPath : gifts.artworkPath;
+    const std::optional<CatalogRowRef> kept = pdbRow(plan.survivor);
+    if (!kept) {
+        return gifts;
     }
-    if (!any) {
+    gifts = {kept->bpm, kept->key, kept->artworkPath};
+    // What export.pdb's copyTrackFieldsIfMissing() takes: the donor's own
+    // export.pdb field, where the kept row has none.
+    const auto donor = [&](const std::string &donorId) -> std::optional<CatalogRowRef> {
+        if (!pdbTakesDonors || donorId.empty()) {
+            return std::nullopt;
+        }
+        for (const Track &track : plan.group.tracks) {
+            if (track.sourceId == donorId) {
+                return pdbRow(track);
+            }
+        }
         return std::nullopt;
+    };
+    if (gifts.bpm <= 0.0 && plan.bpmForSurvivor) {
+        if (const auto row = donor(plan.bpmDonorSourceId)) {
+            gifts.bpm = row->bpm;
+        }
+    }
+    if (gifts.key.empty() && plan.keyForSurvivor) {
+        if (const auto row = donor(plan.keyDonorSourceId)) {
+            gifts.key = row->key;
+        }
+    }
+    if (gifts.artworkPath.empty() && plan.artworkPathForSurvivor) {
+        if (const auto row = donor(plan.artworkDonorSourceId)) {
+            gifts.artworkPath = row->artworkPath;
+        }
     }
     return gifts;
 }
@@ -784,9 +818,17 @@ std::vector<std::string> catalogsWrittenBy(const DuplicateCleanupPlan &plan)
     }
     // The kept copy's OneLibrary row, when a copy leaving without one gives
     // it anything (#464): decided by that row, not by export.pdb's needs.
-    if (const auto gifts = oneLibraryGiftsFor(plan)) {
-        if (catalogNeedsMergedCues(plan, "onelibrary") || gifts->bpm > 0.0 || !gifts->key.empty()
-            || !gifts->artworkPath.empty() || plan.playCountForSurvivor) {
+    // The page's format is not the plan's: the fields counted as if
+    // export.pdb took the donors', so OneLibrary is written whenever the
+    // save may give it something; the save fills only what it does give.
+    if (const auto gifts = oneLibraryGiftsFor(plan, /*pdbTakesDonors=*/true)) {
+        CatalogRowRef plus;
+        for (const auto &row : plan.survivor.catalogRows) {
+            plus = row.format == "onelibrary" ? row : plus;
+        }
+        if (catalogNeedsMergedCues(plan, "onelibrary") || (gifts->bpm > 0.0 && plus.bpm <= 0.0)
+            || (!gifts->key.empty() && plus.key.empty()) || (!gifts->artworkPath.empty() && plus.artworkPath.empty())
+            || plan.playCountForSurvivor) {
             add("onelibrary");
         }
     }

@@ -237,6 +237,11 @@ struct CatalogRowRef
     // there with this (#424). Filled by collapseCatalogRows(), from the
     // rows as handed to it.
     TrackAnnotation annotation;
+    // This row's Track::key and Track::artworkPath, as its catalog holds
+    // them: Clean Up gives OneLibrary's kept row what export.pdb's ends up
+    // with (#464). Filled by collapseCatalogRows().
+    std::string key;
+    std::string artworkPath;
 };
 
 // How old each field of a stored track is: the date of the stick its value was

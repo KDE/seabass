@@ -326,7 +326,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}});
+                                             {row.rating, row.comment}, row.key, row.artworkPath});
             files.back().spellingUnsure = spelled.unsure;
             files.back().spellingMissing = spelled.missing;
             continue;
@@ -339,7 +339,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         // the two.
         existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}});
+                                             {row.rating, row.comment}, row.key, row.artworkPath});
         fillGapsFrom(existing, row);
     }
 

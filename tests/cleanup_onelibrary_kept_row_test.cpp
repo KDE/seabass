@@ -4,28 +4,37 @@
 
 // Bug #464: Clean Up removes a copy that has an export.pdb row and no
 // OneLibrary row. The kept copy's OneLibrary row takes from it what
-// export.pdb's takes: its cues, and its tempo, key and cover only where the
-// row has none at Save, and its plays added onto the count the row has at
-// Save. Need is OneLibrary's own: a kept copy whose export.pdb row has a
-// tempo still gets one in OneLibrary when its row there has none.
+// export.pdb's takes: its cues; where the row has none at Save, the tempo,
+// key and cover export.pdb's kept row ends up with, never a value of
+// Engine's; its play count raised to the plan's total, never lowered.
 //
 // On the cue-offsets fixture stick, a copy of it, folded by Clean Up's scan.
-// In cues, fields and tempo the removed copy's OneLibrary row is taken out
-// of the plan; unlisted takes it out of the library itself.
+// In most cases the removed copy's OneLibrary row is taken out of the plan;
+// unlisted takes it out of the library itself.
 //
 // Cases (argv[1]):
-//   cues    the removed copy's export.pdb row holds a cue the kept one lacks:
-//           it reaches OneLibrary's cue table of the kept row too, after the
-//           export.pdb write has put it in the shared analysis file
-//   fields  the kept OneLibrary row has no tempo, key or cover: it takes the
-//           removed copy's; a tempo set there after the scan stays; its play
-//           count is the plan's, as export.pdb's is
-//   tempo   the kept row has no tempo in OneLibrary but one in export.pdb:
-//           OneLibrary's own row decides, and it takes the removed copy's
-//   unlisted the removed copy's OneLibrary row is deleted from the scratch
-//           library before the scan, and the real scan and planner make the
-//           plan: its cue reaches the kept OneLibrary row's cue table, and
-//           its tempo the row's empty tempo
+//   cues      the removed copy's export.pdb row holds a cue the kept one
+//             lacks: it reaches OneLibrary's cue table of the kept row too
+//   fields    the kept OneLibrary row has no tempo, key or cover: it takes
+//             export.pdb's kept key and the cover the plan gives export.pdb;
+//             a tempo set there after the scan stays, and plays counted
+//             there after the scan are not lowered to the plan's total
+//   tempo     the kept row has no tempo in OneLibrary, one in export.pdb, the
+//             removed copy another: OneLibrary takes export.pdb's kept one;
+//             its play count is raised to the plan's
+//   engine    the removed copy's key and cover are Engine's, the cover on
+//             this computer: the save goes through, and OneLibrary takes
+//             neither
+//   strangekey OneLibrary's key table has a column this build does not know:
+//             the key is left out, the tempo still goes in, the save goes
+//             through
+//   spelling  the plan spells the kept file's path another way: the row is
+//             written by its id all the same
+//   undo      Undo Last Save puts the kept OneLibrary row back as it was
+//   unlisted  the removed copy's OneLibrary row is deleted from the scratch
+//             library before the scan, and the real scan and planner make the
+//             plan: its cue reaches the kept OneLibrary row's cue table, and
+//             export.pdb's kept tempo the row's empty tempo
 
 #include <QCoreApplication>
 #include <QString>
@@ -45,6 +54,7 @@
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -55,6 +65,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
 
@@ -259,115 +270,338 @@ void cuesCase()
     }
 }
 
+// The kept export.pdb row given a key where it has none, as Analyse again
+// gives one, its tempo left as it is: a key for OneLibrary to take.
+bool givePdbKey(const Stick &stick, const Track &pdbRow, const std::string &key)
+{
+    infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+    return writer.setTrackTempoAndKey(static_cast<uint32_t>(std::stoul(pdbRow.sourceId)),
+                                      pdbRow.bpm > 0.0 ? pdbRow.bpm : 120.0, key)
+        && writer.commit();
+}
+
+// A path below the stick's root as OneLibrary's tables store it.
+std::string onStick(const Stick &stick, const std::string &path)
+{
+    const std::string root = pathToUtf8(stick.root);
+    return path.rfind(root, 0) == 0 ? path.substr(root.size()) : path;
+}
+
+std::string bpmx100Of(double bpm)
+{
+    return std::to_string(static_cast<long long>(bpm * 100.0 + 0.5));
+}
+
+// The kept copy's OneLibrary row cleared of tempo, key and cover, with
+// `plays`; the content table given the columns first. Its id, empty when
+// the scan did not fold the fixture.
+std::string clearedKeptRow(const Stick &stick, const std::string &caseName, int plays)
+{
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    if (!survivor || domain::rowIdIn(*survivor, "onelibrary").empty()) {
+        fail(caseName, "the scan did not fold the fixture's tracks across rekordbox and OneLibrary");
+        return {};
+    }
+    const std::string id = domain::rowIdIn(*survivor, "onelibrary");
+    giveFullColumns(stick);
+    exec(stick, "UPDATE content SET bpmx100 = NULL, key_id = NULL, image_id = NULL, djPlayCount = "
+                    + std::to_string(plays) + " WHERE content_id = " + id);
+    return id;
+}
+
+struct Fields
+{
+    std::string bpm, key, image, plays;
+};
+
+Fields fieldsOf(const Stick &stick, const std::string &id)
+{
+    const std::string where = " FROM content c LEFT JOIN key k ON k.key_id = c.key_id LEFT JOIN image i ON "
+                              "i.image_id = c.image_id WHERE c.content_id = " + id;
+    return {text(stick, "SELECT c.bpmx100" + where), text(stick, "SELECT k.name" + where),
+            text(stick, "SELECT i.path" + where), text(stick, "SELECT c.djPlayCount" + where)};
+}
+
+// The scan after the set-up, planned with the removed copy out of
+// OneLibrary. Nothing when the scan lost a copy.
+std::optional<domain::DuplicateCleanupPlan> scannedPlan(const Stick &stick, const std::string &caseName)
+{
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    const auto doomed = scannedCopy(rows, TwinFile);
+    if (!survivor || !doomed || domain::rowIdIn(*doomed, "rekordbox").empty()) {
+        fail(caseName, "the scan lost the fixture's tracks");
+        return std::nullopt;
+    }
+    return planWithoutTwinInOneLibrary(*survivor, *doomed);
+}
+
+// The removed copy's rows in the plan, both of its places.
+template<typename Edit>
+void editRemoved(domain::DuplicateCleanupPlan &plan, Edit edit)
+{
+    edit(plan.toRemove[0]);
+    edit(plan.group.tracks[1]);
+}
+
+bool cleaned(const std::string &caseName, const SaveLoopResult &result)
+{
+    if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
+        fail(caseName, "the group was not cleaned: " + result.error.toStdString());
+        return false;
+    }
+    return true;
+}
+
 void fieldsCase()
 {
     const std::string caseName = "fields";
     const Stick stick = freshStick(caseName);
-    // The kept copy's OneLibrary row with no tempo, key or cover, and two
-    // plays; its export.pdb row keeps its own tempo.
-    const auto rows0 = cleanupScan(stick);
-    const auto survivor0 = scannedCopy(rows0, File);
-    if (!survivor0 || domain::rowIdIn(*survivor0, "onelibrary").empty()) {
-        fail(caseName, "the scan did not fold the fixture's tracks across rekordbox and OneLibrary");
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (!keptPdb || !givePdbKey(stick, *keptPdb, "Am")) {
+        fail(caseName, "the kept export.pdb row could not be given a key");
         return;
     }
-    const std::string id = domain::rowIdIn(*survivor0, "onelibrary");
-    giveFullColumns(stick);
-    exec(stick, "UPDATE content SET bpmx100 = 0, key_id = NULL, image_id = NULL, djPlayCount = 2 WHERE content_id = "
-                    + id);
-    // A cover on the stick for the removed copy.
+    const std::string id = clearedKeptRow(stick, caseName, 2);
+    if (id.empty()) {
+        return;
+    }
+    // A cover on the stick, which the plan gives export.pdb's kept row from
+    // the removed copy's export.pdb row.
     const fs::path cover = stick.root / "PIONEER" / "Artwork" / "00001" / "a464.jpg";
     fs::create_directories(cover.parent_path());
     std::ofstream(cover, std::ios::binary) << "\xFF\xD8\xFF\xD9";
-
-    const auto rows = cleanupScan(stick);
-    auto survivor = scannedCopy(rows, File);
-    auto doomed = scannedCopy(rows, TwinFile);
-    if (!survivor || !doomed || domain::rowIdIn(*doomed, "rekordbox").empty()) {
-        fail(caseName, "the scan lost the fixture's tracks");
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
         return;
     }
-    // What the removed copy's export.pdb row gives, as the plan carries it.
-    for (auto &ref : doomed->catalogRows) {
-        if (ref.format == "rekordbox") {
-            ref.bpm = 123.45;
+    editRemoved(*plan, [&](Track &doomed) {
+        for (auto &ref : doomed.catalogRows) {
+            ref.artworkPath = ref.format == "rekordbox" ? pathToUtf8(cover) : ref.artworkPath;
         }
-    }
-    doomed->key = "Am";
-    doomed->artworkPath = pathToUtf8(cover);
-    doomed->playCount = 3;
-    auto plan = planWithoutTwinInOneLibrary(*survivor, *doomed);
-    plan.playCountForSurvivor = survivor->playCount.value_or(0) + 3;
+    });
+    plan->artworkPathForSurvivor = pathToUtf8(cover);
+    plan->artworkDonorSourceId = plan->toRemove[0].sourceId;
+    plan->playCountForSurvivor = 5;
 
     // After the scan: a DJ sets the tempo in OneLibrary, and plays the track.
-    exec(stick, "UPDATE content SET bpmx100 = 12800, djPlayCount = 4 WHERE content_id = " + id);
+    exec(stick, "UPDATE content SET bpmx100 = 12800, djPlayCount = 9 WHERE content_id = " + id);
 
     const SaveLoopResult result =
-        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
-    if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
-        fail(caseName, "the group was not cleaned: " + result.error.toStdString());
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    if (!cleaned(caseName, result)) {
         return;
     }
-    const std::string where = " FROM content c LEFT JOIN key k ON k.key_id = c.key_id LEFT JOIN image i ON "
-                              "i.image_id = c.image_id WHERE c.content_id = " + id;
-    const std::string bpm = text(stick, "SELECT c.bpmx100" + where);
-    const std::string key = text(stick, "SELECT k.name" + where);
-    const std::string image = text(stick, "SELECT i.path" + where);
-    const std::string plays = text(stick, "SELECT c.djPlayCount" + where);
-    std::cout << "case fields: bpmx100 " << bpm << ", key " << key << ", image " << image << ", plays " << plays
-              << "\n";
-    if (bpm != "12800") {
-        fail(caseName, "the tempo the DJ set after the scan was replaced: " + bpm);
+    const auto after = rekordboxRowOf(stick, File);
+    const Fields got = fieldsOf(stick, id);
+    const std::string wantImage = onStick(stick, keptPdb->artworkPath.empty() ? pathToUtf8(cover) : keptPdb->artworkPath);
+    std::cout << "case fields: bpmx100 " << got.bpm << ", key " << got.key << " (export.pdb's "
+              << (after ? after->key : "?") << "), image " << got.image << ", plays " << got.plays << "\n";
+    if (got.bpm != "12800") {
+        fail(caseName, "the tempo the DJ set after the scan was replaced: " + got.bpm);
     }
-    if (key != "Am") {
-        fail(caseName, "the kept OneLibrary row did not take the removed copy's key: " + key);
+    if (!after || after->key.empty() || got.key != after->key) {
+        fail(caseName, "the kept OneLibrary row did not take export.pdb's kept key: " + got.key);
     }
-    if (image != "/PIONEER/Artwork/00001/a464.jpg") {
-        fail(caseName, "the kept OneLibrary row did not take the removed copy's cover: " + image);
+    if (got.image != wantImage) {
+        fail(caseName, "the kept OneLibrary row did not take the cover export.pdb's kept row has: " + got.image);
     }
-    if (plays != std::to_string(*plan.playCountForSurvivor)) {
-        fail(caseName, "the play count is not the plan's " + std::to_string(*plan.playCountForSurvivor)
-                           + ", as export.pdb's: " + plays);
+    if (got.plays != "9") {
+        fail(caseName, "plays counted after the scan were lowered to the plan's 5: " + got.plays);
     }
 }
 
-// The tempo alone: a kept row with none in OneLibrary takes the removed
-// copy's, though its export.pdb row has one (need is OneLibrary's own).
+// The kept row has no tempo in OneLibrary, one in export.pdb, and the
+// removed copy another: export.pdb's kept tempo is the one (review M2).
 void tempoCase()
 {
     const std::string caseName = "tempo";
     const Stick stick = freshStick(caseName);
-    const auto rows0 = cleanupScan(stick);
-    const auto survivor0 = scannedCopy(rows0, File);
-    if (!survivor0 || domain::rowIdIn(*survivor0, "onelibrary").empty() || survivor0->bpm <= 0.0) {
-        fail(caseName, "the scan did not fold the fixture's tracks, or the kept copy has no export.pdb tempo");
+    const std::string id = clearedKeptRow(stick, caseName, 2);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (id.empty() || !keptPdb || keptPdb->bpm <= 0.0) {
+        fail(caseName, "the kept copy has no export.pdb tempo");
         return;
     }
-    const std::string id = domain::rowIdIn(*survivor0, "onelibrary");
-    giveFullColumns(stick);
-    exec(stick, "UPDATE content SET bpmx100 = NULL WHERE content_id = " + id);
-    const auto rows = cleanupScan(stick);
-    auto survivor = scannedCopy(rows, File);
-    auto doomed = scannedCopy(rows, TwinFile);
-    if (!survivor || !doomed) {
-        fail(caseName, "the scan lost the fixture's tracks");
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
         return;
     }
-    for (auto &ref : doomed->catalogRows) {
-        if (ref.format == "rekordbox") {
-            ref.bpm = 123.45;
+    editRemoved(*plan, [](Track &doomed) {
+        for (auto &ref : doomed.catalogRows) {
+            ref.bpm = ref.format == "rekordbox" ? 123.45 : ref.bpm;
         }
-    }
-    const auto plan = planWithoutTwinInOneLibrary(*survivor, *doomed);
+    });
+    plan->playCountForSurvivor = 5;
     const SaveLoopResult result =
-        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
-    const std::string bpm = text(stick, "SELECT bpmx100 FROM content WHERE content_id = " + id);
-    std::cout << "case tempo: bpmx100 " << bpm << "\n";
-    if (!result.error.isEmpty() || result.appliedIds.size() != 1) {
-        fail(caseName, "the group was not cleaned: " + result.error.toStdString());
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    const auto after = rekordboxRowOf(stick, File);
+    const Fields got = fieldsOf(stick, id);
+    std::cout << "case tempo: bpmx100 " << got.bpm << " (export.pdb's kept " << (after ? bpmx100Of(after->bpm) : "?")
+              << "), plays " << got.plays << "\n";
+    if (!cleaned(caseName, result)) {
+        return;
     }
-    if (bpm != "12345") {
-        fail(caseName, "the kept OneLibrary row with no tempo did not take the removed copy's: " + bpm);
+    if (!after || got.bpm != bpmx100Of(after->bpm) || got.bpm == "12345") {
+        fail(caseName, "the kept OneLibrary row did not take export.pdb's kept tempo: " + got.bpm);
+    }
+    if (got.plays != "5") {
+        fail(caseName, "the play count was not raised to the plan's 5: " + got.plays);
+    }
+}
+
+// The removed copy's key and cover as the scan folds them from Engine,
+// the cover a file on this computer (review M1).
+void engineCase()
+{
+    const std::string caseName = "engine";
+    const Stick stick = freshStick(caseName);
+    const std::string id = clearedKeptRow(stick, caseName, 0);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (id.empty() || !keptPdb) {
+        fail(caseName, "the fixture's kept copy is missing");
+        return;
+    }
+    const fs::path cover = testing::scratchRoot() / "seabass_cleanup_onelibrary_engine_cover.jpg";
+    std::ofstream(cover, std::ios::binary) << "\xFF\xD8\xFF\xD9";
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
+        return;
+    }
+    editRemoved(*plan, [&](Track &doomed) {
+        doomed.key = "Gm";
+        doomed.artworkPath = pathToUtf8(cover);
+    });
+    plan->keyForSurvivor = "Gm";
+    plan->keyDonorSourceId = plan->toRemove[0].sourceId;
+    plan->artworkPathForSurvivor = pathToUtf8(cover);
+    plan->artworkDonorSourceId = plan->toRemove[0].sourceId;
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    std::error_code ec;
+    fs::remove(cover, ec);
+    const auto after = rekordboxRowOf(stick, File);
+    const Fields got = fieldsOf(stick, id);
+    std::cout << "case engine: key " << got.key << " (export.pdb's " << (after ? after->key : "?") << "), image "
+              << got.image << "\n";
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    const std::string pdbKey = after && !after->key.empty() ? after->key : "NULL";
+    if (got.key != pdbKey) {
+        fail(caseName, "the kept OneLibrary row's key is not export.pdb's kept one: " + got.key);
+    }
+    const std::string pdbImage = after && !after->artworkPath.empty() ? onStick(stick, after->artworkPath) : "NULL";
+    if (got.image != pdbImage) {
+        fail(caseName, "the kept OneLibrary row's cover is not export.pdb's kept one: " + got.image);
+    }
+}
+
+// A key table of another shape takes no row of ours (review S3).
+void strangeKeyCase()
+{
+    const std::string caseName = "strangekey";
+    const Stick stick = freshStick(caseName);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (!keptPdb || keptPdb->bpm <= 0.0 || !givePdbKey(stick, *keptPdb, "Am")) {
+        fail(caseName, "the kept export.pdb row has no tempo or could not be given a key");
+        return;
+    }
+    const std::string id = clearedKeptRow(stick, caseName, 0);
+    if (id.empty()) {
+        return;
+    }
+    exec(stick, "ALTER TABLE key ADD COLUMN strange464 INTEGER");
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
+        return;
+    }
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    const Fields got = fieldsOf(stick, id);
+    const std::string keyId = text(stick, "SELECT key_id FROM content WHERE content_id = " + id);
+    std::cout << "case strangekey: key_id " << keyId << ", bpmx100 " << got.bpm << "\n";
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    if (keyId != "NULL") {
+        fail(caseName, "a key went into a key table this build does not know: key_id " + keyId);
+    }
+    if (got.bpm != bpmx100Of(keptPdb->bpm)) {
+        fail(caseName, "the tempo did not go in beside the key left out: " + got.bpm);
+    }
+}
+
+// The plan spells the kept file's path another way than OneLibrary stores
+// it: the row is found by its id (review S2).
+void spellingCase()
+{
+    const std::string caseName = "spelling";
+    const Stick stick = freshStick(caseName);
+    const std::string id = clearedKeptRow(stick, caseName, 0);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (id.empty() || !keptPdb || keptPdb->bpm <= 0.0) {
+        fail(caseName, "the kept copy has no export.pdb tempo");
+        return;
+    }
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
+        return;
+    }
+    const fs::path kept = pathFromUtf8(plan->survivor.filePath);
+    plan->survivor.filePath = pathToUtf8(kept.parent_path() / "." / kept.filename());
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    const Fields got = fieldsOf(stick, id);
+    std::cout << "case spelling: plan spells " << plan->survivor.filePath << ", bpmx100 " << got.bpm << "\n";
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    if (got.bpm != bpmx100Of(keptPdb->bpm)) {
+        fail(caseName, "the kept OneLibrary row was not written: " + got.bpm);
+    }
+}
+
+// Undo Last Save puts the kept OneLibrary row back.
+void undoCase()
+{
+    const std::string caseName = "undo";
+    const Stick stick = freshStick(caseName);
+    const auto keptPdb = rekordboxRowOf(stick, File);
+    if (!keptPdb || !givePdbKey(stick, *keptPdb, "Am")) {
+        fail(caseName, "the kept export.pdb row could not be given a key");
+        return;
+    }
+    const std::string id = clearedKeptRow(stick, caseName, 2);
+    if (id.empty()) {
+        return;
+    }
+    auto plan = scannedPlan(stick, caseName);
+    if (!plan) {
+        return;
+    }
+    plan->playCountForSurvivor = 5;
+    const Fields before = fieldsOf(stick, id);
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), *plan, 1)});
+    if (!cleaned(caseName, result)) {
+        return;
+    }
+    const Fields saved = fieldsOf(stick, id);
+    const SaveLoopResult undone = save(stick, {std::make_shared<RestoreBackupsChange>(result.backups)});
+    const Fields back = fieldsOf(stick, id);
+    std::cout << "case undo: before " << before.bpm << "/" << before.key << "/" << before.plays << ", saved "
+              << saved.bpm << "/" << saved.key << "/" << saved.plays << ", undone " << back.bpm << "/" << back.key
+              << "/" << back.plays << "\n";
+    if (saved.bpm == before.bpm || saved.key == before.key || saved.plays == before.plays) {
+        fail(caseName, "the save did not fill the kept OneLibrary row, so the undo was not tested");
+    }
+    if (!undone.error.isEmpty()) {
+        fail(caseName, "Undo Last Save failed: " + undone.error.toStdString());
+    }
+    if (back.bpm != before.bpm || back.key != before.key || back.plays != before.plays) {
+        fail(caseName, "Undo Last Save did not put the kept OneLibrary row back");
     }
 }
 
@@ -463,17 +697,17 @@ void unlistedCase()
             && std::abs(e.cue.positionMs - 9000.0) < 2.0;
     });
     const std::string bpm = text(stick, "SELECT bpmx100 FROM content WHERE content_id = " + keptId);
-    const std::string wanted = std::to_string(static_cast<long long>(removedRow->bpm * 100.0 + 0.5));
+    const auto keptAfter = rekordboxRowOf(stick, pathToUtf8(pathFromUtf8(first.survivor.filePath).filename()).c_str());
+    const std::string wanted = keptAfter ? bpmx100Of(keptAfter->bpm) : "?";
     std::cout << "case unlisted: pad " << pad << (inTable ? " in" : " NOT in") << " the kept OneLibrary row's cue "
-              << "table, bpmx100 " << bpm << " (removed copy's " << wanted << ")\n";
+              << "table, bpmx100 " << bpm << " (export.pdb's kept " << wanted << ")\n";
     if (!inTable) {
         fail(caseName, "the cue of the copy OneLibrary does not list did not reach the kept row's cue table");
     }
-    if (removedRow->bpm > 0.0 && bpm != wanted) {
-        fail(caseName, "the kept OneLibrary row with no tempo did not take the unlisted copy's: " + bpm);
-    }
-    if (removedRow->bpm <= 0.0) {
-        fail(caseName, "the removed copy has no export.pdb tempo to give, so the tempo was not tested");
+    if (!keptAfter || keptAfter->bpm <= 0.0) {
+        fail(caseName, "the kept copy has no export.pdb tempo to give, so the tempo was not tested");
+    } else if (bpm != wanted) {
+        fail(caseName, "the kept OneLibrary row with no tempo did not take export.pdb's kept one: " + bpm);
     }
 }
 
@@ -497,10 +731,18 @@ int main(int argc, char **argv)
         fieldsCase();
     } else if (which == "tempo") {
         tempoCase();
+    } else if (which == "engine") {
+        engineCase();
+    } else if (which == "strangekey") {
+        strangeKeyCase();
+    } else if (which == "spelling") {
+        spellingCase();
+    } else if (which == "undo") {
+        undoCase();
     } else if (which == "unlisted") {
         unlistedCase();
     } else {
-        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|fields|tempo|unlisted\n";
+        std::cerr << "usage: cleanup_onelibrary_kept_row_test cues|fields|tempo|engine|strangekey|spelling|undo|unlisted\n";
         return 2;
     }
     return failures ? 1 : 0;
