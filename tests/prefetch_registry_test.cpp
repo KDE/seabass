@@ -27,11 +27,17 @@ using namespace std::chrono_literals;
 namespace
 {
 
-// A writer on its own thread, so the test can see it wait.
+// A writer on its own thread, so the test can see it wait. Not std::async:
+// MSVC runs that on a pool, and a later read on the writer's thread would
+// count as the writer's own.
 std::future<PrefetchRegistry::WriteScope> writeAsync(PrefetchRegistry &registry, const std::string &root,
                                                      PrefetchRegistry::WaitOptions options = {})
 {
-    return std::async(std::launch::async, [&registry, root, options] { return registry.beginWrite(root, options); });
+    std::packaged_task<PrefetchRegistry::WriteScope()> write(
+        [&registry, root, options] { return registry.beginWrite(root, options); });
+    auto scope = write.get_future();
+    std::thread(std::move(write)).detach();
+    return scope;
 }
 
 bool stillWaiting(std::future<PrefetchRegistry::WriteScope> &writer)
