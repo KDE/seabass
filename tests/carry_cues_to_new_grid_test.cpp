@@ -162,6 +162,22 @@ int main()
         const CueGridPlan startStays = application::planCueGridMoves({loop(2112.0, 4100.0)}, old, by12);
         assert(startStays.moves.size() == 1 && closeTo(startStays.moves[0].newMs, 2112.0)
                && closeTo(startStays.moves[0].newEndMs, 4112.0) && startStays.moves[0].startStays);
+        // Both ends about as far beside their beats: the start decides, and
+        // the loop keeps its length (a millisecond would split them).
+        struct Pair
+        {
+            double start, end, firstBeat;
+        };
+        for (const Pair &p : {Pair{2115.0, 4116.0, 1131.0}, Pair{2110.0, 4111.0, 1121.0}, Pair{2105.0, 4106.0, 1110.0}}) {
+            const double by = p.firstBeat - 1100.0;
+            const CueGridPlan both = application::planCueGridMoves({loop(p.start, p.end)}, old, grid(p.firstBeat, 500.0, 40));
+            assert(both.moves.size() == 1 && !both.moves[0].startStays && !both.moves[0].endStays);
+            assert(closeTo(both.moves[0].newMs, p.start + by) && closeTo(both.moves[0].newEndMs, p.end + by));
+        }
+        const std::vector<double> by31 = grid(1131.0, 500.0, 40);
+        const CueGridPlan neither = application::planCueGridMoves({loop(2116.0, 4115.0)}, old, by31);
+        assert(neither.verdict == CueGridPlan::Verdict::NothingMoves && neither.alreadyThere == 1);
+        assert(application::gridAtCues({loop(2116.0, 4115.0)}, old, by31) == GridAtCues::Same);
         // A loop shorter than that keeps its length.
         const CueGridPlan tiny = application::planCueGridMoves({loop(2100.0, 2112.0)}, old, by12);
         assert(tiny.moves.size() == 1 && closeTo(tiny.moves[0].newMs, 2112.0)

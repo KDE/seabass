@@ -812,7 +812,7 @@ int main(int argc, char **argv)
         const Row *row = moveRowOf(name);
         const QString ms = name == "s four.wav" ? QStringLiteral("30") : QStringLiteral("6");
         require(row->detail == QStringLiteral("with rekordbox's beat grid, 1 cue point moves, by %1 ms").arg(ms)
-                    + (name == "s fifteen.wav" ? QStringLiteral("; 1 is on no beat of Engine's grid and stays") : QString()),
+                    + (name == "s fifteen.wav" ? QStringLiteral("; 1 stays where it is") : QString()),
                 name + ": " + row->detail.toStdString());
         require(row->included == (name != "s four.wav"), name + "'s move is ticked under the threshold only");
     }

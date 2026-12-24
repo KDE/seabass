@@ -401,7 +401,7 @@ struct CueGridMoveEdit
     // The largest move and how many cues move, as the page shows them.
     double largestMoveMs = 0.0;
     int cuesMoving = 0;
-    // The cues on no beat, where the grid moves too: they stay.
+    // The cues that stay where the grid beside them moves.
     int cuesStaying = 0;
     // Engine's grid the row was planned from, as a fingerprint.
     std::string engineGrid;

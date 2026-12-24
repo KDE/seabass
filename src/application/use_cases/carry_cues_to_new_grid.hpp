@@ -94,8 +94,11 @@ struct CueGridPlan
 //   the nearest such beat is its beat;
 // - within CueOnBeatToleranceMs of it, it follows that beat; further off,
 //   only if staying would leave it further from a new beat than it is from
-//   its own today, else it stays. A loop's end likewise by itself; a loop
-//   whose ends are on one beat goes where its start goes;
+//   its own today, else it stays. A loop's end likewise by itself, unless
+//   both ends sit as far beside their beats as each other (the two offsets
+//   within CueOnBeatToleranceMs): then the start decides for both, so that
+//   the loop's length does not change. A loop whose ends are on one beat
+//   goes where its start goes;
 // - its new place is the same beat of the new grid, the cue's offset
 //   from its old beat kept. The grids need not start on the same beat:
 //   what to add to a beat's number is settled once for the track, by the

@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 #include "domain/cue_tolerance.hpp"
 #include "domain/junk_cue.hpp"
@@ -69,6 +70,24 @@ bool staysWhereItIs(double ms, double oldBeat, const std::vector<double> &newBea
 {
     const double off = std::abs(ms - oldBeat);
     return off > CueOnBeatToleranceMs && fromBeat(newBeats, ms) <= off;
+}
+
+// The same for a loop's end. Two ends as far beside their beats as each other
+// are one offset of the whole loop, and the start decides for both: judged
+// apart, a millisecond could split them and change the loop's length.
+bool endStaysWhereItIs(const domain::CuePoint &loop, const std::vector<double> &oldBeats,
+                       const std::vector<double> &newBeats)
+{
+    const auto end = beatAt(oldBeats, loop.loopEndMs);
+    if (!end) {
+        return false;
+    }
+    const auto start = beatAt(oldBeats, loop.positionMs);
+    if (start
+        && std::abs((loop.positionMs - oldBeats[*start]) - (loop.loopEndMs - oldBeats[*end])) <= CueOnBeatToleranceMs) {
+        return staysWhereItIs(loop.positionMs, oldBeats[*start], newBeats);
+    }
+    return staysWhereItIs(loop.loopEndMs, oldBeats[*end], newBeats);
 }
 
 // What to add to a beat's number in the old grid to find it in the new
@@ -197,7 +216,7 @@ CueGridPlan planCueGridMoves(const std::vector<domain::CuePoint> &cues, const st
         if (cue.isLoop) {
             move.oldEndMs = cue.loopEndMs;
             const auto end = beatAt(oldBeats, cue.loopEndMs);
-            const bool endStays = end && staysWhereItIs(cue.loopEndMs, oldBeats[*end], newBeats);
+            const bool endStays = endStaysWhereItIs(cue, oldBeats, newBeats);
             if (end == beat && (startStays || endStays)) {
                 // Shorter than the window: it goes where its start goes.
             } else if (endStays) {
@@ -244,22 +263,23 @@ GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vect
     if (!offset) {
         return GridAtCues::TooDifferent;
     }
-    std::vector<double> places;
+    // Each cue's place and each loop's end, and whether it stays where it is.
+    std::vector<std::pair<double, bool>> places;
     for (const domain::CuePoint &cue : cues) {
-        places.push_back(cue.positionMs);
-        // An end on its start's beat goes where the start goes.
         const auto start = beatAt(oldBeats, cue.positionMs);
+        places.emplace_back(cue.positionMs, start && staysWhereItIs(cue.positionMs, oldBeats[*start], newBeats));
+        // An end on its start's beat goes where the start goes.
         if (cue.isLoop && (!start || beatAt(oldBeats, cue.loopEndMs) != start)) {
-            places.push_back(cue.loopEndMs);
+            places.emplace_back(cue.loopEndMs, endStaysWhereItIs(cue, oldBeats, newBeats));
         }
     }
     GridAtCues result = GridAtCues::Same;
-    for (const double ms : places) {
+    for (const auto &[ms, stays] : places) {
+        if (stays) {
+            continue;
+        }
         std::vector<std::size_t> beside;
         if (const auto on = beatAt(oldBeats, ms)) {
-            if (staysWhereItIs(ms, oldBeats[*on], newBeats)) {
-                continue;
-            }
             beside.push_back(*on);
         } else {
             const auto after = static_cast<std::size_t>(std::lower_bound(oldBeats.begin(), oldBeats.end(), ms)
