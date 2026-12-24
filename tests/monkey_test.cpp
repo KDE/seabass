@@ -6,8 +6,10 @@
 // test). Each seed makes a list of steps up front: playlist edits saved
 // through the real LibraryEditSession, Sync after Rekordbox Export with
 // its default ticks, a player change in Engine and a rekordbox change
-// made with Seabass's own writers, a new session, and a look that ticks
-// nothing. Every catalog is read before and after each step, and the
+// made with Seabass's own writers (a rating or comment; on the player a
+// playlist created, renamed, deleted, reordered, a track added or taken
+// out; in rekordbox a playlist renamed and exported again), a new
+// session, and a look that ticks nothing. Every catalog is read before and after each step, and the
 // rules below are checked against what the step was allowed to touch.
 //
 // Rules:
@@ -55,6 +57,10 @@
 #include <utility>
 #include <vector>
 
+// The OneLibrary headers come first: they declare names that sqlite3.h, pulled in by the Engine headers
+// below, defines as macros.
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
@@ -66,9 +72,10 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "domain/playlist_path.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
-#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -101,10 +108,15 @@ const QString StickLabel = QStringLiteral("MONKEY");
 
 // Steps ---------------------------------------------------------------
 
-enum class Kind { Add, Remove, Move, Rename, Create, Delete, Sync, Player, Rekordbox, Session, Look };
-constexpr int KindCount = 11;
-const char *const KindNames[KindCount] = {"add",  "remove", "move",      "rename",  "create", "delete",
-                                          "sync", "player", "rekordbox", "session", "look"};
+enum class Kind { Add, Remove, Move, Rename, Create, Delete, Sync, Player, Rekordbox, Session, Look, PlayerList, RekordboxList };
+constexpr int KindCount = 13;
+const char *const KindNames[KindCount] = {"add",  "remove", "move",      "rename",  "create", "delete",     "sync",
+                                          "player", "rekordbox", "session", "look", "playerlist", "rekordboxlist"};
+
+bool isOutside(Kind kind)
+{
+    return kind == Kind::Player || kind == Kind::Rekordbox || kind == Kind::PlayerList || kind == Kind::RekordboxList;
+}
 
 struct Step
 {
@@ -196,8 +208,7 @@ std::vector<Step> generateSteps(std::uint64_t seed, int count)
         step.b = static_cast<std::uint32_t>(rng() % 10000);
         step.c = static_cast<std::uint32_t>(rng() % 1000);
         steps.push_back(step);
-        const bool outside = step.kind == Kind::Player || step.kind == Kind::Rekordbox;
-        if (outside && (rng() % 2) == 0 && static_cast<int>(steps.size()) < count) {
+        if (isOutside(step.kind) &&(rng() % 2) == 0 && static_cast<int>(steps.size()) < count) {
             Step sync;
             sync.kind = Kind::Sync;
             sync.a = static_cast<std::uint32_t>(rng() % 10000);
@@ -319,10 +330,18 @@ struct Stick
     QStringList libraries;
 };
 
+// A path as UTF-8 with forward slashes on every platform.
+std::string genericUtf8(const fs::path &path)
+{
+    std::string text = pathToUtf8(path);
+    std::replace(text.begin(), text.end(), '\\', '/');
+    return text;
+}
+
 std::string relativeOf(const fs::path &root, const std::string &filePath)
 {
-    const std::string rootText = pathToUtf8(root.lexically_normal().generic_path());
-    const std::string fileText = pathToUtf8(pathFromUtf8(filePath).lexically_normal().generic_path());
+    const std::string rootText = genericUtf8(root.lexically_normal());
+    const std::string fileText = genericUtf8(pathFromUtf8(filePath).lexically_normal());
     if (fileText.size() > rootText.size() + 1 && fileText.compare(0, rootText.size(), rootText) == 0
         && fileText[rootText.size()] == '/') {
         return fileText.substr(rootText.size() + 1);
@@ -557,6 +576,51 @@ struct Exemption
     Field field = Field::Rating;
 };
 
+// A playlist as a change outside Seabass left it, in one catalog: its
+// members in order, or nullopt where it was deleted or renamed away.
+struct ListPending
+{
+    std::string catalog;
+    std::string path;
+    std::optional<std::vector<std::string>> members;
+};
+
+// An outside playlist change Sync has not taken over yet, by the
+// playlist's rekordbox id (what the plan's playlist:, member: and order:
+// keys name).
+struct ListExemption
+{
+    std::string catalog;  // "engine" for a player change, "rekordbox" for rekordbox's
+    std::uint32_t id = 0;
+};
+
+std::optional<std::vector<std::string>> listState(const Snapshot &snap, const std::string &catalog,
+                                                  const std::string &path)
+{
+    const auto c = snap.catalogs.find(catalog);
+    if (c == snap.catalogs.end()) {
+        return std::nullopt;
+    }
+    const auto list = c->second.playlists.find(path);
+    if (list == c->second.playlists.end()) {
+        return std::nullopt;
+    }
+    return list->second;
+}
+
+std::string membersText(const std::optional<std::vector<std::string>> &members)
+{
+    if (!members) {
+        return "(no playlist)";
+    }
+    // In playlist order: joined() sorts, which hides a reorder.
+    std::string text;
+    for (const auto &member : *members) {
+        text += (text.empty() ? "" : "|") + member;
+    }
+    return "[" + text + "]";
+}
+
 struct ReplayResult
 {
     std::optional<Failure> failure;
@@ -610,11 +674,23 @@ std::optional<KeyFile> keyFile(const std::string &key)
     return KeyFile{parsed->kind, fileNameLower(parsed->pathKey)};
 }
 
+// The rekordbox playlist id a playlist:, member: or order: key names.
+std::optional<std::uint32_t> listKeyId(const std::string &key)
+{
+    const auto parsed = domain::parseItemKey(key);
+    if (!parsed
+        || (parsed->kind != domain::ItemKey::Kind::Playlist && parsed->kind != domain::ItemKey::Kind::Member
+            && parsed->kind != domain::ItemKey::Kind::Order)) {
+        return std::nullopt;
+    }
+    return parsed->playlistId;
+}
+
 bool under(const fs::path &path, const fs::path &root)
 {
     std::error_code ec;
-    const std::string p = pathToUtf8(fs::weakly_canonical(path, ec).generic_path());
-    const std::string r = pathToUtf8(fs::weakly_canonical(root, ec).generic_path());
+    const std::string p = genericUtf8(fs::weakly_canonical(path, ec));
+    const std::string r = genericUtf8(fs::weakly_canonical(root, ec));
     return !r.empty() && p.size() > r.size() && p.compare(0, r.size(), r) == 0 && p[r.size()] == '/';
 }
 
@@ -911,6 +987,12 @@ private:
         case Kind::Rekordbox:
             failure = outsideStep(step, before, "rekordbox", did);
             break;
+        case Kind::PlayerList:
+            failure = playerListStep(step, before, did);
+            break;
+        case Kind::RekordboxList:
+            failure = rekordboxListStep(step, before, did);
+            break;
         case Kind::Session:
             failure = sessionStep(did);
             break;
@@ -936,6 +1018,30 @@ private:
             m_exemptions.push_back(Exemption{m_outsideLanded->catalog, fileNameLower(m_outsideLanded->rel),
                                              m_outsideLanded->field});
             m_outsideLanded.reset();
+        }
+        if (step.kind == Kind::PlayerList || step.kind == Kind::RekordboxList) {
+            if (*did) {
+                std::erase_if(m_listPending, [&](const ListPending &p) {
+                    return m_allowed.listCatalogs.contains(p.catalog) && m_allowed.playlists.contains(p.path);
+                });
+                for (const auto &catalog : m_allowed.listCatalogs) {
+                    for (const auto &path : m_allowed.playlists) {
+                        m_listPending.push_back(ListPending{catalog, path, listState(after, catalog, path)});
+                    }
+                }
+                if (m_listLanded) {
+                    m_listExemptions.push_back(*m_listLanded);
+                }
+            }
+            m_listLanded.reset();
+        } else if (*did && !m_allowed.playlists.empty()) {
+            // A Browse playlist save is Seabass's own: what it left is
+            // what stays now.
+            for (ListPending &p : m_listPending) {
+                if (m_allowed.playlists.contains(p.path)) {
+                    p.members = listState(after, p.catalog, p.path);
+                }
+            }
         }
         if (auto overwritten = checkPending(after)) {
             return overwritten;
@@ -1015,6 +1121,8 @@ private:
         std::set<std::string> engineFiles;
         std::set<std::string> rekordboxFiles;
         bool sync = false;
+        // Outside playlist steps: m_allowed.playlists, in these catalogs.
+        std::set<std::string> listCatalogs;
     };
 
     std::optional<Failure> playlistStep(const Step &step, const Snapshot &before, bool *did)
@@ -1198,6 +1306,9 @@ private:
             }
             // What Sync wrote is no longer an outside change waiting.
             for (const auto &key : stagedKeys) {
+                if (const auto id = listKeyId(key)) {
+                    std::erase_if(m_listExemptions, [&](const ListExemption &e) { return e.id == *id; });
+                }
                 const auto file = keyFile(key);
                 if (!file) {
                     continue;
@@ -1292,6 +1403,244 @@ private:
         return std::nullopt;
     }
 
+    // The rekordbox playlist these titles name in export.pdb, found level
+    // by level; nullopt when none or more than one does.
+    std::optional<std::uint32_t> rekordboxPlaylistId(const std::vector<std::string> &titles) const
+    {
+        try {
+            const seabass::infrastructure::rekordbox::PdbRowWriter rows(
+                pathToUtf8(m_stick.paths.pioneer / "rekordbox" / "export.pdb"));
+            const auto tree = rows.playlistTree();
+            std::uint32_t parent = 0;
+            std::optional<std::uint32_t> found;
+            for (const auto &title : titles) {
+                found.reset();
+                int matches = 0;
+                for (const auto &node : tree) {
+                    if (node.parentId == parent && node.name == title) {
+                        found = node.id;
+                        ++matches;
+                    }
+                }
+                if (matches != 1) {
+                    return std::nullopt;
+                }
+                parent = *found;
+            }
+            return found;
+        } catch (const std::exception &) {
+            return std::nullopt;
+        }
+    }
+
+    // Playlists of one catalog an outside step may pick: no children, no
+    // "/" in a title, a name no other node spells.
+    static std::vector<std::string> plainLists(const CatalogSnapshot &c)
+    {
+        std::vector<std::string> lists;
+        for (const auto &list : c.lists) {
+            const auto titles = c.titles.find(list);
+            if (titles == c.titles.end() || titles->second.empty()
+                || std::any_of(titles->second.begin(), titles->second.end(),
+                               [](const std::string &t) { return t.find('/') != std::string::npos; })) {
+                continue;
+            }
+            const auto child = c.nodes.lower_bound(list + "/");
+            if (child != c.nodes.end() && child->compare(0, list.size() + 1, list + "/") == 0) {
+                continue;
+            }
+            lists.push_back(list);
+        }
+        return lists;
+    }
+
+    static std::string renamedPath(const std::string &path, const std::string &newTitle)
+    {
+        const auto slash = path.rfind('/');
+        return slash == std::string::npos ? newTitle : path.substr(0, slash + 1) + newTitle;
+    }
+
+    // A playlist change on the player, written to Engine's database the
+    // way Engine DJ would (Seabass's own playlist writers, by id).
+    std::optional<Failure> playerListStep(const Step &step, const Snapshot &before, bool *did)
+    {
+        namespace engine = seabass::infrastructure::engine;
+        const CatalogSnapshot &en = before.catalogs.at("engine");
+        const std::string root = m_stick.paths.engineUtf8();
+        const auto lists = plainLists(en);
+        const int op = static_cast<int>(step.b % 6);
+        const char *const opNames[] = {"create", "rename", "delete", "reorder", "add to", "take out of"};
+        m_allowed.listCatalogs = {"engine"};
+        std::string path;
+        std::vector<std::string> titles;
+        if (op == 0) {
+            path = "Monkey p" + std::to_string(step.c);
+            titles = {path};
+            if (nodeAnywhere(before, path)) {
+                m_note = "player create: the name is taken";
+                return std::nullopt;
+            }
+        } else {
+            if (lists.empty()) {
+                m_note = "player: no playlist to change";
+                return std::nullopt;
+            }
+            path = lists[step.a % lists.size()];
+            titles = en.titles.at(path);
+        }
+        m_allowed.playlists = {path};
+        const auto rbId = op == 0 ? std::nullopt : rekordboxPlaylistId(titles);
+        m_note = std::string("player ") + opNames[op] + " '" + path + "'";
+
+        LibraryCatalogCache::instance().waitUntilPrefetchIdle();
+        LibraryCatalogCache::instance().waitUntilRefreshesIdle();
+        try {
+            if (op == 0) {
+                engine::createEnginePlaylist(root, titles);
+            } else {
+                const std::int64_t id = engine::resolveEnginePlaylistId(root, titles);
+                const std::vector<std::string> &members = en.playlists.at(path);
+                switch (op) {
+                case 1: {
+                    std::vector<std::string> to = titles;
+                    to.back() += " p" + std::to_string(step.c);
+                    const std::string renamed = renamedPath(path, to.back());
+                    if (nodeAnywhere(before, renamed)) {
+                        m_note += ", the new name is taken";
+                        break;
+                    }
+                    m_allowed.playlists.insert(renamed);
+                    m_note += " to '" + renamed + "'";
+                    engine::renameEnginePlaylistById(root, id, to);
+                    break;
+                }
+                case 2:
+                    if (lists.size() < 3) {
+                        m_note += ", too few playlists left";
+                        break;
+                    }
+                    engine::deleteEnginePlaylistById(root, id);
+                    break;
+                case 3: {
+                    auto order = engine::engineTrackIdsInPlaylistById(root, id);
+                    const std::set<std::int64_t> once(order.begin(), order.end());
+                    if (order.size() < 2 || once.size() != order.size()) {
+                        m_note += ", too short or a track twice";
+                        break;
+                    }
+                    std::rotate(order.begin(), order.begin() + 1 + static_cast<long>(step.c % (order.size() - 1)),
+                                order.end());
+                    engine::reorderEnginePlaylistById(root, id, order);
+                    break;
+                }
+                case 4: {
+                    std::vector<std::string> candidates;
+                    for (const auto &[rel, facts] : en.tracks) {
+                        if (!facts.filePath.empty() && std::find(members.begin(), members.end(), rel) == members.end()) {
+                            candidates.push_back(rel);
+                        }
+                    }
+                    if (candidates.empty()) {
+                        m_note += ", every track is in it";
+                        break;
+                    }
+                    const std::string rel = candidates[step.c % candidates.size()];
+                    m_note += " " + rel;
+                    engine::addToEnginePlaylistById(root, id, std::stoll(en.tracks.at(rel).sourceId));
+                    break;
+                }
+                case 5: {
+                    if (members.empty() || !en.tracks.contains(members[step.c % members.size()])) {
+                        m_note += ", nothing to take out";
+                        break;
+                    }
+                    const std::string rel = members[step.c % members.size()];
+                    m_note += " " + rel;
+                    engine::removeFromEnginePlaylistById(root, id, std::stoll(en.tracks.at(rel).sourceId));
+                    break;
+                }
+                default:
+                    break;
+                }
+            }
+        } catch (const std::exception &e) {
+            m_note += std::string(", the writer threw: ") + e.what();
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(m_stick.paths.root));
+        return landedList(before, "engine", rbId, did);
+    }
+
+    // rekordbox renames a playlist and exports again: export.pdb with a
+    // raised sequence, and exportLibrary.db where the stick has one.
+    std::optional<Failure> rekordboxListStep(const Step &step, const Snapshot &before, bool *did)
+    {
+        const CatalogSnapshot &rb = before.catalogs.at("rekordbox");
+        const auto lists = plainLists(rb);
+        if (lists.empty()) {
+            m_note = "rekordbox: no playlist to rename";
+            return std::nullopt;
+        }
+        const std::string path = lists[step.a % lists.size()];
+        const std::vector<std::string> titles = rb.titles.at(path);
+        const std::string newTitle = titles.back() + " r" + std::to_string(step.c);
+        const std::string renamed = renamedPath(path, newTitle);
+        m_note = "rekordbox rename '" + path + "' to '" + renamed + "'";
+        if (nodeAnywhere(before, renamed)) {
+            m_note += ", the new name is taken";
+            return std::nullopt;
+        }
+        const auto id = rekordboxPlaylistId(titles);
+        if (!id) {
+            m_note += ", export.pdb does not name it once";
+            return std::nullopt;
+        }
+        m_allowed.playlists = {path, renamed};
+        for (const auto &catalog : m_stick.catalogs) {
+            if (catalog != "engine") {
+                m_allowed.listCatalogs.insert(catalog);
+            }
+        }
+
+        LibraryCatalogCache::instance().waitUntilPrefetchIdle();
+        LibraryCatalogCache::instance().waitUntilRefreshesIdle();
+        try {
+            seabass::infrastructure::rekordbox::PdbRowWriter rows(
+                pathToUtf8(m_stick.paths.pioneer / "rekordbox" / "export.pdb"));
+            if (!rows.renamePlaylist(*id, newTitle)) {
+                m_note += ", export.pdb refused";
+            } else if (!rows.commit()) {
+                m_note += ", not committed: " + rows.commitRefusal();
+            }
+            if (m_allowed.listCatalogs.contains("onelibrary")) {
+                seabass::infrastructure::onelibrary::OneLibraryCueWriter one(pathToUtf8(m_stick.paths.pioneer));
+                one.renamePlaylist(*domain::PlaylistPath::of(titles), newTitle);
+            }
+        } catch (const std::exception &e) {
+            m_note += std::string(", the writer threw: ") + e.what();
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(m_stick.paths.root));
+        return landedList(before, "rekordbox", id, did);
+    }
+
+    // Whether the outside playlist step changed what it may change, and
+    // the rekordbox playlist a look may now propose something about.
+    std::optional<Failure> landedList(const Snapshot &before, const std::string &side,
+                                      std::optional<std::uint32_t> rekordboxId, bool *did)
+    {
+        const Snapshot now = takeSnapshot(m_stick, m_probe);
+        for (const auto &catalog : m_allowed.listCatalogs) {
+            for (const auto &path : m_allowed.playlists) {
+                if (listState(before, catalog, path) != listState(now, catalog, path)) {
+                    *did = true;
+                }
+            }
+        }
+        if (*did && rekordboxId) {
+            m_listLanded = ListExemption{side, *rekordboxId};
+        }
+        return std::nullopt;
+    }
+
     std::optional<Failure> sessionStep(bool *did)
     {
         closeSession();
@@ -1331,6 +1680,13 @@ private:
             const std::string section = RekordboxExportSyncListModel::sectionName(row.section).toStdString();
             std::set<std::string> authors;
             for (const auto &key : keysOf(row)) {
+                if (const auto id = listKeyId(key)) {
+                    for (const ListExemption &e : m_listExemptions) {
+                        if (e.id == *id) {
+                            authors.insert(e.catalog);
+                        }
+                    }
+                }
                 const auto file = keyFile(key);
                 if (!file) {
                     continue;
@@ -1396,6 +1752,11 @@ private:
                 allowed = (diff.field == Field::Playlist || diff.field == Field::Node)
                     && m_allowed.playlists.contains(diff.subject);
                 break;
+            case Kind::PlayerList:
+            case Kind::RekordboxList:
+                allowed = (diff.field == Field::Playlist || diff.field == Field::Node)
+                    && m_allowed.listCatalogs.contains(diff.catalog) && m_allowed.playlists.contains(diff.subject);
+                break;
             case Kind::Player:
             case Kind::Rekordbox:
                 allowed = m_allowed.value && std::get<0>(*m_allowed.value) == diff.catalog
@@ -1437,6 +1798,13 @@ private:
             if (*now != p.expected) {
                 return fail(2, "the " + std::string(fieldName(p.field)) + " " + p.catalog + " was given outside Seabass on "
                                    + p.rel + " was overwritten: '" + p.expected + "' became '" + *now + "'");
+            }
+        }
+        for (const ListPending &p : m_listPending) {
+            const auto now = listState(after, p.catalog, p.path);
+            if (now != p.members) {
+                return fail(2, "the playlist '" + p.path + "' in " + p.catalog + ", as a change outside Seabass left it, "
+                                   + "was overwritten: " + membersText(p.members) + " became " + membersText(now));
             }
         }
         return std::nullopt;
@@ -1521,6 +1889,9 @@ private:
     std::vector<Pending> m_pending;
     std::optional<Pending> m_outsideLanded;
     std::vector<Exemption> m_exemptions;
+    std::vector<ListPending> m_listPending;
+    std::optional<ListExemption> m_listLanded;
+    std::vector<ListExemption> m_listExemptions;
     Allowed m_allowed;
     Promise m_promise;
 };
