@@ -3256,7 +3256,8 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    setErrorMessage(refusal);
                    return;
                }
-               if (!there.having.isEmpty()) {
+               // #420: unless it is the one a pairing names this for.
+               if (!there.having.isEmpty() && !(where.reach && where.reach->joinsPaired)) {
                    setErrorMessage(QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). "
                                                   "Choose another name.")
                                        .arg(renamed, displayNames(there.having)));
@@ -3464,7 +3465,8 @@ bool PlaylistEditController::renameFolder(const QString &rekordboxPath, const QS
                    setErrorMessage(refusal);
                    return;
                }
-               if (!there.having.isEmpty()) {
+               // #420: unless it is the one a pairing names this for.
+               if (!there.having.isEmpty() && !(where.reach && where.reach->joinsPaired)) {
                    setErrorMessage(QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). "
                                                   "Choose another name.")
                                        .arg(renamed, displayNames(there.having)));

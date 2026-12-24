@@ -100,6 +100,9 @@ struct RenamedTracksChild
     // says it is the paired one and nothing says another is: it may be that
     // one renamed, or one a new Engine library gave the id to.
     std::string engineMaybe;
+    // The playlists inside that one, or inside the paired one while it is
+    // not where the folder is.
+    std::vector<std::string> engineInside;
     std::size_t tracks = 0;
     std::size_t inEngineAtPath = 0;  // of them, in Engine's playlist at enginePath
     bool sharesHalf = false;         // at least half of them in that playlist, or in the paired one
@@ -128,6 +131,7 @@ struct EngineListAt
     std::int64_t id = 0;
     std::string path;
     std::string name;
+    std::vector<std::string> titles;  // from the top level down
 };
 
 // The facts for `pair`, its folder now at `folderPath` and its child at
@@ -185,7 +189,25 @@ RenamedTracksChild renamedTracksChildIn(const PlaylistTracksChild &pair, const s
     }
     // The playlist at the pairing's path with half of the tracks is it.
     child.engineMaybe = child.sharesHalf ? std::string() : unproven;
+    const std::string &elsewhere = child.engineMaybe.empty() ? child.engineNow : child.engineMaybe;
+    const auto holder = std::find_if(lists.begin(), lists.end(), [&](const EngineListAt &l) { return l.id == pair.engineId; });
+    if (!elsewhere.empty() && elsewhere != folderPath && holder != lists.end()) {
+        for (const EngineListAt &list : lists) {
+            if (list.titles.size() > holder->titles.size()
+                && std::equal(holder->titles.begin(), holder->titles.end(), list.titles.begin())) {
+                child.engineInside.push_back(list.path);
+            }
+        }
+    }
     return child;
+}
+
+// Whether Engine has a playlist where the folder is that is not the paired
+// one: neither can then be given the other's name there.
+inline bool folderNameTaken(const RenamedTracksChild &child)
+{
+    return child.anotherAtFolder
+           || (child.folderAtEnginePath && child.engineAtPath && (child.engineElsewhere || !child.engineMaybe.empty()));
 }
 
 struct TracksChildVerdict
@@ -234,6 +256,8 @@ struct UnsureTracksChild
     bool engineAtChild = false;    // and one at childPath,
     bool engineAtChildDiffers = false;  // with other tracks
     std::string engineMaybe;  // Engine's playlist that may be the paired one (#420)
+    std::vector<std::string> engineInside;  // the playlists in that one, or in the paired one elsewhere
+    bool folderNameTaken = false;  // Engine has another playlist at folderPath, the pairing's path or not
 };
 
 // What the fold asks of Engine to find those, and where it lists them.
@@ -316,7 +340,8 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
             if (unsure && verdict.is == TracksChildIs::Unsure) {
                 unsure->found.push_back({format, folder->path, folder->titles.back(), child->path, child->titles.back(),
                                          pair.enginePath, verdict.why, renamed.engineNow, renamed.anotherAtFolder,
-                                         renamed.engineAtChild, renamed.engineAtChildDiffers, renamed.engineMaybe});
+                                         renamed.engineAtChild, renamed.engineAtChildDiffers, renamed.engineMaybe,
+                                         renamed.engineInside, folderNameTaken(renamed)});
             }
             if (verdict.is != TracksChildIs::Own) {
                 continue;

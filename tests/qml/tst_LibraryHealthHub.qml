@@ -1238,6 +1238,132 @@ TestCase {
         verify(session === null || session.pendingCount === 0, "nothing staged");
     }
 
+    // #420: Engine's "Holder" is "Box" now and its tracks playlist "Mine",
+    // most of its tracks not in Box. What the conflict says to do works in
+    // Browse, from either side, and nothing is there twice afterwards.
+    function test_whatTheConflictSaysCanBeDoneInBrowse_data() {
+        return [
+            {tag: "the folder", titles: ["Holder"], to: "Box", folder: true, inside: true},
+            {tag: "Engine's, holding a playlist", titles: ["Box"], to: "Holder", folder: true, inside: true},
+            {tag: "Engine's, holding none", titles: ["Box"], to: "Holder", folder: false, inside: false},
+        ];
+    }
+    function test_whatTheConflictSaysCanBeDoneInBrowse(data) {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const both = ["rekordbox", "onelibrary"];
+        for (const library of both) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", both, 3, ["Holder", "Holder tracks"]);
+        compare(files.length, 3);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Box"], [files[0]], []), "Engine's Box");
+        compare(stickFixture.shareWithEngine(stick, files).length, 3);
+        if (data.inside) {
+            compare(stickFixture.plantPlaylist(stick, "Holder/Sub", both, 1, ["Holder", "Sub"]).length, 1);
+            verify(stickFixture.plantEnginePlaylistOf(stick, ["Box", "Sub"], [files[1]], []), "Engine's Box/Sub");
+        }
+        verify(stickFixture.pairTracksChild(stick, "Holder", "Holder", "Box"), "paired");
+        verify(stickFixture.renamePlaylistIn(stick, both, ["Holder", "Holder tracks"], "Mine"));
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        verify(session !== null);
+        session.discard();
+        const rows = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            compare(controller.playlistsError, "");
+            return controller.playlistDifferences;
+        };
+        const save = () => {
+            compare(session.pendingCount, 1, "staged");
+            let summary = null;
+            const done = (result) => { summary = result; };
+            session.saveFinished.connect(done);
+            session.save();
+            tryVerify(() => summary !== null, 120000, "the save finishes");
+            session.saveFinished.disconnect(done);
+            compare(session.pendingCount, 0, JSON.stringify(summary));
+        };
+        let found = rows();
+        const conflict = found.find((d) => d.name === "Holder").conflict;
+        verify(conflict.indexOf("give the folder \"Holder\" and \"Box\" in Engine DJ the same name and place in Browse") > 0, conflict);
+        for (const held of data.inside ? ["Box", "Box/Sub"] : ["Box"]) {
+            verify(found.find((d) => d.name === held).heldBy.length > 0, held + " waits for the conflict");
+        }
+
+        const browse = createTemporaryObject(browseEditComponent, testCase);
+        const rename = (titles, to, folder) => {
+            verify(folder ? browse.renameFolder(pioneer, engine, titles, to)
+                          : browse.renamePlaylist(pioneer, engine, titles.join("/"), to, titles), browse.errorMessage);
+            tryCompare(browse, "busy", false, 60000);
+            compare(browse.errorMessage, "");
+        };
+        // Any other name that is there is still refused.
+        compare(stickFixture.plantPlaylist(stick, "Elsewhere", ["rekordbox"], 1).length, 1);
+        for (const from of ["Holder", "Box"]) {
+            verify(from === "Holder" || data.folder ? browse.renameFolder(pioneer, engine, [from], "Elsewhere")
+                                                    : browse.renamePlaylist(pioneer, engine, from, "Elsewhere", [from]), browse.errorMessage);
+            tryCompare(browse, "busy", false, 60000);
+            verify(browse.errorMessage.indexOf("There is already a playlist or folder that reads \"Elsewhere\"") === 0, browse.errorMessage);
+            compare(session.pendingCount, 0);
+        }
+
+        rename(data.titles, data.to, data.folder);
+        save();
+        const name = data.titles[0] === "Holder" ? "Box" : "Holder";
+        rename([name, "Mine"], name + " tracks", false);
+        save();
+        found = rows().filter((d) => /^(Holder|Box)/.test(d.name));
+        verify(found.every((d) => d.conflict === "" && d.heldBy === ""), JSON.stringify(found.map((d) => d.name + d.conflict)));
+        verify(found.every((d) => d.name === name || d.name === name + "/Sub"), JSON.stringify(found.map((d) => d.name)));
+        const other = name === "Box" ? "Holder" : "Box";
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(!stickFixture.playlistsIn(stick, library).some((p) => p === other || p.indexOf(other + "/") === 0),
+                   library + " has nothing left at " + other);
+        }
+    }
+
+    // #420: a new Engine library gave Holder's id to "House", which
+    // rekordbox and OneLibrary have as well: following it makes no second
+    // one, so it does not wait for the conflict.
+    function test_aPlaylistEveryLibraryHasIsNotHeld() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const both = ["rekordbox", "onelibrary"];
+        for (const library of both) {
+            verify(stickFixture.plantFolder(stick, "Holder", library), library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Holder/Holder tracks", both, 3, ["Holder", "Holder tracks"]).length, 3);
+        const files = stickFixture.plantPlaylist(stick, "House", both, 2);
+        compare(files.length, 2);
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["House"], [files[0]], []), "one track apart");
+        compare(stickFixture.shareWithEngine(stick, files).length, 2);
+        verify(stickFixture.pairTracksChild(stick, "Holder", "Holder", "House"), "paired");
+        verify(stickFixture.renamePlaylistIn(stick, both, ["Holder", "Holder tracks"], "Mine"));
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        const rowOf = (name) => controller.playlistDifferences.find((d) => d.name === name);
+        verify(rowOf("Holder").conflict.indexOf("\"House\"") > 0, "asked about: " + rowOf("Holder").conflict);
+        compare(rowOf("House").heldBy, "", "and not held");
+        controller.alignPlaylist("House", "rekordbox");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        compare(controller.errorMessage, "");
+        compare(session.pendingCount, 1, "staged");
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(session.pendingCount, 0, JSON.stringify(summary));
+        compare(stickFixture.enginePlaylistTrackIds(stick, "House").length, 2, "Engine has both now");
+    }
+
     // #327/#328: a playlist inside a folder, followed from rekordbox, is
     // made inside that folder in OneLibrary. Only Engine builds folders it
     // lacks, and the fixture's Engine shares no tracks with the other two,

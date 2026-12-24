@@ -656,8 +656,27 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 const auto stopBetween = [&cancel]() { cancel.throwIfCancelled(); };
                 auto differences = domain::findPlaylistDifferences(index, stopBetween);
                 std::map<std::string, QString> heldBy;
+                // Each library's playlist tree, read only when a repair
+                // would create a playlist somewhere (#327), or a conflict
+                // asks what the library has.
+                std::map<std::string, PlaylistPathsRead> trees;
+                const auto lacks = [&](const std::string &path) {
+                    return std::any_of(catalogs.begin(), catalogs.end(), [&](const auto &catalog) {
+                        if (catalog.format == "engine") {
+                            return false;
+                        }
+                        auto tree = trees.find(catalog.format);
+                        if (tree == trees.end()) {
+                            tree = trees.emplace(catalog.format, playlistPathsIn(catalog.format, rekordboxPath.toStdString())).first;
+                        }
+                        const auto &nodes = tree->second.nodes;
+                        return std::none_of(nodes.begin(), nodes.end(), [&](const auto &node) { return node.path == path; });
+                    });
+                };
                 for (const TracksChildConflict &conflict : tracksChildConflicts(unsure)) {
-                    for (const auto &path : conflict.holds) {
+                    std::set<std::string> holds = conflict.holds;
+                    std::copy_if(conflict.holdsNew.begin(), conflict.holdsNew.end(), std::inserter(holds, holds.end()), lacks);
+                    for (const auto &path : holds) {
                         heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "
                                                       "\"%1\" is about \"%2\" too. Settle that one first, "
                                                       "then check the library again.")
@@ -673,9 +692,6 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // the paths several playlists spell in each library.
                 const PlaylistTwins twins =
                     differences.empty() ? PlaylistTwins{} : twinnedPlaylistPaths(rekordboxPath, enginePath);
-                // Each library's playlist tree, read only when a repair
-                // would create a playlist somewhere (#327).
-                std::map<std::string, PlaylistPathsRead> trees;
                 const auto titlesIn = [&](const std::string &library,
                                           const std::string &name) -> std::vector<std::string> {
                     auto tree = trees.find(library);

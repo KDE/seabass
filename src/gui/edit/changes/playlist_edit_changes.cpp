@@ -30,6 +30,7 @@
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -1074,14 +1075,25 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
         break;
     }
     const QString own = QStringLiteral("If it is a playlist of your own, move it out of the folder in Browse.");
+    // Browse gives the two one name, but not one that another playlist of
+    // Engine's has: then only the folder's can change, in rekordbox (#420).
+    const auto sameName = [&](const QString &there) {
+        return child.folderNameTaken
+                   ? QStringLiteral("give the folder \"%1\" the name and place of \"%2\" in rekordbox and export to the "
+                                    "stick again (%3 has another \"%1\")").arg(folder, there, engine)
+                   : QStringLiteral("give the folder \"%1\" and \"%2\" in %3 the same name and place in Browse")
+                         .arg(folder, there, engine);
+    };
     QString next;
     if (!child.engineMaybe.empty()) {
         const QString maybe = QString::fromStdString(child.engineMaybe);
         why += QStringLiteral(" \"%1\" in %2 may be the playlist it was made for, renamed since, or another one.").arg(maybe, engine);
-        next = QStringLiteral("If \"%1\" is that playlist, first give the folder \"%2\" and \"%1\" the same name and place in "
-                              "Browse, and then \"%3\" the folder's name with \" tracks\" after it. If \"%1\" is another one, "
-                              "rename \"%3\" to \"%4\" in Browse. %5")
-                   .arg(maybe, folder, name, given, own);
+        next = QStringLiteral("If \"%1\" is that playlist, first %2, and then \"%3\" the folder's name with \" tracks\" "
+                              "after it. If \"%1\" is another one, rename \"%3\" to \"%4\" in Browse. %5")
+                   .arg(maybe, sameName(maybe), name, given, own);
+        if (child.why == domain::TracksChildUnsure::EngineGone) {
+            next += QStringLiteral(" If you want neither, delete it in Browse.");
+        }
     } else if (child.why == domain::TracksChildUnsure::EngineGone) {
         next = QStringLiteral("If you want \"%1\" in %2, rename \"%3\" to \"%4\" in Browse. %5 If you want neither, "
                               "delete it in Browse.")
@@ -1089,9 +1101,9 @@ QString unsureTracksChildConflictText(const QString &libraries, const domain::Un
     } else if (child.why == domain::TracksChildUnsure::Moved && engineList != folder) {
         // Under two names the child's own name is not enough: following
         // the folder would make a second playlist beside Engine's.
-        next = QStringLiteral("In Browse, first give the folder \"%1\" and \"%2\" in %3 the same name and place. Then, if "
-                              "\"%4\" is still that playlist, give it the folder's name with \" tracks\" after it. %5")
-                   .arg(folder, engineList, engine, name, own);
+        next = QStringLiteral("First %1. Then, if \"%2\" is still that playlist, give it the folder's name with "
+                              "\" tracks\" after it. %3")
+                   .arg(sameName(engineList), name, own);
     } else {
         next = QStringLiteral("If it is still that playlist, rename it to \"%1\" in Browse. %2").arg(given, own);
     }
@@ -1152,7 +1164,8 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
             const domain::UnsureTracksChild &other = unsure[j];
             if (other.enginePath == child.enginePath && other.childPath == child.childPath
                 && other.folderPath == child.folderPath && other.why == child.why
-                && other.engineAtChildDiffers == child.engineAtChildDiffers && other.engineMaybe == child.engineMaybe) {
+                && other.engineAtChildDiffers == child.engineAtChildDiffers && other.engineMaybe == child.engineMaybe
+                && other.folderNameTaken == child.folderNameTaken) {
                 said[j] = true;
                 libraries << pioneerLibraryName(other.format);
             }
@@ -1160,7 +1173,7 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
         auto conflict = std::find_if(conflicts.begin(), conflicts.end(),
                                      [&](const auto &c) { return c.enginePath == child.enginePath; });
         if (conflict == conflicts.end()) {
-            conflicts.push_back({child.enginePath, {}, {}, {}});
+            conflicts.push_back({child.enginePath, {}, {}, {}, {}});
             conflict = std::prev(conflicts.end());
         }
         const auto covers = coveredBy(child);
@@ -1170,14 +1183,16 @@ std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::
         }
         // Perhaps another playlist: its row stays, held (#420).
         if (!child.engineMaybe.empty()) {
-            conflict->holds.insert(child.engineMaybe);
+            conflict->holdsNew.insert(child.engineMaybe);
         }
+        conflict->holdsNew.insert(child.engineInside.begin(), child.engineInside.end());
         conflict->text += (conflict->text.isEmpty() ? QString() : QStringLiteral("\n\n"))
                           + unsureTracksChildConflictText(libraries.join(QStringLiteral(" and ")), child,
                                                           QStringLiteral("it changes neither"));
     }
     for (auto &conflict : conflicts) {
         std::erase_if(conflict.holds, [&](const auto &path) { return conflict.covers.contains(path); });
+        std::erase_if(conflict.holdsNew, [&](const auto &path) { return conflict.covers.contains(path); });
     }
     return conflicts;
 }
@@ -1244,9 +1259,9 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
         if (engineEdit && !list.titles.empty()) {
             const auto titles = engineEdit->after(list.titles);
-            lists.push_back({list.id, joinedTitles(titles), titles.back()});
+            lists.push_back({list.id, joinedTitles(titles), titles.back(), titles});
         } else {
-            lists.push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
+            lists.push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back(), list.titles});
         }
     }
     infrastructure::engine::EngineTrackFileIndex index(root, engine, readFor);
@@ -1282,7 +1297,7 @@ std::optional<JudgedTracksChild> judgeTracksChildOf(SaveContext &ctx, const std:
     judged.verdict = domain::judgeRenamedTracksChild(renamed);
     judged.child = {pair.format, folderPath, folder->name, childPath, child->name, pair.enginePath, judged.verdict.why,
                     renamed.engineNow, renamed.anotherAtFolder, renamed.engineAtChild, renamed.engineAtChildDiffers,
-                    renamed.engineMaybe};
+                    renamed.engineMaybe, renamed.engineInside, domain::folderNameTaken(renamed)};
     for (const auto &list : lists) {
         judged.pairedIdAt = list.id == pair.engineId ? list.path : judged.pairedIdAt;
     }
@@ -1383,6 +1398,75 @@ unclearTracksChildren(SaveContext &ctx, const std::string &engine, const domain:
     return unclear;
 }
 
+// #420: of the pairings whose Engine playlist this save renames or moves
+// while their folder stays, the ones that keep the path they have. An id
+// alone does not say that Engine's playlist is the paired one: where nothing
+// would speak for the child any more with the path `nextOf` gives, but
+// something does with the old one, the new path would settle the question
+// unasked, and the child would pass for a playlist of its own.
+std::set<std::pair<std::string, std::int64_t>>
+pairingsThatStay(SaveContext &ctx, const std::string &pioneer, const std::string &engine,
+                 const domain::PlaylistTracksChildren &pairs, const EngineTitlesChange &engineEdit,
+                 const std::function<std::string(const domain::PlaylistTracksChild &)> &nextOf)
+{
+    std::set<std::pair<std::string, std::int64_t>> stay;
+    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneer);
+    std::optional<infrastructure::rekordbox::PdbRowWriter> rows;
+    for (const auto &pair : pairs) {
+        domain::PlaylistTracksChild next = pair;
+        next.enginePath = nextOf(pair);
+        if (next.enginePath.empty() || next.enginePath == pair.enginePath) {
+            continue;
+        }
+        std::vector<PioneerPlaylistNode> tree;
+        std::function<std::vector<std::string>(std::int64_t)> filesOf;
+        std::error_code ec;
+        if (pair.format == "rekordbox" && std::filesystem::exists(pathFromUtf8(exportPdbOf(pioneer)), ec)) {
+            if (!rows) {
+                // Parsed into memory, never written: with what the save has
+                // changed in it so far.
+                ctx.landHeldWrites();
+                FormatWriteSession *session = existingFormatWriteSession(ctx, "rekordbox", pioneer);
+                rows.emplace(exportPdbOf(session ? session->writeRoot() : pioneer));
+            }
+            tree = pioneerTreeOf(rows->playlistTree());
+            filesOf = [&rows, &stickRoot](std::int64_t id) {
+                return pdbPlaylistFiles(*rows, stickRoot, static_cast<std::uint32_t>(id));
+            };
+        } else if (pair.format == "onelibrary"
+                   && std::filesystem::exists(
+                       pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)), ec)) {
+            if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
+                tree = pioneerTreeOf(writer->playlistTree());
+                filesOf = [writer, &stickRoot](std::int64_t id) { return oneLibraryPlaylistFiles(*writer, stickRoot, id); };
+            } else {
+                tree = pioneerTreeOf(infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer));
+                filesOf = [&pioneer](std::int64_t id) {
+                    std::vector<std::string> files;
+                    for (const auto &track : infrastructure::onelibrary::OneLibraryReader(pioneer).readTracks()) {
+                        for (const auto &membership : track.playlists) {
+                            if (membership.playlistId != 0 && membership.playlistId == static_cast<std::uint32_t>(id)) {
+                                files.push_back(track.filePath);
+                            }
+                        }
+                    }
+                    return files;
+                };
+            }
+        } else {
+            continue;
+        }
+        const auto told = [&](const domain::PlaylistTracksChild &as) {
+            const auto judged = judgeTracksChildOf(ctx, engine, as, tree, filesOf, &engineEdit);
+            return !judged || judged->verdict.is != domain::TracksChildIs::NotOurs;
+        };
+        if (!told(next) && told(pair)) {
+            stay.insert({pair.format, pair.folderId});
+        }
+    }
+    return stay;
+}
+
 bool hasEngineDatabase(const std::string &engine)
 {
     return !engine.empty() && std::filesystem::exists(pathFromUtf8(engine) / "Database2" / "m.db");
@@ -1422,15 +1506,77 @@ RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pione
         found.own = found.own || (judged->verdict.is == domain::TracksChildIs::Own && judged->child.childPath == path);
         // The folder's own path always: following a playlist of Engine's
         // there would make a second child, and drop this pairing.
+        // One this library has already is only followed, no second is made.
+        const auto wouldMakeIt = [&] {
+            const auto &inside = judged->child.engineInside;
+            if (judged->child.engineMaybe != path && std::find(inside.begin(), inside.end(), path) == inside.end()) {
+                return false;
+            }
+            const auto spelled = spelledPaths(tree);
+            return std::none_of(spelled.begin(), spelled.end(), [&](const auto &at) { return at.second == path; });
+        };
         if (judged->verdict.is == domain::TracksChildIs::Unsure && found.refusal.isEmpty()
-            && (judged->child.folderPath == path || judged->child.engineMaybe == path
-                || coveredBy(judged->child).contains(path))) {
+            && (judged->child.folderPath == path || coveredBy(judged->child).contains(path) || wouldMakeIt())) {
             found.refusal = unsureTracksChildConflictText(pioneerLibraryName(format), judged->child,
                                                           QStringLiteral("nothing was changed"));
         }
     }
     return found;
 }
+
+namespace
+{
+// Whether Engine has one of `from` and `to` and the Pioneer libraries the
+// other, a folder paired with that very playlist, whose tracks playlist is
+// there under another name. The pairing's id does not prove that they belong
+// together; the person who gives them one name says so.
+bool joinsPairedPlaylists(const std::vector<PlaylistPathsRead::Node> &engine, const std::vector<PlaylistPathsRead::Node> &pdb,
+                          const std::vector<PlaylistPathsRead::Node> &oneLibrary, const domain::PlaylistTracksChildren &pairs,
+                          const std::string &from, const std::string &to)
+{
+    const auto at = [](const std::vector<PlaylistPathsRead::Node> &nodes, const std::string &path) {
+        std::vector<const PlaylistPathsRead::Node *> found;
+        for (const auto &node : nodes) {
+            if (node.path == path) {
+                found.push_back(&node);
+            }
+        }
+        return found;
+    };
+    const auto engineFrom = at(engine, from);
+    const auto engineTo = at(engine, to);
+    if (engineFrom.size() + engineTo.size() != 1) {
+        return false;
+    }
+    const std::int64_t engineId = (engineFrom.empty() ? engineTo : engineFrom).front()->id;
+    const std::string &folderPath = engineFrom.empty() ? from : to;
+    const std::string &enginePath = engineFrom.empty() ? to : from;
+    int paired = 0;
+    for (const auto &[format, nodes] : {std::pair{std::string("rekordbox"), &pdb}, std::pair{std::string("onelibrary"), &oneLibrary}}) {
+        const auto folders = at(*nodes, folderPath);
+        if (!at(*nodes, enginePath).empty() || folders.size() > 1) {
+            return false;
+        }
+        if (folders.empty()) {
+            continue;
+        }
+        const domain::PlaylistTracksChild *pair =
+            folders.front()->folder ? domain::pairedChildOf(pairs, format, folders.front()->id) : nullptr;
+        if (!pair || pair->engineId != engineId) {
+            return false;
+        }
+        const auto child = std::find_if(nodes->begin(), nodes->end(), [&](const auto &node) { return node.id == pair->childId; });
+        const auto &titles = folders.front()->titles;
+        if (child == nodes->end() || child->folder || child->titles.size() != titles.size() + 1
+            || !std::equal(titles.begin(), titles.end(), child->titles.begin())
+            || child->titles.back() == domain::playlistTracksChildName(titles.back())) {
+            return false;
+        }
+        ++paired;
+    }
+    return paired > 0;
+}
+}  // namespace
 
 RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
                         const std::vector<std::string> &titles, bool folder)
@@ -1478,17 +1624,43 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
         }
     };
     std::set<std::string> spelled;
+    std::vector<PlaylistPathsRead::Node> engineNodes;
     if (!engine.empty()) {
-        collect(read("engine", engineDbOf(engine), engine), false, spelled);
-    }
-    if (reach.inside.isEmpty() && !folder) {
-        return reach;
+        engineNodes = read("engine", engineDbOf(engine), engine);
+        collect(engineNodes, false, spelled);
     }
     const std::string pioneer = pioneerRoot.toStdString();
+    domain::PlaylistTracksChildren pairs;
+    if (!pioneer.empty() && !engineNodes.empty()) {
+        std::string error;
+        pairs = infrastructure::local::readPlaylistTracksChildren(
+                    pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneer)), &error)
+                    .value_or(domain::PlaylistTracksChildren{});
+    }
+    // Only then can the rename bring a pair together.
+    const auto namesPaired = [&](const PlaylistPathsRead::Node &node) {
+        return (node.path == from || node.path == to)
+               && std::any_of(pairs.begin(), pairs.end(), [&](const auto &p) { return p.engineId == node.id; });
+    };
+    const bool mayJoin = std::any_of(engineNodes.begin(), engineNodes.end(), namesPaired);
+    if (reach.inside.isEmpty() && !folder && !mayJoin) {
+        return reach;
+    }
     if (!pioneer.empty()) {
-        for (const auto &nodes : {read("rekordbox", exportPdbOf(pioneer), pioneer),
-                                  read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer),
-                                       pioneer)}) {
+        const std::vector<PlaylistPathsRead::Node> pdbNodes = read("rekordbox", exportPdbOf(pioneer), pioneer);
+        const std::vector<PlaylistPathsRead::Node> oneLibraryNodes =
+            read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer);
+        reach.joinsPaired = mayJoin && reach.unreadable.isEmpty()
+                            && joinsPairedPlaylists(engineNodes, pdbNodes, oneLibraryNodes, pairs, from, to);
+        if (reach.joinsPaired) {
+            // What the one holds is meant to be under the other's name.
+            // Each library has one of the two, so nothing in it is taken.
+            return reach;
+        }
+        if (reach.inside.isEmpty() && !folder) {
+            return reach;
+        }
+        for (const auto &nodes : {pdbNodes, oneLibraryNodes}) {
             if (folder) {
                 collect(nodes, true, spelled);
             } else {
@@ -2162,7 +2334,7 @@ int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::stri
         if (!lists) {
             lists.emplace();
             for (const auto &list : infrastructure::engine::listEnginePlaylists(enginePath)) {
-                lists->push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back()});
+                lists->push_back({list.id, list.path, list.titles.empty() ? list.path : list.titles.back(), list.titles});
             }
             for (const auto &track : *engineTracks) {
                 for (const auto &membership : track.playlists) {
@@ -4636,6 +4808,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         // once the folder has its new name take that path. Asked before the
         // first write.
         bool childrenFollow = false;
+        std::set<std::pair<std::string, std::int64_t>> foldersEdited;
         if (m_folder && children && hasEngineDatabase(m_enginePath.toStdString())) {
             const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
             std::vector<FolderEdit> edits;
@@ -4667,6 +4840,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 edit("onelibrary", oneLibraryPlan.id, oneLibraryPlan.tracksChildId, pioneerTreeOf(writer.playlistTree()),
                      [&writer, stickRoot](std::int64_t id) { return oneLibraryPlaylistFiles(writer, stickRoot, id); });
             }
+            for (const FolderEdit &e : edits) {
+                for (const auto id : e.folders) {
+                    foldersEdited.insert({e.format, id});
+                }
+            }
             const EngineTitlesChange engineEdit{enginePlan.titles, enginePlan.renamedTitles};
             const auto unclear = unclearTracksChildren(ctx, m_enginePath.toStdString(), children->pairs, edits,
                                                        enginePlan.write ? &engineEdit : nullptr);
@@ -4676,6 +4854,22 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                     childrenFollow = true;
                 }
             }
+        }
+        std::set<std::pair<std::string, std::int64_t>> stay;
+        if (enginePlan.write && children && !children->pairs.empty()) {
+            const EngineTitlesChange engineEdit{enginePlan.titles, enginePlan.renamedTitles};
+            const std::string root =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel).writeRoot();
+            std::map<std::int64_t, std::string> next;
+            for (const auto &list : infrastructure::engine::listEnginePlaylists(root)) {
+                next[list.id] = joinedTitles(engineEdit.after(list.titles));
+            }
+            stay = pairingsThatStay(ctx, pioneer, m_enginePath.toStdString(), children->pairs, engineEdit,
+                                    [&](const domain::PlaylistTracksChild &p) {
+                                        const auto to = next.find(p.engineId);
+                                        return to == next.end() || foldersEdited.contains({p.format, p.folderId})
+                                                   ? std::string() : to->second;
+                                    });
         }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RenameLabel);
@@ -4738,7 +4932,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                     // By the Engine playlist each pairing names: the one
                     // renamed, or one in it, takes its path now. Never by
                     // spelling: a top-level "Box/x" is not in "Box" (#324).
+                    // Not where only its id would say so (#420).
                     for (auto &p : children->pairs) {
+                        if (stay.contains({p.format, p.folderId})) {
+                            continue;
+                        }
                         std::vector<std::string> now;
                         try {
                             now = infrastructure::engine::enginePlaylistTitlesOfId(root, p.engineId);
@@ -5465,6 +5663,36 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             }
             unclear = unclearTracksChildren(ctx, engine, children->pairs, edits);
         }
+        // By the Pioneer side's ids: the pairings of the folders moved
+        // there. The Engine path is the pair's spelling for a person
+        // and for the fit check, so it follows Engine's move.
+        const auto moved = [&](const domain::PlaylistTracksChild &p) {
+            const MovePlan &plan = p.format == "rekordbox" ? pdbPlan : oneLibraryPlan;
+            return (p.format == "rekordbox" || p.format == "onelibrary") && plan.write
+                   && plan.subtree.count(p.folderId) > 0;
+        };
+        // By Engine's ids: the pairings of the Engine playlists moved,
+        // whether the Pioneer side moved too or not.
+        const auto engineMoved = [&](const domain::PlaylistTracksChild &p) {
+            return enginePlan.write && engineSubtree.count(p.engineId) > 0;
+        };
+        // The old path itself, or one below it: "Mover 2" is not
+        // inside "Mover".
+        const auto under = [&](const std::string &path) {
+            return path.compare(0, oldPath.size(), oldPath) == 0
+                   && (path.size() == oldPath.size() || path[oldPath.size()] == '/'); // path-ok: the pairs store keeps enginePath joined
+        };
+        // Not where only its id would say so (#420).
+        std::set<std::pair<std::string, std::int64_t>> stay;
+        if (children && enginePlan.write && !children->pairs.empty()) {
+            std::vector<std::string> to = m_parent;
+            to.push_back(title);
+            stay = pairingsThatStay(ctx, pioneer, m_enginePath.toStdString(), children->pairs, EngineTitlesChange{m_playlist, to},
+                                    [&](const domain::PlaylistTracksChild &p) {
+                                        return engineMoved(p) && !moved(p) && under(p.enginePath)
+                                                   ? newPath + p.enginePath.substr(oldPath.size()) : std::string();
+                                    });
+        }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -5508,25 +5736,6 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             }
         }
         if (children) {
-            // By the Pioneer side's ids: the pairings of the folders moved
-            // there. The Engine path is the pair's spelling for a person
-            // and for the fit check, so it follows Engine's move.
-            const auto moved = [&](const domain::PlaylistTracksChild &p) {
-                const MovePlan &plan = p.format == "rekordbox" ? pdbPlan : oneLibraryPlan;
-                return (p.format == "rekordbox" || p.format == "onelibrary") && plan.write
-                       && plan.subtree.count(p.folderId) > 0;
-            };
-            // By Engine's ids: the pairings of the Engine playlists moved,
-            // whether the Pioneer side moved too or not.
-            const auto engineMoved = [&](const domain::PlaylistTracksChild &p) {
-                return enginePlan.write && engineSubtree.count(p.engineId) > 0;
-            };
-            // The old path itself, or one below it: "Mover 2" is not
-            // inside "Mover".
-            const auto under = [&](const std::string &path) {
-                return path.compare(0, oldPath.size(), oldPath) == 0
-                       && (path.size() == oldPath.size() || path[oldPath.size()] == '/'); // path-ok: the pairs store keeps enginePath joined
-            };
             const auto pairsBefore = children->pairs;
             std::erase_if(children->pairs,
                           [&](const domain::PlaylistTracksChild &p) {
@@ -5543,7 +5752,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             }
             if (enginePlan.write) {
                 for (auto &p : children->pairs) {
-                    if ((moved(p) || engineMoved(p)) && under(p.enginePath)) {
+                    if ((moved(p) || engineMoved(p)) && under(p.enginePath) && !stay.contains({p.format, p.folderId})) {
                         p.enginePath = newPath + p.enginePath.substr(oldPath.size());
                     }
                 }

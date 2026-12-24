@@ -258,6 +258,10 @@ struct RenameReach {
     QStringList taken;
     // The libraries that could not be read.
     QStringList unreadable;
+    // #420: `from` and `to` are the folder and the Engine playlist a pairing
+    // names, under two names, and no library has both: the rename brings
+    // them together, so `to` being there is no reason to refuse it.
+    bool joinsPaired = false;
 };
 // `folder`: a folder rename (RenameFolderChange), which renames the
 // folder in rekordbox and OneLibrary too: what it holds there is inside
@@ -294,6 +298,10 @@ struct TracksChildConflict
     // Playlists that keep their own row, but cannot be followed before
     // this is settled: another one of Engine's where the folder is now.
     std::set<std::string> holds;
+    // The same, but only where rekordbox or OneLibrary lacks one: there a
+    // follow would make a second copy (#420). Engine's playlist that may be
+    // the paired one, and those inside it.
+    std::set<std::string> holdsNew;
 };
 std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure);
 

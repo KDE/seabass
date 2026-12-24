@@ -2790,8 +2790,21 @@ public:
     // own add does, for the Engine playlist at path `enginePath`, or `folder`
     // without one (engine id 1: nothing here reads Engine for it). Written straight to the stick's
     // pairing file. False when a side lacks the folder or the playlist.
-    Q_INVOKABLE bool pairTracksChild(const QString &stickRoot, const QString &folder, const QString &enginePath = {})
+    // `engineAt`: the Engine playlist whose id the pairing has, by its path
+    // now; without it, 1.
+    Q_INVOKABLE bool pairTracksChild(const QString &stickRoot, const QString &folder, const QString &enginePath = {},
+                                     const QString &engineAt = {})
     {
+        std::int64_t engineId = engineAt.isEmpty() ? 1 : 0;
+        if (!engineAt.isEmpty()) {
+            for (const auto &list : seabass::infrastructure::engine::listEnginePlaylists(
+                     (stickRoot + QStringLiteral("/Engine Library")).toStdString())) {
+                engineId = list.path == engineAt.toStdString() ? list.id : engineId;
+            }
+            if (engineId == 0) {
+                return false;
+            }
+        }
         namespace domain = seabass::domain;
         const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
         const std::string name = folder.toStdString();
@@ -2805,7 +2818,7 @@ public:
                 for (const auto &inner : tree) {
                     if (inner.parentId == top.id && !inner.isFolder && inner.name == child) {
                         pairs.push_back({format, static_cast<std::int64_t>(top.id),
-                                         static_cast<std::int64_t>(inner.id), 1,
+                                         static_cast<std::int64_t>(inner.id), engineId,
                                          enginePath.isEmpty() ? name : enginePath.toStdString()});
                         return true;
                     }
@@ -3140,7 +3153,8 @@ public:
     // `files` (absolute, on the stick), in no playlist: the fixture's
     // Engine was anonymized apart from the other two libraries, so this is
     // how a playlist of theirs can be followed into Engine. The new rows'
-    // ids in the order of `files`, or nothing on failure.
+    // ids in the order of `files`, or nothing on failure. A file that has
+    // a row already keeps it.
     Q_INVOKABLE QVariantList shareWithEngine(const QString &stickRoot, const QStringList &files)
     {
         const std::filesystem::path library = seabass::gui::pathFromQString(stickRoot + QStringLiteral("/Engine Library"));
@@ -3151,7 +3165,9 @@ public:
                 djinterop::track_snapshot s;
                 s.relative_path =
                     seabass::pathToGenericUtf8(seabass::gui::pathFromQString(file).lexically_relative(library));
-                ids << QVariant::fromValue(static_cast<qint64>(db.create_track(s).id()));
+                const auto there = db.tracks_by_relative_path(*s.relative_path);
+                ids << QVariant::fromValue(
+                    static_cast<qint64>(there.empty() ? db.create_track(s).id() : there.front().id()));
             }
         } catch (const std::exception &e) {
             qWarning() << "shareWithEngine:" << e.what();
