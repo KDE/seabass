@@ -1141,12 +1141,16 @@ Page {
                 objectName: "nothingToCleanUp"
                 visible: plansListView.count === 0 && !cleanupController.busy
                     && cleanupController.errorMessage.length === 0
+                // An empty list with groups offered is the search's doing.
+                readonly property bool searchHidesAll: cleanupController.groupsOffered > 0
                 // No tick while the note above names groups left out.
-                tone: cleanupController.groupsLeftOut > 0 ? "info" : "good"
-                iconName: cleanupController.groupsLeftOut > 0 ? "help-about" : "checkmark"
-                text: cleanupController.groupsLeftOut > 0
-                    ? "Duplicate tracks were found, but none of them can be offered. The note above says why."
-                    : "No duplicate tracks with a removable copy found."
+                tone: searchHidesAll || cleanupController.groupsLeftOut > 0 ? "info" : "good"
+                iconName: searchHidesAll || cleanupController.groupsLeftOut > 0 ? "help-about" : "checkmark"
+                text: searchHidesAll
+                    ? "No duplicate group matches your search. Clear it to see them all."
+                    : cleanupController.groupsLeftOut > 0
+                        ? "Duplicate tracks were found, but none of them can be offered. The note above says why."
+                        : "No duplicate tracks with a removable copy found."
             }
         }
     }

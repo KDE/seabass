@@ -767,6 +767,7 @@ TestCase {
             property string stickTotalBytes: "58 GB"
             property string audioComparisonNote: ""
             property int groupsLeftOut: 0
+            property int groupsOffered: 0
             property string errorMessage: ""
             property string statusMessage: ""
             property var playlistNames: []
@@ -824,9 +825,9 @@ TestCase {
         verify(empty !== null);
         compare(empty.tone, "good");
         compare(empty.iconName, "checkmark");
-        fake.audioComparisonNote = "The group of copies of \"A Song\" by An Artist is not offered: the libraries on "
-            + "this stick spell a file name in different ways, and Seabass cannot tell that every spelling leads to "
-            + "the same file. Remove that track and add it again in rekordbox and Engine DJ Desktop, then scan again.";
+        fake.audioComparisonNote = "The group of copies of \"A Song\" by An Artist is not offered: the library "
+            + "entries on this stick spell a file name in different ways, and Seabass cannot tell that every spelling "
+            + "leads to the same file. The group can be left as it is, Seabass changes nothing in it.";
         fake.groupsLeftOut = 1;
         compare(empty.tone, "info");
         compare(empty.iconName, "help-about");
@@ -835,6 +836,11 @@ TestCase {
             waitForRendering(page);
             grabImage(page).save(screenshotDir + "/CleanupPage-left-out.png");
         }
+        // A search that matches nothing hides the groups that are offered.
+        fake.groupsOffered = 20;
+        compare(empty.tone, "info");
+        verify(empty.text.indexOf("matches your search") >= 0, empty.text);
+        verify(empty.text.indexOf("none of them") < 0, empty.text);
     }
 
     // A playlist that is not on the stick falls back to all tracks. One

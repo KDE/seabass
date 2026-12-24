@@ -1659,17 +1659,33 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
     // OTHER rows at that path are real duplicates and removing them is
     // exactly the job. Only when there is nothing left but the
     // survivor's own row is there nothing to do.
-    bool removedAny = false;
-    for (int64_t doomedId : doomedIds) {
-        if (doomedId == survivorId) {
-            continue;
-        }
-        removeTrackByIdReplacingWith(doomedId, survivorId);
-        removedAny = true;
-    }
-    if (!removedAny) {
+    if (std::all_of(doomedIds.begin(), doomedIds.end(), [survivorId](int64_t id) { return id == survivorId; })) {
         throw OneLibrarySameRow("onelibrary: the copy to remove and the copy to keep are the same content row, id="
                                 + std::to_string(survivorId));
+    }
+    refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath);
+    for (int64_t doomedId : doomedIds) {
+        if (doomedId != survivorId) {
+            removeTrackByIdReplacingWith(doomedId, survivorId);
+        }
+    }
+}
+
+void OneLibraryCueWriter::refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath,
+                                                const std::string &filePath)
+{
+    // Stricter than the removed copy's look above: a row whose file is gone
+    // is fine to remove, and no place to send playlists (#439).
+    const std::string stored = storedPathOf(survivorId).value_or(std::string());
+    if (stored == contentPath) {
+        return;
+    }
+    const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored));
+    paths::FolderNames folders;
+    if (!lookAt(named).isFile()
+        || paths::sameFileOnStick(pathToUtf8(named), filePath, folders) != std::optional<bool>(true)) {
+        throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath
+                                        + "; " + stored + " is not its file");
     }
 }
 
@@ -1701,6 +1717,9 @@ void OneLibraryCueWriter::removeTrackByIdReplacingWithFile(int64_t doomedContent
     } catch (const OneLibraryRowMissing &) {
         throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path "
                                         + survivorContentPath);
+    }
+    if (doomedContentId != survivorId) {
+        refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath);
     }
     removeTrackByIdReplacingWith(doomedContentId, survivorId);
 }

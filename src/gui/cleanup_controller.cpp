@@ -1241,18 +1241,13 @@ QString strandingHeldText(const std::vector<domain::Track> &held, const std::str
 // spelled (#432, #434). `held` is not empty.
 QString spellingHeldText(const std::vector<domain::Track> &held)
 {
-    const bool one = held.size() == 1;
-    const QString remedy = one ? QStringLiteral("Remove that track and add it again")
-                               : QStringLiteral("Remove those tracks and add them again");
+    // No advice to remove and add a track again: that drops its cues and
+    // playlist places on the stick.
     return groupsNotOfferedText(held)
-        + QStringLiteral(": the libraries on this stick spell a file name in different ways, and Seabass cannot tell "
-                         "that every spelling leads to the same file. ")
-        + remedy
-        + QStringLiteral(" in %1 and %2, then scan again.")
-              .arg(QString::fromUtf8(domain::product_names::kRekordbox.data(),
-                                     static_cast<int>(domain::product_names::kRekordbox.size())),
-                   QString::fromUtf8(domain::product_names::kEngineDjDesktop.data(),
-                                     static_cast<int>(domain::product_names::kEngineDjDesktop.size())));
+        + QStringLiteral(": the library entries on this stick spell a file name in different ways, and Seabass cannot "
+                         "tell that every spelling leads to the same file. ")
+        + (held.size() == 1 ? QStringLiteral("The group can be left as it is, Seabass changes nothing in it.")
+                            : QStringLiteral("The groups can be left as they are, Seabass changes nothing in them."));
 }
 
 }  // namespace

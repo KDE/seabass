@@ -823,6 +823,9 @@ public:
     static std::optional<std::uint64_t> foldLogOf(const std::string &dbPath);
 
 private:
+    // Throws OneLibrarySurvivorMissing when the row taken for the copy being
+    // kept is spelled otherwise and does not name that copy's file.
+    void refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath, const std::string &filePath);
     // addToPlaylist's append to the playlist of this id, without asking
     // what kind of node it is: the path form keeps writing where it always
     // has, addToPlaylistById refuses a folder first.

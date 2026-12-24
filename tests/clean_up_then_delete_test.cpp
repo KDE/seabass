@@ -534,7 +534,7 @@ void expectHeld(const fs::path &stick, const std::string &what, const std::strin
     }
     const std::string note = controller.audioComparisonNote().toStdString();
     if (controller.groupsLeftOut() != 1 || note.find("\"Spelled track\"") == std::string::npos
-        || note.find(said) == std::string::npos) {
+        || note.find(said) == std::string::npos || note.find("add it again") != std::string::npos) {
         fail(what + ": the page is told " + std::to_string(controller.groupsLeftOut()) + " groups: " + note);
     }
     std::cout << what << " is not offered OK\n";
@@ -684,6 +684,12 @@ void stillOffered(const fs::path &scratch, bool filesThere)
         fail(what + ": " + std::to_string(controller.plansModel()->plans().size()) + " groups offered, "
              + controller.audioComparisonNote().toStdString());
     }
+    controller.search(QStringLiteral("nothing is called this"));
+    if (controller.plansModel()->rowCount() != 0 || controller.groupsOffered() != 1) {
+        fail(what + ": a search changed the number of groups offered to "
+             + std::to_string(controller.groupsOffered()));
+    }
+    controller.search(QString());
     controller.setAllIncluded(true);
     controller.apply();
     session->save();
@@ -700,6 +706,80 @@ void stillOffered(const fs::path &scratch, bool filesThere)
     std::cout << std::endl;
 }
 
+void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
+{
+    namespace infra = seabass::infrastructure;
+    infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(stick / "PIONEER"));
+    infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+    plus.filePath = pathToUtf8(stick / "Contents" / "spellings" / "other copy.mp3");
+    plus.title = "Spelled track";
+    plus.artist = original.artist;
+    plus.lengthSeconds = static_cast<int>(original.durationSeconds);
+    plus.fileSizeBytes = 3000000;
+    plus.date = "2026-12-24";
+    oneLibrary.addTrack(plus);
+}
+
+// #439: Device Library Plus lists the other copy, and the kept one only by a
+// spelling that opens nothing. Picked by hand, the save must not send the
+// playlists to that row.
+void deadKeptRowInPlusRefused(const fs::path &scratch)
+{
+    namespace infra = seabass::infrastructure;
+    const std::string what = "a hand-picked pair whose kept copy has only a dead row in Device Library Plus";
+    const fs::path stick = fs::canonical(scratch) / "STICK-dead-kept";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    const fs::path folder = stick / "Contents" / "spellings";
+    plantKeptAndCopy(stick, original, {"kept.mp3", "Kept.mp3", "kept.mp3"});
+    if (fs::exists(folder / "Kept.mp3")) {
+        std::cout << "SKIPPED on a disk that ignores letter case: " << what << std::endl;
+        return;
+    }
+    addCopyToPlus(stick, original);
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path copy = folder / "other copy.mp3";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    planByHand(controller, stick, what);
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": expected the pair to be planned, " + controller.errorMessage().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    const std::string before = catalogsNaming(stick, copy);
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    const std::string error = summary.value(QStringLiteral("error")).toString().toStdString();
+    if (catalogsNaming(stick, copy) != before || spelledRows(stick).size() != 2
+        || listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0
+        || error.find("the copy being kept is not listed there") == std::string::npos) {
+        fail(what + ": the other copy was named by \"" + before + "\", now \"" + catalogsNaming(stick, copy)
+             + "\"; the save says " + error);
+    }
+    std::cout << what << " is refused by the save and nothing changes OK\n";
+
+    // Library Health's repair takes the same look, by row id.
+    infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(pioneer));
+    bool refused = false;
+    for (const auto &[id, path] : oneLibrary.contentPaths()) {
+        if (path.find("other copy") != std::string::npos) {
+            try {
+                oneLibrary.removeTrackByIdReplacingWithFile(id, pathToUtf8(folder / "kept.mp3"));
+            } catch (const infra::onelibrary::OneLibrarySurvivorMissing &) {
+                refused = true;
+            }
+        }
+    }
+    if (!refused) {
+        fail(what + ": removed by id onto the dead row");
+    }
+    std::cout << what << " is refused by id too OK\n";
+}
+
 // #434: the other copy is in Device Library Plus and the copy that would be
 // kept is not: removing it would take the song out of that library. The group
 // is not offered, and the page says so.
@@ -709,17 +789,7 @@ void strandingGroupIsTold(const fs::path &scratch)
     const fs::path stick = fs::canonical(scratch) / "STICK-stranding";
     const seabass::domain::Track original = stickWithOneTrack(stick);
     plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
-    {
-        infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(stick / "PIONEER"));
-        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
-        plus.filePath = pathToUtf8(stick / "Contents" / "spellings" / "other copy.mp3");
-        plus.title = "Spelled track";
-        plus.artist = original.artist;
-        plus.lengthSeconds = static_cast<int>(original.durationSeconds);
-        plus.fileSizeBytes = 3000000;
-        plus.date = "2026-12-24";
-        oneLibrary.addTrack(plus);
-    }
+    addCopyToPlus(stick, original);
     expectHeld(stick, "a group that would leave a library without the song",
                "out of the OneLibrary library on this stick, as the file that would be kept, "
                "Contents/spellings/kept.mp3, is not in that library. Add that file there in rekordbox");
@@ -1051,5 +1121,6 @@ int main(int argc, char **argv)
     keptFileGoneBeforeSave(scratch, false);
     keptFileGoneBeforeSave(scratch, true);
     strandingGroupIsTold(scratch);
+    deadKeptRowInPlusRefused(scratch);
     return EXIT_SUCCESS;
 }

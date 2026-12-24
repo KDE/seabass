@@ -384,6 +384,8 @@ class CleanupController : public QObject
     Q_PROPERTY(QString audioComparisonNote READ audioComparisonNote NOTIFY plansChanged)
     // Groups the scan found, did not offer, and says so in the note.
     Q_PROPERTY(int groupsLeftOut READ groupsLeftOut NOTIFY plansChanged)
+    // Every group offered, whatever the search hides.
+    Q_PROPERTY(int groupsOffered READ groupsOffered NOTIFY plansChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     Q_PROPERTY(QString totalWastedBytesHuman READ totalWastedBytesHuman NOTIFY plansChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY plansChanged)
@@ -459,6 +461,7 @@ public:
     QString statusMessage() const { return m_statusMessage; }
     QString audioComparisonNote() const { return m_audioComparisonNote; }
     int groupsLeftOut() const { return m_groupsLeftOut; }
+    int groupsOffered() const { return static_cast<int>(m_model.plans().size()); }
     bool canUndo() const;
     QString totalWastedBytesHuman() const;
     QStringList playlistNames() const { return m_playlistNames; }
