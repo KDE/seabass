@@ -21,6 +21,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -40,6 +41,7 @@
 #include "application/path_key.hpp"
 #include "domain/cue_origins.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -48,6 +50,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
@@ -1382,6 +1385,88 @@ void twoChanges()
     undone(stick, result, before, "two pads and a rating");
 }
 
+// The catalog cache with every write inside one step of FAT32's times: no file
+// looks changed, so what it holds goes only when it is told.
+class CacheThatSeesNoWrite
+{
+public:
+    CacheThatSeesNoWrite()
+        : cache(LibraryCatalogCache::realStageForTesting(),
+                [](const std::string &, const std::string &) { return LibraryCatalogCache::CatalogStamp(); })
+    {
+        cache.setNowFnForTesting([] { return std::chrono::steady_clock::time_point(std::chrono::hours(1)); });
+        LibraryCatalogCache::setInstanceForTesting(&cache);
+    }
+    ~CacheThatSeesNoWrite() { LibraryCatalogCache::setInstanceForTesting(nullptr); }
+    CacheThatSeesNoWrite(const CacheThatSeesNoWrite &) = delete;
+    CacheThatSeesNoWrite &operator=(const CacheThatSeesNoWrite &) = delete;
+
+    std::optional<CuePoint> padOf(const std::string &format, const QString &path, const std::string &id, int pad)
+    {
+        for (const domain::Track &row : cache.tracksFor(format, path.toStdString())) {
+            if (row.sourceId == id) {
+                return cueOnPad(row.cues, pad, format);
+            }
+        }
+        return std::nullopt;
+    }
+
+    LibraryCatalogCache cache;
+};
+
+// Add Cue on the track after an edit of a pad, in one save, with the library
+// read by a page just before: it writes the whole list, and the pad stays
+// where the edit put it.
+void besideAddCue()
+{
+    const auto isAt = [](const std::optional<CuePoint> &cue, double ms) { return cue && std::fabs(cue->positionMs - ms) <= 1.0; };
+    for (const std::string format : {"rekordbox", "onelibrary", "engine"}) {
+        const std::string what = "Add Cue in " + format;
+        const Stick stick("add-cue-" + format);
+        const QString path = format == "engine" ? stick.engineQ() : stick.pioneerQ();
+        const std::string id = format == "engine" ? stick.engineId
+            : format == "rekordbox"               ? stick.track.rekordboxId
+                                                  : stick.track.contentId;
+        const auto before = stick.contents();
+        const auto edit = staged(stick, move(1, 3000.0));
+        const auto add = std::make_shared<AddCueChange>(QString::fromStdString(format), path, QString::fromStdString(id), 12000.0,
+                                                        QStringLiteral("hot"), 6, QString(), QString(), false, 0.0,
+                                                        QStringLiteral("Nachtfahrt"));
+        check(add->owner() == edit->owner(), what + ": can be staged beside the edit");
+        CacheThatSeesNoWrite pages;
+        check(isAt(pages.padOf(format, path, id, 1), 1000.0), what + ": a page has the pad where it was");
+        const auto result = saved(stick, {edit, add}, what);
+        padIs(stick, 1, 3000.0, 132300.0, what);
+        check(isAt(cueOnPad(stick.cuesIn(format), 6, format), 12000.0), what + ": and the added cue is there");
+        undone(stick, result, before, what);
+    }
+
+    // A page reads DeviceLibrary between its write and OneLibrary's, which
+    // fails: once all is put back, no page is shown the pad as written.
+    const Stick stick("add-cue-put-back");
+    for (const std::string on : {"INSERT", "UPDATE"}) {
+        testing::execOnOneLibrary(stick.rootUtf8(), "CREATE TRIGGER seabass_test_no_" + on + " BEFORE " + on + " ON cue "
+                                                    "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    }
+    const auto edit = staged(stick, move(1, 3000.0));
+    const auto before = stick.contents();
+    CacheThatSeesNoWrite pages;
+    const auto shown = [&] { return pages.padOf("rekordbox", stick.pioneerQ(), stick.track.rekordboxId, 1); };
+    bool readBetween = false;
+    rb::RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &file) {
+        if (file == stick.ext()) {
+            pages.cache.invalidate("rekordbox", stick.pioneerQ().toStdString());
+            readBetween = isAt(shown(), 3000.0);
+        }
+    });
+    const SaveLoopResult result = save(stick, {edit});
+    rb::RekordboxCueWriter::setAfterWriteForTesting({});
+    check(readBetween, "put back: a page read the pad as written");
+    check(result.rolledBack && result.failedId == edit->id(), "put back: the save fails and goes back");
+    sameContents(stick, before, "put back");
+    check(isAt(shown(), 1000.0), "put back: the pages have the pad where it is");
+}
+
 // Analyse again on the track beside an edit of a pad, in either order: each
 // reads what the other left.
 void besideAnalyseAgain()
@@ -1589,6 +1674,7 @@ int main(int argc, char **argv)
              {"since-staged", changedSinceStaged},
              {"timelines", engineTimelines},
              {"two-changes", twoChanges},
+             {"add-cue", besideAddCue},
              {"analyse-again", besideAnalyseAgain},
              {"refused-staging", refusedAtStaging},
              {"refused-save", refusedAtTheSave}}) {
