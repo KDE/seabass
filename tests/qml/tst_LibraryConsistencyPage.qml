@@ -391,7 +391,9 @@ TestCase {
         verify(button !== null);
         button.clicked();
         const dialog = findChild(page, "confirmDeleteOrphanDialog");
-        verify(dialog !== null && dialog.opened, "the dialog is open");
+        verify(dialog !== null);
+        // Styles that fade a dialog in report it open only afterwards.
+        tryVerify(() => dialog.opened, 5000, "the dialog is open");
         verify(dialog.headline.indexOf(data.says) >= 0, dialog.headline);
         verify(dialog.headline.indexOf(data.never) < 0, dialog.headline);
         dialog.close();
