@@ -1507,9 +1507,16 @@ FocusScope {
         x: Theme.tightSpacing
         y: Theme.tightSpacing
         color: "#eef4f7"
-        font.pointSize: Theme.fontNormal
+        font.pointSize: Theme.fontLarge
         font.bold: true
-        text: qsTr("Pearls %1   Air %2   Score %3").arg(root.hudPearls).arg("o".repeat(Math.max(0, root.hudAir))).arg(root.hudScore)
+        font.family: "monospace"
+        textFormat: Text.StyledText
+        // Pearls in pale pearl, air as a row of bar cells, score in gold.
+        text: qsTr("Pearls <font color='#f4e9ff'>%1</font>    Air <font color='#5cd6e8'>%2</font><font color='#1c4a63'>%3</font>    Score <font color='#ffd84a'>%4</font>")
+              .arg(root.hudPearls)
+              .arg("\u25a0".repeat(Math.max(0, root.hudAir)))
+              .arg("\u25a1".repeat(Math.max(0, 9 - root.hudAir)))
+              .arg(root.hudScore)
         style: Text.Outline
         styleColor: "#04121e"
     }
