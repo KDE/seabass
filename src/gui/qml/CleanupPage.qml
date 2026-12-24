@@ -1143,14 +1143,22 @@ Page {
                     && cleanupController.errorMessage.length === 0
                 // An empty list with groups offered is the search's doing.
                 readonly property bool searchHidesAll: cleanupController.groupsOffered > 0
-                // No tick while the note above names groups left out.
-                tone: searchHidesAll || cleanupController.groupsLeftOut > 0 ? "info" : "good"
-                iconName: searchHidesAll || cleanupController.groupsLeftOut > 0 ? "help-about" : "checkmark"
+                // A library the scan could not read: copies may be missing.
+                readonly property bool librariesUnread: (cleanupController.librariesUnread || "").length > 0
+                // No tick while the note above names groups left out, or a
+                // library that could not be read.
+                readonly property bool allClear: !searchHidesAll && cleanupController.groupsLeftOut === 0
+                    && !librariesUnread
+                tone: allClear ? "good" : "info"
+                iconName: allClear ? "checkmark" : "help-about"
                 text: searchHidesAll
                     ? "No duplicate group matches your search. Clear it to see them all."
                     : cleanupController.groupsLeftOut > 0
                         ? "Duplicate tracks were found, but none of them can be offered. The note above says why."
-                        : "No duplicate tracks with a removable copy found."
+                        : librariesUnread
+                            ? cleanupController.librariesUnread + ", so some duplicate copies may be missing from "
+                                + "this list. Check the stick, then scan again."
+                            : "No duplicate tracks with a removable copy found."
             }
         }
     }

@@ -870,9 +870,9 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                                                  std::move(tracks));
             tracks = std::move(scanRows.rows);
             result.collapsedAcrossCatalogs = scanRows.collapsedAcrossCatalogs;
-            if (!result.collapsedAcrossCatalogs) {
-                result.catalogsUnread = stickCatalogs.failed;
-            }
+            // Whether or not anything could be grouped: an unread library
+            // may hold copies the list then lacks.
+            result.catalogsUnread = stickCatalogs.failed;
         }
 
         auto strays = infrastructure::cleanup::scanStrayFiles(
@@ -1439,6 +1439,8 @@ void CleanupController::clearPlans()
     m_model.setPlans({});
     m_audioComparisonNote.clear();
     m_groupsLeftOut = 0;
+    m_librariesUnread.clear();
+    m_catalogsUnread.clear();
     emit plansChanged();
     emit includedChanged();
 }
@@ -1638,12 +1640,36 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             ++notCompared;
         }
     }
-    if (notCompared > 0) {
-        const QString unread = unreadLibrariesText(result.catalogsUnread);
+    // A library the scan could not read: named first, as everything after
+    // it was found without it.
+    m_catalogsUnread = result.catalogsUnread;
+    m_librariesUnread = unreadLibrariesText(result.catalogsUnread);
+    if (!m_librariesUnread.isEmpty()) {
+        const QString unread = m_librariesUnread
+            + (result.strays.refusal.isEmpty()
+                   ? QStringLiteral(", so some duplicate copies may be missing from this list. Check the stick, then "
+                                    "scan again.")
+                   : QStringLiteral(", so some duplicate copies may be missing from this list, and files no library "
+                                    "lists were not looked for. Check the stick, then scan again."));
+        m_audioComparisonNote =
+            m_audioComparisonNote.isEmpty() ? unread : unread + QLatin1Char(' ') + m_audioComparisonNote;
+    }
+    if (notCompared > 0 && !m_librariesUnread.isEmpty()) {
+        const QString forIt = result.catalogsUnread.size() == 1 ? QStringLiteral("it") : QStringLiteral("them");
+        m_audioComparisonNote += QLatin1Char(' ')
+            + (notCompared == 1
+                   ? QStringLiteral("1 group of copies could not be compared across the libraries without %1. It is "
+                                    "not ticked, as saving it would leave it as it is.")
+                         .arg(forIt)
+                   : QStringLiteral("%1 groups of copies could not be compared across the libraries without %2. They "
+                                    "are not ticked, as saving them would leave them as they are.")
+                         .arg(notCompared)
+                         .arg(forIt));
+    } else if (notCompared > 0) {
         if (!m_audioComparisonNote.isEmpty()) {
             m_audioComparisonNote += QLatin1Char(' ');
         }
-        m_audioComparisonNote += (unread.isEmpty() ? QStringLiteral("A library on this stick could not be read") : unread)
+        m_audioComparisonNote += QStringLiteral("A library on this stick could not be read")
             + (notCompared == 1
                    ? QStringLiteral(", so 1 group of copies could not be compared across the libraries. It is not "
                                     "ticked, as saving it would leave it as it is. Check the stick, then scan again.")
@@ -1873,6 +1899,7 @@ void CleanupController::stagePlan(size_t rawIndex)
     }
     const auto &plan = plans[rawIndex];
     auto change = std::make_unique<CleanupGroupChange>(m_format, m_path, plan, cleanupItemCountHint());
+    change->setLibrariesUnread(m_catalogsUnread);
     QString changeId = change->id();
     QString description = change->description();
     if (!m_session->stage(std::move(change))) {

@@ -134,7 +134,7 @@ int main()
         assert(!refused.usable);
         assert(refused.tracks.empty());
         assert(refused.filesFound == 0);
-        assert(refused.refusal.find("engine") != std::string::npos);
+        assert(refused.refusal.find("The Engine DJ library on this stick could not be read") == 0);
         std::cout << "case 1 (an unreadable catalog refuses the whole scan) OK\n";
     }
 

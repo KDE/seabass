@@ -476,10 +476,16 @@ void CleanupGroupChange::beforeSave(SaveContext &ctx)
         }
     };
     // Unsure means conflict: see unfoldedWithOneLibraryUnsure().
+    // Named by the library the scan could not read; OneLibrary, whose
+    // rating and comment the plan lacks, when none is known.
     if (unfoldedWithOneLibraryUnsure(m_plan, m_format, m_path)) {
-        domain::Track row = m_plan.survivor;
-        row.format = "onelibrary";
-        m_changedSinceStaged.push_back({std::move(row), SinceStaged::Unreadable, QStringLiteral("rating and comment")});
+        const std::vector<std::string> unread =
+            m_librariesUnread.empty() ? std::vector<std::string>{"onelibrary"} : m_librariesUnread;
+        for (const std::string &format : unread) {
+            domain::Track row = m_plan.survivor;
+            row.format = format;
+            m_changedSinceStaged.push_back({std::move(row), SinceStaged::Unreadable, QStringLiteral("rating and comment")});
+        }
         return;
     }
     check(m_plan.survivor);

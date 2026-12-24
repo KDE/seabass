@@ -58,6 +58,9 @@ public:
     // Either reason holds the whole group: the kept copy's file (#434), or a
     // copy that changed on the stick since it was chosen (#424).
     bool notesWhyLeftAlone() const override { return m_keptFileHeld || !m_changedSinceStaged.empty(); }
+    // The libraries the scan could not read, by format: an unfolded group
+    // left alone names them, not OneLibrary by default.
+    void setLibrariesUnread(std::vector<std::string> formats) { m_librariesUnread = std::move(formats); }
 
 private:
     QString m_format;
@@ -68,6 +71,7 @@ private:
     // The copies beforeSave() found changed on the stick since staging, or
     // could not read again (#424), with what it found.
     std::vector<RowSinceStaged> m_changedSinceStaged;
+    std::vector<std::string> m_librariesUnread;
 };
 
 }  // namespace seabass::gui

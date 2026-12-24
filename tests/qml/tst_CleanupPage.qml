@@ -767,6 +767,7 @@ TestCase {
             property string stickTotalBytes: "58 GB"
             property string audioComparisonNote: ""
             property int groupsLeftOut: 0
+            property string librariesUnread: ""
             property int groupsOffered: 0
             property string errorMessage: ""
             property string statusMessage: ""
@@ -841,6 +842,33 @@ TestCase {
         compare(empty.tone, "info");
         verify(empty.text.indexOf("matches your search") >= 0, empty.text);
         verify(empty.text.indexOf("none of them") < 0, empty.text);
+    }
+
+    // A library the scan could not read: an empty list is no all clear. No
+    // tick; the library is named, and copies may be missing.
+    function test_anUnreadLibraryIsNoAllClear_data() {
+        return [{tag: "DeviceLibrary"}, {tag: "OneLibrary"}, {tag: "Engine DJ"}];
+    }
+    function test_anUnreadLibraryIsNoAllClear(data) {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const empty = findChild(page, "nothingToCleanUp");
+        verify(empty !== null);
+        compare(empty.iconName, "checkmark");
+        fake.librariesUnread = "The " + data.tag + " library on this stick could not be read";
+        fake.audioComparisonNote = fake.librariesUnread + ", so some duplicate copies may be missing from this "
+            + "list, and files no library lists were not looked for. Check the stick, then scan again.";
+        verify(empty.visible);
+        compare(empty.tone, "info");
+        compare(empty.iconName, "help-about");
+        verify(empty.text.indexOf("The " + data.tag + " library on this stick could not be read") === 0, empty.text);
+        verify(empty.text.indexOf("may be missing from this list") >= 0, empty.text);
+        verify(empty.text.indexOf("No duplicate tracks") < 0, empty.text);
+        verify(empty.text.indexOf("\u2014") < 0 && empty.text.indexOf("--") < 0, empty.text);
+        const note = findChild(page, "audioComparisonNote");
+        verify(note !== null && note.visible, "the note names it too");
     }
 
     // A playlist that is not on the stick falls back to all tracks. One

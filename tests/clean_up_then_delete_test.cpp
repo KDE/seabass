@@ -935,8 +935,79 @@ void unreadLibraryNamedBeforeStaging(const fs::path &scratch)
         fail(what + ": by hand it lists " + std::to_string(byHand.plansModel()->plans().size())
              + " groups and says \"" + refusal + "\"");
     }
-    (void)session;
     std::cout << what << " is said before staging OK\n";
+
+    // Ticked anyway and saved, the group is left alone, and the save names
+    // the library that could not be read: Engine's, not OneLibrary's.
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    scanned.setIncluded(0, true);
+    scanned.apply();
+    if (session->pendingCount() < 1) {
+        fail(what + ": the ticked group was not staged: " + scanned.errorMessage().toStdString());
+    }
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    const std::string notes = summary.value(QStringLiteral("notes")).toString().toStdString();
+    std::cout << "  saved anyway: \"" << notes << "\"\n";
+    if (notes.find("rating and comment in Engine DJ could not be read") == std::string::npos
+        || notes.find("in OneLibrary") != std::string::npos) {
+        fail(what + ": the save does not name Engine DJ: \"" + notes + "\" "
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    std::cout << what << " is named by the save that leaves the group alone OK\n";
+}
+
+// A library the scan could not read, with nothing to group: the page names
+// it and says copies may be missing, not that none were found, and so for
+// the files no library lists, whose search it refused. `format` is the
+// library made unreadable: "rekordbox" (export.pdb), "onelibrary"
+// (exportLibrary.db) or "engine" (m.db); the page reads another one.
+void unreadLibraryMayHideCopies(const fs::path &scratch, const std::string &format)
+{
+    const std::string what = "a scan without the " + format + " library";
+    const fs::path stick = fs::canonical(scratch) / ("STICK-unread-" + format);
+    stickWithOneTrack(stick);
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path engineDir = stick / "Engine Library";
+    const fs::path database = format == "rekordbox" ? pioneer / "rekordbox" / "export.pdb"
+        : format == "onelibrary"
+            ? pathFromUtf8(seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer)))
+            : engineDir / "Database2" / "m.db";
+    for (const char *side : {"-wal", "-shm", "-journal"}) {
+        fs::remove(fs::path(pathToUtf8(database) + side));
+    }
+    {
+        std::ofstream junk(database, std::ios::binary | std::ios::trunc);
+        junk << std::string(8192, 'x');
+    }
+    const std::string named = format == "rekordbox" ? "The DeviceLibrary library on this stick could not be read"
+        : format == "onelibrary"                    ? "The OneLibrary library on this stick could not be read"
+                                                    : "The Engine DJ library on this stick could not be read";
+    CleanupController scanned;
+    if (format == "rekordbox") {
+        scanned.scan(QStringLiteral("engine"), pathToQString(engineDir));
+    } else {
+        scanned.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    }
+    waitIdle(scanned);
+    const std::string note = scanned.audioComparisonNote().toStdString();
+    const std::string unread = scanned.librariesUnread().toStdString();
+    const QString refusal = scanned.unreferencedFiles().value(QStringLiteral("refusal")).toString();
+    std::cout << "  " << what << ": " << scanned.plansModel()->plans().size() << " groups, note \"" << note << "\"\n";
+    if (!scanned.errorMessage().isEmpty() || !scanned.plansModel()->plans().empty()) {
+        fail(what + ": expected an empty list and no error, got " + std::to_string(scanned.plansModel()->plans().size())
+             + " groups and \"" + scanned.errorMessage().toStdString() + "\"");
+    }
+    if (unread != named || note.find(named + ", so some duplicate copies may be missing from this list") != 0) {
+        fail(what + ": the library is not named first, \"" + unread + "\", note \"" + note + "\"");
+    }
+    const std::string library = named.substr(4, named.find(" library") - 4);
+    if (refusal.toStdString().find("The " + library + " library on this stick could not be read") != 0
+        || note.find("files no library lists were not looked for") == std::string::npos) {
+        fail(what + ": the refused search for files no library lists is not said: \"" + refusal.toStdString()
+             + "\", note \"" + note + "\"");
+    }
+    std::cout << what << " names the library and says copies may be missing OK\n";
 }
 
 void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
@@ -1087,6 +1158,16 @@ int main(int argc, char **argv)
         roomy.worstCaseBackupBytes = std::uint64_t{64} << 20;
         LibraryEditSession::setStickSpaceMeasureForTesting([roomy](const fs::path &) { return roomy; });
         seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    }
+    // One case alone: "unread <format>", or "unreadsaved" (the save that
+    // leaves an unfolded group alone names the library).
+    if (argc > 1 && std::string(argv[1]) == "unread" && argc > 2) {
+        unreadLibraryMayHideCopies(scratch, argv[2]);
+        return EXIT_SUCCESS;
+    }
+    if (argc > 1 && std::string(argv[1]) == "unreadsaved") {
+        unreadLibraryNamedBeforeStaging(scratch);
+        return EXIT_SUCCESS;
     }
 
     // Arrange
@@ -1349,6 +1430,9 @@ int main(int argc, char **argv)
     refusedPairListsNothing(scratch, true);
     handPickedPlansAsTheScan(scratch);
     unreadLibraryNamedBeforeStaging(scratch);
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        unreadLibraryMayHideCopies(scratch, format);
+    }
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
     return EXIT_SUCCESS;

@@ -16,6 +16,7 @@
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
 #include "application/use_cases/unreferenced_tracks.hpp"
+#include "domain/product_names.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -97,13 +98,22 @@ inline StrayFileScanResult scanStrayFiles(const std::string &stickRoot, const ap
 #endif
 
     if (!failedCatalogs.empty()) {
-        std::string names;
-        for (const auto &name : failedCatalogs) {
-            names += (names.empty() ? "" : ", ") + name;
+        // By the names the page gives the libraries, not their formats.
+        std::vector<std::string> names;
+        for (const auto &format : failedCatalogs) {
+            names.push_back(format == "engine"   ? std::string(domain::product_names::kEngineDj)
+                            : format == "onelibrary" ? std::string("OneLibrary")
+                            : format == "rekordbox"  ? std::string("DeviceLibrary")
+                                                     : format);
         }
-        result.refusal = "This stick has a " + names
-                         + " database that could not be read, so which files it still needs is unknown. Files "
-                           "no catalog references are not listed.";
+        std::string listed = names.front();
+        for (std::size_t i = 1; i < names.size(); ++i) {
+            listed += (i + 1 == names.size() ? " and " : ", ") + names[i];
+        }
+        const bool one = names.size() == 1;
+        result.refusal = "The " + listed + (one ? " library" : " libraries")
+                         + " on this stick could not be read, so which files " + (one ? "it still needs" : "they still need")
+                         + " is unknown. Files no library lists are not looked for.";
         return result;
     }
 

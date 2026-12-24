@@ -386,6 +386,10 @@ class CleanupController : public QObject
     Q_PROPERTY(QString audioComparisonNote READ audioComparisonNote NOTIFY plansChanged)
     // Groups the scan found, did not offer, and says so in the note.
     Q_PROPERTY(int groupsLeftOut READ groupsLeftOut NOTIFY plansChanged)
+    // "The Engine DJ library on this stick could not be read", when the
+    // scan could not read a library: copies may be missing from the list,
+    // so an empty one is no all clear. Empty when every library was read.
+    Q_PROPERTY(QString librariesUnread READ librariesUnread NOTIFY plansChanged)
     // Every group offered, whatever the search hides.
     Q_PROPERTY(int groupsOffered READ groupsOffered NOTIFY plansChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
@@ -463,6 +467,7 @@ public:
     QString statusMessage() const { return m_statusMessage; }
     QString audioComparisonNote() const { return m_audioComparisonNote; }
     int groupsLeftOut() const { return m_groupsLeftOut; }
+    QString librariesUnread() const { return m_librariesUnread; }
     int groupsOffered() const { return static_cast<int>(m_model.plans().size()); }
     bool canUndo() const;
     QString totalWastedBytesHuman() const;
@@ -689,6 +694,10 @@ private:
     QString m_statusMessage;
     QString m_audioComparisonNote;
     int m_groupsLeftOut = 0;
+    QString m_librariesUnread;
+    // The libraries the last scan could not read, by format: a group
+    // staged from it names them if its save leaves it alone.
+    std::vector<std::string> m_catalogsUnread;
     bool m_statusIsAboutStaging = false;
 
     // Last, so it is destroyed first: it cancels a scan and lets it go.
