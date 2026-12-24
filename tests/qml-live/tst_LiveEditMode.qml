@@ -277,6 +277,16 @@ TestCase {
         if (count === 0) {
             skip("no stray cues on this stick");
         }
+        // Remove All takes the cues at 0:00 and leaves every row of a
+        // track with hot cues crowded into its first two seconds (#447):
+        // those are a guess, staged one by one.
+        const left = ctrl.removeAllLeavesCueCount;
+        const taken = ctrl.removeAllCueCount;
+        console.log("  Remove All takes " + taken + ", leaves " + left);
+        compare(taken + left, count, "every row is either taken or left");
+        if (taken === 0) {
+            skip("only crowded hot cues on this stick, which Remove All leaves");
+        }
         ctrl.removeAllJunkCues();
         verify(ctrl.statusMessage.length > 0, "staging says what Save will write");
         var s = session();
@@ -286,21 +296,27 @@ TestCase {
         // real stick is fewer: round 5 found 185 cues on 173 tracks. What
         // must not drift is the SENTENCE, which talks about cues, and the
         // list, which must have nothing left to offer.
-        tryVerify(function() { return s.pendingCount > 0 && s.pendingCount <= count; }, 5000,
+        tryVerify(function() { return s.pendingCount > 0 && s.pendingCount <= taken; }, 5000,
                   "one staged change per track, no more than one per cue");
         // Anchored on the whole sentence: "185 stray cue" is a substring
         // of "1185 stray cue" too, and a check that agrees with a count
         // one digit out is the kind this round exists to stop.
-        compare(ctrl.statusMessage,
-                "Staged removing " + count + " stray cue(s) on " + s.pendingCount
-                    + " track(s). Press Save to write it to the stick.",
-                "the staged line counts cues, and tracks, and says which is which");
-        tryCompare(ctrl, "unstagedJunkCueCount", 0, 5000,
+        const staged = "Staged removing " + taken + " stray cue(s) on " + s.pendingCount
+                       + " track(s). Press Save to write it to the stick.";
+        if (left === 0) {
+            compare(ctrl.statusMessage, staged, "the staged line counts cues, and tracks, and says which is which");
+        } else {
+            verify(ctrl.statusMessage.indexOf(staged + " ") === 0
+                       && ctrl.statusMessage.indexOf("left in the list, to stage one by one.") > 0,
+                   "the staged line counts cues and tracks, and says what was left: " + ctrl.statusMessage);
+        }
+        tryCompare(ctrl, "removeAllCueCount", 0, 5000,
                    "every row of a staged track reads as staged, so Remove All has nothing left to do");
+        compare(ctrl.unstagedJunkCueCount, left, "the crowded hot cues are left unstaged");
         shot(page, "live-junk-staged");
         var summary = saveAndWait(false);
         compare(summary.error, "");
-        compare(summary.written, count);
+        compare(summary.written, taken);
         tryCompare(ctrl, "busy", false, 120000);
         // Written means written: the page must not still be telling the user
         // to press Save.
@@ -312,7 +328,7 @@ TestCase {
         // Engine main-cue path had.
         ctrl.scan(rekordboxPath, enginePath);
         waitIdle(ctrl, 300000);
-        compare(ctrl.junkCues.rowCount(), 0);
+        compare(ctrl.junkCues.rowCount(), left, "only what Remove All left is still listed");
         console.log("  rescan after save: " + ctrl.junkCues.rowCount() + " stray cues remain");
 
         undoAndWait(page);

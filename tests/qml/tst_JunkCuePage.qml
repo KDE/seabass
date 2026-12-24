@@ -142,6 +142,9 @@ TestCase {
         verify(summary !== null && summary.visible, "the result reaches the page");
         verify(summary.text.indexOf("across the whole library") > 0, summary.text);
         verify(summary.text.indexOf("so far") < 0, "a finished scan is not called incomplete: " + summary.text);
+        // The fixture has hot cues crowded into the first two seconds, so
+        // not every row is a cue at 0:00 (#447).
+        verify(summary.text.indexOf("look accidental") > 0 && summary.text.indexOf("0:00") < 0, summary.text);
         compare(findChild(page, "junkCueScanStopped").visible, false);
         if (screenshotDir) {
             waitForRendering(page);
@@ -295,8 +298,8 @@ TestCase {
     }
 
     // Stopped from the overlay, the page stays and says the list is not
-    // the whole answer. Above all it must not say "No cues are sitting
-    // at 0:00" about a library it never finished reading.
+    // the whole answer. Above all it must not say "No cues look
+    // accidental" about a library it never finished reading.
     function test_aStoppedScanSaysSoRatherThanNone() {
         const page = openOnAFreshCopy();
         const overlay = findChild(page, "junkCueBusyOverlay");
@@ -606,6 +609,9 @@ TestCase {
         compare(stageAll.enabled, false, "nothing left that it takes");
         verify(stageAll.ToolTip.text.indexOf("stage those one by one") >= 0, stageAll.ToolTip.text);
 
+        // The planted track's tick says it takes the crowded cues too.
+        const plantedTick = findChild(rowItem(page, plantedRows[0]), "rowStageCheck");
+        verify(plantedTick.ToolTip.text.indexOf("crowded into its first two seconds") > 0, plantedTick.ToolTip.text);
         // Picked by hand, the planted track goes, every row of it.
         controller.removeJunkCue(plantedRows[plantedRows.length - 1]);
         for (const i of plantedRows) {

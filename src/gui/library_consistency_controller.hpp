@@ -181,6 +181,10 @@ public:
     }
     void clearStaged();
     int count() const { return static_cast<int>(m_issues.size()); }
+    // The audio file a row is on, as one key for every library: the path
+    // folded by application::normalizedPathKey (case, separators, Unicode
+    // form), and a row without a path is a file of its own.
+    static std::string fileKeyOf(const domain::Track &track);
     // The tracks those rows are on, each audio file once: the same cue is
     // a row in every library that holds it (rekordbox, OneLibrary,
     // Engine), so the row count overstates how much is wrong.

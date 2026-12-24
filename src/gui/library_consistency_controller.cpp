@@ -402,13 +402,16 @@ void JunkCueIssueListModel::setStaged(int index, bool staged)
     emit dataChanged(this->index(index), this->index(index), {StagedRole});
 }
 
+std::string JunkCueIssueListModel::fileKeyOf(const domain::Track &track)
+{
+    return track.filePath.empty() ? track.format + "\n" + track.sourceId : application::normalizedPathKey(track.filePath);
+}
+
 int JunkCueIssueListModel::trackCount() const
 {
     std::set<std::string> files;
     for (const auto &issue : m_issues) {
-        files.insert(issue.track.filePath.empty()
-                         ? issue.track.format + "\n" + issue.track.sourceId
-                         : application::normalizedPathKey(issue.track.filePath));
+        files.insert(fileKeyOf(issue.track));
     }
     return static_cast<int>(files.size());
 }
@@ -2304,7 +2307,7 @@ std::set<std::string> LibraryConsistencyController::filesWithClusteredCues() con
     std::set<std::string> files;
     for (const auto &issue : m_junkCueModel.issues()) {
         if (!domain::isJunkCue(issue.cue)) {
-            files.insert(issue.track.filePath);
+            files.insert(JunkCueIssueListModel::fileKeyOf(issue.track));
         }
     }
     return files;
@@ -2316,7 +2319,7 @@ int LibraryConsistencyController::removeAllCueCount() const
     const auto &issues = m_junkCueModel.issues();
     int n = 0;
     for (std::size_t i = 0; i < issues.size(); ++i) {
-        if (!m_junkCueModel.isStaged(static_cast<int>(i)) && !clustered.count(issues[i].track.filePath)) {
+        if (!m_junkCueModel.isStaged(static_cast<int>(i)) && !clustered.count(JunkCueIssueListModel::fileKeyOf(issues[i].track))) {
             ++n;
         }
     }
@@ -2354,7 +2357,7 @@ void LibraryConsistencyController::removeAllJunkCues()
     const size_t count = m_junkCueModel.issues().size();
     for (size_t i = 0; i < count; ++i) {
         const QString key = junkKeyFor(m_junkCueModel.issues()[i].track);
-        if (m_stagedJunk.count(key) || clustered.count(m_junkCueModel.issues()[i].track.filePath)) {
+        if (m_stagedJunk.count(key) || clustered.count(JunkCueIssueListModel::fileKeyOf(m_junkCueModel.issues()[i].track))) {
             continue;
         }
         stageJunkCue(static_cast<int>(i));
@@ -2378,9 +2381,10 @@ void LibraryConsistencyController::removeAllJunkCues()
     std::set<std::string> leftTracks;
     for (size_t i = 0; i < count; ++i) {
         const domain::Track &track = m_junkCueModel.issues()[i].track;
-        if (clustered.count(track.filePath) && !m_stagedJunk.count(junkKeyFor(track))) {
+        const std::string file = JunkCueIssueListModel::fileKeyOf(track);
+        if (clustered.count(file) && !m_stagedJunk.count(junkKeyFor(track))) {
             ++leftCues;
-            leftTracks.insert(track.filePath);
+            leftTracks.insert(file);
         }
     }
     const QString left = leftCues == 0 ? QString()

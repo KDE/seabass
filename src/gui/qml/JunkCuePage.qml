@@ -372,10 +372,12 @@ Page {
                     // playlist, this page answers a different question
                     // from Library Health's card, and a number that does
                     // not say so reads as a disagreement about the same
-                    // one.
+                    // one. Not "at 0:00": hot cues crowded into the
+                    // first two seconds are listed too, each row with
+                    // its own reason.
                     text: root.scanRefused ? "Nothing was checked"
-                        : root.plural(junkCueListView.count, "cue sitting at 0:00, likely accidental",
-                                      "cues sitting at 0:00, likely accidental")
+                        : root.plural(junkCueListView.count, "cue that looks accidental",
+                                      "cues that look accidental")
                         + (root.selectedPlaylistName.length > 0
                             ? ", in " + root.selectedPlaylistName + " only" : ", across the whole library")
                         + (root.resultIncomplete ? " (so far: not every catalog was read)" : "")
@@ -537,7 +539,8 @@ Page {
                         ToolTip.visible: hovered
                         ToolTip.text: junkDelegate.staged
                             ? "Staged for removal, not on the stick yet: press Clean Up. Untick to take it back out."
-                            : "Stage removing every cue this track has sitting at 0:00; Clean Up writes it, backed up first."
+                            : "Stage removing every cue listed for this track, at 0:00 or crowded into its first "
+                              + "two seconds; Clean Up writes it, backed up first."
                         onToggled: {
                             if (checked) {
                                 consistencyController.removeJunkCue(junkDelegate.index);
@@ -729,7 +732,7 @@ Page {
             // that was stopped, or that could not read a catalog, is not
             // a finding.
             visible: junkCueListView.count === 0 && !consistencyController.busy && !root.resultIncomplete
-            text: "No cues are sitting at 0:00."
+            text: "No cues look accidental."
             color: Theme.textMuted
         }
     }
