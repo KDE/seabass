@@ -185,20 +185,29 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
                          const std::string &sourceId, const std::string &logTag, const QString &alsoLeft)
 {
+    ctx.addSummaryNote(damagedCueFilesNote(title, formatLabel(format), alsoLeft));
+    ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
+                     + " alone: its analysis file for cues is damaged or empty");
+}
+
+QString damagedCueFilesNote(const std::string &title, const QString &libraries, const QString &alsoLeft)
+{
     // The note names the library left alone, as the pages name them: the
     // same save may have written the track's cues on another library, so
     // "nothing of the track was changed" can be untrue.
-    QString note = QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged or "
-                                  "empty, so its cue points were not written there.")
-                       .arg(QString::fromStdString(title), formatLabel(format));
+    QString note = libraries.isEmpty()
+        ? QStringLiteral("\"%1\" was left alone: its analysis file for cue points is damaged or empty, so its cue "
+                         "points were not written.")
+              .arg(QString::fromStdString(title))
+        : QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged or empty, so its "
+                         "cue points were not written there.")
+              .arg(QString::fromStdString(title), libraries);
     if (!alsoLeft.isEmpty()) {
         note += QLatin1Char(' ') + alsoLeft;
     }
-    ctx.addSummaryNote(note
-                       + QStringLiteral(" The rest of the save went through. Analyse again repairs the file; then make "
-                                        "the change again. Library Health looks for other broken files."));
-    ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
-                     + " alone: its analysis file for cues is damaged or empty");
+    return note
+        + QStringLiteral(" The rest of the save went through. Analyse again repairs the file; then make the change "
+                         "again. Library Health looks for other broken files.");
 }
 
 void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::string &side, bool unreadable,

@@ -220,7 +220,8 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     // damaged file below, and each such track is named.
     if (!m_changedSinceStaged.empty()) {
         for (const auto &[row, since] : m_changedSinceStaged) {
-            noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "copy-cues");
+            noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "copy-cues",
+                                   QStringLiteral("The other copies in its group kept their cue points too."));
         }
         return ChangeOutcome::leaveAlone();
     }

@@ -625,10 +625,11 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
     row.format = m_format.toStdString();
     row.sourceId = m_sourceId.toStdString();
     if (m_proposal.cuesOffered) {
-        m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row);
-        // A file gone since is this change's own case: it brings the
-        // analysis files back first where they are chosen, and otherwise
-        // leaves the track out and says the file is not on the stick.
+        // A file gone since is this change's own case, damaged or not: it
+        // brings the analysis files back first where they are chosen, and
+        // otherwise leaves the track out and says the file is not on the
+        // stick.
+        m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row, /*fileGoneIsOwnCase=*/true);
         if (m_sinceStaged == SinceStaged::FileGone) {
             m_sinceStaged = SinceStaged::Same;
         }
@@ -740,7 +741,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         domain::Track row = track;
         row.format = m_format.toStdString();
         row.sourceId = sourceId;
-        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), LogTag);
+        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), LogTag,
+                               QStringLiteral("Nothing else of it was restored there."));
         return ChangeOutcome::leaveAlone();
     }
     // Its rating or comment changed there since (#424): the same.

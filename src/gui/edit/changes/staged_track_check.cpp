@@ -317,8 +317,22 @@ bool sameCueSlots(const std::vector<domain::CuePoint> &a, const std::vector<doma
     return slotCounts(a) == slotCounts(b);
 }
 
-// One row's cues, as cuesSinceStaged() says it.
-SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row)
+// Whether the row's analysis files are damaged now the way the writers
+// refuse them: cueFilesDamaged() itself, which each change's own check
+// asks at apply(). OneLibrary's files are found through the save's shared
+// writer, as cuesForRecord() reads its cues here already.
+bool cueFilesDamagedNow(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row)
+{
+    try {
+        return cueFilesDamaged(ctx, row.format, QString::fromStdString(catalogPath), row.sourceId);
+    } catch (const std::exception &) {
+        // A OneLibrary row id that is no number: not damaged, unreadable.
+        return false;
+    }
+}
+
+// One row's cues, as cuesSinceStaged() says it, damage aside.
+SinceStaged rowCuesAsStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row)
 {
     std::optional<std::vector<domain::CuePoint>> now;
     bool nowAtGuess = false;
@@ -377,6 +391,19 @@ SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath,
         return SinceStaged::FileGone;
     }
     return SinceStaged::Changed;
+}
+
+// One row's cues, as cuesSinceStaged() says it: a row whose cues are not
+// as staged, or do not read, while its analysis files are damaged is
+// Damaged, as that is what is known of it.
+SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
+                               bool fileGoneIsOwnCase = false)
+{
+    const SinceStaged since = rowCuesAsStaged(ctx, catalogPath, row);
+    if (since == SinceStaged::Same || (since == SinceStaged::FileGone && fileGoneIsOwnCase)) {
+        return since;
+    }
+    return cueFilesDamagedNow(ctx, catalogPath, row) ? SinceStaged::Damaged : since;
 }
 
 }  // namespace
@@ -488,9 +515,10 @@ QString annotationFieldsText(AnnotationFields fields)
     return fields.rating ? QStringLiteral("rating") : QStringLiteral("comment");
 }
 
-SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track)
+SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
+                            bool fileGoneIsOwnCase)
 {
-    return rowCuesSinceStaged(ctx, catalogPath, ownRow(track));
+    return rowCuesSinceStaged(ctx, catalogPath, ownRow(track), fileGoneIsOwnCase);
 }
 
 QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since)
@@ -505,6 +533,8 @@ QString changedSinceStagedNote(const std::string &title, const QString &what, Si
         return QStringLiteral("%1 was left alone: its analysis file is not on the stick any more. Look at it again "
                               "on this page and choose anew.")
             .arg(name);
+    case SinceStaged::Damaged:
+        return damagedCueFilesNote(title, QString());
     case SinceStaged::Same:
     case SinceStaged::Changed:
         break;
@@ -515,9 +545,13 @@ QString changedSinceStagedNote(const std::string &title, const QString &what, Si
 }
 
 void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceStaged since, const QString &what,
-                            const std::string &logTag)
+                            const std::string &logTag, const QString &alsoLeftIfDamaged)
 {
     const std::string title = row.title.empty() ? row.filename : row.title;
+    if (since == SinceStaged::Damaged) {
+        noteDamagedCueFiles(ctx, title, row.format, row.sourceId, logTag, alsoLeftIfDamaged);
+        return;
+    }
     ctx.addSummaryNote(changedSinceStagedNote(title, what, since));
     ctx.log().record(logTag + ": left \"" + title + "\" (" + row.format + ", id=" + row.sourceId + ") alone: its "
                      + what.toStdString()

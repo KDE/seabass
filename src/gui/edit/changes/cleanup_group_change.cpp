@@ -540,7 +540,9 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                 return s.first->row.filePath == changed.row.filePath && s.first->since == changed.since
                        && s.first->what == changed.what;
             });
-            const QString library = libraryNameOf(changed.row.format);
+            // A damaged file is named as the writers name it.
+            const QString library = changed.since == SinceStaged::Damaged ? formatLabel(changed.row.format)
+                                                                          : libraryNameOf(changed.row.format);
             if (same == said.end()) {
                 said.push_back({&changed, {library}});
             } else if (!same->libraries.contains(library)) {
@@ -552,6 +554,15 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                                    ? s.libraries.mid(0, s.libraries.size() - 1).join(QStringLiteral(", "))
                                          + QStringLiteral(" and ") + s.libraries.last()
                                    : s.libraries.first();
+            if (s.first->since == SinceStaged::Damaged) {
+                const RowSinceStaged &d = *s.first;
+                ctx.addSummaryNote(damagedCueFilesNote(
+                    d.row.title.empty() ? d.row.filename : d.row.title, in,
+                    QStringLiteral("Its group was left as it was, so none of its copies was removed.")));
+                ctx.log().record("cleanup: left the group of \"" + d.row.filePath + "\" alone: its analysis file for "
+                                 "cues on " + in.toStdString() + " is damaged or empty");
+                continue;
+            }
             noteChangedSinceStaged(ctx, s.first->row, s.first->since,
                                    s.first->what + QStringLiteral(" in ") + in, "cleanup");
         }

@@ -1,0 +1,401 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// A track whose analysis file a pulled stick damaged between the page's
+// read and Save is left alone, and the save's summary says so: its
+// analysis file for cue points is damaged or empty, on the library it
+// names. Not that its cues changed on the stick, that its analysis file is
+// gone, or that they could not be read again (#424's look before Save),
+// none of which is what is known. On a scratch copy of
+// tests/fixtures/cue-offsets, one track read, then its file damaged, then
+// one change of the kind saved:
+//
+//   copy-cues-onelibrary          Copy Cues onto a OneLibrary row whose own
+//                                 .DAT is cut to 0 bytes
+//   copy-cues-onelibrary-ext-gone the same with its .EXT taken away too
+//   restore-metadata-onelibrary   Restore Metadata's cues onto that row
+//   repair-onelibrary             a consistency repair onto that row
+//   cleanup-onelibrary            Clean Up whose kept copy's OneLibrary row,
+//                                 which gets the merged cues, has that .DAT
+//
+// One ctest per case: the case is the first argument.
+
+#include <QCoreApplication>
+#include <QString>
+#include <QStringList>
+
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/duplicate_cleanup.hpp"
+#include "domain/library_consistency.hpp"
+#include "domain/local_restore.hpp"
+#include "domain/metadata_restore.hpp"
+#include "domain/track.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
+#include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "onelibrary_rows_fixture.hpp"
+#include "scratch_path.hpp"
+
+// After the project headers: sqlcipher_dyn.hpp names SQLITE_OK itself.
+#include <sqlite3.h>
+
+using namespace seabass;
+using namespace seabass::gui;
+using domain::CuePoint;
+using domain::Track;
+namespace fs = std::filesystem;
+namespace rb = seabass::infrastructure::rekordbox;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << "\n";
+        ++failures;
+    }
+}
+
+std::string readAll(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The fixture's file with cues, and a second one.
+const char *const File = "beats-C-badcrc-44100.mp3";
+const char *const OtherFile = "beats-D-lame-44100.mp3";
+
+struct Stick
+{
+    fs::path root;
+    std::string str() const { return pathToUtf8(root); }
+    std::string pioneer() const { return pathToUtf8(root / "PIONEER"); }
+    QString pioneerQ() const { return pathToQString(root / "PIONEER"); }
+    QString engineQ() const { return pathToQString(root / "Engine Library"); }
+};
+
+Stick freshStick(const std::string &name)
+{
+    Stick stick{testing::scratchRoot() / ("seabass_damage_wording_" + name)};
+    std::error_code ec;
+    fs::remove_all(stick.root, ec);
+    fs::create_directories(stick.root.parent_path());
+    fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "cue-offsets" / "stick", stick.root,
+             fs::copy_options::recursive);
+    return stick;
+}
+
+bool isFile(const Track &row, const std::string &file)
+{
+    return pathFromUtf8(row.filePath).filename() == pathFromUtf8(file);
+}
+
+std::optional<Track> deviceLibraryRowOf(const Stick &stick, const std::string &file)
+{
+    rb::KaitaiRekordboxReader reader(stick.pioneer());
+    std::vector<Track> rows = reader.readTracks();
+    reader.fillCues(rows);
+    for (Track &row : rows) {
+        if (isFile(row, file)) {
+            row.format = "rekordbox";
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Track> oneLibraryRowOf(const Stick &stick, const std::string &file)
+{
+    infrastructure::onelibrary::OneLibraryReader reader(stick.pioneer(), infrastructure::ReadFor::Writing);
+    for (const Track &row : reader.readTracks()) {
+        if (isFile(row, file)) {
+            auto withCues = testing::oneLibraryRowWithCues(stick.str(), row.sourceId);
+            if (withCues) {
+                withCues->format = "onelibrary";
+            }
+            return withCues;
+        }
+    }
+    return std::nullopt;
+}
+
+SaveLoopResult save(const Stick &stick, std::vector<std::shared_ptr<PendingChange>> changes)
+{
+    LibraryCatalogCache::instance().invalidate("rekordbox", stick.pioneer());
+    LibraryCatalogCache::instance().invalidate("onelibrary", stick.pioneer());
+    application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), {}, stick.pioneerQ(), stick.engineQ());
+    return runSaveLoop(changes, ctx);
+}
+
+CuePoint memory(double positionMs)
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Memory;
+    cue.positionMs = positionMs;
+    return cue;
+}
+
+// A byte for byte copy of the row's audio in a folder of its own as a
+// second DeviceLibrary row with no cues: the copy Clean Up removes.
+std::optional<Track> deviceLibraryCopyOf(const Stick &stick, const Track &device)
+{
+    const fs::path audio = pathFromUtf8(device.filePath);
+    const fs::path copy = audio.parent_path() / "removed copy" / audio.filename();
+    fs::create_directories(copy.parent_path());
+    fs::copy_file(audio, copy, fs::copy_options::overwrite_existing);
+    std::uint32_t id = 0;
+    {
+        rb::PdbRowWriter rows(pathToUtf8(stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+        rb::PdbRowWriter::NewTrack row;
+        row.pathOnStick = "/" + pathToGenericUtf8(fs::relative(copy, stick.root));
+        row.title = device.title.empty() ? pathToUtf8(audio.stem()) : device.title;
+        row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
+        row.sampleRateHz = 44100;
+        row.date = "2026-11-28";
+        id = rows.addTrack(row);
+        if (!rows.commit()) {
+            return std::nullopt;
+        }
+    }
+    return testing::deviceLibraryRowWithCues(stick.str(), std::to_string(id));
+}
+
+// The stick with File's OneLibrary row given analysis files of its own,
+// that row as the page read it, and the other file's DeviceLibrary row.
+struct Scene
+{
+    Stick stick;
+    Track row;
+    Track device;
+    Track other;
+    fs::path ext;
+    fs::path dat;
+};
+
+std::optional<Scene> scene(const std::string &name)
+{
+    Scene s{freshStick(name), {}, {}, {}, {}, {}};
+    const std::optional<Track> device = deviceLibraryRowOf(s.stick, File);
+    const std::optional<Track> other = deviceLibraryRowOf(s.stick, OtherFile);
+    if (!device || !other || device->cues.empty() || other->cues.empty()) {
+        check(false, name + ": the fixture's two DeviceLibrary rows with cues");
+        return std::nullopt;
+    }
+    const auto own = testing::giveOneLibraryItsOwnAnalysis(s.stick.str(), device->sourceId, false);
+    const std::optional<Track> row = own ? testing::oneLibraryRowWithCues(s.stick.str(), own->own) : std::nullopt;
+    if (!row || row->cues.empty()) {
+        check(false, name + ": the OneLibrary row with analysis files of its own");
+        return std::nullopt;
+    }
+    s.row = *row;
+    s.row.format = "onelibrary";
+    s.device = *device;
+    s.other = *other;
+    s.ext = pathFromUtf8(rb::extAnlzPath(s.stick.pioneer(), s.row.analysisFile));
+    s.dat = pathFromUtf8(rb::datAnlzPath(s.stick.pioneer(), s.row.analysisFile));
+    check(fs::exists(s.ext) && fs::exists(s.dat), name + ": the row's own analysis has both files");
+    return s;
+}
+
+// What a pulled stick leaves, after the page read the row.
+void damage(const Scene &s, bool extGone)
+{
+    {
+        std::ofstream empty(s.dat, std::ios::binary | std::ios::trunc);
+    }
+    if (extGone) {
+        fs::remove(s.ext);
+    }
+}
+
+// The change was left alone and said once, as damaged, on `library`, with
+// `alsoLeft`; nothing says it changed, is gone or could not be read again;
+// its analysis files are as damaged as they were.
+void saidDamaged(const std::string &name, const Scene &s, const SaveLoopResult &result, const QString &changeId,
+                 const QString &library, const QString &alsoLeft)
+{
+    const std::string extBefore = fs::exists(s.ext) ? readAll(s.ext) : "gone";
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
+    check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.contains(changeId),
+          name + ": left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    check(notes.contains(QStringLiteral("was left alone on ") + library
+                         + QStringLiteral(": its analysis file for cue points is damaged or empty, so its cue points "
+                                          "were not written there.")),
+          name + ": the note says where and that the file is damaged");
+    check(alsoLeft.isEmpty() || notes.contains(alsoLeft), name + ": the note says what else was left alone");
+    check(notes.contains(QStringLiteral("Analyse again repairs the file")), name + ": the note says what helps");
+    check(notes.count(QStringLiteral("beats-C-badcrc-44100")) == 1 && notes.count(QStringLiteral("was left alone on")) == 1,
+          name + ": the track is named once, and nothing else");
+    check(result.notes.size() == 1, name + ": one note");
+    check(!notes.contains(QStringLiteral("changed on the stick")), name + ": nothing says it changed");
+    check(!notes.contains(QStringLiteral("not on the stick any more")), name + ": nothing says the file is gone");
+    check(!notes.contains(QStringLiteral("could not be read again")), name + ": nothing says it could not be read");
+    check(fs::file_size(s.dat) == 0 && (fs::exists(s.ext) ? readAll(s.ext) : "gone") == extBefore,
+          name + ": the analysis files are as the stick left them");
+}
+
+void copyCuesOneLibrary(const std::string &name, bool extGone)
+{
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    // The other file's cues as OneLibrary lists them, copied onto the
+    // row.
+    const std::optional<Track> source = oneLibraryRowOf(s->stick, OtherFile);
+    if (!source || source->cues.empty()) {
+        return check(false, name + ": the other file's OneLibrary row with cues");
+    }
+    DuplicatesCopyOp op;
+    op.source = *source;
+    op.targets = {s->row};
+    op.targetShiftMs = {0.0};
+    const auto change =
+        std::make_shared<CopyCuesChange>(QStringLiteral("onelibrary"), s->stick.pioneerQ(), QStringLiteral("group"), op);
+    damage(*s, extGone);
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
+                QStringLiteral("The other copies in its group kept their cue points too."));
+}
+
+void restoreMetadataOneLibrary()
+{
+    const std::string name = "restore-metadata-onelibrary";
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = s->row;
+    proposal.cues = s->row.cues;
+    proposal.cues.push_back(memory(7000.0));
+    proposal.cuesOffered = true;
+    const auto change = std::make_shared<RestoreMetadataChange>(QStringLiteral("onelibrary"), s->stick.pioneerQ(),
+                                                                QString::fromStdString(s->row.sourceId), proposal, 1);
+    damage(*s, false);
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
+                QStringLiteral("Nothing else of it was restored there."));
+}
+
+void repairOneLibrary()
+{
+    const std::string name = "repair-onelibrary";
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    domain::LibraryConsistencyIssue issue;
+    issue.survivor = s->row;
+    issue.survivorCues = s->row.cues;
+    issue.survivorCues.push_back(memory(7000.0));
+    const auto change = std::make_shared<RepairIssueChange>(s->stick.pioneerQ(), issue, 1);
+    damage(*s, false);
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
+                QStringLiteral("Its repair was left alone, the broken rows with it."));
+}
+
+void cleanupOneLibrary()
+{
+    const std::string name = "cleanup-onelibrary";
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    std::optional<Track> doomed = deviceLibraryCopyOf(s->stick, s->device);
+    if (!doomed) {
+        return check(false, name + ": the copy to remove");
+    }
+    doomed->format = "rekordbox";
+    const auto ref = [](const Track &row) {
+        domain::CatalogRowRef r;
+        r.format = row.format;
+        r.sourceId = row.sourceId;
+        r.cues = row.cues;
+        r.analysisFile = row.analysisFile;
+        r.annotation = domain::TrackAnnotation{row.rating, row.comment};
+        return r;
+    };
+    // The copy's OneLibrary row: a real, healthy one with cues of its own
+    // (the other file's), so that OneLibrary gets merged cues and nothing
+    // but the damage stops the group.
+    const std::optional<Track> copyInOneLibrary = oneLibraryRowOf(s->stick, OtherFile);
+    if (!copyInOneLibrary || copyInOneLibrary->cues.empty()) {
+        return check(false, name + ": a OneLibrary row with cues for the copy");
+    }
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = s->device;
+    plan.survivor.catalogRows = {ref(s->device), ref(s->row)};
+    doomed->catalogRows = {ref(*doomed), ref(*copyInOneLibrary)};
+    plan.toRemove = {*doomed};
+    plan.group.tracks = {plan.survivor, *doomed};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = s->device.cues;
+    plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+    check(domain::catalogNeedsMergedCues(plan, "onelibrary"), name + ": OneLibrary gets the merged cues");
+    const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), s->stick.pioneerQ(), plan, 2);
+    damage(*s, false);
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
+                QStringLiteral("Its group was left as it was, so none of its copies was removed."));
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc < 2) {
+        std::cerr << "usage: damage_wording_test CASE\n";
+        return 2;
+    }
+    const std::string which = argv[1];
+    if (which == "copy-cues-onelibrary") {
+        copyCuesOneLibrary(which, false);
+    } else if (which == "copy-cues-onelibrary-ext-gone") {
+        copyCuesOneLibrary(which, true);
+    } else if (which == "restore-metadata-onelibrary") {
+        restoreMetadataOneLibrary();
+    } else if (which == "repair-onelibrary") {
+        repairOneLibrary();
+    } else if (which == "cleanup-onelibrary") {
+        cleanupOneLibrary();
+    } else {
+        std::cerr << "unknown case " << which << "\n";
+        return 2;
+    }
+    if (failures > 0) {
+        std::cerr << which << ": " << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << which << " OK\n";
+    return 0;
+}

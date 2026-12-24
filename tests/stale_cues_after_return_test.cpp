@@ -20,7 +20,8 @@
 //   control    Restore Metadata with nothing changed on the stick: it writes
 //   rating     Restore Metadata of a rating the player changed (pdb byte)
 //   samesave   two changes on one track in one save: both write
-//   unreadable a track whose analysis file cannot be read again: left alone
+//   unreadable a track whose analysis file is damaged at Save: left alone,
+//              said so
 //   looped     its analysis files are links to themselves: the save stops
 //              with an error, writes nothing and does not throw
 //   twin       Clean Up whose doomed twin got a cue: the group is left alone
@@ -205,13 +206,17 @@ void expectLeftAlone(const std::string &caseName, const SaveLoopResult &result, 
                               .arg(what));
 }
 
-// The same when the track could not be read again at Save.
-void expectLeftAloneUnreadable(const std::string &caseName, const SaveLoopResult &result, const QString &what)
+// The same when the track's analysis file is damaged at Save: said as the
+// writers say it, which would refuse the file too.
+void expectLeftAloneDamaged(const std::string &caseName, const SaveLoopResult &result, const QString &library)
 {
     expectLeftAloneSaying(caseName, result,
-                          QStringLiteral(" was left alone: its %1 could not be read again at Save, so Seabass "
-                                         "cannot tell what changed on the stick.")
-                              .arg(what));
+                          QStringLiteral(" was left alone on %1: its analysis file for cue points is damaged or "
+                                         "empty, so its cue points were not written there.")
+                              .arg(library));
+    if (notesSay(result, QStringLiteral("could not be read again")) || notesSay(result, QStringLiteral("changed on the stick"))) {
+        fail(caseName, "a note says it could not be read or changed, not that it is damaged");
+    }
 }
 
 // Clean Up's note names the libraries the copy changed in ("its cues in
@@ -734,7 +739,8 @@ domain::MetadataRestoreProposal extraCueProposal(const Track &staged)
 
 // The track's analysis files no longer read as analysis files at Save
 // (here they hold other bytes): that counts as changed, not as unchanged,
-// and the track is left alone (#424 condition 5).
+// and the track is left alone (#424 condition 5), the note saying the
+// files are damaged.
 //
 // The same from a track staged with no cues at all: an empty baseline is no
 // reason to skip the check.
@@ -762,7 +768,7 @@ void unreadableCase()
         if (!result.error.isEmpty()) {
             fail(caseName, "save error " + result.error.toStdString());
         }
-        expectLeftAloneUnreadable(caseName, result, QStringLiteral("cues"));
+        expectLeftAloneDamaged(caseName, result, QStringLiteral("DeviceLibrary"));
     }
 }
 

@@ -174,7 +174,8 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     if (m_sinceStaged != SinceStaged::Same) {
         domain::Track row = *m_issue.survivor;
         row.format = issueFormat(m_issue).toStdString();
-        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), "consistency");
+        noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), "consistency",
+                               QStringLiteral("Its repair was left alone, the broken rows with it."));
         return ChangeOutcome::leaveAlone();
     }
     const QString format = issueFormat(m_issue);

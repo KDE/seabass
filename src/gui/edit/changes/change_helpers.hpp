@@ -112,6 +112,10 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
                          const std::string &sourceId, const std::string &logTag, const QString &alsoLeft = {});
 
+// That note itself, naming `libraries` as the pages name them
+// ("OneLibrary", "DeviceLibrary and OneLibrary"); none when empty.
+QString damagedCueFilesNote(const std::string &title, const QString &libraries, const QString &alsoLeft = {});
+
 // The summary note and log line for a `track` left alone because its cues on
 // `side` (a format) are not those its change was planned from, or, with
 // `unreadable`, could not be read.

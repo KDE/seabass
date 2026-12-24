@@ -36,13 +36,22 @@ class SaveContext;
 // .EXT, or one of 0 bytes), so its cues read as none; a change that leaves
 // such a track out on its own, or brings the file back, may take that as
 // Same, every other one leaves the track alone as for Unreadable.
+// Damaged: the cues are not as staged, or do not read, and the analysis
+// files are damaged now the way the writers refuse them (cueFilesDamaged():
+// there, but no valid analysis file, as a pulled stick leaves one). The
+// track is left alone as for Unreadable, and the note says the file is
+// damaged, not that the cues changed or the file is gone: what changed is
+// not known. With `fileGoneIsOwnCase`, a file gone stays FileGone, damaged
+// or not, for the change that takes it as Same.
 enum class SinceStaged {
     Same,
     Changed,
     Unreadable,
     FileGone,
+    Damaged,
 };
-SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track);
+SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
+                            bool fileGoneIsOwnCase = false);
 
 // Which of a track's annotation fields a change writes.
 struct AnnotationFields
@@ -98,14 +107,17 @@ QString annotationFieldsText(AnnotationFields fields);
 // The note in the save's summary for a track left out because it changed
 // on the stick after the user chose the change, and the line in the log.
 // `what` names what changed ("cues", "rating", "comment"); `logTag` starts
-// the log line ("copy-cues", "cleanup", ...).
+// the log line ("copy-cues", "cleanup", ...). Damaged is said as
+// noteDamagedCueFiles() says it, naming the row's library, with
+// `alsoLeftIfDamaged` as its sentence on what else was left alone.
 void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceStaged since, const QString &what,
-                            const std::string &logTag);
+                            const std::string &logTag, const QString &alsoLeftIfDamaged = {});
 
 // The note itself: "<title> was left alone: its <what> changed on the
 // stick after you chose this. Look at it again on this page and choose
 // anew.", or that it could not be read again, or that its analysis file
-// is gone, as `since` says.
+// is gone or damaged, as `since` says (damaged without naming a library:
+// noteChangedSinceStaged() names it).
 QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since);
 
 }  // namespace seabass::gui

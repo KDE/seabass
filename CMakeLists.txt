@@ -6616,6 +6616,18 @@ endif()
         add_test(NAME cue_origins_${_case} COMMAND cue_origins_test ${_case})
     endforeach()
 
+    # A track whose analysis file is damaged between the page's read and
+    # Save: each change of the look before Save leaves it alone and says
+    # the file is damaged, not that its cues changed or are gone.
+    add_executable(damage_wording_test tests/damage_wording_test.cpp)
+    target_include_directories(damage_wording_test PRIVATE src tests)
+    target_compile_definitions(damage_wording_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(damage_wording_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
+    foreach(_case copy-cues-onelibrary copy-cues-onelibrary-ext-gone restore-metadata-onelibrary repair-onelibrary
+        cleanup-onelibrary)
+        add_test(NAME damage_wording_${_case} COMMAND damage_wording_test ${_case})
+    endforeach()
+
     # Bug #424: a change staged before the stick was pulled must not write
     # old cue rows over a cue the player added meanwhile. The exportsync case
     # drives RekordboxExportSyncController, so its sources are built in.
