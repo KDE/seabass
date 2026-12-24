@@ -288,7 +288,7 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
                 // The write itself failed: as for the mirror below.
                 ctx.log().record(std::string(LogTag) + ": OneLibrary rating write failed: " + e.what());
                 outcome.ok = false;
-                outcome.error = QStringLiteral("Could not write the rating into Device Library Plus for \"%1\": "
+                outcome.error = QStringLiteral("Could not write the rating into OneLibrary for \"%1\": "
                                                "%2. The save stops here and puts back what it wrote. Check that "
                                                "the stick is connected and not write protected, then save again.")
                                     .arg(QString::fromStdString(proposal.stickTrack.title), QString::fromUtf8(e.what()));
@@ -296,6 +296,8 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
             }
             switch (since) {
             case RatingSinceRead::Written:
+                ctx.log().record(std::string(LogTag) + ": OneLibrary rating written as read for \""
+                                 + proposal.stickTrack.title + "\"");
                 mirrorRatingDone = true;
                 break;
             case RatingSinceRead::NotListed:
@@ -659,6 +661,7 @@ QString starsWords(const std::optional<int64_t> &stars)
 // rows listing the track, or a rating that cannot be read, say that.
 QString ratingSinceReadNote(const std::string &title,
                             infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead since,
+                            const infrastructure::onelibrary::OneLibraryRatingsAsRead &asRead,
                             const infrastructure::onelibrary::OneLibraryRatingsAsRead &found)
 {
     using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
@@ -667,6 +670,16 @@ QString ratingSinceReadNote(const std::string &title,
     if (since == RatingSinceRead::Unreadable) {
         return QStringLiteral("%1 was left alone: its rating in OneLibrary could not be read again at Save, so "
                               "Seabass cannot tell what changed on the stick.")
+                   .arg(name)
+            + again;
+    }
+    if (since == RatingSinceRead::RowsChanged && found.empty()) {
+        return QStringLiteral("%1 was left alone: OneLibrary no longer lists it, and did when you chose this.")
+                   .arg(name)
+            + again;
+    }
+    if (since == RatingSinceRead::RowsChanged && asRead.empty()) {
+        return QStringLiteral("%1 was left alone: OneLibrary lists it now, and did not when you chose this.")
                    .arg(name)
             + again;
     }
@@ -920,7 +933,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         const std::string title = track.title.empty() ? track.filename : track.title;
         using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
         const RatingSinceRead since = *annotation.ratingLeftAlone;
-        ctx.addSummaryNote(ratingSinceReadNote(title, since, annotation.ratingFound));
+        ctx.addSummaryNote(ratingSinceReadNote(title, since, m_oneLibraryRatingAsRead ? *m_oneLibraryRatingAsRead : infrastructure::onelibrary::OneLibraryRatingsAsRead{},
+                                               annotation.ratingFound));
         ctx.log().record(std::string(LogTag) + ": left the rating of \"" + title + "\" (" + m_format.toStdString()
                          + ", id=" + sourceId + ") alone: OneLibrary's "
                          + (since == RatingSinceRead::Unreadable    ? "rating could not be read again at Save"

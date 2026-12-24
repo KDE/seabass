@@ -785,19 +785,42 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
     }
 
     // A rating OneLibrary holds that is neither the one the row would
-    // write nor the one export.pdb holds now: the page would otherwise
-    // never show it, and a tick taken as given would write over it. The
-    // row's reason line names it, and the row is not ticked by itself, so
-    // writing over it is a choice. Either side of a conflict that writes
-    // onto rekordbox names it too; a conflict is never ticked by itself.
+    // write nor the one export.pdb holds now, or rows of the track there
+    // that hold different ratings: the page would otherwise never show
+    // it, and a tick taken as given would write over it. The row's reason
+    // line names it and says what a tick does, and the row is not ticked
+    // by itself, so writing over it is a choice; left unticked it is
+    // offered again, not declined (#448). Either side
+    // of a conflict that writes onto rekordbox names it too; a conflict is
+    // never ticked by itself.
+    const auto starsWords = [](const std::optional<int64_t> &stars) {
+        return !stars ? std::string("no rating")
+            : *stars == 1 ? std::string("1 star")
+                          : std::to_string(*stars) + " stars";
+    };
     const auto oneLibraryOtherwise = [&](const MetadataEdit &m) -> std::optional<std::string> {
         const auto found = result.oneLibraryRatings.find(m.rekordbox.filePath);
-        if (found == result.oneLibraryRatings.end()) {
+        if (found == result.oneLibraryRatings.end() || found->second.empty()) {
             return std::nullopt;
         }
+        const auto &rows = found->second;
+        if (std::any_of(rows.begin(), rows.end(), [](const auto &r) { return !r.readable; })) {
+            return std::nullopt;  // the save leaves it alone, and says so
+        }
         std::optional<int64_t> oneLibrary;
-        if (!infrastructure::onelibrary::oneRatingOf(found->second, &oneLibrary)) {
-            return std::nullopt;
+        if (!infrastructure::onelibrary::oneRatingOf(rows, &oneLibrary)) {
+            std::set<std::optional<int64_t>> held;
+            for (const auto &r : rows) {
+                held.insert(infrastructure::onelibrary::oneLibraryStars(r.rating));
+            }
+            std::string list;
+            std::size_t i = 0;
+            for (const auto &stars : held) {
+                list += (i == 0 ? "" : i + 1 == held.size() ? " and " : ", ") + starsWords(stars);
+                ++i;
+            }
+            return "OneLibrary lists this track " + std::to_string(rows.size()) + " times, with different ratings ("
+                + list + ")";
         }
         const auto stars = [](const std::optional<int> &rating) {
             return infrastructure::onelibrary::oneLibraryStars(rating ? std::optional<int64_t>(*rating) : std::nullopt);
@@ -805,10 +828,10 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
         if (oneLibrary == stars(m.rating) || oneLibrary == stars(m.rekordbox.rating)) {
             return std::nullopt;
         }
-        const std::string words = !oneLibrary ? std::string("no rating")
-            : *oneLibrary == 1                ? std::string("1 star")
-                                              : std::to_string(*oneLibrary) + " stars";
-        return "OneLibrary has " + words + ".";
+        return "OneLibrary has " + starsWords(oneLibrary);
+    };
+    const auto written = [&](const MetadataEdit &m) {
+        return starsWords(m.rating ? std::optional<int64_t>(*m.rating) : std::nullopt);
     };
     const auto remark = [](domain::EngineUpdateItemHeader &header, const std::string &text) {
         std::string &reason = header.reasonText;
@@ -822,7 +845,7 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
             continue;
         }
         if (const auto text = oneLibraryOtherwise(m)) {
-            remark(m.header, *text);
+            remark(m.header, *text + ": ticking this row writes " + written(m) + " over it.");
             m.header.checkedByDefault = false;
         }
     }
@@ -835,9 +858,9 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
                     continue;
                 }
                 if (const auto text = oneLibraryOtherwise(*m)) {
-                    remark(m->header, *text);
+                    remark(m->header, *text + ": this answer writes " + written(*m) + " over it.");
                     if (c.header.reasonText.find(*text) == std::string::npos) {
-                        remark(c.header, *text);
+                        remark(c.header, *text + ".");
                     }
                 }
             }

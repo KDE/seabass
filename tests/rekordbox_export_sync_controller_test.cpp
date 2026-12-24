@@ -114,6 +114,7 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -3169,11 +3170,22 @@ void testSlashNameCreate(const fs::path &fixture)
 //         and puts both back;
 //       Remembered: rekordbox has 4 stars where Seabass wrote 3, answered
 //         "keep Engine's" and left alone (OneLibrary changed): the answer is
-//         not remembered, so the page asks again.
+//         not remembered, so the page asks again;
+//       Disagree: two rows of the file, 2 and 4 stars, before the read: the
+//         row says so and is not ticked by itself; ticked, both take 3;
+//       RowGone: OneLibrary's row of the file deleted before Save: left
+//         alone, "no longer lists it";
+//       RowsNew: OneLibrary listed the file nowhere when read, and does at
+//         Save: left alone, "lists it now";
+//       Offered: that "keep Engine's" answered and remembered before, so the
+//         export's 4 stars get Engine's 3 back, but OneLibrary has 2: the
+//         row is unticked by Seabass, and a save of another track's rating
+//         past it leaves it offered, not declined: the next scan shows it
+//         again with its remark, and the remembered answer stays.
 //     (testOneLibraryRatingSinceRead; argv[2] "rating" runs them alone, or
 //     argv[3] names one.)
 enum class RatingSince { Changed, Same, Unreadable, NoOneLibrary, NullToZero, ListedTwice, RowAdded, KnownBefore,
-                         PdbFails, Remembered };
+                         PdbFails, Remembered, Disagree, RowGone, RowsNew, Offered };
 
 const std::map<RatingSince, std::string> &ratingSinceNames()
 {
@@ -3182,8 +3194,66 @@ const std::map<RatingSince, std::string> &ratingSinceNames()
         {RatingSince::Unreadable, "unreadable"},   {RatingSince::NoOneLibrary, "none"},
         {RatingSince::NullToZero, "nulltozero"},   {RatingSince::ListedTwice, "twice"},
         {RatingSince::RowAdded, "rowadded"},       {RatingSince::KnownBefore, "knownbefore"},
-        {RatingSince::PdbFails, "pdbfails"},       {RatingSince::Remembered, "remembered"}};
+        {RatingSince::PdbFails, "pdbfails"},       {RatingSince::Remembered, "remembered"},
+        {RatingSince::Disagree, "disagree"},       {RatingSince::RowGone, "rowgone"},
+        {RatingSince::RowsNew, "rowsnew"},         {RatingSince::Offered, "offered"}};
     return names;
+}
+
+// Offered (case 18): the restore row Seabass unticked itself, with a save
+// of another track's rating past it. Left unticked by the person, it is
+// offered, not declined: the remembered answer stays in the record, and
+// the next scan shows the row again, with its remark, unticked.
+void testOneLibraryRatingOfferedPast(RekordboxExportSyncController &controller, const testing::EngineChangeStick &stick,
+                                     LibraryEditSession *session, const seabass::domain::Track &other, int ratingRow,
+                                     const std::string &ratingKey, const std::string &rememberedAnswer)
+{
+    using seabass::domain::MetadataEdit;
+    const std::string restoreKey = rowsOf(controller)[static_cast<std::size_t>(ratingRow)].header.key;
+    // Everything else unticked, section by section, but not the restores:
+    // the person never touches this row.
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    int otherRow = -1;
+    const auto &rows = rowsOf(controller);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto *m = rows[i].edit ? std::get_if<MetadataEdit>(&*rows[i].edit) : nullptr;
+        if (rows[i].section == Section::MetadataToEngine && m && m->field == MetadataEdit::Field::Rating
+            && m->rekordbox.sourceId == other.sourceId) {
+            otherRow = static_cast<int>(i);
+        }
+    }
+    assert(otherRow >= 0 && "rekordbox's new rating of the other track goes to Engine");
+    controller.setIncluded(otherRow, true);
+    assert(controller.checkedCount() == 1 && "only the other track's rating is saved");
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty() && session->pendingCount() >= 1);
+    const QVariantMap summary =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(summary.value("error").toString().isEmpty());
+
+    const auto record = *testing::readBaseline(stick);
+    const auto answer = record.declined.find(ratingKey);
+    std::cout << "  record's entry for the rating: "
+              << (answer == record.declined.end() ? std::string("none") : "\"" + answer->second + "\"") << "\n";
+    assert(answer != record.declined.end() && answer->second == rememberedAnswer
+           && "the remembered \"keep Engine's\" is not replaced by a decline nobody made");
+
+    // The page scans again after the save.
+    int again = -1;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const auto &row = rowsOf(controller)[i];
+        if (row.section == Section::RestoresToRekordbox && row.header.key == restoreKey) {
+            again = static_cast<int>(i);
+        }
+    }
+    assert(again >= 0 && "the restore is offered again");
+    const auto &shown = rowsOf(controller)[static_cast<std::size_t>(again)];
+    assert(shown.header.reasonText.find("OneLibrary has 2 stars: ticking this row writes 3 stars over it.")
+           != std::string::npos);
+    assert(!shown.included);
 }
 
 void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
@@ -3279,22 +3349,50 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     // dropped them (export.pdb has none), or for Remembered brought back 4:
     // the page restores them onto rekordbox, or asks.
     const bool remembered = since == RatingSince::Remembered;
-    const std::uint8_t pdbBefore = remembered ? 4 : 0;
+    const bool offered = since == RatingSince::Offered;
+    const std::uint8_t pdbBefore = remembered || offered ? 4 : 0;
+    // Offered: another track, whose rating rekordbox changes to 5, for a
+    // save that is not about this one.
+    std::optional<seabass::domain::Track> other;
+    if (offered) {
+        for (const auto &t : candidates) {
+            if (t.sourceId != track.sourceId && !t.filename.empty() && t.filename.find('\'') == std::string::npos
+                && seabass::domain::effectiveRating(t.rating) != 5
+                && testing::sqlRows(stick.db, "SELECT id FROM Track WHERE filename = '" + t.filename + "';").size() == 1) {
+                other = t;
+                break;
+            }
+        }
+        assert(other && "the fixture has a second track");
+    }
     {
         seabass::infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
-        assert(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(track.sourceId)), pdbBefore) && rows.commit());
+        assert(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(track.sourceId)), pdbBefore));
+        if (other) {
+            assert(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(other->sourceId)), 5));
+        }
+        assert(rows.commit());
     }
     seabass::infrastructure::engine::LibdjinteropEngineCueWriter(stick.engineUtf8()).writeRating(engineId, 3);
     if (!inOneLibrary.empty()) {
         const std::string before = since == RatingSince::NullToZero ? "NULL"
-            : since == RatingSince::KnownBefore                     ? "2"
+            : since == RatingSince::KnownBefore || offered          ? "2"
             : remembered                                            ? "4"
                                                                     : "0";
         testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = " + before + " WHERE content_id = " + inOneLibrary);
     }
-    if (since == RatingSince::ListedTwice) {
-        testing::copyOneLibraryRow(stickRoot, inOneLibrary);
+    if (since == RatingSince::ListedTwice || since == RatingSince::Disagree) {
+        const std::string copy = testing::copyOneLibraryRow(stickRoot, inOneLibrary);
         assert(oneLibraryRows().size() == 2 && "the file is listed twice");
+        if (since == RatingSince::Disagree) {
+            testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 4 WHERE content_id = " + copy);
+            testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = 2 WHERE content_id = " + inOneLibrary);
+        }
+    }
+    if (since == RatingSince::RowsNew) {
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET path = path || '.elsewhere' WHERE content_id = "
+                                                 + inOneLibrary);
+        assert(oneLibraryRows().empty() && "OneLibrary lists the file nowhere when the page reads it");
     }
     const std::string key = testing::keyOf(stick, track);
     const std::string ratingKey = seabass::domain::ratingItemKey(key);
@@ -3309,9 +3407,14 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
             }
         }
         assert(found && "the record lists the track");
+        if (offered) {
+            // "Keep Engine's" answered when the export brought back 4 stars.
+            record.declined[ratingKey] = seabass::domain::keptRatingAnswer(3, "rating:4");
+        }
         record.trackIndex.invalidate();
         testing::plantBaseline(stick, record);
     }
+    const std::string rememberedAnswer = seabass::domain::keptRatingAnswer(3, "rating:4");
     seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot);
     const auto ratingRowOf = [&](Section section) {
         const auto &rows = rowsOf(controller);
@@ -3349,12 +3452,22 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         const auto &shown = rowsOf(controller)[static_cast<std::size_t>(row)];
         const std::string reason = shown.header.reasonText;
         std::cout << "  reason \"" << reason << "\", ticked " << shown.included << "\n";
-        if (since == RatingSince::KnownBefore) {
-            assert(reason.find("OneLibrary has 2 stars.") != std::string::npos);
+        if (since == RatingSince::KnownBefore || offered) {
+            assert(reason.find("OneLibrary has 2 stars: ticking this row writes 3 stars over it.") != std::string::npos);
             assert(!shown.included && "writing over OneLibrary's own rating is a choice");
+        } else if (since == RatingSince::Disagree) {
+            assert(reason.find("OneLibrary lists this track 2 times, with different ratings (2 stars and 4 stars): "
+                               "ticking this row writes 3 stars over it.")
+                   != std::string::npos);
+            assert(!shown.included && "rows that disagree are not written over by themselves");
         } else {
             assert(reason.find("OneLibrary has") == std::string::npos);
             assert(shown.included);
+        }
+        if (offered) {
+            testOneLibraryRatingOfferedPast(controller, stick, session, *other, row, ratingKey, rememberedAnswer);
+            std::cout << "case 18 (#440: a rating onto rekordbox, OneLibrary's " << name << ") OK\n";
+            return;
         }
         untickAll();
         controller.setIncluded(row, true);
@@ -3378,6 +3491,13 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         break;
     case RatingSince::RowAdded:
         testing::copyOneLibraryRow(stickRoot, inOneLibrary);
+        break;
+    case RatingSince::RowGone:
+        testing::execOnOneLibrary(stickRoot, "DELETE FROM content WHERE content_id = " + inOneLibrary);
+        break;
+    case RatingSince::RowsNew:
+        testing::execOnOneLibrary(stickRoot, "UPDATE content SET path = substr(path, 1, length(path) - 10) WHERE "
+                                             "content_id = " + inOneLibrary);
         break;
     case RatingSince::PdbFails:
         fs::create_directories(inTheWay / "in the way");
@@ -3455,8 +3575,38 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         assert(oneLibraryRows().size() == 2 && everyRowHas(0) && "neither row is written");
         assert(!pdbRating());
         break;
+    case RatingSince::Disagree:
+        assert(!notes.contains(QStringLiteral("left alone")));
+        assert(oneLibraryRows().size() == 2 && everyRowHas(3) && "ticked, both rows take the rating");
+        assert(pdbRating() == 3);
+        break;
+    case RatingSince::RowGone:
+        assert(notes.contains(title + QStringLiteral(" was left alone: OneLibrary no longer lists it, and did when "
+                                                     "you chose this.")
+                              + again));
+        assert(oneLibraryRows().empty());
+        assert(!pdbRating());
+        break;
+    case RatingSince::RowsNew:
+        assert(notes.contains(title + QStringLiteral(" was left alone: OneLibrary lists it now, and did not when you "
+                                                     "chose this.")
+                              + again));
+        assert(oneLibraryRating().rating == 0 && "the row it lists now is not written");
+        assert(!pdbRating());
+        break;
+    case RatingSince::Offered:
+        assert(false && "Offered ends before Save");
+        break;
     case RatingSince::PdbFails:
-        assert(error.contains(QStringLiteral("export.pdb")) || error.contains(QStringLiteral("rating")));
+        assert(error.contains(QStringLiteral("could not be written into export.pdb")));
+        {
+            // OneLibrary took the rating before export.pdb refused it: the
+            // save's log on the stick says so.
+            std::ifstream in(seabass::infrastructure::paths::stickOperationLog(stick.root));
+            const std::string log((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            assert(log.find("OneLibrary rating written as read for \"" + track.title + "\"") != std::string::npos
+                   && "OneLibrary had been written when export.pdb failed");
+        }
         assert(oneLibraryRating().rating == 0 && "the rollback puts OneLibrary's rating back");
         assert(!pdbRating() && "export.pdb is as it was");
         fs::remove_all(inTheWay);
@@ -3469,7 +3619,7 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         assert(row >= 0 && "the record does not count the rating as written");
         if (since == RatingSince::Changed) {
             const auto &shown = rowsOf(controller)[static_cast<std::size_t>(row)];
-            assert(shown.header.reasonText.find("OneLibrary has 2 stars.") != std::string::npos);
+            assert(shown.header.reasonText.find("OneLibrary has 2 stars: ticking this row writes 3 stars over it.") != std::string::npos);
             assert(!shown.included && "the next Save does not take OneLibrary's new rating as given");
         }
     }
