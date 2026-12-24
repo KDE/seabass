@@ -31,6 +31,7 @@
 #include "application/path_key.hpp"
 #include "domain/track.hpp"
 #include "domain/beat_grid.hpp"
+#include "domain/matching_policy.hpp"
 #include "gui/cue_variants.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/edit/write_places.hpp"
@@ -788,6 +789,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_loadedAs = {{format, libraryPath, sourceId}};
     takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath, bpm, key);
     m_cueShiftMs = 0.0;
+    m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
     m_cues = cues;
 
@@ -907,6 +909,7 @@ void PlaybackController::placeOnTimeline(const QVariantList &cues)
         m_currentFilePath.toStdString(), m_currentFormat == QLatin1String("rekordbox")
             ? infrastructure::audio::GridTimeline::Rekordbox : infrastructure::audio::GridTimeline::Engine);
     m_cueShiftMs = shift.cuesMs;
+    m_cueShiftFrom = CueShiftFrom{domain::MatchingPolicy::correctMp3CueTiming(), shift.known};
     m_beatShiftMs = shift.beatsMs;
     m_cues = shiftedCues(cues, m_cueShiftMs);
     // No library path, no analysis to read: a stored backup row plays
@@ -1094,6 +1097,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_musicKey.clear();
     m_cues.clear();
     m_cueShiftMs = 0.0;
+    m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
     m_hasTrack = true;
 
@@ -1550,6 +1554,29 @@ double PlaybackController::positionOnCueTimeline(const QString &format, const QS
     return std::max(0.0, positionMs
                              - infrastructure::audio::cueToGridShiftMs(filePath.toStdString(),
                                                                        infrastructure::audio::GridTimeline::Engine));
+}
+
+QVariant PlaybackController::cuePositionAt(double playerMs) const
+{
+    if (!m_cueShiftFrom || !std::isfinite(playerMs)) {
+        return {};
+    }
+    double shiftMs = m_cueShiftMs;
+    bool known = m_cueShiftFrom->known;
+    // The setting changed while the track is loaded: the save goes by it as
+    // it is now.
+    if (m_cueShiftFrom->corrected != domain::MatchingPolicy::correctMp3CueTiming()) {
+        const auto shift = infrastructure::audio::playbackShiftFor(m_currentFilePath.toStdString(),
+                                                                   infrastructure::audio::GridTimeline::Rekordbox);
+        shiftMs = shift.cuesMs;
+        known = shift.known;
+    }
+    if (!known) {
+        return {};
+    }
+    // Whole, as DeviceLibrary keeps it, so that every library is given the
+    // same place.
+    return std::max(0.0, std::round(playerMs - shiftMs));
 }
 
 void PlaybackController::releaseDetailWaveform()
@@ -2116,6 +2143,7 @@ void PlaybackController::stop()
     dropDetailWaveform();
     m_cues.clear();
     m_cueShiftMs = 0.0;
+    m_cueShiftFrom.reset();
     m_beatShiftMs = 0.0;
     emit loadedAnalysisChanged();
     emit trackChanged();

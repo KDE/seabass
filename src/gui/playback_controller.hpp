@@ -421,6 +421,20 @@ public:
     // the click was (#123). Unchanged for anything but an Engine MP3.
     Q_INVOKABLE double positionOnCueTimeline(const QString &format, const QString &filePath,
                                              double positionMs) const;
+    // Where a cue set at `playerMs` of the loaded track goes: that place on
+    // rekordbox's timeline, where the write side holds every cue
+    // (PadEdit::positionMs), whichever library the track plays from. A whole
+    // millisecond, never below 0.
+    //
+    // Undefined when it is not known, and then no cue may be set: the start
+    // of the MP3 could not be read, the track is still being loaded, no
+    // library lists what plays (loadFile()), or nothing does. With the
+    // correction of MP3s switched off in Preferences the place is the
+    // player's own, and so always known.
+    //
+    // Not positionOnCueTimeline(), whose view has a rekordbox track's cues
+    // unmoved: the player moves those too.
+    Q_INVOKABLE QVariant cuePositionAt(double playerMs) const;
 
     // The list the player walks: next(), previous(), and on to the next
     // track by itself when one ends. It is a track list model -- any
@@ -571,6 +585,14 @@ private:
     // times below. 0 for anything but an MP3 with a readable lead-in.
     QVariantList m_cues;
     double m_cueShiftMs = 0.0;
+    // How placeOnTimeline() came to that shift; nothing until it has. For
+    // cuePositionAt().
+    struct CueShiftFrom
+    {
+        bool corrected;  // MatchingPolicy::correctMp3CueTiming() then
+        bool known;      // PlaybackShift::known
+    };
+    std::optional<CueShiftFrom> m_cueShiftFrom;
     QPointer<QAbstractItemModel> m_queue;
     bool m_desktopMediaControls = false;
     bool m_libraryBusy = false;

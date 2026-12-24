@@ -226,13 +226,17 @@ std::optional<int> sampleRateOfTrack(const std::string &filePath)
 
 PlaybackShift playbackShiftFor(const std::optional<domain::Mp3LeadIn> &leadIn, bool correct, GridTimeline grid)
 {
-    if (!correct || !leadIn) {
-        return {};
+    PlaybackShift shift;
+    if (!correct) {
+        return shift;
+    }
+    if (!leadIn) {
+        shift.known = false;
+        return shift;
     }
     // rekordbox minus Engine: taking it off a rekordbox position gives
     // the Engine one, which is where the player hears that instant.
     const double toPlayback = -domain::engineToRekordboxOffsetMs(*leadIn);
-    PlaybackShift shift;
     shift.cuesMs = toPlayback;
     shift.beatsMs = grid == GridTimeline::Rekordbox ? toPlayback : 0.0;
     return shift;

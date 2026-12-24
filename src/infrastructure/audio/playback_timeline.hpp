@@ -58,11 +58,14 @@ struct PlaybackShift
     double cuesMs = 0.0;
     // Added to every beat time.
     double beatsMs = 0.0;
+    // False for an MP3 whose lead-in could not be read: the 0s are then no
+    // answer, good enough to play by, not to write a cue by.
+    bool known = true;
 };
 
-// From a lead-in already read: 0/0 for a file without one, or while the
-// correction is off (MatchingPolicy::correctMp3CueTiming), when the
-// positions are left exactly as the libraries hold them.
+// From a lead-in already read: 0/0 for an MP3 whose lead-in could not be
+// read, or while the correction is off (MatchingPolicy::correctMp3CueTiming),
+// when the positions are left exactly as the libraries hold them.
 PlaybackShift playbackShiftFor(const std::optional<domain::Mp3LeadIn> &leadIn, bool correct, GridTimeline grid);
 
 // Reads the lead-in of `filePath` (nothing is read for a file that is not
