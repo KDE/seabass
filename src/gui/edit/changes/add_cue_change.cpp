@@ -173,6 +173,8 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     if (engineSession && engineSession->usesScratch()) {
         infrastructure::engine::LibdjinteropEngineReader reader(engineSession->writeRoot());
         reader.setAudioRoot(engineSession->realRoot());
+        // At the rate the writer below puts them back at (#433).
+        useSaveRates(ctx, reader, engineSession->realRoot());
         if (auto row = reader.readTrack(m_sourceId.toStdString())) {
             tracks.push_back(std::move(*row));
         }
