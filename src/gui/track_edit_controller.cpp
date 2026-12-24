@@ -545,12 +545,33 @@ void TrackEditController::stageLeftAloneAgain()
     const QStringList notes = m_session->lastSummary().value(QStringLiteral("notes")).toString().split(QLatin1Char('\n'));
     QStringList replaced;
     QStringList said;
+    QStringList settledNotes;
+    QStringList settled;
     for (const auto &[id, edit] : leftAlone) {
         const TrackRows rows = m_index.rowsFor(edit.file.toStdString());
         const TrackField field = edit.value.field;
         // Gone from the stick, or no longer to be written there: the
         // save's own note stands.
-        if (!rows.refusal().empty() || heldEverywhere(edit.value, rows)
+        if (!rows.refusal().empty()) {
+            continue;
+        }
+        const QString what = field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
+        const QString start = edit.name + QStringLiteral(" was left alone: ");
+        const QString advice = chooseAnewAdvice();
+        const auto note = std::find_if(notes.begin(), notes.end(), [&](const QString &line) {
+            return line.startsWith(start) && line.endsWith(advice) && line.contains(QStringLiteral("its ") + what);
+        });
+        const QString noted = note != notes.end() ? *note : QString();
+        // Not staged again: why, instead of that note.
+        const auto settle = [&](const QString &line) {
+            settledNotes << noted;
+            settled << line;
+        };
+        if (field == TrackField::Rating && !rows.oneLibrary.ratingsReadable) {
+            settle(unreadableRatingNote(edit.name));
+            continue;
+        }
+        if (heldEverywhere(edit.value, rows)
             || (field == TrackField::Comment && !commentLimitRefusal(edit.value.text, m_index.limitFor(rows)).empty())) {
             continue;
         }
@@ -562,24 +583,19 @@ void TrackEditController::stageLeftAloneAgain()
         m_staged[id] = edit.value;
         m_files[id] = edit.file;
         m_stagedAgain[id] = stickNowText(field, rows);
-        const QString what = field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
-        const QString start = edit.name + QStringLiteral(" was left alone: ");
-        const QString advice = chooseAnewAdvice();
-        const auto note = std::find_if(notes.begin(), notes.end(), [&](const QString &line) {
-            return line.startsWith(start) && line.endsWith(advice) && line.contains(QStringLiteral("its ") + what);
-        });
-        const QString why = note != notes.end()
-            ? note->chopped(advice.size())
+        const QString why = !noted.isEmpty()
+            ? noted.chopped(advice.size())
             : start + QStringLiteral("its ") + what + QStringLiteral(" changed on the stick after you chose this. ");
-        replaced << (note != notes.end() ? *note : QString());
+        replaced << noted;
         said << why + bothValuesText(edit.value, rows);
     }
-    if (said.isEmpty()) {
-        return;
+    if (!said.isEmpty()) {
+        ++m_pendingRevision;
+        emit pendingChanged();
     }
-    ++m_pendingRevision;
-    emit pendingChanged();
-    emit stagedAgain(replaced, said);
+    if (!said.isEmpty() || !settled.isEmpty()) {
+        emit stagedAgain(replaced + settledNotes, said + settled);
+    }
 }
 
 void TrackEditController::forgetAll()

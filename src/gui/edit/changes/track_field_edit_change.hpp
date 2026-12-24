@@ -73,6 +73,9 @@ struct CatalogRows
     std::vector<std::string> comments;
     // Each listed row's rating in stars, nullopt for none, the same way.
     std::vector<std::optional<int>> ratings;
+    // False when a listed row stores a rating Seabass cannot read (text, or
+    // above 5 stars), which `ratings` has as none (#425).
+    bool ratingsReadable = true;
 };
 
 // The file's rows in each catalog of the stick.
@@ -140,6 +143,11 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
 // The same for one file, reading the stick (buildStickPathIndex).
 TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, const std::string &filePath);
 
+// What a user is told of the track `name` when OneLibrary holds a rating
+// for it that Seabass cannot read: it is not known what an edit would
+// replace, so the edit is left alone (#425).
+QString unreadableRatingNote(const QString &name);
+
 // The change's id for `field` of the file at `filePath`: one per field and
 // track, so staging the same field again replaces the earlier value.
 QString trackFieldChangeId(TrackField field, const std::string &filePath);
@@ -204,9 +212,12 @@ private:
     bool m_wroteRekordboxSide = false;
     // What beforeSave() found (#424): 0 nothing in the way, 1 the field
     // changed on the stick since staging, 2 it could not be read again, 3 a
-    // library no longer lists the file, or not by one spelling (#425).
+    // library no longer lists the file, or not by one spelling (#425), 4
+    // the field cannot be written over what the stick has: m_listingNote
+    // says why.
     int m_sinceStaged = 0;
-    // What the summary says when a library lists the file differently.
+    // What the summary says when a library lists the file differently, or
+    // for 4 above.
     QString m_listingNote;
     // OneLibrary's rows for the file as beforeSave() read them, when it
     // could: apply() checks an unlisted file against them rather than

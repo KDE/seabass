@@ -193,6 +193,9 @@ struct OneLibraryContentRow
     std::string comment;
     // Its stars by annotations()' rule: nullopt for none.
     std::optional<int> rating;
+    // False for a stored rating that is no number of stars from 0 to 5: the
+    // rule above reads it as none, but it is not known to be none (#425).
+    bool ratingReadable = true;
 };
 std::vector<OneLibraryContentRow> oneLibraryContentRows(const std::string &pioneerRoot);
 

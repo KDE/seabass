@@ -295,10 +295,11 @@ struct IndexedCatalog
     std::vector<std::pair<std::int64_t, std::string>> rows;
     std::vector<std::string> comments;
     std::vector<std::optional<int>> ratings;
+    std::vector<bool> ratingsReadable;
     std::unordered_map<std::string, std::vector<std::size_t>> byKey;
 
     void add(std::int64_t id, const std::string &stored, const std::function<std::string(const std::string &)> &join,
-             const std::string &comment, std::optional<int> rating)
+             const std::string &comment, std::optional<int> rating, bool ratingReadable = true)
     {
         if (stored.empty()) {
             return;
@@ -307,6 +308,7 @@ struct IndexedCatalog
         rows.emplace_back(id, stored);
         comments.push_back(comment);
         ratings.push_back(rating);
+        ratingsReadable.push_back(ratingReadable);
     }
 
     CatalogRows find(const std::string &wanted) const
@@ -326,6 +328,7 @@ struct IndexedCatalog
             out.ids.push_back(rows[i].first);
             out.comments.push_back(comments[i]);
             out.ratings.push_back(ratings[i]);
+            out.ratingsReadable = out.ratingsReadable && ratingsReadable[i];
             out.spelling = rows[i].second;
         }
         if (spellings.size() > 1) {
@@ -392,7 +395,7 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
         reading("OneLibrary database", [&] {
             data.oneLibrary.present = true;
             for (const auto &row : infrastructure::onelibrary::oneLibraryContentRows(pioneer)) {
-                data.oneLibrary.add(row.id, row.path, join, row.comment, row.rating);
+                data.oneLibrary.add(row.id, row.path, join, row.comment, row.rating, row.ratingReadable);
             }
         });
     }
@@ -453,6 +456,13 @@ CommentLimit StickPathIndex::limitFor(const TrackRows &rows) const
 TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, const std::string &filePath)
 {
     return buildStickPathIndex(pioneerRoot, enginePath).rowsFor(filePath);
+}
+
+QString unreadableRatingNote(const QString &name)
+{
+    return name
+        + QStringLiteral(" was left alone: OneLibrary holds a rating for it that Seabass cannot read. ")
+        + chooseAnewAdvice();
 }
 
 QString trackFieldChangeId(TrackField field, const std::string &filePath)
@@ -724,6 +734,14 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
                                 .arg(subject(), formatLabel(at.format), fieldName(field), chooseAnewAdvice());
             return;
         }
+    }
+    // Not known to be "no rating", so not taken for the value chosen
+    // against, nor for a change that could be shown beside it. One that was
+    // already there when the edit was made is what the user rated over.
+    if (field == TrackField::Rating && !now.oneLibrary.ratingsReadable && m_rows.oneLibrary.ratingsReadable) {
+        m_sinceStaged = 4;
+        m_listingNote = unreadableRatingNote(subject());
+        return;
     }
     if (!sameSinceStaged(m_rows.rekordbox, now.rekordbox, field, m_value)
         || !sameSinceStaged(m_rows.oneLibrary, now.oneLibrary, field, m_value)

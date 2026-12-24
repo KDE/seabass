@@ -158,7 +158,8 @@ signals:
     // Edits a save left alone were staged again, all of them at once. For
     // each, at the same place in both lists: the line the save's summary
     // has for it (empty when it has none), and what is true now, with the
-    // stick's value and the user's.
+    // stick's value and the user's. After them, in the same way, those not
+    // staged again for a reason the summary could not know.
     void stagedAgain(const QStringList &notes, const QStringList &said);
     // A save wrote at least one of these edits, or found the stick holding
     // something else: the page should rescan.

@@ -230,8 +230,8 @@ Page {
             const shown = rest.slice(0, 3);
             if (rest.length > shown.length) {
                 const more = rest.length - shown.length;
-                shown.push(more + (more === 1 ? " more is staged again. Its" : " more are staged again. Their")
-                           + " track details show what the stick has now.");
+                shown.push(more + (more === 1 ? " more was left alone. Its" : " more were left alone. Their")
+                           + " track details show what the stick has now, and what is staged again.");
             }
             if (shown.length > 0) {
                 savedToast.show(shown.join("\n"));
