@@ -544,6 +544,8 @@ void padIs(const Stick &stick, int pad, std::optional<double> ms, std::optional<
         const auto in = legacy.find(static_cast<std::uint32_t>(pad));
         check(same(in == legacy.end() ? std::nullopt : std::optional<double>(in->second), ms, 0.51),
               what + ": and the list older players read");
+        // Its own files, where OneLibrary has others.
+        check(same(at(held.rekordbox.older), ms, 0.51), what + ": as the edit reads it " + said(at(held.rekordbox.older)));
     }
     if (stick.has.oneLibrary) {
         check(same(at(held.oneLibrary.newer), ms, 0.51), what + ": OneLibrary has " + said(at(held.oneLibrary.newer)));
