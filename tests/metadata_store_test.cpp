@@ -2474,5 +2474,66 @@ int main()
         std::cout << "case 40 (cues kept while the stick's are unread keep their age) OK\n";
     }
 
+    // ---- case 41: a store that can only be read, from before a table ------
+    //
+    // As 1.0 wrote it: none of the tables added since. It opens to be read,
+    // without what they would hold, and no byte of it changes. Read-only by its
+    // own header (byte 18, the write version: SQLite writes to none above 2).
+    {
+        const fs::path readDb = root / "read-only" / "metadata.db";
+        Track track = sampleTrack(stick, "Contents/Kalte Nacht/Lesbar.mp3", "Lesbar");
+        track.cues = {hotCue(1, 2500.0)};
+        track.rating = 4;
+        {
+            MetadataStore metadata(readDb);
+            store(metadata, {track}, sourceFor(stick));
+        }
+        rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE kept_cue_dates;"
+                        "DROP TABLE analysis_parts; DROP TABLE analyses; DROP TABLE cue_origins;"
+                        "DROP TABLE cue_origins_newer_named; DROP TABLE beat_grid_tables_version;");
+        const auto bytes = [&] {
+            std::ifstream in(readDb, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        std::string before = bytes();
+        before[18] = 3;
+        writeFile(readDb, before);
+        {
+            MetadataStore metadata(readDb);
+            const auto stored = metadata.readAll();
+            assert(stored.size() == 1 && stored[0].cues.size() == 1 && stored[0].rating == 4);
+            assert(stored[0].engineCues.empty() && !stored[0].datCues);
+            Track bare = track;
+            bare.cues.clear();
+            const auto restore = seabass::domain::planMetadataRestore({bare}, stored, CatalogMid);
+            assert(restore.size() == 1 && restore[0].cuesOffered && "Restore Metadata has the backup to offer");
+            bool refused = false;
+            try {
+                track.comment = "new";
+                store(metadata, {track}, sourceFor(stick, "RV2", CatalogNew));
+            } catch (const std::runtime_error &) {
+                refused = true;
+            }
+            assert(refused && "a backup into it says so, and is not half made");
+        }
+        assert(bytes() == before);
+
+        // Another reason than read-only is not passed over: here an index has
+        // the name the table needs.
+        const fs::path takenDb = root / "name-taken" / "metadata.db";
+        {
+            MetadataStore metadata(takenDb);
+        }
+        rawExec(takenDb, "DROP TABLE kept_cue_dates; CREATE INDEX kept_cue_dates ON tracks(title);");
+        bool threw = false;
+        try {
+            MetadataStore metadata(takenDb);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        assert(threw);
+        std::cout << "case 41 (a read-only store without the newer tables opens to be read) OK\n";
+    }
+
     return 0;
 }

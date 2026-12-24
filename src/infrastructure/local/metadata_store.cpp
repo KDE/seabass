@@ -168,6 +168,32 @@ void exec(sqlite3 *db, const char *sql)
     local::exec(db, sql, Context);
 }
 
+// Adds the tables that came without a schema version of their own, a
+// statement at a time (none has a ';' inside). A store that cannot be written
+// still opens, to be read: a table it lacks is then an empty one of this
+// connection only, so every reader finds nothing kept. Any other failure (a
+// full disk, a damaged file) throws. Returns whether the store was read-only.
+bool addTables(sqlite3 *db, const std::string &sql)
+{
+    bool readOnly = false;
+    std::size_t end = 0;
+    for (std::size_t at = 0; (end = sql.find(';', at)) != std::string::npos; at = end + 1) {
+        std::string one = sql.substr(at, end + 1 - at);
+        try {
+            exec(db, one.c_str());
+        } catch (const std::runtime_error &) {
+            if ((sqlite3_errcode(db) & 0xff) != SQLITE_READONLY) {
+                throw;
+            }
+            readOnly = true;
+            if (const auto create = one.find("CREATE TABLE"); create != std::string::npos) {
+                exec(db, one.insert(create + 7, "TEMP ").c_str());
+            }
+        }
+    }
+    return readOnly;
+}
+
 // How a track is spelled for display once it is off the stick.
 //
 // Stick-relative, because an absolute path is a claim about a mount
@@ -720,7 +746,7 @@ void MetadataStore::openAndMigrate()
     // Track::engineCues, with no version of its own: 1.0 moves a database of
     // a newer version aside, and the DJ's backup with it. It leaves this
     // table alone.
-    exec(m_db, R"sql(
+    bool readOnly = addTables(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS engine_cues (
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
             kind TEXT NOT NULL,
@@ -740,7 +766,7 @@ void MetadataStore::openAndMigrate()
     // to the cues stored beside it: a build that does not know these
     // tables (a 1.0.x sharing the store) can write other cues and leave
     // the list, which is then no longer theirs and is not read.
-    exec(m_db, R"sql(
+    readOnly |= addTables(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS dat_cue_lists (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
             analysis_file TEXT NOT NULL,
@@ -762,7 +788,7 @@ void MetadataStore::openAndMigrate()
     // Holds only while the row still has the authored_at it was written
     // beside: a build that does not know this table can change the row, and
     // authored_at speaks for the cues again. Dates in seconds.
-    exec(m_db, R"sql(
+    readOnly |= addTables(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS kept_cue_dates (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
             authored_at TEXT NOT NULL,
@@ -787,7 +813,7 @@ void MetadataStore::openAndMigrate()
     // Tables of a newer version are a newer Seabass's: left exactly as they
     // are, and this build neither backs up nor restores beat grids and
     // waveforms with them (analysisTablesFromNewerBuild()).
-    exec(m_db, "CREATE TABLE IF NOT EXISTS beat_grid_tables_version (version INTEGER NOT NULL);");
+    readOnly |= addTables(m_db, "CREATE TABLE IF NOT EXISTS beat_grid_tables_version (version INTEGER NOT NULL);");
     const auto analysisTablesVersion = [&]() {
         Stmt v(m_db, "SELECT version FROM beat_grid_tables_version");
         return v.step() ? v.columnInt(0) : 0;
@@ -853,11 +879,11 @@ void MetadataStore::openAndMigrate()
         // meets the same content again or a cut (of three records or more)
         // works them out; stick whose record it is (stickKeyOf(); ''
         // in one of version 1) and stick_label that stick's name then.
-        exec(m_db, AnalysesTable);
-        exec(m_db, AnalysisPartsTable);
-        exec(m_db, CueOriginsTable);
-        exec(m_db, "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);");
-        exec(m_db, "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);");
+        for (const char *sql : {AnalysesTable, AnalysisPartsTable, CueOriginsTable,
+                                "CREATE INDEX IF NOT EXISTS analyses_by_track ON analyses(track_id, library, seen_order);",
+                                "CREATE INDEX IF NOT EXISTS analysis_parts_by_sha ON analysis_parts(sha);"}) {
+            readOnly |= addTables(m_db, sql);
+        }
     }
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_match_key ON tracks(match_key);");
     exec(m_db, "CREATE INDEX IF NOT EXISTS tracks_by_fallback_key ON tracks(fallback_key);");
@@ -927,6 +953,11 @@ void MetadataStore::openAndMigrate()
         }
     } catch (const std::exception &e) {
         std::cerr << "metadata store: left the match keys as they are (" << e.what() << ")\n";
+    }
+    // Nor written later on this connection, should the store become writable:
+    // what goes into its own tables would be gone with it.
+    if (readOnly) {
+        exec(m_db, "PRAGMA query_only = ON;");
     }
     closeOnThrow.armed = false;
 }
