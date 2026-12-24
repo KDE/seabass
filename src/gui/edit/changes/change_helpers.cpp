@@ -702,6 +702,11 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         writer.setUnmadeReadBackHandler([&ctx](const std::string &detail) {
             ctx.noteOneLibraryWrittenUnchecked(QString::fromStdString(detail));
         });
+        // A cue that went while a hot cue bank list held it (#452): the
+        // save says so in its summary, as above.
+        writer.setBankLinkDroppedHandler([&ctx](const std::string &detail) {
+            ctx.noteOneLibraryBankLinkDropped(QString::fromStdString(detail));
+        });
         // So a rolled-back save folds THIS database, whatever the change
         // that failed happened to touch.
         ctx.noteWalDatabase(

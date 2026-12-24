@@ -381,6 +381,19 @@ public:
         m_unmadeReadBackHandler = std::move(handler);
     }
 
+    // A cue write keeps the cue_id of every cue it writes over in place,
+    // and so the hot cue bank lists holding it (#452). A cue that goes
+    // while a bank list holds it takes its links along, and that is said:
+    // recorded here, one line per cue ("pad B at 1:07.751 left 1 hot cue
+    // bank link(s)", and on std::cerr with its content_id), once the write
+    // committed.
+    const std::vector<std::string> &droppedBankLinks() const { return m_droppedBankLinks; }
+    // Called with each as it happens, so a save can say so in its summary.
+    void setBankLinkDroppedHandler(std::function<void(const std::string &detail)> handler)
+    {
+        m_bankLinkDroppedHandler = std::move(handler);
+    }
+
     // The analysis files' cue names, as RekordboxCueWriter::
     // setWritesCueNames() says; the cue table always takes the names.
     void setWritesCueNames(bool on) { m_writesCueNames = on; }
@@ -923,6 +936,7 @@ private:
         }
     }
     void noteUnmadeReadBack(const std::string &detail);
+    void noteBankLinkDropped(const std::string &detail);
 
     // writeCuesForPath() and writeCuesForContents(): the analysis files
     // the rows name, then the cue table. `what` names the rows in a
@@ -1008,6 +1022,8 @@ private:
     // post-commit read-back that could not be made, in order.
     std::vector<std::string> m_unmadeReadBacks;
     std::function<void(const std::string &detail)> m_unmadeReadBackHandler;
+    std::vector<std::string> m_droppedBankLinks;
+    std::function<void(const std::string &detail)> m_bankLinkDroppedHandler;
 };
 
 // The playlist tree as OneLibraryCueWriter::playlistTree() gives it, read

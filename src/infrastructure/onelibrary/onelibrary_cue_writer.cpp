@@ -364,6 +364,88 @@ std::vector<int64_t> carriedColours(const std::vector<StoredCue> &before,
     return colours;
 }
 
+// One cue table row as it was before a rewrite, for keeping its cue_id
+// (#452): the hot cue bank lists name a cue by its cue_id, so a cue row
+// deleted and inserted again leaves every bank it was in.
+struct StoredCueRow
+{
+    int64_t cueId = 0;
+    int64_t kind = 0;
+    int64_t inUsec = 0;
+};
+
+// The row of `before` each cue of `written` (slot, position) is written
+// over, keeping its cue_id; nothing for a cue written as a new row. Each
+// row is taken once, in this order:
+// - a row with the same slot and position;
+// - a hot cue: the row its slot had, when exactly one row held that slot
+//   and no cue took it by position;
+// - a memory cue, when there are as many memory cues as before: the
+//   memory cues matching no row by position, old and new, are paired in
+//   order of position.
+// The rules carriedColours() pairs by, each row taken once; only slot and
+// position pair cues here, a colour never decides it.
+std::vector<std::optional<size_t>> rowsKept(const std::vector<StoredCueRow> &before,
+                                            const std::vector<std::pair<int64_t, int64_t>> &written)
+{
+    std::vector<std::optional<size_t>> kept(written.size());
+    std::vector<bool> taken(before.size(), false);
+    for (size_t i = 0; i < written.size(); ++i) {
+        for (size_t j = 0; j < before.size(); ++j) {
+            if (!taken[j] && before[j].kind == written[i].first && before[j].inUsec == written[i].second) {
+                kept[i] = j;
+                taken[j] = true;
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < written.size(); ++i) {
+        if (kept[i] || written[i].first == 0) {
+            continue;
+        }
+        std::optional<size_t> slot;
+        size_t inSlot = 0;
+        for (size_t j = 0; j < before.size(); ++j) {
+            if (before[j].kind == written[i].first) {
+                slot = j;
+                ++inSlot;
+            }
+        }
+        if (inSlot == 1 && !taken[*slot]) {
+            kept[i] = slot;
+            taken[*slot] = true;
+        }
+    }
+    size_t memoryBefore = 0;
+    size_t memoryAfter = 0;
+    std::vector<std::pair<int64_t, size_t>> oldFree;  // position, index into before
+    std::vector<std::pair<int64_t, size_t>> newFree;  // position, index into written
+    for (size_t j = 0; j < before.size(); ++j) {
+        if (before[j].kind == 0) {
+            ++memoryBefore;
+            if (!taken[j]) {
+                oldFree.emplace_back(before[j].inUsec, j);
+            }
+        }
+    }
+    for (size_t i = 0; i < written.size(); ++i) {
+        if (written[i].first == 0) {
+            ++memoryAfter;
+            if (!kept[i]) {
+                newFree.emplace_back(written[i].second, i);
+            }
+        }
+    }
+    if (memoryBefore == memoryAfter && oldFree.size() == newFree.size()) {
+        std::stable_sort(oldFree.begin(), oldFree.end());
+        std::stable_sort(newFree.begin(), newFree.end());
+        for (size_t k = 0; k < newFree.size(); ++k) {
+            kept[newFree[k].second] = oldFree[k].second;
+        }
+    }
+    return kept;
+}
+
 }  // namespace
 
 namespace
@@ -612,6 +694,14 @@ SqlCipherDb &OneLibraryCueWriter::readBackConnection()
         throwReadBackOutcome(e);
     } catch (const std::exception &e) {
         throw OneLibraryReadBackNotMade(std::string("onelibrary: the read-back could not be made: ") + e.what());
+    }
+}
+
+void OneLibraryCueWriter::noteBankLinkDropped(const std::string &detail)
+{
+    m_droppedBankLinks.push_back(detail);
+    if (m_bankLinkDroppedHandler) {
+        m_bankLinkDroppedHandler(detail);
     }
 }
 
@@ -1029,26 +1119,59 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
         std::sort(table.begin(), table.end());
     }
 
+    // Each row's cues written over in place, keeping their cue_ids and so
+    // their hot cue bank links (#452): the cue_id each written cue keeps,
+    // if any, and the rows no written cue takes, which go with
+    // their bank links. How many bank links each row has, for the
+    // read-back and to say which links went.
+    struct RowPlan
+    {
+        std::vector<std::optional<int64_t>> keptCueId;  // per written cue, nothing for a new row
+        std::vector<int64_t> droppedCueIds;      // rows no written cue takes
+        std::map<int64_t, int64_t> bankLinks;    // cue_id -> links before
+        std::map<int64_t, std::string> placeOf;  // dropped cue_id -> "pad B at 1:07.751"
+    };
+    std::map<int64_t, RowPlan> plans;
+    for (int64_t contentId : contentIds) {
+        std::vector<StoredCueRow> rows;
+        {
+            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec FROM cue WHERE content_id = ? ORDER BY cue_id");
+            select.bindInt64(1, contentId);
+            while (select.step()) {
+                rows.push_back({select.columnInt64(0), select.columnInt64(1), select.columnInt64(2)});
+            }
+        }
+        const std::vector<std::optional<size_t>> kept = rowsKept(rows, slotsAndPositions);
+        RowPlan &plan = plans[contentId];
+        std::vector<bool> taken(rows.size(), false);
+        for (const auto &row : kept) {
+            plan.keptCueId.push_back(row ? std::optional<int64_t>(rows[*row].cueId) : std::nullopt);
+            if (row) {
+                taken[*row] = true;
+            }
+        }
+        for (size_t j = 0; j < rows.size(); ++j) {
+            if (!taken[j]) {
+                plan.droppedCueIds.push_back(rows[j].cueId);
+            }
+            SqlCipherStatement links(db, "SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?");
+            links.bindInt64(1, rows[j].cueId);
+            links.step();
+            plan.bankLinks[rows[j].cueId] = links.columnInt64(0);
+        }
+        for (const domain::CueTableEntry &entry : readCueTable(db, contentId)) {
+            if (std::find(plan.droppedCueIds.begin(), plan.droppedCueIds.end(), entry.cueId) != plan.droppedCueIds.end()) {
+                plan.placeOf[entry.cueId] = entry.understood() ? domain::describeCuePlaces({entry.cue})
+                                                               : "a cue of kind " + std::to_string(entry.kind);
+            }
+        }
+    }
+
     db.exec("BEGIN IMMEDIATE;");
     try {
         for (int64_t contentId : contentIds) {
             const std::vector<int64_t> &colourOf = coloursByContentId[contentId];
-            {
-                // Must run before the DELETE FROM cue below. It looks
-                // up cue_ids by content_id via a subquery against the
-                // still-present cue rows; deleting cue first would leave
-                // this a silent no-op and orphan hotCueBankList_cue rows.
-                SqlCipherStatement delBank(db,
-                                            "DELETE FROM hotCueBankList_cue WHERE cue_id IN "
-                                            "(SELECT cue_id FROM cue WHERE content_id = ?)");
-                delBank.bindInt64(1, contentId);
-                delBank.run();
-            }
-            {
-                SqlCipherStatement del(db, "DELETE FROM cue WHERE content_id = ?");
-                del.bindInt64(1, contentId);
-                del.run();
-            }
+            const RowPlan &plan = plans[contentId];
             for (size_t index = 0; index < cues.size(); ++index) {
                     const CuePoint &cue = cues[index];
                     // kind: 0 for a memory cue, otherwise the hot cue slot
@@ -1068,9 +1191,17 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     // point has out == in, matching export.pdb's convention.
                     const int64_t outUsec = cue.isLoop ? static_cast<int64_t>(cue.loopEndMs * 1000.0) : inUsec;
 
-                    SqlCipherStatement insert(db,
-                                               "INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, "
-                                               "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                    // A cue that keeps its row is written over in place, so
+                    // its cue_id and what names it (the hot cue bank lists)
+                    // stay; any other is a new row. The same columns either
+                    // way, in the same order.
+                    const std::optional<int64_t> keptCueId = plan.keptCueId[index];
+                    SqlCipherStatement insert(
+                        db, keptCueId ? "UPDATE cue SET content_id = ?, kind = ?, colorTableIndex = ?, "
+                                             "cueComment = ?, isActiveLoop = ?, inUsec = ?, outUsec = ? "
+                                             "WHERE cue_id = ?"
+                                           : "INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, "
+                                             "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)");
                     insert.bindInt64(1, contentId);
                     insert.bindInt64(2, kind);
                     // colorTableIndex: no verified RGB/hex to index mapping
@@ -1090,7 +1221,24 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     insert.bindInt64(5, cue.isLoop ? 1 : 0);
                     insert.bindInt64(6, inUsec);
                     insert.bindInt64(7, outUsec);
+                    if (keptCueId) {
+                        insert.bindInt64(8, *keptCueId);
+                    }
                     insert.run();
+            }
+            // The rows no written cue took, after the new rows went in: a
+            // new row then never takes the cue_id of one going here, which
+            // SQLite would hand out again had it gone first.
+            for (int64_t cueId : plan.droppedCueIds) {
+                // The bank links first, while the cue they name is there,
+                // as removeCueRows() does: a link to no cue is an orphan.
+                SqlCipherStatement delBank(db, "DELETE FROM hotCueBankList_cue WHERE cue_id = ?");
+                delBank.bindInt64(1, cueId);
+                delBank.run();
+                SqlCipherStatement del(db, "DELETE FROM cue WHERE cue_id = ? AND content_id = ?");
+                del.bindInt64(1, cueId);
+                del.bindInt64(2, contentId);
+                del.run();
             }
         }
         db.exec("COMMIT;");
@@ -1128,8 +1276,66 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                                           std::to_string(cues.size()) + " cue row(s), found " +
                                           std::to_string(actualCount));
             }
+            // Every cue written over in place is still this row's, at the
+            // place written, with the bank links it had (#452); every row
+            // that went took its links with it.
+            const RowPlan &plan = plans[contentId];
+            for (size_t index = 0; index < cues.size(); ++index) {
+                if (!plan.keptCueId[index]) {
+                    continue;
+                }
+                const int64_t cueId = *plan.keptCueId[index];
+                ReadBackStatement kept(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ? AND content_id = ? "
+                                                 "AND kind = ? AND inUsec = ?), "
+                                                 "(SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?)");
+                kept.bindInt64(1, cueId);
+                kept.bindInt64(2, contentId);
+                kept.bindInt64(3, slotsAndPositions[index].first);
+                kept.bindInt64(4, slotsAndPositions[index].second);
+                kept.bindInt64(5, cueId);
+                kept.step();
+                if (kept.columnInt64(0) != 1) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
+                                             + " is not where it was written");
+                }
+                const auto links = plan.bankLinks.find(cueId);
+                if (kept.columnInt64(1) != (links == plan.bankLinks.end() ? 0 : links->second)) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
+                                             + " lost a hot cue bank link it kept");
+                }
+            }
+            for (int64_t cueId : plan.droppedCueIds) {
+                ReadBackStatement gone(verifyDb, "SELECT (SELECT count(*) FROM cue WHERE cue_id = ?) + "
+                                                  "(SELECT count(*) FROM hotCueBankList_cue WHERE cue_id = ?)");
+                gone.bindInt64(1, cueId);
+                gone.bindInt64(2, cueId);
+                gone.step();
+                if (gone.columnInt64(0) != 0) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, cue " + std::to_string(cueId)
+                                             + " or a bank link to it is still there");
+                }
+            }
         }
     });
+
+    // A cue that went while a hot cue bank list held it left that list
+    // (#452): never in silence. Said once the write committed, whatever
+    // the read-back above could tell, and handed to the save for its
+    // summary (setBankLinkDroppedHandler()).
+    for (int64_t contentId : contentIds) {
+        const RowPlan &plan = plans[contentId];
+        for (int64_t cueId : plan.droppedCueIds) {
+            const auto links = plan.bankLinks.find(cueId);
+            if (links == plan.bankLinks.end() || links->second == 0) {
+                continue;
+            }
+            const auto place = plan.placeOf.find(cueId);
+            const std::string detail = (place == plan.placeOf.end() ? "cue " + std::to_string(cueId) : place->second)
+                + " left " + std::to_string(links->second) + " hot cue bank link(s)";
+            std::cerr << "note: onelibrary: content_id " << contentId << ": " << detail << "\n";
+            noteBankLinkDropped(detail);
+        }
+    }
 
     // Rows written as one name one analysis file, and their tables are
     // copies of it no player reads: one that held other cues than the

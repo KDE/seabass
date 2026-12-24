@@ -748,6 +748,17 @@ public:
         return taken;
     }
 
+    // Hot cue bank links a OneLibrary cue write dropped with the cue they
+    // held (#452), recorded the same way and read by the save loop after
+    // apply() returns, to say so in the summary.
+    void noteOneLibraryBankLinkDropped(const QString &detail) { m_oneLibraryBankLinksDropped << detail; }
+    QStringList takeOneLibraryBankLinksDropped()
+    {
+        QStringList taken;
+        taken.swap(m_oneLibraryBankLinksDropped);
+        return taken;
+    }
+
     // How many of this save's changes write `format` (PendingChange::
     // formatsTouched()), set by the save loop before the first change. A
     // format's write session decides once, for the whole save, whether
@@ -1027,6 +1038,7 @@ private:
     QStringList m_summaryNotes;
     QStringList m_playlistOrderers;
     QStringList m_oneLibraryWrittenUnchecked;
+    QStringList m_oneLibraryBankLinksDropped;
     QStringList m_summaryInfo;
     QStringList m_summaryInfoClauses;
     std::map<std::string, int> m_changesWriting;

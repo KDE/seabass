@@ -6930,6 +6930,18 @@ endif()
     add_test(NAME level_cue_table_change_test COMMAND level_cue_table_change_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 
+    # A OneLibrary cue save keeps each cue's cue_id and so its hot cue bank
+    # links, and says so when a linked cue goes (#452).
+    add_executable(onelibrary_cue_bank_links_test tests/onelibrary_cue_bank_links_test.cpp)
+    target_include_directories(onelibrary_cue_bank_links_test PRIVATE src tests)
+    target_link_libraries(onelibrary_cue_bank_links_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(onelibrary_cue_bank_links_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME onelibrary_cue_bank_links_writer COMMAND onelibrary_cue_bank_links_test writer)
+    add_test(NAME onelibrary_cue_bank_links_save COMMAND onelibrary_cue_bank_links_test save
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+
     add_executable(mirror_failure_fails_the_change_test tests/mirror_failure_fails_the_change_test.cpp)
     target_include_directories(mirror_failure_fails_the_change_test PRIVATE src)
     target_compile_definitions(mirror_failure_fails_the_change_test PRIVATE
