@@ -1926,6 +1926,31 @@ void damagedCueLists(Check &check, const fs::path &fixture)
     need(backUpAgain(stick).isEmpty(), "undamaged, no track is named");
     const auto good = stored();
 
+    // Select All leaves a track whose unread cue list the backup's cues would
+    // replace, and says so (#446). There is one, ticked by hand here.
+    const auto tickAll = [](MetadataRestoreController &page, Problems &wrong) {
+        QStringList said;
+        const auto listening = QObject::connect(&page, &MetadataRestoreController::actionFeedback, &page,
+                                                [&said](const QString &message, bool) { said << message; });
+        page.stageAll();
+        QObject::disconnect(listening);
+        const auto *model = page.proposals();
+        std::vector<int> unread;
+        for (int index = 0; index < model->totalCount(); ++index) {
+            if (model->proposals()[static_cast<std::size_t>(index)].replacesUnreadCues(false)) {
+                unread.push_back(index);
+            }
+        }
+        if (unread.size() != 1 || model->isMetadataStaged(unread.front()) || page.stagedCount() != 0 || said.size() != 1
+            || !said.front().startsWith(QStringLiteral("1 track was left as it is"))) {
+            wrong.push_back("Select All does not leave the one track with an unread cue list: "
+                            + said.join(QStringLiteral(" | ")).toStdString());
+        }
+        for (const int index : unread) {
+            page.stage(model->rowOfSourceIndex(index));
+        }
+    };
+
     enum class EngineHas { AsSynced, OneMoreLoop, OneNewCue };
     bool backupKept = !good.empty();
     for (const auto &[name, engineHas] : std::map<std::string, EngineHas>{{"as-synced", EngineHas::AsSynced},
@@ -1968,7 +1993,7 @@ void damagedCueLists(Check &check, const fs::path &fixture)
             MetadataRestoreController page;
             page.scan(app.pioneer);
             need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
-            page.stageAll();
+            tickAll(page, lost);
             for (const auto &proposal : page.proposals()->proposals()) {
                 std::cout << "  " << restoreSummaryFor(proposal, 1, false).toStdString() << std::endl;
             }
@@ -2004,8 +2029,8 @@ void damagedCueLists(Check &check, const fs::path &fixture)
         MetadataRestoreController page;
         page.scan(app.pioneer);
         need(waitUntil([&] { return !page.busy(); }) && page.hasScanned(), "Restore Metadata reads the stick: " + page.errorMessage().toStdString());
-        page.stageAll();
         Problems lost;
+        tickAll(page, lost);
         bool named = false;
         for (const auto &proposal : page.proposals()->proposals()) {
             const QString text = restoreSummaryFor(proposal, 1, false);
