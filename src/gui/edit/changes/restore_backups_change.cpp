@@ -434,8 +434,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalAfterCutOff(SaveContex
         bool proven = false;
         if (!there) {
             // Absent where the records noted it absent before the save, or
-            // a move of Seabass's took it away; no log is no log.
-            proven = log_ || absentBefore.contains(key);
+            // as the last finished save left it (the old name of a song it
+            // moved, #442), or a move of Seabass's took it away; no log is
+            // no log.
+            proven = log_ || absentBefore.contains(key) || (known && fullySame(*known, path));
             for (const auto &[from, to] : m_writes.moves) {
                 proven = proven || application::normalizedPathKey(from) == key;
             }
