@@ -285,7 +285,7 @@ TestCase {
         console.log("  Remove All takes " + taken + ", leaves " + left);
         compare(taken + left, count, "every row is either taken or left");
         if (taken === 0) {
-            skip("only crowded hot cues on this stick, which Remove All leaves");
+            fail("this stick has no cue at 0:00 Remove All could take; use another stick");
         }
         ctrl.removeAllJunkCues();
         verify(ctrl.statusMessage.length > 0, "staging says what Save will write");
