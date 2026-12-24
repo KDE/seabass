@@ -42,6 +42,7 @@
 #include "gui/sleep_inhibitor.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -64,7 +65,7 @@ namespace fs = std::filesystem;
 namespace
 {
 
-enum class Behavior { Ok, Skip, Fail, Throw, CancelDuringApply };
+enum class Behavior { Ok, Skip, LeaveAlone, LeaveAloneAndCancel, DamagedRow, Fail, Throw, CancelDuringApply };
 
 struct Log
 {
@@ -100,6 +101,13 @@ public:
             break;
         case Behavior::Skip:
             return ChangeOutcome::skip();
+        case Behavior::LeaveAloneAndCancel:
+            const_cast<CancellationToken &>(ctx.cancel()).cancel();
+            return ChangeOutcome::leaveAlone();
+        case Behavior::LeaveAlone:
+            return ChangeOutcome::leaveAlone();
+        case Behavior::DamagedRow:
+            throw seabass::infrastructure::engine::DamagedEngineRowError("row 7: quickCues is damaged");
         case Behavior::Ok:
             break;
         }
@@ -118,8 +126,9 @@ private:
 class UnitPiece : public FakeChange
 {
 public:
-    UnitPiece(QString id, QStringList units, Behavior behavior, Log &log)
-        : FakeChange(std::move(id), behavior, log), m_units(std::move(units))
+    UnitPiece(QString id, QStringList units, Behavior behavior, Log &log,
+              std::function<void(SaveContext &)> extra = {})
+        : FakeChange(std::move(id), behavior, log, std::move(extra)), m_units(std::move(units))
     {
     }
     QStringList unitKeys() const override { return m_units; }
@@ -951,6 +960,106 @@ int main()
         assert(!result.cancelled && "a failed save is not reported as cancelled");
         assert(!result.error.isEmpty() && result.rolledBack && result.appliedIds.isEmpty());
         std::cout << "case 2d (a linked change that fails after a cancel fails the save, not cancels it) OK\n";
+    }
+
+    // 2e. A change left alone wrote nothing, so its unit has not begun: a
+    //     later piece of it that meets a damaged Engine row is skipped with
+    //     the rest of the unit, and the save goes on.
+    {
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<UnitPiece>("t1:rekordbox", QStringList{"t1"}, Behavior::LeaveAlone, log),
+            std::make_shared<UnitPiece>("t1:engine", QStringList{"t1"}, Behavior::DamagedRow, log),
+            std::make_shared<UnitPiece>("t1:onelibrary", QStringList{"t1"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("t2:engine", QStringList{"t2"}, Behavior::Ok, log),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        if (!result.error.isEmpty()) {
+            std::cerr << "case 2e: the save failed: " << result.error.toStdString() << "\n";
+        }
+        assert(result.error.isEmpty() && !result.rolledBack && "a unit left alone so far does not fail the save");
+        assert(log.applied == (QStringList{"t2:engine"}) && "the rest of the save lands");
+        assert(result.damagedRowIds == (QStringList{"t1:engine", "t1:onelibrary"}));
+        assert(result.leftAloneIds == (QStringList{"t1:rekordbox", "t1:engine", "t1:onelibrary"}));
+        assert(std::any_of(result.notes.begin(), result.notes.end(),
+                           [](const QString &note) { return note.contains("row 7: quickCues is damaged"); })
+               && "the damaged row is named");
+        std::cout << "case 2e (a damaged row after a piece left alone skips the unit) OK\n";
+    }
+
+    // 2f. The opposite: a unit that did write something cannot be taken back
+    //     alone, whether another piece of it was left alone or not, and an
+    //     ordinary skip may have written part. The save goes back whole.
+    {
+        const std::vector<std::vector<Behavior>> before = {
+            {Behavior::Ok},
+            {Behavior::Ok, Behavior::LeaveAlone},
+            {Behavior::LeaveAlone, Behavior::Ok},
+            {Behavior::Skip},
+        };
+        for (std::size_t n = 0; n < before.size(); ++n) {
+            Log log;
+            CancellationToken token;
+            SaveContext ctx(token, noProgress, {}, rb, {});
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (const Behavior behavior : before[n]) {
+                changes.push_back(std::make_shared<UnitPiece>(QString("t1:%1").arg(changes.size()), QStringList{"t1"},
+                                                              behavior, log));
+            }
+            changes.push_back(
+                std::make_shared<UnitPiece>("t1:engine", QStringList{"t1"}, Behavior::DamagedRow, log));
+            changes.push_back(std::make_shared<UnitPiece>("t2:engine", QStringList{"t2"}, Behavior::Ok, log));
+            auto result = runSaveLoop(changes, ctx);
+            if (!result.rolledBack) {
+                std::cerr << "case 2f: the save with pieces " << n << " went on\n";
+            }
+            assert(result.rolledBack && result.failedId == "t1:engine" && result.appliedIds.isEmpty());
+            assert(result.error.contains("Other parts of the same change had been written already"));
+            assert(!log.applied.contains("t2:engine"));
+        }
+        std::cout << "case 2f (a damaged row after a piece that was written fails the save) OK\n";
+    }
+
+    // 2g. A cancel that arrives when all of a unit so far was left alone
+    //     stops there: nothing of the unit is on the stick to finish.
+    {
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<UnitPiece>("t1:rekordbox", QStringList{"t1"}, Behavior::LeaveAloneAndCancel, log),
+            std::make_shared<UnitPiece>("t1:engine", QStringList{"t1"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("t2:engine", QStringList{"t2"}, Behavior::Ok, log),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(result.cancelled && !result.rolledBack && result.error.isEmpty());
+        assert(log.applied.isEmpty() && "a unit nothing was written of is not finished");
+        assert(result.appliedIds == (QStringList{"t1:rekordbox"}));
+        std::cout << "case 2g (a cancel does not finish a unit left alone so far) OK\n";
+    }
+
+    // 2h. A piece left alone does not stop its unit: the pieces after it
+    //     are applied, as each looks at its own library.
+    {
+        Log log;
+        bool begunAfterLeftAlone = true;
+        bool begunAfterWritten = false;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<UnitPiece>("t1:rekordbox", QStringList{"t1"}, Behavior::LeaveAlone, log),
+            std::make_shared<UnitPiece>("t1:engine", QStringList{"t1"}, Behavior::Ok, log,
+                                        [&](SaveContext &c) { begunAfterLeftAlone = c.unitBegun(); }),
+            std::make_shared<UnitPiece>("t1:onelibrary", QStringList{"t1"}, Behavior::Ok, log,
+                                        [&](SaveContext &c) { begunAfterWritten = c.unitBegun(); }),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(result.error.isEmpty() && log.applied == (QStringList{"t1:engine", "t1:onelibrary"}));
+        assert(!begunAfterLeftAlone && "a piece left alone does not begin its unit");
+        assert(begunAfterWritten && "one that was written does");
+        std::cout << "case 2h (the unit goes on after a piece left alone, and begins with the first written) OK\n";
     }
 
     // 4b. A cancel while the changes read the stick again (#424) stops the

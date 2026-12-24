@@ -428,6 +428,54 @@ void caseRestoreUnit(const fs::path &fixtures)
     }
 }
 
+// 2c. As 2b, but the track's rekordbox cues changed on the stick since the
+// restore was staged: that part is left alone and writes nothing, so the
+// damaged Engine row skips the track and the rest of the save lands.
+void caseRestoreUnitLeftAloneFirst(const fs::path &fixtures)
+{
+    const std::string what = "case 2c (rekordbox left alone first)";
+    Stick s = freshStick(fixtures, "restore-c");
+    const Track track = mirroredTracks(s.pioneer, 1).front();
+    const std::vector<std::int64_t> rows = engineRowsWithCues(s.mdb);
+    const std::int64_t damagedRow = rows.at(0);
+    const std::int64_t otherRow = rows.at(1);
+    damageQuickCues(s.mdb, damagedRow);
+    const auto pioneerBefore = snapshot(s.pioneer);
+    const std::string damagedBefore = quickCuesOf(s.mdb, damagedRow);
+    const std::string otherBefore = quickCuesOf(s.mdb, otherRow);
+
+    // Staged with one cue more than the stick has.
+    Track staged = track;
+    CuePoint gone;
+    gone.kind = CuePoint::Kind::Hot;
+    gone.hotCueNumber = 8;
+    gone.positionMs = 1357.0;
+    staged.cues.push_back(gone);
+
+    const QString rb = pathToQString(s.pioneer);
+    const QString en = pathToQString(s.engine);
+    const auto rekordbox = restoreOf(QStringLiteral("rekordbox"), rb, track.sourceId, staged);
+    const auto engine = restoreOf(QStringLiteral("engine"), en, std::to_string(damagedRow), track);
+    const auto oneLibrary = restoreOf(QStringLiteral("onelibrary"), rb, "1", track);
+    assert(rekordbox->unitKeys() == engine->unitKeys() && engine->unitKeys() == oneLibrary->unitKeys());
+    const auto outside =
+        std::make_shared<AddCueChange>(QStringLiteral("engine"), en, QString::number(otherRow), 3000.0,
+                                       QStringLiteral("hot"), 8, QStringLiteral("#00FF00"), QStringLiteral("Eight"),
+                                       false, 0.0, QStringLiteral("Other"));
+    const SaveLoopResult result = save(what, {rekordbox, engine, oneLibrary, outside}, rb, en);
+    assert(result.error.isEmpty() && !result.rolledBack && "nothing of the unit was written: the save goes on");
+    assert(result.leftAloneIds == (QStringList{rekordbox->id(), engine->id(), oneLibrary->id()}));
+    assert(result.damagedRowIds == (QStringList{engine->id(), oneLibrary->id()})
+           && "rekordbox's part was left alone for its own reason");
+    assert(notesName(result, {QStringLiteral("quickCues"), QString::number(damagedRow)}));
+    assert(same(pioneerBefore, snapshot(s.pioneer), what) && "rekordbox and Device Library Plus untouched");
+    assert(quickCuesOf(s.mdb, damagedRow) == damagedBefore && "the damaged row untouched");
+    assert(quickCuesOf(s.mdb, otherRow) != otherBefore && "the outside change landed");
+    std::error_code ec;
+    fs::remove_all(s.root, ec);
+    std::cout << what << " OK\n";
+}
+
 // The anonymized Engine paths miss the "../" out of Engine Library that a
 // stick's have, so none of them names the file rekordbox's row does.
 void pointEngineAtTheFiles(const fs::path &mdb)
@@ -706,6 +754,7 @@ int main(int argc, char **argv)
     const fs::path fixtures = seabass::pathFromUtf8(argv[1]);
     caseThreeTracks();
     caseRestoreUnit(fixtures);
+    caseRestoreUnitLeftAloneFirst(fixtures);
     caseCleanup(fixtures);
     caseMoves();
     std::cout << "engine_damaged_blob_save_test: all cases passed\n";
