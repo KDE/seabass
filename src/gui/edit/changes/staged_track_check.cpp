@@ -227,6 +227,25 @@ const infrastructure::rekordbox::PdbRowWriter &pdbAsFound(SaveContext &ctx, cons
         [&] { return std::make_unique<infrastructure::rekordbox::PdbRowWriter>(pdbPath); });
 }
 
+// export.pdb's rating byte by track id, from one walk of its track table
+// for the whole save: trackRating() walks the table again for each row it
+// is asked about (#424). The first row with an id wins, as trackRating()
+// finds it.
+using PdbRatings = std::map<uint32_t, int>;
+
+const PdbRatings &pdbRatingsAsFound(SaveContext &ctx, const std::string &pioneerRoot)
+{
+    const std::string pdbPath = pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
+    return ctx.sharedForWholeSave<PdbRatings>("staged-check:pdb-ratings:" + application::normalizedPathKey(pdbPath),
+                                              [&] {
+                                                  auto ratings = std::make_unique<PdbRatings>();
+                                                  for (const auto &row : pdbAsFound(ctx, pioneerRoot).trackPathRows()) {
+                                                      ratings->emplace(row.id, row.ratingByte);
+                                                  }
+                                                  return ratings;
+                                              });
+}
+
 // One row's rating and comment (only `fields`) in its own catalog now,
 // against `staged`. Engine's row; export.pdb's rating byte for rekordbox
 // (it takes no comment); OneLibrary's row. `catalogPath` is Engine's
@@ -249,13 +268,13 @@ SinceStaged rowAnnotationSinceStaged(SaveContext &ctx, const std::string &catalo
         if (!fields.rating) {
             return SinceStaged::Same;
         }
-        const std::optional<int> byte =
-            pdbAsFound(ctx, catalogPath).trackRating(static_cast<uint32_t>(std::stoul(sourceId)));
-        if (!byte) {
+        const PdbRatings &ratings = pdbRatingsAsFound(ctx, catalogPath);
+        const auto byte = ratings.find(static_cast<uint32_t>(std::stoul(sourceId)));
+        if (byte == ratings.end()) {
             return SinceStaged::Unreadable;
         }
         // The reader's rule: 0 is no stars.
-        const std::optional<int> now = *byte > 0 ? std::optional<int>(*byte) : std::nullopt;
+        const std::optional<int> now = byte->second > 0 ? std::optional<int>(byte->second) : std::nullopt;
         return sinceFrom({.rating = staged->rating != now}, changed);
     }
     if (format == "onelibrary") {
