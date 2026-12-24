@@ -1029,8 +1029,8 @@ std::vector<std::string> oneLibraryValues(const Stick &stick, const std::string 
     return out;
 }
 
-// rekordbox's other ways of saying a cue's place, all filled as no row of the
-// fixture has them: gone with the old place, and another pad's stay.
+// rekordbox's other ways of saying a cue's place, and a beat loop's length, all
+// filled as no row of the fixture has them: gone with the old place, and another pad's stay.
 void placeColumns()
 {
     const Stick stick("place-columns");
@@ -1042,7 +1042,8 @@ void placeColumns()
         "inMpegAbs",                    "outMpegAbs",
         "inDecodingStartFramePosition", "outDecodingStartFramePosition",
         "inFileOffsetInBlock",          "OutFileOffsetInBlock",
-        "inNumberOfSampleInBlock",      "outNumberOfSampleInBlock"};
+        "inNumberOfSampleInBlock",      "outNumberOfSampleInBlock",
+        "beatLoopNumerator",            "beatLoopDenominator"};
     std::string columns;
     for (const std::string &name : names) {
         columns += (columns.empty() ? "" : ", ") + name;
@@ -1064,7 +1065,7 @@ void placeColumns()
         testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO cue (content_id, isActiveLoop, kind, colorTableIndex, inUsec, outUsec, "
                                                         + columns + ") VALUES (" + row + ", 0, " + std::to_string(pad) + ", 0, "
                                                         + usec + ", " + usec + values + ")");
-        check(placesOf(pad) == was[pad], "place columns: all twelve filled for pad " + std::to_string(pad));
+        check(placesOf(pad) == was[pad], "place columns: all fourteen filled for pad " + std::to_string(pad));
     }
     const auto before = stick.contents();
     for (const PadEdit &edit : {move(1, 3000.0), set(1, 1500.0)}) {
