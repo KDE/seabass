@@ -31,6 +31,10 @@
 // 11. Cues of an Engine row whose sample rate nothing tells (#437) are not
 //    stored, and the page names the track; its file back on the stick, they
 //    are, without the stick being taken out; gone again, they stay.
+// 12. Select All leaves the tracks that would replace what another stick may
+//    have brought (#460) and says how many; the others are staged without a word.
+// 13. Whose that is comes from the stick itself: a comment changed again on
+//    the stick it was backed up from is taken, on any other it is left.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -43,6 +47,7 @@
 #include <QSettings>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -1348,6 +1353,98 @@ int main(int argc, char **argv)
                                     "Check that their files are on the stick and play, then back up again. If this note "
                                     "comes back, have your player or Engine DJ analyse the tracks first."),
               "11: two of them, and a damaged one: " + said.toStdString());
+    }
+    // 12.
+    {
+        controller.clearAllStaging();
+        const auto offered = [](const char *title, bool replaces) {
+            domain::MetadataBackupProposal p;
+            p.stickTrack.title = title;
+            p.stickTrack.sourceId = title;
+            p.storedId = title;
+            p.ratingOffered = true;
+            if (replaces) {
+                p.ratingConflict = true;
+                p.replaced.rating = 4;
+                p.replaced.conflict = true;
+            }
+            return p;
+        };
+        QStringList said;
+        const auto feedback = QObject::connect(&controller, &MetadataBackupController::actionFeedback,
+                                               [&](const QString &message, bool isError) {
+                                                   said << (isError ? QStringLiteral("error: ") : QString()) + message;
+                                               });
+        controller.proposals()->setProposals({offered("Eins", false), offered("Zwei", true)});
+        controller.stageAllForAdd();
+        check(controller.stagedAddCount() == 1
+                  && said
+                      == QStringList{QStringLiteral(
+                          "1 track was left as it is: backing it up would replace cues, a rating or a comment in the "
+                          "backup that may come from another stick. Tick it by hand to back it up.")},
+              "12: one left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
+        said.clear();
+        controller.toggleStagedForAdd(1);
+        controller.stageAllForAdd();
+        check(controller.stagedAddCount() == 2 && said.isEmpty(),
+              "12: ticked by hand it stays, and nothing is said: " + said.join(QStringLiteral(" | ")).toStdString());
+        controller.proposals()->setProposals({offered("Eins", true), offered("Zwei", true)});
+        controller.stageAllForAdd();
+        check(controller.stagedAddCount() == 0
+                  && said
+                      == QStringList{QStringLiteral(
+                          "2 tracks were left as they are: backing them up would replace cues, ratings or comments in "
+                          "the backup that may come from another stick. Tick them by hand to back them up.")},
+              "12: both left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
+        QObject::disconnect(feedback);
+        controller.proposals()->clear();
+    }
+
+    // 13. The comment of the first Engine row, each time a minute newer.
+    {
+        const fs::path db = root / "Engine Library" / "Database2" / "m.db";
+        const auto standsIn = [](const char *id) {
+            gui::EditSessionRegistry::setStickIdentityProbeForTesting(
+                [id](const QString &) { return gui::EditSessionRegistry::ProbedIdentity{QString::fromLatin1(id), true}; });
+        };
+        auto at = fs::file_time_type::clock::now();
+        const auto comments = [&](const char *comment) {
+            check(setEngineComment(db, comment), "13: the comment on the stick");
+            at += std::chrono::minutes(1);
+            std::error_code timeEc;
+            fs::last_write_time(db, at, timeEc);
+            check(!timeEc, "13: and its date");
+            run.scan();
+            check(controller.proposalCount() == 1,
+                  std::string("13: offered: ") + comment + " (" + std::to_string(controller.proposalCount()) + ")");
+            controller.stageAllForAdd();
+        };
+        const auto kept = [](const std::string &comment) {
+            const auto rows = local::MetadataStore().readAll();
+            return std::any_of(rows.begin(), rows.end(), [&](const domain::Track &row) { return row.comment == comment; });
+        };
+        run.scan();
+        controller.stageAllForAdd();
+        if (controller.dirty()) {
+            run.save();
+        }
+
+        // What is there was backed up without knowing from which stick.
+        standsIn("stick-460-a");
+        comments("Eins");
+        check(controller.stagedAddCount() == 0, "13: of unknown origin, left");
+        controller.toggleStagedForAdd(0);
+        run.save();
+        check(kept("Eins"), "13: ticked by hand, it is taken");
+        comments("Zwei");
+        check(controller.stagedAddCount() == 1, "13: this stick's own, taken by Select All");
+        run.save();
+        check(kept("Zwei") && !kept("Eins"), "13: and backed up");
+        standsIn("stick-460-b");
+        comments("Drei");
+        check(controller.stagedAddCount() == 0, "13: another stick's, left");
+        controller.clearAllStaging();
+        gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
               << " analyses to keep " << firstScan << " ms, Save keeping them " << firstSave

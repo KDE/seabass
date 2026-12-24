@@ -943,8 +943,13 @@ TestCase {
         console.log("  backup from " + sourceLabel + ": " + backup.tracksSeen + " tracks seen, " + backup.proposalCount
                     + " to add, " + backup.alreadyCurrent + " already in the store");
         if (backup.proposalCount > 0) {
+            // What would replace another stick's in the store is left, and said.
+            var left = createTemporaryObject(spyComponent, testCase, {target: backup, signalName: "actionFeedback"});
             backup.stageAllForAdd();
-            compare(backup.stagedAddCount, backup.proposalCount);
+            compare(left.count, backup.stagedAddCount < backup.proposalCount ? 1 : 0);
+            console.log("  " + backup.stagedAddCount + " of " + backup.proposalCount + " staged");
+        }
+        if (backup.dirty) {
             var stored = createTemporaryObject(spyComponent, testCase, {target: backup, signalName: "saveCompleted"});
             backup.save();
             tryVerify(function() { return stored.count > 0; }, 600000);

@@ -16,6 +16,7 @@ using seabass::domain::MetadataBackupPlan;
 using seabass::domain::MetadataBackupProposal;
 using seabass::domain::planMetadataBackup;
 using seabass::domain::Track;
+using seabass::domain::ValueOrigins;
 
 namespace
 {
@@ -327,6 +328,136 @@ int main()
         assert(older.proposals.empty());
         assert(older.alreadyCurrent == 1);
         std::cout << "case 7 (a disagreeing rating follows the dates both ways) OK\n";
+    }
+
+    // ---- what a tick would replace (#460) ----------------------------
+    {
+        Track stick = stickTrack("Zwielicht");
+        stick.rating = 3;
+        stick.comment = "opener";
+        stick.playCount = 2;
+        stick.cues = {hotCue(1, 1000.0), hotCue(2, 9000.0), hotCue(3, 12000.0)};
+        Track stored = storedTrack("Zwielicht");
+        stored.rating = 4;
+        stored.comment = "peak time";
+        stored.playCount = 9;
+        stored.cues = {hotCue(1, 1000.0), hotCue(2, 5000.0)};
+
+        // One tick for a new cue takes all of these along.
+        const auto all = planMetadataBackup({stick}, {stored}, StickWrittenRecently);
+        const auto &p = only(all);
+        assert(p.cuesOffered && p.cuesAdded() == 1);
+        assert(p.replaced.cues == 1 && "pad 2 was elsewhere; pad 1 stays");
+        assert(p.replaced.rating == 4 && p.replaced.comment == "peak time" && p.replaced.playCount == 9);
+        assert(p.replaced.any() && p.replaced.conflict && "from which stick is not known");
+
+        // What the backup keeps is not replaced: an older stick takes its
+        // extra cue there and nothing else.
+        const auto older = planMetadataBackup({stick}, {stored}, StickWrittenLongAgo);
+        assert(only(older).cuesOffered && only(older).replaced.cues == 1);
+        assert(!only(older).replaced.rating && only(older).replaced.comment.empty() && !only(older).replaced.playCount);
+
+        // Blanks filled, every cue still there and one more, a play count
+        // that went up: all wins, nothing goes.
+        stick.cues = {hotCue(1, 1000.0), hotCue(2, 5000.0), hotCue(3, 12000.0)};
+        stick.playCount = 12;
+        stored.rating.reset();
+        stored.comment.clear();
+        const auto wins = planMetadataBackup({stick}, {stored}, StickWrittenRecently);
+        const auto &w = only(wins);
+        assert(w.cuesOffered && w.cuesConflict && w.ratingOffered && w.commentOffered && w.playCountOffered);
+        assert(!w.replaced.any() && !w.replaced.conflict);
+
+        // A cue nudged by less than half a beat is no reason to write, but
+        // beside a new one its old place goes all the same.
+        stick.bpm = stored.bpm = 120.0;
+        stick.cues[1].positionMs = 5200.0;
+        const auto nudged = planMetadataBackup({stick}, {stored}, StickWrittenRecently);
+        assert(only(nudged).replaced.cues == 1);
+
+        // A new track has nothing to replace.
+        assert(!only(planMetadataBackup({stick}, {}, StickWrittenRecently)).replaced.any());
+        std::cout << "case replaces (each value of the backup that goes is told) OK\n";
+    }
+
+    // Whose value goes (#460): this stick's own is only brought up to date,
+    // another's or one of unknown origin is a conflict. Never the play count.
+    {
+        const auto stored = [] {
+            Track row = storedTrack("Zwielicht");
+            row.rating = 4;
+            row.comment = "peak time";
+            row.playCount = 9;
+            row.cues = {hotCue(1, 1000.0)};
+            return row;
+        }();
+        const auto conflictOf = [&](const Track &stick, const std::string &id, const ValueOrigins &from) {
+            const auto p = only(planMetadataBackup({stick}, {stored}, StickWrittenRecently, {id, {{"7", from}}}));
+            assert(p.replaced.any());
+            return p.replaced.conflict;
+        };
+        Track cues = stored;
+        cues.format = "rekordbox";
+        cues.cues = {hotCue(1, 5000.0)};
+        Track rating = stored;
+        rating.rating = 3;
+        Track comment = stored;
+        comment.comment = "opener";
+        Track played = stored;
+        played.playCount = 2;
+        const auto anothers = [](std::string ValueOrigins::*field) {
+            ValueOrigins from = ValueOrigins::all("A");
+            from.*field = "B";
+            return from;
+        };
+        for (const Track *stick : {&cues, &rating, &comment, &played}) {
+            assert(!conflictOf(*stick, "A", ValueOrigins::all("A")) && "its own");
+            // Another field's origin does not matter to this one.
+            assert(conflictOf(*stick, "A", anothers(&ValueOrigins::cues)) == (stick == &cues));
+            assert(conflictOf(*stick, "A", anothers(&ValueOrigins::rating)) == (stick == &rating));
+            assert(conflictOf(*stick, "A", anothers(&ValueOrigins::comment)) == (stick == &comment));
+            assert(!conflictOf(*stick, "A", anothers(&ValueOrigins::playCount)));
+            // Neither side known is not the same stick twice.
+            assert(conflictOf(*stick, "", ValueOrigins{}) == (stick != &played));
+        }
+        // Own cues with another's rating beside them.
+        cues.rating = 3;
+        assert(conflictOf(cues, "A", anothers(&ValueOrigins::rating)));
+        std::cout << "case replaces (whose value goes) OK\n";
+    }
+
+    // Engine's own cues: a memory cue rekordbox does not have (#460).
+    {
+        const auto withEngines = [](double ownMs) {
+            CuePoint own;
+            own.kind = CuePoint::Kind::Memory;
+            own.positionMs = ownMs;
+            Track stick = stickTrack("Zwielicht");
+            stick.cues = {hotCue(1, 1000.0), own};
+            seabass::domain::CatalogRowRef rekordbox{"rekordbox", "1"};
+            rekordbox.cues = {hotCue(1, 1000.0)};
+            seabass::domain::CatalogRowRef engine{"engine", "2"};
+            engine.cues = {hotCue(1, 1000.0), own};
+            stick.catalogRows = {rekordbox, engine};
+            return stick;
+        };
+        Track stored = storedTrack("Zwielicht");
+        stored.cues = {hotCue(1, 1000.0)};
+        const auto first = planMetadataBackup({withEngines(20000.0)}, {stored}, StickWrittenRecently);
+        assert(only(first).engineCuesOffered && !only(first).replaced.any());
+        stored.engineCues = {withEngines(40000.0).cues[1]};
+        const auto moved = planMetadataBackup({withEngines(20000.0)}, {stored}, StickWrittenRecently);
+        assert(only(moved).engineCuesOffered && !only(moved).cuesOffered);
+        assert(only(moved).replaced.engineCues == 1 && only(moved).replaced.cues == 0 && only(moved).replaced.conflict);
+        ValueOrigins from = ValueOrigins::all("B");
+        from.engineCues = "A";
+        assert(!only(planMetadataBackup({withEngines(20000.0)}, {stored}, StickWrittenRecently, {"A", {{"7", from}}}))
+                    .replaced.conflict);
+        from = ValueOrigins::all("A");
+        from.engineCues = "B";
+        assert(only(planMetadataBackup({withEngines(20000.0)}, {stored}, StickWrittenRecently, {"A", {{"7", from}}}))
+                   .replaced.conflict);
+        std::cout << "case replaces (Engine's own cues) OK\n";
     }
 
     // ---- nothing to recognise it by ----------------------------------

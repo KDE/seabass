@@ -2502,7 +2502,7 @@ int main()
             MetadataStore metadata(readDb);
             store(metadata, {track}, sourceFor(stick));
         }
-        rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE field_dates;"
+        rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE field_dates; DROP TABLE field_sources;"
                         "DROP TABLE analysis_parts; DROP TABLE analyses; DROP TABLE cue_origins;"
                         "DROP TABLE cue_origins_newer_named; DROP TABLE beat_grid_tables_version;");
         const auto bytes = [&] {
@@ -2517,6 +2517,7 @@ int main()
             const auto stored = metadata.readAll();
             assert(stored.size() == 1 && stored[0].cues.size() == 1 && stored[0].rating == 4);
             assert(stored[0].engineCues.empty() && !stored[0].datCues);
+            assert(metadata.valueOriginsBySourceId().empty() && "whose its values are is not known");
             Track bare = track;
             bare.cues.clear();
             const auto restore = seabass::domain::planMetadataRestore({bare}, stored, CatalogMid);
@@ -2705,6 +2706,169 @@ int main()
         store(metadata, {track("Frueher", 5, "new")}, sourceFor(stick, "A", CatalogNew));
         assert(rowOf("Frueher").datesOfFields().rating == then && rowOf("Frueher").datesOfFields().comment == CatalogNew);
         std::cout << "case 43 (only a value that changes gets the stick's date) OK\n";
+    }
+
+    // ---- case 44: which stick each value was taken from (#460) --------------
+    {
+        // Two file systems' UUIDs; "" is a stick with no id to trust, which
+        // the store sees with its label and size only.
+        const std::string StickA = "5D0A-11F2";
+        const std::string StickB = "7C1E-90AB";
+        const auto from = [&](const std::string &id, std::int64_t at) {
+            MetadataSource source = sourceFor(stick, "RV2", at);
+            source.strongId = id;
+            source.libraryId = id.empty() ? "RV2-64000000000" : id;
+            return source;
+        };
+        const auto track = [&](const std::string &title, std::optional<int> rating, const std::string &comment, double cueMs) {
+            Track one = sampleTrack(stick, "Contents/Kalte Nacht/" + title + ".mp3", title);
+            one.rating = rating;
+            one.comment = comment;
+            one.cues = {hotCue(1, cueMs)};
+            return one;
+        };
+        // What backing `one` up from `id` would replace.
+        const auto replaced = [&](MetadataStore &metadata, const Track &one, const std::string &id, std::int64_t at) {
+            const auto plan = seabass::domain::planMetadataBackup({one}, metadata.readAll(), at,
+                                                                  {id, metadata.valueOriginsBySourceId()});
+            assert(plan.proposals.size() == 1);
+            return plan.proposals[0].replaced;
+        };
+        const fs::path originsDb = root / "origins" / "metadata.db";
+        {
+            MetadataStore metadata(originsDb);
+
+            // One stick, its own edits: ordinary updates, every time.
+            store(metadata, {track("Eigen", 3, "old", 1000.0)}, from(StickA, CatalogOld));
+            auto gone = replaced(metadata, track("Eigen", 4, "new", 9000.0), StickA, CatalogMid);
+            assert(gone.cues == 1 && gone.rating == 3 && gone.comment == "old" && !gone.conflict);
+            store(metadata, {track("Eigen", 4, "new", 9000.0)}, from(StickA, CatalogMid));
+            gone = replaced(metadata, track("Eigen", 5, "newer", 20000.0), StickA, CatalogNew);
+            assert(gone.any() && !gone.conflict);
+
+            // On another stick each of them alone is a conflict.
+            assert(replaced(metadata, track("Eigen", 1, "new", 9000.0), StickB, CatalogNew).conflict);
+            assert(replaced(metadata, track("Eigen", 4, "other", 9000.0), StickB, CatalogNew).conflict);
+            assert(replaced(metadata, track("Eigen", 4, "new", 30000.0), StickB, CatalogNew).conflict);
+
+            // Taken by hand from there it is that stick's, and changed there
+            // again an ordinary update. For the first one it is a conflict now.
+            store(metadata, {track("Eigen", 1, "new", 9000.0)}, from(StickB, CatalogNew));
+            gone = replaced(metadata, track("Eigen", 2, "new", 9000.0), StickB, CatalogNewest);
+            assert(gone.rating == 1 && !gone.conflict);
+            assert(replaced(metadata, track("Eigen", 5, "new", 9000.0), StickA, CatalogNewest).conflict);
+            // Its cues and comment are still the first one's: moved cues go
+            // unasked, but not with the other's rating beside them.
+            gone = replaced(metadata, track("Eigen", 1, "mine", 30000.0), StickA, CatalogNewest);
+            assert(gone.cues == 1 && gone.comment == "new" && !gone.rating && !gone.conflict);
+            gone = replaced(metadata, track("Eigen", 5, "new", 30000.0), StickA, CatalogNewest);
+            assert(gone.cues == 1 && gone.rating == 1 && gone.conflict);
+
+            // A blank the other one filled is its own; what a stick only has
+            // as well stays where it came from.
+            store(metadata, {track("Gemischt", 3, "", 1000.0)}, from(StickA, CatalogOld));
+            store(metadata, {track("Gemischt", 3, "filled", 1000.0)}, from(StickB, CatalogMid));
+            assert(!replaced(metadata, track("Gemischt", 4, "filled", 1000.0), StickA, CatalogNew).conflict);
+            assert(replaced(metadata, track("Gemischt", 3, "mine", 1000.0), StickA, CatalogNew).conflict);
+            assert(replaced(metadata, track("Gemischt", 4, "filled", 1000.0), StickB, CatalogNew).conflict);
+
+            // A play count is named and never a conflict.
+            Track played = track("Gespielt", 3, "", 1000.0);
+            played.playCount = 9;
+            store(metadata, {played}, from(StickB, CatalogOld));
+            played.playCount = 2;
+            gone = replaced(metadata, played, StickA, CatalogMid);
+            assert(gone.playCount == 9 && !gone.conflict);
+
+            // A stick with no id of its own: nothing it brings is known to be
+            // its, and nothing it replaces is.
+            store(metadata, {track("Namenlos", 3, "", 1000.0)}, from("", CatalogOld));
+            assert(rawText(originsDb, "SELECT count(*) FROM field_sources k JOIN tracks t ON t.id = k.track_id "
+                                      "WHERE t.title = 'Namenlos'") == "0");
+            assert(replaced(metadata, track("Namenlos", 4, "", 1000.0), "", CatalogMid).conflict);
+            assert(replaced(metadata, track("Namenlos", 4, "", 1000.0), StickA, CatalogMid).conflict);
+            store(metadata, {track("Eigen", 2, "", 9000.0)}, from("", CatalogNewest));
+            assert(replaced(metadata, track("Eigen", 5, "new", 9000.0), StickB, CatalogNewest + 1000).conflict
+                   && "the rating it took is no one's now");
+            assert(!replaced(metadata, track("Eigen", 2, "mine", 9000.0), StickA, CatalogNewest + 1000).conflict
+                   && "the comment it left is still the first one's");
+
+            // A Seabass that does not know the table changed the row since.
+            store(metadata, {track("Frueher", 3, "", 1000.0)}, from(StickA, CatalogOld));
+            assert(!replaced(metadata, track("Frueher", 4, "", 1000.0), StickA, CatalogNew).conflict);
+            rawExec(originsDb, "UPDATE tracks SET rating = 5, authored_at = '2026-01-01T00:00:00Z' WHERE title = 'Frueher'");
+            assert(replaced(metadata, track("Frueher", 4, "", 1000.0), StickA, CatalogNew).conflict);
+        }
+
+        // Written with the row or not at all, and only for a row that changes.
+        rawExec(originsDb, "CREATE TRIGGER no_origins BEFORE INSERT ON field_sources BEGIN SELECT RAISE(ABORT, 'no'); END;");
+        {
+            MetadataStore metadata(originsDb);
+            store(metadata, {track("Gemischt", 3, "filled", 1000.0)}, from(StickB, CatalogNew));
+            bool threw = false;
+            try {
+                store(metadata, {track("Gemischt", 5, "filled", 1000.0)}, from(StickB, CatalogNew));
+            } catch (const std::runtime_error &) {
+                threw = true;
+            }
+            assert(threw && rawText(originsDb, "SELECT rating FROM tracks WHERE title = 'Gemischt'") == "3");
+        }
+        std::cout << "case 44 (which stick each value was taken from) OK\n";
+
+        // ---- case 45: a store from before that table (#460) -----------------
+        // Two rows, one stored a single time and one again later, as the first
+        // open of this Seabass finds them.
+        const auto older = [&](const std::string &name, const std::string &id, const std::string &sql) {
+            const fs::path db = root / name / "metadata.db";
+            {
+                MetadataStore metadata(db);
+                store(metadata, {track("Einmal", 3, "", 1000.0), track("Zweimal", 3, "", 1000.0)}, from(id, CatalogOld));
+            }
+            rawExec(db, "DROP TABLE field_sources; UPDATE tracks SET first_seen = '2025-01-01T00:00:00Z', "
+                        "updated_at = '2025-01-01T00:00:00Z';"
+                        "UPDATE tracks SET updated_at = '2025-02-01T00:00:00Z' WHERE title = 'Zweimal';" + sql);
+            return db;
+        };
+        const auto conflicts = [&](const fs::path &db, const std::string &title, const std::string &id) {
+            MetadataStore metadata(db);
+            return replaced(metadata, track(title, 4, "", 1000.0), id, CatalogMid).conflict;
+        };
+
+        // Only ever one stick: every value is its own, and stays so when a
+        // second one comes.
+        const fs::path one = older("one-stick", StickA, "");
+        assert(!conflicts(one, "Einmal", StickA) && !conflicts(one, "Zweimal", StickA));
+        assert(conflicts(one, "Einmal", StickB) && conflicts(one, "Zweimal", StickB));
+        {
+            MetadataStore metadata(one);
+            store(metadata, {track("Neu", 3, "", 1000.0)}, from(StickB, CatalogOld));
+        }
+        assert(!conflicts(one, "Zweimal", StickA) && conflicts(one, "Neu", StickA));
+
+        // Two sticks: only a row stored a single time is known.
+        const std::string third = "INSERT INTO tracks (match_key, relative_path, filename, title, library_id, first_seen, "
+                                  "updated_at) VALUES ('ta:third', 'x.mp3', 'x.mp3', 'x', '";
+        const fs::path two = older("two-sticks", StickA, third + StickB + "', '2025-01-01', '2025-01-01');");
+        assert(!conflicts(two, "Einmal", StickA) && conflicts(two, "Zweimal", StickA));
+        assert(conflicts(two, "Einmal", StickB) && conflicts(two, "Zweimal", StickB));
+        // Decided once: with the other stick's row gone it is no other store.
+        rawExec(two, "DELETE FROM tracks WHERE title = 'x'");
+        assert(conflicts(two, "Zweimal", StickA));
+
+        // A second one told only by what was kept beside the rows, or by a row
+        // that names none.
+        const fs::path beside = older("second-beside", StickA,
+                                      "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) "
+                                      "SELECT id, '" + StickB + "', 'x', 1, '', 1 FROM tracks WHERE title = 'Zweimal';");
+        assert(!conflicts(beside, "Einmal", StickA) && conflicts(beside, "Zweimal", StickA));
+        const fs::path unnamed = older("second-unnamed", StickA, third + "', '2025-01-01', '2025-01-01');");
+        assert(!conflicts(unnamed, "Einmal", StickA) && conflicts(unnamed, "Zweimal", StickA));
+
+        // Two sticks of one name and size look like one.
+        const fs::path weak = older("label-only", "", "");
+        assert(conflicts(weak, "Einmal", "RV2-64000000000") && conflicts(weak, "Zweimal", "RV2-64000000000"));
+        assert(rawText(weak, "SELECT count(*) FROM field_sources") == "0");
+        std::cout << "case 45 (whose the values of an older store are) OK\n";
     }
 
     return 0;

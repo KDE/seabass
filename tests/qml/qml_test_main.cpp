@@ -6114,6 +6114,46 @@ public:
     // catalogs were folded into files.
     Q_INVOKABLE int preparedStickTrackCount() const { return m_preparedStickTracks; }
 
+    // Metadata Backup's list (`model`, its proposalList's) with one track
+    // whose rating fills a blank, one, without cues, whose rating and
+    // comment go over another stick's in the backup, and one whose rating
+    // goes over its own (#460).
+    Q_INVOKABLE bool fillBackupList(QObject *model)
+    {
+        auto *list = qobject_cast<seabass::gui::BackupProposalListModel *>(model);
+        if (list == nullptr) {
+            return false;
+        }
+        const auto offered = [](const char *title) {
+            seabass::domain::MetadataBackupProposal p;
+            p.stickTrack.title = title;
+            p.stickTrack.artist = "Kalte Nacht";
+            p.stickTrack.filePath = std::string("/Contents/") + title + ".mp3";
+            p.stickTrack.durationSeconds = 361.0;
+            p.stickTrack.rating = 3;
+            p.storedId = title;
+            p.ratingOffered = true;
+            return p;
+        };
+        auto fills = offered("Fills");
+        seabass::domain::CuePoint cue;
+        cue.kind = seabass::domain::CuePoint::Kind::Hot;
+        cue.hotCueNumber = 1;
+        cue.positionMs = 1000.0;
+        fills.stickTrack.cues = {cue};
+        auto replaces = offered("Replaces");
+        replaces.ratingConflict = replaces.commentOffered = replaces.commentConflict = true;
+        replaces.stickTrack.comment = "opener";
+        replaces.replaced.rating = 4;
+        replaces.replaced.comment = "peak time";
+        replaces.replaced.conflict = true;
+        auto updates = offered("Updates");
+        updates.ratingConflict = true;
+        updates.replaced.rating = 5;
+        list->setProposals({fills, replaces, updates});
+        return true;
+    }
+
     // The stick-shaped copy prepareFromLibrary() made, for a page that
     // scans a stick itself (Metadata Backup). Empty before it ran.
     Q_INVOKABLE QString stickRoot() const

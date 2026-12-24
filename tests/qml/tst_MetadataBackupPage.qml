@@ -559,6 +559,53 @@ TestCase {
         }
     }
 
+    // #460: one tick takes every value of the track that wins, so a row
+    // names what of the backup goes, also on a track without cues. Where that
+    // may be another stick's the row is in the warning colour, and Select All
+    // leaves it and says so; this stick's own is an ordinary update.
+    function test_aRowSaysWhatItReplacesAndSelectAllLeavesIt() {
+        const page = make();
+        const list = findChild(page, "proposalList");
+        tryVerify(() => !page.busy, 10000, "the stick that is not there has been looked for");
+        verify(metadataRestoreFixture.fillBackupList(list.model), "the rows must be there");
+        tryCompare(list, "count", 3);
+        waitForRendering(page);
+        const updates = list.itemAtIndex(2);
+        const fills = list.itemAtIndex(0);
+        const replaces = list.itemAtIndex(1);
+        const fillsBadge = findChild(fills, "cueBadge");
+        const badge = findChild(replaces, "cueBadge");
+        compare(fillsBadge.label, "rating");
+        compare(fillsBadge.badgeColor, Theme.good);
+        compare(replaces.cueCount, 0);
+        verify(badge.visible, "said on a track without cues too");
+        compare(badge.label, "replaces 4 stars and the comment");
+        compare(badge.badgeColor, Theme.warnIcon);
+        const note = "Backing up replaces what the backup has: its 4 stars and its comment “peak time”. "
+            + "Some of that may come from another stick.";
+        compare(badge.tooltipText, note);
+        compare(replaces.detailNote, note);
+        const updatesBadge = findChild(updates, "cueBadge");
+        compare(updatesBadge.label, "replaces 5 stars");
+        compare(updatesBadge.badgeColor, Theme.good, "its own value is only brought up to date");
+        compare(updates.detailNote, "Backing up replaces what the backup has: its 5 stars.");
+
+        const popup = findChild(page, "messagePopup");
+        compare(popup.visible, false);
+        findChild(page, "browseToolbar").selectAllRequested();
+        verify(fills.staged && updates.staged && !replaces.staged, "Select All leaves only the other stick's");
+        tryCompare(popup, "opened", true);
+        verify(popup.headline.startsWith("1 track was left as it is"), popup.headline);
+        popup.close();
+        replaces.selectionToggled(true);
+        verify(replaces.staged, "ticked by hand it is taken");
+        if (screenshotDir) {
+            replaces.expandToggled();
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/MetadataBackupPage-replaces.png");
+        }
+    }
+
     // Scrolling the list folds the top section away and gives its room to
     // the rows; back at the top of the list it unfolds again. The list
     // does not jump when it happens: contentY is neither clamped nor

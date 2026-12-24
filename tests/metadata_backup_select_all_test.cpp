@@ -93,5 +93,87 @@ int main(int argc, char **argv)
     model.restage(keys);
     assert(model.stagedCountAll() == 1 && model.isStaged(0) && !model.isStaged(1) && "found again by identity");
     std::cout << "case (Unstage all is of the playlist; outside rows found again) OK\n";
+
+    // #460: a track that would replace what another stick may have brought is
+    // left, in the picked playlist and counted; ticked by hand it stays
+    // ticked. One that replaces this stick's own is an ordinary update.
+    const auto replacing = [](const std::string &title, const std::string &playlist, auto what) {
+        auto p = proposal(title, {playlist});
+        p.isNew = false;
+        p.storedCueCount = 4;
+        what(p);
+        return p;
+    };
+    model.setFilter(QString(), QString());
+    model.setProposals({
+        replacing("Aria", "Warmup", [](auto &p) { p.ratingOffered = true; }),
+        replacing("Bloom", "Warmup", [](auto &p) {
+            p.ratingOffered = p.ratingConflict = true;
+            p.replaced.rating = 4;
+            p.replaced.conflict = true;
+        }),
+        replacing("Closer", "Peak", [](auto &p) {
+            p.commentOffered = p.commentConflict = p.playlistsOffered = true;
+            p.replaced.comment = "peak time\nonly";
+            p.replaced.conflict = true;
+        }),
+        replacing("Dusk", "Peak", [](auto &p) {
+            p.cuesOffered = p.cuesConflict = p.ratingOffered = p.engineCuesOffered = p.playCountOffered = p.commentOffered = true;
+            for (int pad = 1; pad <= 5; ++pad) {
+                seabass::domain::CuePoint cue;
+                cue.kind = seabass::domain::CuePoint::Kind::Hot;
+                cue.hotCueNumber = pad;
+                cue.positionMs = pad * 10'000.0;
+                p.stickTrack.cues.push_back(cue);
+            }
+            p.replaced.cues = 1;
+            p.replaced.engineCues = 2;
+            p.replaced.rating = 1;
+            p.replaced.playCount = 9;
+            p.replaced.comment = "late";
+            p.replaced.conflict = true;
+        }),
+        replacing("Ember", "Peak", [](auto &p) {
+            p.ratingOffered = p.ratingConflict = p.playCountOffered = true;
+            p.replaced.rating = 4;
+            p.replaced.playCount = 1;
+        }),
+    });
+    assert(model.stageAll() == 3 && "three would replace another stick's");
+    assert(model.isStaged(0) && !model.isStaged(1) && !model.isStaged(2) && !model.isStaged(3) && model.isStaged(4));
+    model.setStaged(1, true);
+    assert(model.stageAll() == 2 && model.isStaged(1) && "ticked by hand, it stays");
+    model.setFilter(QString(), QStringLiteral("Warmup"));
+    assert(model.stageAll() == 0 && "none left in this playlist");
+    model.setFilter(QString(), QString());
+    std::cout << "case (Select All leaves what would replace another stick's) OK\n";
+
+    const auto text = [&](int row, int role) { return model.data(model.index(row), role).toString(); };
+    const auto is = [](const QString &said, const QString &wanted) {
+        if (said != wanted) {
+            std::cerr << "said:   " << said.toStdString() << "\nwanted: " << wanted.toStdString() << std::endl;
+        }
+        return said == wanted;
+    };
+    using Model = BackupProposalListModel;
+    assert(is(text(0, Model::ChangeSummaryRole), QStringLiteral("rating")));
+    assert(is(text(0, Model::ReplacesNoteRole), QString()));
+    assert(is(text(1, Model::ChangeSummaryRole), QStringLiteral("replaces 4 stars")));
+    assert(is(text(1, Model::ReplacesNoteRole), QStringLiteral("Backing up replaces what the backup has: its 4 stars. Some of that may come from another stick.")));
+    assert(is(text(2, Model::ChangeSummaryRole), QStringLiteral("playlists, replaces the comment")));
+    assert(is(text(2, Model::ReplacesNoteRole),
+              QStringLiteral("Backing up replaces what the backup has: its comment “peak time only”. Some of that may come from another stick.")));
+    assert(is(text(3, Model::ChangeSummaryRole),
+              QStringLiteral("+1 cue, replaces 1 cue, 2 of Engine's own cues, 1 star, 9 plays and the comment")));
+    assert(is(text(3, Model::ReplacesNoteRole),
+              QStringLiteral("Backing up replaces what the backup has: 1 of its 4 cues, 2 of Engine's own cues, its 1 star, "
+                             "its 9 plays and its comment “late”. Some of that may come from another stick.")));
+    assert(is(text(4, Model::ChangeSummaryRole), QStringLiteral("replaces 4 stars and 1 play")));
+    assert(is(text(4, Model::ReplacesNoteRole),
+              QStringLiteral("Backing up replaces what the backup has: its 4 stars and its 1 play.")));
+    for (int row = 0; row < 5; ++row) {
+        assert(model.data(model.index(row), Model::ReplacesAnotherSticksRole).toBool() == (row >= 1 && row <= 3));
+    }
+    std::cout << "case (the row names what goes) OK\n";
     return 0;
 }
