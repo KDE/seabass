@@ -50,6 +50,9 @@ struct BeatGridCopyItem
     // tempo (0: none), for a row the player has not analysed.
     std::string key;
     double bpm = 0.0;
+    // rekordbox's cue points: which of Engine's were set against its own
+    // grid (gridKeptForCues).
+    std::vector<domain::CuePoint> cues;
 };
 
 struct BeatGridCopyPlan
@@ -151,6 +154,10 @@ struct BeatGridCopyResult
     int rowUnreadable = 0;
     // Engine's own grid differs from rekordbox's (differingIsConflict).
     int differsFromEngine = 0;
+    // Engine keeps its grid for the cue points on it (Outcome::CuesOffBeat
+    // and CuesNotCompared): the tracks, to name them.
+    std::vector<BeatGridCopyItem> cuesOffBeat;
+    std::vector<BeatGridCopyItem> cuesNotCompared;
     int failed = 0;
     // Not reached: the run was cancelled first.
     int notReached = 0;
@@ -176,7 +183,7 @@ struct BeatGridCopyResult
     {
         return written + wouldWrite + alreadySame + noRekordboxGrid + notAnalysed + analysedNothingStored + lockedOnEngine
             + editedOnEngine + noSampleRate + unsupportedLibrary + notRequested + cannotKeep + rowUnreadable
-            + differsFromEngine + failed + notReached;
+            + differsFromEngine + static_cast<int>(cuesOffBeat.size() + cuesNotCompared.size()) + failed + notReached;
     }
 };
 
@@ -187,7 +194,17 @@ using BeatGridSource = std::function<std::vector<domain::Beat>(const BeatGridCop
 // FillAndLock on a row the player has not analysed). May be empty.
 using BeatGridFileFactsSource = std::function<BeatGridFileFacts(const BeatGridCopyItem &)>;
 
-// Writes each item's grid, in order. `ledger` is what the stick's ledger
+// The one look, for every way Copy Beat Grids writes, at whether
+// rekordbox's grid would strand cue points set against Engine's (#430):
+// why Engine keeps its grid, or nothing. An untouched default main cue
+// does not count, and a row with no grid has nothing to keep.
+std::optional<BeatGridWriteResult::Outcome> gridKeptForCues(EngineRowGridAndCues &row,
+                                                            const std::string &engineTrackId,
+                                                            const std::vector<domain::CuePoint> &rekordboxCues,
+                                                            const std::vector<domain::Beat> &rekordboxBeats);
+
+// Writes each item's grid, in order. Engine's grid stays where
+// gridKeptForCues() says so, whatever overwriteEngineEdits says. `ledger` is what the stick's ledger
 // says (key to fingerprint): an item whose key is in it hands the writer
 // that fingerprint, so a grid Seabass wrote before is not taken for the
 // DJ's edit on the player. An exception from the source or the writer
@@ -222,6 +239,9 @@ struct AnalysisCopyOptions
     // As BeatGridCopyOptions::previewOnly, for both parts: what would be
     // written or completed is counted apart from what was.
     bool previewOnly = false;
+    // Copy Beat Grids' rule (importAnalysisKeepingCuedGrid). Off for the
+    // other users of importAnalysisItem(), which have their own.
+    bool keepGridsUnderCues = false;
     // For testing on hardware only (AnalysisImportOptions).
     bool skipOverviewFile = false;
     bool zeroLoudness = false;
@@ -310,6 +330,14 @@ using AnalysisFileFactsSource = std::function<AnalysisFileFacts(const BeatGridCo
 AnalysisImportOptions analysisImportOptionsFor(const BeatGridCopyItem &item,
                                                const std::map<std::string, std::string> &ledger,
                                                const AnalysisCopyOptions &options);
+
+// AnalysisWriter::importAnalysis(), but where gridKeptForCues() keeps
+// Engine's grid and the call would have written over it: the rest goes as
+// with beat grids not asked for, and the grid's outcome says why.
+AnalysisImportResult importAnalysisKeepingCuedGrid(AnalysisWriter &writer, const std::string &engineTrackId,
+                                                   const RekordboxAnalysis &analysis,
+                                                   const std::vector<domain::CuePoint> &rekordboxCues,
+                                                   const AnalysisImportOptions &options);
 
 // One item through the writer, as copyRekordboxAnalysis() takes each: with
 // the options above, and once more with the file's rate and kind when the

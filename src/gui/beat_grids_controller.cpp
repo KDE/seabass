@@ -658,6 +658,7 @@ QString runPreviewBatch(const PreviewInput &in, const std::function<void(Preview
     };
     application::AnalysisCopyOptions options = in.options;
     options.previewOnly = true;
+    options.keepGridsUnderCues = true;
 
     reporter->start("Checking tracks", in.items.size());
     QElapsedTimer batchTimer;
@@ -849,6 +850,14 @@ Words gridWords(const BeatGridTrackState &s)
     case Outcome::DiffersFromEngine:
         return {QStringLiteral("Differs on Engine"), QStringLiteral("warn"),
                 QStringLiteral("Engine has its own beat grid for this track, and it differs from rekordbox's.")};
+    case Outcome::CuesOffBeat:
+        return {QStringLiteral("Beat grid left out"), QStringLiteral("warn"),
+                QStringLiteral("Engine's cue points would be off its beats. Engine keeps its beat grid, and its cue "
+                               "points stay on the beat.")};
+    case Outcome::CuesNotCompared:
+        return {QStringLiteral("Beat grid left out"), QStringLiteral("warn"),
+                QStringLiteral("It could not be compared with Engine's at its cue points. Engine keeps its beat grid, "
+                               "and its cue points stay as they are on it.")};
     }
     return {};
 }
@@ -956,6 +965,12 @@ QString leftAloneReason(const BeatGridTrackState &s)
     }
     if (s.result.grid.outcome == Outcome::RowUnreadable || s.result.waveform == Waveform::RowUnreadable) {
         return QStringLiteral("analysed or not cannot be read");
+    }
+    if (s.result.grid.outcome == Outcome::CuesOffBeat) {
+        return QStringLiteral("cue points would be off the beat");
+    }
+    if (s.result.grid.outcome == Outcome::CuesNotCompared) {
+        return QStringLiteral("cue points could not be checked against the beat grid");
     }
     if (s.result.grid.outcome == Outcome::RowLocked && s.result.waveform != Waveform::Written) {
         return QStringLiteral("locked on the player");
@@ -2344,13 +2359,29 @@ void BeatGridsController::recount()
 {
     Summary s;
     std::map<QString, int> reasons;
-    for (const QString &id : std::as_const(m_ticked)) {
+    // By title, in ticked order made stable: the grids left out (#430).
+    QStringList offBeat;
+    QStringList notCompared;
+    QStringList inOrder(m_ticked.begin(), m_ticked.end());
+    inOrder.sort();
+    for (const QString &id : std::as_const(inOrder)) {
         const auto state = m_states.find(id.toStdString());
         if (state == m_states.end()) {
             ++s.pending;
             continue;
         }
         const BeatGridTrackState &t = state->second;
+        if (!t.failed && m_library
+            && (t.result.grid.outcome == Outcome::CuesOffBeat
+                || t.result.grid.outcome == Outcome::CuesNotCompared)) {
+            const auto at = m_library->trackIndex.find(id.toStdString());
+            if (at != m_library->trackIndex.end() && m_library->tracks[at->second].item >= 0) {
+                // Named as the save's note names it.
+                const auto &item = m_library->plan.items[static_cast<std::size_t>(m_library->tracks[at->second].item)];
+                (t.result.grid.outcome == Outcome::CuesOffBeat ? offBeat : notCompared)
+                    << QString::fromStdString(item.title.empty() ? item.stickRelativePath : item.title);
+            }
+        }
         if (!t.failed) {
             s.kept += t.facts.kept == application::EngineAnalysisFacts::Kept::Kept ? 1 : 0;
             s.restorable += t.canRestore() ? 1 : 0;
@@ -2393,6 +2424,10 @@ void BeatGridsController::recount()
                                     QStringLiteral("tracks to copy keep the waveform the player drew"))
             + QLatin1Char('.');
         s.leftAloneText = s.leftAloneText.isEmpty() ? kept : s.leftAloneText + QLatin1Char(' ') + kept;
+    }
+    if (const QString grids = gridsKeptForCuesText(offBeat, notCompared);
+        !grids.isEmpty() && (m_options.grids || m_options.waveforms)) {
+        s.leftAloneText = s.leftAloneText.isEmpty() ? grids : s.leftAloneText + QLatin1Char(' ') + grids;
     }
     if (s.text.isEmpty()) {
         const int ticked = static_cast<int>(m_ticked.size());
@@ -2693,6 +2728,10 @@ void BeatGridsController::stage()
             state->options, state->result.overviewFileRelativePath, count, changes.empty(), tally);
         if (changes.empty()) {
             change->setLedgerRiders(std::move(riders));
+        }
+        if (state->result.grid.outcome == Outcome::CuesOffBeat
+            || state->result.grid.outcome == Outcome::CuesNotCompared) {
+            change->setGridKeptAtPreview(state->result.grid.outcome);
         }
         changes.push_back(std::move(change));
         ids << CopyAnalysisChange::idFor(item->engineTrackId);

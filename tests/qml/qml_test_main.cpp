@@ -114,6 +114,7 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include <QAccessible>
 #include <QScopeGuard>
@@ -2365,6 +2366,48 @@ public:
             }
             std::error_code ec;
             return std::filesystem::remove(seabass::pathFromUtf8(stickRoot.toStdString() + *path), ec);
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+
+    // Every beat of a rekordbox track's grid on a stick copy, `shiftMs` later.
+    Q_INVOKABLE bool shiftRekordboxBeatGrid(const QString &stickRoot, const QString &rekordboxTrackId, int shiftMs)
+    {
+        try {
+            const std::string pioneer = stickRoot.toStdString() + "/PIONEER";
+            const seabass::infrastructure::rekordbox::AnlzPathIndex index(pioneer);
+            const auto path = index.pathFor(static_cast<uint32_t>(rekordboxTrackId.toUInt()));
+            if (!path) {
+                return false;
+            }
+            const std::string dat = stickRoot.toStdString() + *path;
+            auto anlz = seabass::infrastructure::rekordbox::AnlzFile::readRaw(dat);
+            bool moved = false;
+            for (auto &section : anlz.sections) {
+                if (section.fourcc != 0x5051545au) {  // PQTZ
+                    continue;
+                }
+                const auto readBE = [&](std::size_t at) {
+                    std::uint32_t v = 0;
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        v = (v << 8) | static_cast<std::uint8_t>(section.rawBytes.at(at + i));
+                    }
+                    return v;
+                };
+                const std::uint32_t header = readBE(4);
+                const std::uint32_t count = readBE(20);
+                for (std::uint32_t beat = 0; beat < count; ++beat) {
+                    const std::size_t at = header + beat * 8 + 4;
+                    const std::uint32_t ms = readBE(at) + static_cast<std::uint32_t>(shiftMs);
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        section.rawBytes.at(at + i) = static_cast<char>((ms >> (24 - 8 * i)) & 0xff);
+                    }
+                    moved = true;
+                }
+            }
+            anlz.writeRaw(dat);
+            return moved;
         } catch (const std::exception &) {
             return false;
         }

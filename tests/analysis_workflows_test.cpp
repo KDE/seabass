@@ -28,6 +28,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <string>
@@ -42,6 +43,7 @@
 #include "domain/engine_cue_translation.hpp"
 #include "dressed_cues.hpp"
 #include "engine_change_fixture.hpp"
+#include "gui/beat_grids_controller.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -76,6 +78,7 @@ namespace local = seabass::infrastructure::local;
 namespace testing = seabass::testing;
 using domain::CuePoint;
 using domain::Track;
+using seabass::gui::BeatGridsController;
 using seabass::pathFromUtf8;
 using seabass::pathToGenericUtf8;
 using seabass::pathToUtf8;
@@ -1210,14 +1213,234 @@ void gridsAgainCase(const fs::path &fixture)
     std::cout << "grids-again OK\n";
 }
 
+// #430. Copy Beat Grids leaves out a grid that would leave Engine's cue
+// points off the beat, and says which: on the page, at the save, and from
+// copy-beatgrids.
+const std::string CueOnEngine = "beats-A-notag-44100.mp3";      // a cue on Engine alone, on Engine's beat
+const std::string CueOnBoth = "beats-B-noencoder-44100.mp3";    // a cue both have, on rekordbox's beat
+const std::string MainCueOnly = "beats-D-lame-44100.mp3";       // nothing but the player's own main cue
+const std::string NoEngineGrid = "beats-B-lavc-44100.mp3";      // a cue, and no grid on Engine
+const std::string CueSetLater = "beats-C-badcrc-44100.mp3";     // a cue set after the page was read
+const std::vector<std::string> GridCueFiles{CueOnEngine, CueOnBoth, MainCueOnly, NoEngineGrid, CueSetLater};
+
+std::string engineIdOf(const Stick &stick, const std::string &file)
+{
+    return rowsOf(stick, file)[2].sourceId;
+}
+
+std::string engineGridOf(const Stick &stick, const std::string &file)
+{
+    return infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+        .gridFingerprintOf(engineIdOf(stick, file));
+}
+
+auto rekordboxGridOf(const Stick &stick, const std::string &file)
+{
+    return infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()), rowsOf(stick, file)[0].sourceId);
+}
+
+void engineCueAt(const Stick &stick, const std::string &file, double ms)
+{
+    infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+        .writeHotCues(engineIdOf(stick, file), {CuePoint{CuePoint::Kind::Hot, 1, ms, "", ""}});
+    invalidate(stick);
+}
+
+// Engine holds its own copy of rekordbox's old grid for each of GridCueFiles,
+// rekordbox's grid has moved 100 ms since, and each has the cues named above.
+Stick gridCuesStick(const fs::path &fixture)
+{
+    const Stick stick = freshStick(fixture, "analysis_workflows_grid_cues", {});
+    const std::string engineRoot = pathToUtf8(stick.engine());
+    const auto cueInRekordbox = [&](const std::string &file, const std::vector<testing::DressedCue> &cues) {
+        const Track row = rowsOf(stick, file)[0];
+        const auto anlz = [&](const char *extension) {
+            return pathToUtf8(stick.root / pathFromUtf8(row.analysisFile.substr(1, row.analysisFile.size() - 4) + extension));
+        };
+        testing::dressAnalysisFiles(anlz("EXT"), anlz("DAT"), cues);
+        invalidate(stick);
+        infrastructure::onelibrary::OneLibraryCueWriter one(pathToUtf8(stick.pioneer()));
+        one.writeCuesForContents(one.contentIdsForFile(pathToUtf8(stick.audio(file))), rowsOf(stick, file)[0].cues);
+        invalidate(stick);
+    };
+    local::BeatGridLedger ledger;
+    for (const std::string &file : GridCueFiles) {
+        const std::string key = seabass::application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + file);
+        infrastructure::engine::BeatGridWriteOptions copy;
+        copy.overwriteEngineEdits = true;
+        copy.keepKey = key;
+        const auto result = infrastructure::engine::LibdjinteropEngineCueWriter(engineRoot)
+                                .writeBeatGrid(engineIdOf(stick, file), rekordboxGridOf(stick, file), copy);
+        assert(result.outcome == infrastructure::engine::BeatGridWriteResult::Outcome::Written);
+        ledger[key] = engineGridOf(stick, file);
+        cueInRekordbox(file, {});
+        infrastructure::engine::LibdjinteropEngineCueWriter(engineRoot).writeHotCues(engineIdOf(stick, file), {});
+        invalidate(stick);
+    }
+    engineCueAt(stick, CueOnEngine, rekordboxGridOf(stick, CueOnEngine)[40].timeMs);
+    engineCueAt(stick, NoEngineGrid, rekordboxGridOf(stick, NoEngineGrid)[40].timeMs);
+    {
+        const auto mainCueRow = std::stoll(engineIdOf(stick, MainCueOnly));
+        const auto gridlessRow = std::stoll(engineIdOf(stick, NoEngineGrid));
+        const double mainCueMs = rekordboxGridOf(stick, MainCueOnly)[4].timeMs + 60.0;
+        auto library = djinterop::engine::v3::engine_library::load(engineRoot);
+        auto performance = library.performance_data();
+        auto quickCues = performance.get_quick_cues(mainCueRow);
+        quickCues.default_main_cue = mainCueMs * 44.1;
+        quickCues.adjusted_main_cue = quickCues.default_main_cue;
+        quickCues.is_main_cue_adjusted = false;
+        performance.set_quick_cues(mainCueRow, quickCues);
+        auto beatData = performance.get_beat_data(gridlessRow);
+        beatData.is_beatgrid_set = 0;
+        beatData.default_beat_grid.clear();
+        beatData.adjusted_beat_grid.clear();
+        performance.set_beat_data(gridlessRow, beatData);
+        invalidate(stick);
+    }
+    std::string error;
+    const bool recorded = local::writeBeatGridLedger(stick.root, ledger, &error);
+    assert(recorded);
+    for (const std::string &file : GridCueFiles) {
+        shiftRekordboxGrid(stick, file, 100, 0);
+    }
+    const double onBoth = rekordboxGridOf(stick, CueOnBoth)[40].timeMs;
+    cueInRekordbox(CueOnBoth, {{1, static_cast<std::uint32_t>(std::lround(onBoth)), 0, "", 0, 0, 0, 0x000000}});
+    engineCueAt(stick, CueOnBoth, std::round(onBoth));
+    assert(engineGridOf(stick, NoEngineGrid).empty());
+    return stick;
+}
+
+void gridCuesCase(const fs::path &fixture)
+{
+    const Stick stick = gridCuesStick(fixture);
+    std::map<std::string, std::string> gridWas;
+    std::map<std::string, Track> rowWas;
+    for (const std::string &file : GridCueFiles) {
+        gridWas[file] = engineGridOf(stick, file);
+        rowWas[file] = rowsOf(stick, file)[2];
+    }
+    const auto titled = [&](const std::string &file) {
+        const Track row = rowsOf(stick, file)[0];
+        return QStringLiteral("\"%1\"").arg(QString::fromStdString(row.title.empty() ? row.filename : row.title));
+    };
+    const auto leftOut = [&](const std::string &file) {
+        return QStringLiteral("Beat grid left out for %1: Engine's cue points would be off its beats. Engine keeps its "
+                              "beat grid, and its cue points stay on the beat.").arg(titled(file));
+    };
+    const auto note = [&] {
+        QString text;
+        const QVariantMap summary = sessionOf(stick)->lastSummary();
+        for (auto it = summary.begin(); it != summary.end(); ++it) {
+            text += it.key() + QLatin1Char('=') + it.value().toString() + it.value().toStringList().join(QLatin1Char('|'))
+                + QLatin1Char('\n');
+        }
+        return text;
+    };
+    // The page, read and ticked, with the parts it is to copy.
+    const auto ticked = [&](BeatGridsController &page, bool waveforms, const std::vector<std::string> &files) {
+        page.load(stick.pioneerPath(), stick.enginePath());
+        waitFor("the page", [&] { return !page.loading(); });
+        assert(page.errorMessage().isEmpty());
+        page.setGrids(true);
+        page.setWaveforms(waveforms);
+        for (const std::string &file : files) {
+            page.setTicked(QString::fromStdString(rowsOf(stick, file)[0].sourceId), true);
+        }
+        waitFor("the check", [&] { return !page.previewBusy() && page.tickedPendingCount() == 0; });
+        std::cout << "page: " << page.leftAloneText().toStdString() << "\n";
+    };
+    const auto expectGrid = [&](const std::string &file, bool rekordboxs) {
+        if ((engineGridOf(stick, file) != gridWas[file]) != rekordboxs) {
+            std::cerr << file << ": Engine " << (rekordboxs ? "still has its grid\n" : "has rekordbox's grid\n");
+            assert(false);
+        }
+    };
+
+    {
+        BeatGridsController page;
+        ticked(page, false, GridCueFiles);
+        assert(page.tickedCount() == static_cast<int>(GridCueFiles.size()));
+        assert(page.leftAloneText().contains(leftOut(CueOnEngine)));
+        assert(page.gridsToCopy() == 4);
+        assert(page.canStage());
+        page.stage();
+        assert(page.stagedCount() == 4);
+        // Set on the player between the check and the save.
+        engineCueAt(stick, CueSetLater, rekordboxGridOf(stick, CueSetLater)[40].timeMs - 100.0);
+        rowWas[CueSetLater] = rowsOf(stick, CueSetLater)[2];
+        save(sessionOf(stick));
+        invalidate(stick);
+        std::cout << note().toStdString();
+        assert(note().contains(leftOut(CueSetLater)));
+        for (const std::string &file : GridCueFiles) {
+            expectGrid(file, file == CueOnBoth || file == MainCueOnly || file == NoEngineGrid);
+            sameCues(rowWas[file], rowsOf(stick, file)[2], 0.0, file + ", its cues untouched");
+        }
+    }
+
+    // The waveform goes without the grid, and the save says so.
+    {
+        BeatGridsController page;
+        ticked(page, true, {CueOnEngine});
+        assert(page.leftAloneText().contains(leftOut(CueOnEngine)));
+        assert(page.gridsToCopy() == 0 && page.waveformsToCopy() == 1);
+        page.stage();
+        assert(page.stagedCount() == 1);
+        save(sessionOf(stick));
+        invalidate(stick);
+        std::cout << note().toStdString();
+        assert(note().contains(leftOut(CueOnEngine)));
+        assert(page.lastSaveWaveforms() == 1 && page.lastSaveGrids() == 0);
+        expectGrid(CueOnEngine, false);
+    }
+    std::cout << "grid-cues OK\n";
+}
+
+// The same stick for copy-beatgrids, left in `destination`, with the grids it
+// had beside it.
+void gridCuesForCli(const fs::path &fixture, const fs::path &destination)
+{
+    const Stick stick = gridCuesStick(fixture);
+    fs::remove_all(destination);
+    fs::create_directories(destination.parent_path());
+    fs::copy(stick.root, destination, fs::copy_options::recursive);
+    std::ofstream grids(pathFromUtf8(pathToUtf8(destination) + ".grids"));
+    for (const std::string &file : GridCueFiles) {
+        grids << file << ' ' << engineGridOf(stick, file) << '\n';
+    }
+    assert(grids.good());
+}
+
+// After copy-beatgrids: every grid is rekordbox's but the one under a cue.
+void gridCuesCliCheck(const fs::path &destination)
+{
+    const Stick stick{destination};
+    std::ifstream grids(pathFromUtf8(pathToUtf8(destination) + ".grids"));
+    std::string line;
+    std::size_t read = 0;
+    while (std::getline(grids, line)) {
+        const std::string file = line.substr(0, line.find(' '));
+        const std::string was = line.substr(line.find(' ') + 1);
+        const bool moved = engineGridOf(stick, file) != was;
+        if (moved != (file != CueOnEngine)) {
+            std::cerr << file << ": Engine " << (moved ? "has rekordbox's grid\n" : "still has its grid\n");
+            assert(false);
+        }
+        ++read;
+    }
+    assert(read == GridCueFiles.size());
+    std::cout << "grid-cues copy-beatgrids OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
-    if (argc != 3) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids|grids-again\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids|grids-again|grid-cues\n"
+                     "       analysis_workflows_test <tests/fixtures/cue-offsets> grid-cues-stick|grid-cues-check <directory>\n";
         return 2;
     }
     const bool die = std::string(argv[1]) == "--die";
@@ -1251,6 +1474,12 @@ int main(int argc, char **argv)
         gridsCase(fixture);
     } else if (scope == "grids-again") {
         gridsAgainCase(fixture);
+    } else if (scope == "grid-cues") {
+        gridCuesCase(fixture);
+    } else if (scope == "grid-cues-stick" && argc == 4) {
+        gridCuesForCli(fixture, pathFromUtf8(argv[3]));
+    } else if (scope == "grid-cues-check" && argc == 4) {
+        gridCuesCliCheck(pathFromUtf8(argv[3]));
     } else {
         std::cerr << "unknown case " << scope << "\n";
         return 2;

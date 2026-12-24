@@ -315,6 +315,34 @@ GridOverCues gridOverCues(const std::vector<domain::CuePoint> &after, const std:
     return GridOverCues::CannotTell;
 }
 
+GridOverCues gridOverRowsCues(EngineRowGridAndCues &row, const std::string &engineTrackId,
+                              const std::vector<domain::CuePoint> &rekordboxCues,
+                              const std::vector<domain::Beat> &rekordboxBeats, std::optional<double> earlierMainCueMs)
+{
+    try {
+        EngineGridAndCues engine = row.gridAndCuesOf(engineTrackId);
+        if (!engine.hasGrid) {
+            return GridOverCues::GoesIn;  // no cue was set against one
+        }
+        if (!engine.cues) {
+            return GridOverCues::CannotTell;
+        }
+        const std::vector<domain::CuePoint> cues = withoutMainCueAt(
+            std::move(*engine.cues), engine.untouchedMainCueMs ? engine.untouchedMainCueMs : earlierMainCueMs);
+        if (cues.empty()) {
+            return GridOverCues::GoesIn;
+        }
+        std::vector<double> newBeats;
+        newBeats.reserve(rekordboxBeats.size());
+        for (const domain::Beat &beat : rekordboxBeats) {
+            newBeats.push_back(beat.timeMs);
+        }
+        return gridOverCues(cues, rekordboxCues, engine.beatsMs, newBeats);
+    } catch (const std::exception &) {
+        return GridOverCues::CannotTell;  // Engine keeps its grid
+    }
+}
+
 std::vector<domain::CuePoint> withoutMainCueAt(std::vector<domain::CuePoint> cues, std::optional<double> mainCueMs)
 {
     std::erase_if(cues, [&](const domain::CuePoint &cue) {

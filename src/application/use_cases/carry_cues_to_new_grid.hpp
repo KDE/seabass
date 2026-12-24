@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+#include "application/ports/beat_grid_writer.hpp"
 #include "domain/track.hpp"
 
 // Analyse again gives a track a new beat grid. Cues and loops the DJ put
@@ -149,6 +150,15 @@ enum class GridOverCues {
 };
 GridOverCues gridOverCues(const std::vector<domain::CuePoint> &after, const std::vector<domain::CuePoint> &rekordboxCues,
                           const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats);
+
+// gridOverCues() for a row as it is now, read through `row`: GoesIn with no
+// grid or no cue point there, CannotTell where they cannot be read.
+// `earlierMainCueMs`: an untouched main cue seen before, for a row that no
+// longer says it.
+GridOverCues gridOverRowsCues(EngineRowGridAndCues &row, const std::string &engineTrackId,
+                              const std::vector<domain::CuePoint> &rekordboxCues,
+                              const std::vector<domain::Beat> &rekordboxBeats,
+                              std::optional<double> earlierMainCueMs = std::nullopt);
 
 // `cues` without the main cue at `mainCueMs`, one the player set by itself
 // and nobody moved: no one set it to a beat.

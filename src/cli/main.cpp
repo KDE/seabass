@@ -3189,6 +3189,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
             o.overwriteEngineEdits = overwriteEngineEdits;
             o.overwritePlayerWaveforms = analysisArgs.overwritePlayerWaveforms;
             o.previewOnly = previewOnly;
+            o.keepGridsUnderCues = true;
             o.skipOverviewFile = analysisArgs.skipOverviewFile;
             o.zeroLoudness = analysisArgs.zeroLoudness;
             r = app::copyRekordboxAnalysis(plan, analysisSource, writer, ledger, o, analysisFacts,
@@ -3230,9 +3231,27 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         line("Engine library too old:", r.unsupportedLibrary);
         line("Engine's analysis cannot be kept:", r.cannotKeep);
         line("analysed or not cannot be read:", r.rowUnreadable);
+        line("left out, cues off its beats:", static_cast<int>(r.cuesOffBeat.size()));
+        line("left out, cues not comparable:", static_cast<int>(r.cuesNotCompared.size()));
         line("failed:", r.failed);
         line("not reached:", r.notReached);
         line("total:", r.total(), true);
+        const auto keptGrids = [](const std::vector<app::BeatGridCopyItem> &items, const std::string &why) {
+            if (items.empty()) {
+                return;
+            }
+            std::string message = why;
+            for (const app::BeatGridCopyItem &item : items) {
+                message += "\n    \"" + item.title + "\" (Engine id " + item.engineTrackId + ")";
+            }
+            Console::info("");
+            Console::warn(message);
+        };
+        keptGrids(r.cuesOffBeat,
+                  "Beat grid left out, as Engine's cue points would be off its beats. Engine keeps its beat grid for:");
+        keptGrids(r.cuesNotCompared,
+                  "Beat grid left out, as it could not be compared with Engine's at its cue points. Engine keeps its "
+                  "beat grid for:");
         if (trackFilter) {
             line("left out by --track:", filteredOut, true);
         }

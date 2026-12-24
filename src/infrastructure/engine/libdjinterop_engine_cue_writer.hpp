@@ -314,6 +314,8 @@ public:
     // read. Throws when there is no such row.
     std::string gridFingerprintOf(const std::string &trackSourceId);
 
+    application::EngineGridAndCues gridAndCuesOf(const std::string &trackSourceId) override;
+
     // Where the player's own analysis of a row is kept before Seabass first
     // replaces any of it (importAnalysis() and writeBeatGrid() on a row the
     // player has analysed; options' keepKey names the track). Not owned.

@@ -83,6 +83,13 @@ public:
     std::map<std::string, std::string> throwing;
     std::vector<Call> calls;
     std::function<void()> afterCall;
+    // What each row's grid and cue points are; no grid where not set.
+    std::map<std::string, EngineGridAndCues> rows;
+
+    EngineGridAndCues gridAndCuesOf(const std::string &id) override
+    {
+        return rows.contains(id) ? rows.at(id) : EngineGridAndCues{};
+    }
 
     BeatGridWriteResult writeBeatGrid(const std::string &id, const std::vector<domain::Beat> &beats,
                                       const BeatGridWriteOptions &options) override
@@ -126,6 +133,12 @@ public:
     std::map<std::string, Answer> answers;
     std::map<std::string, std::string> throwing;
     std::vector<std::pair<std::string, AnalysisImportOptions>> calls;
+    std::map<std::string, EngineGridAndCues> rows;
+
+    EngineGridAndCues gridAndCuesOf(const std::string &id) override
+    {
+        return rows.contains(id) ? rows.at(id) : EngineGridAndCues{};
+    }
 
     AnalysisImportResult importAnalysis(const std::string &id, const RekordboxAnalysis &,
                                         const AnalysisImportOptions &options) override
@@ -192,6 +205,34 @@ public:
 std::vector<domain::Beat> twoBeats(const BeatGridCopyItem &)
 {
     return {{100.0, 1}, {600.0, 2}};
+}
+
+// Beats every 500 ms: the player's from 0, rekordbox's `offsetMs` later.
+std::vector<domain::Beat> beatsFrom(double offsetMs)
+{
+    std::vector<domain::Beat> beats;
+    for (int i = 0; i < 40; ++i) {
+        beats.push_back({offsetMs + 500.0 * i, i % 4 + 1});
+    }
+    return beats;
+}
+
+domain::CuePoint hotCue(double ms)
+{
+    return {domain::CuePoint::Kind::Hot, 1, ms, "", ""};
+}
+
+// An Engine row with a grid of its own and these cue points.
+EngineGridAndCues gridWith(std::vector<domain::CuePoint> cues)
+{
+    EngineGridAndCues row;
+    row.hasGrid = true;
+    row.cues = std::move(cues);
+    row.beatsMs.reserve(40);
+    for (const domain::Beat &beat : beatsFrom(0.0)) {
+        row.beatsMs.push_back(beat.timeMs);
+    }
+    return row;
 }
 
 }  // namespace
@@ -795,6 +836,132 @@ int main()
                   && isMp3File("C.MP3") && !requiresOwnSampleCount("d.ogg"),
               "the kinds whose count must come from the file");
         std::cout << "case 11 (the file's own count) done\n";
+    }
+
+    // 12. A grid that would leave Engine's cue points off the beat is not
+    // written (#430): which cue points count, and that replacing edits does
+    // not change it.
+    {
+        const auto item = [](const std::string &id, std::vector<domain::CuePoint> rekordboxCues = {}) {
+            BeatGridCopyItem i;
+            i.engineTrackId = id;
+            i.ledgerKey = "k" + id;
+            i.title = "T" + id;
+            i.cues = std::move(rekordboxCues);
+            return i;
+        };
+        BeatGridCopyPlan plan;
+        plan.items = {item("1"),                      // a cue on Engine alone, on Engine's beat
+                      item("2", {hotCue(5100.0)}),    // one both have, on rekordbox's beat
+                      item("3", {hotCue(5000.0)}),    // one both have, on Engine's beat
+                      item("4"),                      // only the player's own main cue
+                      item("5"),                      // no grid on Engine yet
+                      item("6"),                      // cue points that cannot be read
+                      item("7")};                     // the same grid already
+        FakeWriter writer;
+        writer.rows["1"] = gridWith({hotCue(5000.0)});
+        writer.rows["2"] = gridWith({hotCue(5100.0)});
+        writer.rows["3"] = gridWith({hotCue(5000.0)});
+        writer.rows["4"] = gridWith({{domain::CuePoint::Kind::Memory, 0, 5000.0, "", ""}});
+        writer.rows["4"].untouchedMainCueMs = 5000.0;
+        writer.rows["5"] = gridWith({hotCue(5000.0)});
+        writer.rows["5"].hasGrid = false;
+        writer.rows["6"] = gridWith({});
+        writer.rows["6"].cues = std::nullopt;
+        writer.rows["7"] = gridWith({hotCue(5000.0)});
+        writer.outcomes["7"] = Outcome::AlreadySame;
+        const BeatGridSource source = [](const BeatGridCopyItem &) { return beatsFrom(100.0); };
+        const auto ids = [](const std::vector<BeatGridCopyItem> &items) {
+            std::string out;
+            for (const BeatGridCopyItem &i : items) {
+                out += i.engineTrackId + " ";
+            }
+            return out;
+        };
+        const auto writesTo = [&](const std::string &id) {
+            int n = 0;
+            for (const Call &call : writer.calls) {
+                n += call.engineTrackId == id && !call.options.previewOnly ? 1 : 0;
+            }
+            return n;
+        };
+        for (const bool overwrite : {false, true}) {
+            writer.calls.clear();
+            BeatGridCopyOptions options;
+            options.overwriteEngineEdits = overwrite;
+            const BeatGridCopyResult done = copyBeatGrids(plan, source, writer, {}, options);
+            const std::string how = overwrite ? " (replacing edits)" : "";
+            check(ids(done.cuesOffBeat) == "1 3 ", "left out for the beat: " + ids(done.cuesOffBeat) + how);
+            check(ids(done.cuesNotCompared) == "6 ", "left out, not comparable: " + ids(done.cuesNotCompared) + how);
+            check(done.written == 3 && done.alreadySame == 1 && done.total() == 7,
+                  "the others are copied, got " + std::to_string(done.written) + how);
+            check(writesTo("1") == 0 && writesTo("3") == 0 && writesTo("6") == 0, "nothing written to a kept grid" + how);
+            check(writesTo("2") == 1 && writesTo("4") == 1 && writesTo("5") == 1, "one write each for the rest" + how);
+            check(!done.ledgerEntries.contains("k1") && !done.ledgerEntries.contains("k6")
+                      && done.ledgerEntries.contains("k2") && done.ledgerEntries.contains("k7"),
+                  "no ledger line for a grid left out" + how);
+            check(done.barBreaks == 6, "bar breaks of the rows written only" + how);
+        }
+        writer.calls.clear();
+        BeatGridCopyOptions preview;
+        preview.previewOnly = true;
+        const BeatGridCopyResult would = copyBeatGrids(plan, source, writer, {}, preview);
+        check(ids(would.cuesOffBeat) == "1 3 " && ids(would.cuesNotCompared) == "6 " && would.wouldWrite == 3
+                  && would.written == 0,
+              "a preview says the same");
+        check(writesTo("1") + writesTo("2") == 0, "and writes nothing");
+
+        // Looked at again on the write that follows the file's facts.
+        BeatGridCopyPlan one;
+        one.items = {item("1")};
+        writer.outcomes["1"] = Outcome::NoSampleRate;
+        writer.calls.clear();
+        BeatGridCopyOptions fill;
+        fill.unanalysed = UnanalysedRowGrid::Fill;
+        const BeatGridFileFactsSource facts = [](const BeatGridCopyItem &) {
+            return BeatGridFileFacts{44100.0, 200000.0};
+        };
+        const BeatGridCopyResult retried = copyBeatGrids(one, source, writer, {}, fill, facts);
+        check(ids(retried.cuesOffBeat) == "1 " && writesTo("1") == 1,
+              "the second attempt keeps the grid too (the one write is the refused first)");
+        std::cout << "case 12 (a grid left out for the cue points) done\n";
+    }
+
+    // 13. The whole analysis: with Copy Beat Grids' rule the waveform goes
+    // and the grid stays; its other users are as they were.
+    {
+        BeatGridCopyPlan plan;
+        BeatGridCopyItem item;
+        item.engineTrackId = "1";
+        item.ledgerKey = "k1";
+        plan.items = {item};
+        const AnalysisSource source = [](const BeatGridCopyItem &) {
+            RekordboxAnalysis analysis;
+            analysis.beats = beatsFrom(100.0);
+            return analysis;
+        };
+        for (const bool preview : {false, true}) {
+            FakeAnalysisWriter writer;
+            writer.rows["1"] = gridWith({hotCue(5000.0)});
+            AnalysisCopyOptions options;
+            options.keepGridsUnderCues = true;
+            options.previewOnly = preview;
+            const AnalysisCopyResult done = copyRekordboxAnalysis(plan, source, writer, {}, options);
+            check(done.grids.cuesOffBeat.size() == 1 && done.grids.written == 0 && done.grids.ledgerEntries.empty(),
+                  "the grid is left out");
+            check((preview ? done.waveforms.wouldWrite : done.waveforms.written) == 1, "the waveform still goes");
+            int gridWrites = 0;
+            for (const auto &[id, how] : writer.calls) {
+                gridWrites += how.grids && !how.previewOnly ? 1 : 0;
+            }
+            check(gridWrites == 0, "no write asks for the grid");
+        }
+        FakeAnalysisWriter writer;
+        writer.rows["1"] = gridWith({hotCue(5000.0)});
+        const AnalysisCopyResult done = copyRekordboxAnalysis(plan, source, writer, {}, {});
+        check(done.grids.written == 1 && done.grids.cuesOffBeat.empty() && writer.calls.size() == 1,
+              "without the rule, written as before");
+        std::cout << "case 13 (whole analysis, grid left out) done\n";
     }
 
     if (failures == 0) {

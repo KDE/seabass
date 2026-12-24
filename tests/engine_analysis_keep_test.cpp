@@ -62,6 +62,7 @@
 #include <vector>
 
 #include <djinterop/engine/v3/beat_data_blob.hpp>
+#include <djinterop/engine/v3/engine_library.hpp>
 #include <djinterop/engine/v3/track_data_blob.hpp>
 #include <sqlite3.h>
 
@@ -170,6 +171,19 @@ std::string cueColumns(const std::string &mdb, std::int64_t id)
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return out;
+}
+
+// The player's cue points off a row: Copy Beat Grids leaves a grid that
+// would strand them (#430).
+template<typename Writer>
+void takeCuesOff(const Stick &stick, Writer &writer, std::int64_t id)
+{
+    writer.writeHotCues(std::to_string(id), {});
+    auto library = djinterop::engine::v3::engine_library::load(pathToUtf8(stick.library));
+    auto performance = library.performance_data();
+    auto quickCues = performance.get_quick_cues(id);
+    quickCues.is_main_cue_adjusted = false;
+    performance.set_quick_cues(id, quickCues);
 }
 
 std::string synthetic(std::size_t bytes, unsigned seed)
@@ -820,11 +834,18 @@ int main(int argc, char **argv)
         const RekordboxAnalysis n2 = analysisOf(240.0, 120.0, 7);
         application::BeatGridCopyOptions fill;
         fill.unanalysed = application::UnanalysedRowGrid::Fill;
-        const auto filled = application::copyBeatGrids(
-            plan, [&](const application::BeatGridCopyItem &) { return n2.beats; }, writer, {}, fill,
-            [](const application::BeatGridCopyItem &) {
-                return application::BeatGridFileFacts{48000.0, 240000.0};
-            });
+        const auto fillGrid = [&] {
+            return application::copyBeatGrids(
+                plan, [&](const application::BeatGridCopyItem &) { return n2.beats; }, writer, {}, fill,
+                [](const application::BeatGridCopyItem &) {
+                    return application::BeatGridFileFacts{48000.0, 240000.0};
+                });
+        };
+        const auto cued = fillGrid();
+        check(cued.written == 0 && cued.cuesOffBeat.size() == 1 && snapshot(stick, 15) == before,
+              "12c. with the player's cue on its own grid the row is left as it is");
+        takeCuesOff(stick, writer, 15);
+        const auto filled = fillGrid();
         check(filled.written == 1 && filled.ledgerEntries.contains("k15"), "12c. the grid filled and recorded");
         const EngineAnalysisColumns afterFill = snapshot(stick, 15);
         application::AnalysisCopyOptions copy;  // overwritePlayerWaveforms off
@@ -888,6 +909,7 @@ int main(int argc, char **argv)
         StickKeptEngineAnalysisStore store(stick.root);
         auto writer = writerFor(stick, store);
         exec(stick.mdb, "UPDATE Track SET isAnalyzed = 0 WHERE id = 15");
+        takeCuesOff(stick, writer, 15);
         application::BeatGridCopyPlan plan;
         application::BeatGridCopyItem item;
         item.rekordboxTrackId = "r15";

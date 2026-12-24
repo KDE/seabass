@@ -101,6 +101,9 @@ std::string gridInWords(application::BeatGridWriteResult::Outcome outcome)
         return "grid not asked for";
     case Outcome::DiffersFromEngine:
         return "grid differs from the player's own";
+    case Outcome::CuesOffBeat:
+    case Outcome::CuesNotCompared:
+        return "grid left out for Engine's cue points";  // Copy Beat Grids' only
     }
     return "grid: unknown outcome";
 }

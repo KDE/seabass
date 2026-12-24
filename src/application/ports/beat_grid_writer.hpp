@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "domain/beat_grid.hpp"
+#include "domain/track.hpp"
 
 namespace seabass::application
 {
@@ -79,6 +80,11 @@ struct BeatGridWriteResult
         // on the player) that is not rekordbox's. Left alone: which of the
         // two the track keeps is the user's to say.
         DiffersFromEngine,
+        // Not the writer's answers but the use cases' (gridKeptForCues):
+        // Engine keeps its grid because a cue point set against it would be
+        // off the new one's beats, or the two cannot be compared there.
+        CuesOffBeat,
+        CuesNotCompared,
     };
     Outcome outcome = Outcome::NoSourceGrid;
     int markers = 0;
@@ -95,11 +101,34 @@ struct BeatGridWriteResult
     bool analysedNothingStored = false;
 };
 
+// What a new grid would go over in a row: the grid it plays and the cue
+// points set against it, all on rekordbox's timeline.
+struct EngineGridAndCues
+{
+    // Off: the row plays no grid, so no cue point was set against one.
+    bool hasGrid = false;
+    // Nothing when they cannot be read, or the row records no sample rate
+    // to place them by.
+    std::optional<std::vector<domain::CuePoint>> cues;
+    // The main cue the player set by itself and nobody moved.
+    std::optional<double> untouchedMainCueMs;
+    // The grid's beats; read only where the row has cues.
+    std::vector<double> beatsMs;
+};
+
+class EngineRowGridAndCues
+{
+public:
+    virtual ~EngineRowGridAndCues() = default;
+    // Throws when the row cannot be read.
+    virtual EngineGridAndCues gridAndCuesOf(const std::string &engineTrackId) = 0;
+};
+
 // Puts a rekordbox beat grid into one Engine row. The Engine writer
 // (infrastructure/engine/libdjinterop_engine_cue_writer.hpp) is the one
 // there is; Copy Beat Grids (use_cases/copy_beat_grids.hpp) takes it as
 // this, so a test can hand it a fake.
-class BeatGridWriter
+class BeatGridWriter : public virtual EngineRowGridAndCues
 {
 public:
     virtual ~BeatGridWriter() = default;

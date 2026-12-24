@@ -1361,6 +1361,28 @@ TestCase {
         return session;
     }
 
+    // An Engine cue point that rekordbox's grid would put off the beat: the
+    // waveform is copied, the grid is left, and the page says of which
+    // track and why (#430).
+    function test_gridLeftOutForEngineCuePoints() {
+        const stick = t73();
+        // On a beat of Engine's grid, which rekordbox's has since left.
+        verify(artworkFixture.setOnlyHotCue(stick + "/Engine Library", 13, 1000.0));
+        verify(stickFixture.shiftRekordboxBeatGrid(stick, n1, 100));
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "T73 Folder/T73 New");
+        waitSettled(o.c);
+        compare(o.c.tracksToWrite, 3, "the track's waveform still goes over");
+        compare(findChild(o.page, "leftAloneLabel").text,
+                "Beat grid left out for \"T73 N1 Click 48k 120\": Engine's cue points would be off its beats. "
+                + "Engine keeps its beat grid, and its cue points stay on the beat.");
+        showPlaylist(o.page, "T73 Folder/T73 New");
+        tryVerify(() => trackDelegate(o.page, n1) !== null, 5000, "the row is on screen");
+        if (screenshotDir) {
+            grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-grid-left-out.png");
+        }
+    }
+
     // Restore Engine's Analysis: the kept note on each row, the count, one
     // change per track, the analysis back and the entries gone; Undo puts
     // the copy back, entries and all.
@@ -1788,7 +1810,11 @@ TestCase {
                 compare(r.waveformState, "No waveform in rekordbox", r.title);
             }
         }
-        compare(analysed, 188);
+        // Ten of the 188 analysed have cue points their new grid would strand.
+        compare(analysed, 178);
+        const leftAlone = findChild(o.page, "leftAloneLabel").text;
+        verify(leftAlone.indexOf("Beat grids left out for ") >= 0
+               && leftAlone.indexOf("Engine's cue points would be off their beats") > 0, leftAlone);
     }
 
     // While the page works through the tracks, its bar says what it does

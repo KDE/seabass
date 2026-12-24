@@ -261,7 +261,7 @@ struct EngineAnalysisFacts
 // Puts rekordbox's analysis into one Engine row. The Engine writer
 // (infrastructure/engine/libdjinterop_engine_cue_writer.hpp) is the one there
 // is; a use case takes it as this, so a test can hand it a fake.
-class AnalysisWriter
+class AnalysisWriter : public virtual EngineRowGridAndCues
 {
 public:
     virtual ~AnalysisWriter() = default;

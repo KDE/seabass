@@ -134,6 +134,11 @@ struct AnalysisNoteCounts
 // Points, Create Engine Library), so they say it alike.
 QString analysisSummaryNote(const AnalysisNoteCounts &counts);
 
+// What Copy Beat Grids says of the grids it leaves out for Engine's cue
+// points (#430), before and after a save: the tracks by title, and that
+// Engine keeps its grid. Empty with none.
+QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notCompared);
+
 // Beat Grids & Waveforms, one Engine row: rekordbox's analysis (its beat
 // grid, its waveform, and for a row the player has not analysed, all it
 // needs to load without analysis) through
@@ -214,6 +219,11 @@ public:
         m_ledgerRiders = std::move(riders);
     }
 
+    // The preview left rekordbox's grid out for Engine's cue points
+    // (CuesOffBeat or CuesNotCompared, #430): the save writes no grid
+    // either, and says so.
+    void setGridKeptAtPreview(application::BeatGridWriteResult::Outcome why) { m_gridKept = why; }
+
     // The track and the batch's tally: a page opened again takes its own
     // staged rest back by them (BeatGridsController::takeBackOwnRest()).
     const application::BeatGridCopyItem &item() const { return m_item; }
@@ -245,6 +255,7 @@ private:
     bool m_declaresFiles = true;
     std::shared_ptr<AnalysisSaveTally> m_tally;
     std::vector<std::pair<std::string, std::string>> m_ledgerRiders;
+    std::optional<application::BeatGridWriteResult::Outcome> m_gridKept;
 };
 
 // Sync after Rekordbox Export with "Copy beat grids/waveforms from
@@ -438,8 +449,9 @@ private:
     QString changedSincePage(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
                              const std::string &engineId, const application::RekordboxAnalysis &analysis) const;
     // #414: rekordbox's grid over Engine's cues as this save has them by now.
-    application::GridOverCues gridOverCuesNow(infrastructure::engine::LibdjinteropEngineCueWriter &writer, const std::string &engineRoot,
-                        const std::string &engineId, const application::RekordboxAnalysis &analysis) const;
+    application::GridOverCues gridOverCuesNow(infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                                              const std::string &engineId,
+                                              const application::RekordboxAnalysis &analysis) const;
     // Engine's cues onto rekordbox's grid (OverEngineGrid::move), recorded
     // first; empty when done, `movedCount` then how many, else why the track is
     // left alone, nothing of it written.

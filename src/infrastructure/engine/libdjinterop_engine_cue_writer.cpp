@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2725,6 +2726,52 @@ std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &tr
         return {};  // a schema whose analysis columns this writer does not know
     }
     return engineGridFingerprint(readRowNow(track->id(), false).columns);
+}
+
+application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const std::string &trackSourceId)
+{
+    application::EngineGridAndCues row;
+    row.hasGrid = !gridFingerprintOf(trackSourceId).empty();
+    if (!row.hasGrid) {
+        return row;
+    }
+    std::optional<std::vector<domain::CuePoint>> cues = storedCues(trackSourceId);
+    if (!cues) {
+        return row;
+    }
+    if (cues->empty()) {
+        row.cues = std::move(cues);
+        return row;
+    }
+    // storedCues() places them at 44.1 kHz where the row records no rate: a
+    // guess, not where they are.
+    bool rateRecorded = false;
+    try {
+        const auto track = database().track_by_id(std::stoll(trackSourceId));
+        const auto rate = track ? track->sample_rate() : std::nullopt;
+        rateRecorded = rate && *rate > 0.0;
+    } catch (const std::exception &) {
+        // not recorded, as far as can be told
+    }
+    if (!rateRecorded) {
+        return row;
+    }
+    const double readShiftMs = storedCuesShiftMs(trackSourceId);
+    for (domain::CuePoint &cue : *cues) {
+        cue.positionMs += readShiftMs;
+        if (cue.isLoop) {
+            cue.loopEndMs += readShiftMs;
+        }
+    }
+    row.cues = std::move(cues);
+    if (const auto mainCue = untouchedMainCueMs(trackSourceId)) {
+        row.untouchedMainCueMs = *mainCue + readShiftMs;
+    }
+    const double shiftMs = cueTimelineShiftMs(trackSourceId);
+    for (const domain::Beat &beat : readTrackAnalysis(m_engineLibraryPath, trackSourceId).beats) {
+        row.beatsMs.push_back(beat.timeMs + shiftMs);
+    }
+    return row;
 }
 
 LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const std::string &trackSourceId,
