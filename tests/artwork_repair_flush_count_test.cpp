@@ -269,7 +269,9 @@ int main(int argc, char **argv)
         // data in the device's write cache, a file's fsync takes it out.
         assert(manyCounts.fileFlushes == fewCounts.fileFlushes && "no file flush per image");
 #if defined(__linux__)
-        assert(manyCounts.fileFlushes == 1 && "the device's write cache flushed once, after syncfs()");
+        // The other is the log's: its first "backed up" line is on the stick
+        // before the save writes there (#457).
+        assert(manyCounts.fileFlushes == 2 && "the log's flush, and the device's write cache flushed once after syncfs()");
 #endif
 
         // And every image is there, whole, under its own name, with no
