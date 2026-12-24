@@ -21,11 +21,15 @@
 //       cannot be taken back alone, so the save fails and goes back
 //       whole: PIONEER and Engine Library byte for byte as before.
 // 3. Clean Up with rekordbox as its own catalog and Engine as the second:
-//    it writes rekordbox (merged cues, the removed copy's row, Device
-//    Library Plus, the pending deletion) and then meets the damaged
-//    Engine survivor row. After the skip PIONEER and the pending deletion
-//    list are byte for byte as before. The same plan on an undamaged copy
-//    goes through and changes PIONEER, so the put-back is a real one.
+//    a. an undamaged group goes through: the copy is out of every library
+//       and the kept track has the merged cues, read back from the stick;
+//    b. the same group with the kept copy's Engine row damaged is skipped,
+//       and PIONEER and the pending deletion list are byte for byte as
+//       before. Clean Up reads that row before it writes anything of the
+//       group, so there is nothing to put back here; that is 2b and 4;
+//    c. both groups in one save: the undamaged one goes through as in a.
+//    The plans are made from the stick, as the page makes them: one that
+//    says anything else is left alone as changed on the stick (#424).
 // 4. A skipped change that moved a file, then a change that moves another
 //    and fails: the save goes back whole, each file where it started,
 //    the skipped change's move not undone twice.
@@ -36,6 +40,7 @@
 
 #include <QString>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -59,6 +64,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
@@ -71,6 +77,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -421,64 +428,210 @@ void caseRestoreUnit(const fs::path &fixtures)
     }
 }
 
-// 3. Clean Up: rekordbox written first, then the damaged Engine survivor.
-void caseCleanupPutBack(const fs::path &fixtures)
+// The anonymized Engine paths miss the "../" out of Engine Library that a
+// stick's have, so none of them names the file rekordbox's row does.
+void pointEngineAtTheFiles(const fs::path &mdb)
 {
-    std::cout << "case 3: Clean Up writes rekordbox, then meets the damaged Engine row\n";
-    for (const bool damaged : {false, true}) {
-        const std::string what = damaged ? "case 3 (damaged)" : "case 3 (undamaged)";
-        Stick s = freshStick(fixtures, damaged ? "cleanup-damaged" : "cleanup-healthy");
-        const std::vector<Track> pair = mirroredTracks(s.pioneer, 2);
-        const std::vector<std::int64_t> rows = engineRowsWithCues(s.mdb);
-        const std::string survivorRow = std::to_string(rows.at(0));
-        const std::string doomedRow = std::to_string(rows.at(1));
-        if (damaged) {
-            damageQuickCues(s.mdb, rows.at(0));
-        }
+    sqlite3 *db = nullptr;
+    sqlite3_open_v2(seabass::pathToUtf8(mdb).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr);
+    const int rc =
+        sqlite3_exec(db, "UPDATE Track SET path = '../' || path WHERE path LIKE 'Contents/%';", nullptr, nullptr, nullptr);
+    assert(rc == SQLITE_OK && sqlite3_changes(db) > 0);
+    sqlite3_close(db);
+}
 
-        CuePoint engineCue;
-        engineCue.kind = CuePoint::Kind::Hot;
-        engineCue.hotCueNumber = 5;
-        engineCue.positionMs = 9876.0;
-        Track survivor = pair[0];
-        survivor.catalogRows = {CatalogRowRef{"rekordbox", pair[0].sourceId, pair[0].cues},
-                                CatalogRowRef{"engine", survivorRow, {}}};
-        Track doomedCopy = pair[1];
-        doomedCopy.catalogRows = {CatalogRowRef{"rekordbox", pair[1].sourceId, pair[1].cues},
-                                  CatalogRowRef{"engine", doomedRow, {engineCue}}};
-        seabass::domain::DuplicateCleanupPlan plan;
-        plan.group.tracks = {survivor, doomedCopy};
-        plan.survivor = survivor;
-        plan.toRemove = {doomedCopy};
-        plan.mergedCuesForSurvivor = survivor.cues;
-        CuePoint extra;
-        extra.kind = CuePoint::Kind::Memory;
-        extra.positionMs = 13579.0;
-        plan.mergedCuesForSurvivor.push_back(extra);
-        plan.survivor.catalogRows[0].cues = pair[0].cues;
-        plan.toRemove[0].catalogRows[0].cues.push_back(extra);
+// Every file the stick lists, folded from its rows in all three libraries,
+// as Clean Up's page reads them.
+std::vector<Track> filesOnStick(const Stick &s)
+{
+    const std::string pioneer = seabass::pathToUtf8(s.pioneer);
+    seabass::application::CatalogTracks catalogs;
+    catalogs.rekordbox = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll();
+    catalogs.engine = seabass::infrastructure::engine::LibdjinteropEngineReader(seabass::pathToUtf8(s.engine)).readAll();
+    catalogs.oneLibrary = seabass::infrastructure::onelibrary::OneLibraryReader(pioneer).readAll();
+    auto scan = seabass::application::collapseForCleanupScan(catalogs, {}, {});
+    assert(scan.collapsedAcrossCatalogs);
+    return std::move(scan.rows);
+}
+
+const Track *fileAt(const std::vector<Track> &files, const std::string &path)
+{
+    for (const Track &file : files) {
+        if (file.filePath == path) {
+            return &file;
+        }
+    }
+    return nullptr;
+}
+
+const CatalogRowRef *rowIn(const Track &file, const std::string &format)
+{
+    for (const CatalogRowRef &row : file.catalogRows) {
+        if (row.format == format) {
+            return &row;
+        }
+    }
+    return nullptr;
+}
+
+// Two files as a group of duplicates whose audio lines up as it is, planned
+// by Clean Up's own planner.
+seabass::domain::DuplicateCleanupPlan planFor(const Track &one, const Track &other)
+{
+    seabass::domain::DuplicateGroup group;
+    group.tracks = {one, other};
+    group.cueShiftsMeasured = true;
+    group.cueShifts.assign(2, seabass::domain::DuplicateGroup::CueShift{0, 0.0});
+    return seabass::domain::DuplicateCleanupPlanner::plan(group);
+}
+
+const std::vector<std::string> AllThree = {"rekordbox", "engine", "onelibrary"};
+
+bool hasCueAt(const std::vector<CuePoint> &cues, const CuePoint &wanted)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+        return cue.kind == wanted.kind && std::abs(cue.positionMs - wanted.positionMs) < 1.5
+            && (cue.kind != CuePoint::Kind::Hot || cue.hotCueNumber == wanted.hotCueNumber);
+    });
+}
+
+// `wanted` groups of two files each, no file in two of them: listed once in
+// all three libraries, the copy to remove with a hot cue the kept one lacks
+// in each of them.
+std::vector<seabass::domain::DuplicateCleanupPlan> groupsToCleanUp(const Stick &s, std::size_t wanted)
+{
+    std::vector<seabass::domain::DuplicateCleanupPlan> plans;
+    // Rows that hold their own sample rate: the audio is not on this stick.
+    const std::vector<std::int64_t> engineRows = engineRowsWithCues(s.mdb);
+    std::vector<Track> usable;
+    for (const Track &file : filesOnStick(s)) {
+        const bool listed = file.catalogRows.size() == 3
+            && std::all_of(AllThree.begin(), AllThree.end(),
+                           [&](const std::string &format) { return rowIn(file, format) != nullptr; });
+        if (listed && !file.cuesDamaged
+            && std::binary_search(engineRows.begin(), engineRows.end(), std::stoll(rowIn(file, "engine")->sourceId))) {
+            usable.push_back(file);
+        }
+    }
+    std::vector<bool> used(usable.size(), false);
+    for (std::size_t i = 0; i < usable.size() && plans.size() < wanted; ++i) {
+        for (std::size_t j = i + 1; j < usable.size() && !used[i]; ++j) {
+            if (used[j]) {
+                continue;
+            }
+            const auto plan = planFor(usable[i], usable[j]);
+            const bool adds = std::all_of(AllThree.begin(), AllThree.end(), [&](const std::string &format) {
+                const std::vector<CuePoint> &has = rowIn(plan.survivor, format)->cues;
+                const std::vector<CuePoint> gets = seabass::domain::mergedCuesFor(plan, format);
+                return seabass::domain::catalogNeedsMergedCues(plan, format)
+                    && std::any_of(gets.begin(), gets.end(), [&](const CuePoint &cue) {
+                           return cue.kind == CuePoint::Kind::Hot && !hasCueAt(has, cue);
+                       });
+            });
+            if (adds) {
+                plans.push_back(plan);
+                used[i] = used[j] = true;
+            }
+        }
+    }
+    if (plans.size() < wanted) {
+        std::cerr << "the fixture offers no " << wanted << " groups to clean up\n";
+        std::exit(1);
+    }
+    return plans;
+}
+
+// The copy is out of every library, and the kept track has the merged cues
+// in every one, all read back from the stick.
+void checkCleanedUp(const Stick &s, const seabass::domain::DuplicateCleanupPlan &plan, const std::string &what)
+{
+    const std::vector<Track> files = filesOnStick(s);
+    const Track &copy = plan.toRemove.at(0);
+    assert(!fileAt(files, copy.filePath) && "the copy is out of every library");
+    const Track *kept = fileAt(files, plan.survivor.filePath);
+    assert(kept && kept->catalogRows.size() == 3 && "the kept track is still in all three");
+    for (const std::string &format : AllThree) {
+        for (const CuePoint &cue : seabass::domain::mergedCuesFor(plan, format)) {
+            if (!hasCueAt(rowIn(*kept, format)->cues, cue)) {
+                std::cerr << what << ": no cue at " << cue.positionMs << " ms in " << format << "\n";
+                assert(false && "the kept track has every merged cue");
+            }
+        }
+    }
+    assert(read(seabass::infrastructure::paths::stickPendingDeletions(s.root)).find(copy.filename) != std::string::npos
+           && "the copy's file is listed for deletion");
+}
+
+// 3. Clean Up with a damaged Engine row on the kept copy, and beside it.
+void caseCleanup(const fs::path &fixtures)
+{
+    std::cout << "case 3: Clean Up, the kept copy's Engine row whole or damaged\n";
+    enum class Groups { Undamaged, Damaged, Both };
+    for (const Groups groups : {Groups::Undamaged, Groups::Damaged, Groups::Both}) {
+        const std::string what = groups == Groups::Undamaged ? "case 3 (undamaged)"
+            : groups == Groups::Damaged                      ? "case 3 (damaged)"
+                                                             : "case 3 (undamaged beside damaged)";
+        Stick s = freshStick(fixtures, groups == Groups::Undamaged ? "cleanup-healthy"
+                                 : groups == Groups::Damaged       ? "cleanup-damaged"
+                                                                   : "cleanup-both");
+        pointEngineAtTheFiles(s.mdb);
+        auto plans = groupsToCleanUp(s, 2);
+        const std::int64_t survivorRow = std::stoll(rowIn(plans[0].survivor, "engine")->sourceId);
+        if (groups != Groups::Undamaged) {
+            damageQuickCues(s.mdb, survivorRow);
+            // Chosen as the stick is now, the damaged row's cues unread.
+            const std::vector<Track> now = filesOnStick(s);
+            const std::string kept = plans[0].survivor.filePath;
+            const std::string copy = plans[0].toRemove.at(0).filePath;
+            plans[0] = planFor(*fileAt(now, kept), *fileAt(now, copy));
+            assert(plans[0].survivor.filePath == kept && rowIn(plans[0].survivor, "engine")->cuesDamaged
+                   && "the kept copy is the one with the damaged row");
+            assert(seabass::domain::catalogNeedsMergedCues(plans[0], "engine"));
+        }
 
         const fs::path manifest = seabass::infrastructure::paths::stickPendingDeletions(s.root);
         const std::string manifestBefore = read(manifest);
         const auto pioneerBefore = snapshot(s.pioneer);
-        const std::string survivorCuesBefore = quickCuesOf(s.mdb, rows.at(0));
+        const std::string survivorCuesBefore = quickCuesOf(s.mdb, survivorRow);
 
         const QString rb = pathToQString(s.pioneer);
-        const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), rb, plan, 1);
-        const SaveLoopResult result = save(what, {change}, rb, pathToQString(s.engine));
+        const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), rb, plans[0], 1);
+        const auto beside = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), rb, plans[1], 1);
+        std::vector<std::shared_ptr<PendingChange>> changes = {change};
+        if (groups == Groups::Both) {
+            changes.push_back(beside);
+        }
+        const SaveLoopResult result = save(what, changes, rb, pathToQString(s.engine));
         assert(result.error.isEmpty() && !result.rolledBack);
-        if (!damaged) {
+        assert(result.leftAloneIds == result.damagedRowIds && "no group is left alone as changed on the stick");
+        if (groups == Groups::Undamaged) {
             assert(result.skippedIds.isEmpty() && "the undamaged clean-up goes through");
             assert(!same(pioneerBefore, snapshot(s.pioneer), what + " (expected to differ)")
-                   && "and writes rekordbox, so the damaged case's put-back is a real one");
-            assert(quickCuesOf(s.mdb, rows.at(0)) != survivorCuesBefore && "and the Engine survivor's cues");
+                   && "and writes rekordbox");
+            assert(quickCuesOf(s.mdb, survivorRow) != survivorCuesBefore && "and the Engine survivor's cues");
+            checkCleanedUp(s, plans[0], what);
         } else {
-            assert(result.skippedIds == QStringList{change->id()} && "the clean-up is skipped");
-            assert(notesName(result, {QStringLiteral("quickCues"), QString::fromStdString(survivorRow)}));
+            assert(result.skippedIds == QStringList{change->id()} && "the damaged clean-up alone is skipped");
+            assert(result.damagedRowIds == QStringList{change->id()} && "for its damaged row");
+            assert(notesName(result, {QStringLiteral("quickCues"), QString::number(survivorRow)}));
+            assert(quickCuesOf(s.mdb, survivorRow) == survivorCuesBefore && "the damaged row untouched");
+        }
+        if (groups == Groups::Damaged) {
             assert(same(pioneerBefore, snapshot(s.pioneer), what)
                    && "rekordbox and Device Library Plus byte for byte as before");
-            assert(read(manifest) == manifestBefore && "the pending deletion taken back out");
-            assert(quickCuesOf(s.mdb, rows.at(0)) == survivorCuesBefore && "the damaged row untouched");
+            assert(read(manifest) == manifestBefore && "no pending deletion either");
+        }
+        if (groups == Groups::Both) {
+            checkCleanedUp(s, plans[1], what);
+            const std::vector<Track> now = filesOnStick(s);
+            const Track *kept = fileAt(now, plans[0].survivor.filePath);
+            const Track *copy = fileAt(now, plans[0].toRemove.at(0).filePath);
+            assert(kept && kept->catalogRows.size() == 3 && copy && copy->catalogRows.size() == 3
+                   && "the damaged group still has both files in every library");
+            assert(rowIn(*kept, "rekordbox")->cues.size() == rowIn(plans[0].survivor, "rekordbox")->cues.size()
+                   && "its rekordbox cues as they were");
+            assert(read(manifest).find(plans[0].toRemove.at(0).filename) == std::string::npos
+                   && "its copy is not listed for deletion");
         }
         std::error_code ec;
         fs::remove_all(s.root, ec);
@@ -553,7 +706,7 @@ int main(int argc, char **argv)
     const fs::path fixtures = seabass::pathFromUtf8(argv[1]);
     caseThreeTracks();
     caseRestoreUnit(fixtures);
-    caseCleanupPutBack(fixtures);
+    caseCleanup(fixtures);
     caseMoves();
     std::cout << "engine_damaged_blob_save_test: all cases passed\n";
     return 0;
