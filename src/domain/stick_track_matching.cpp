@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <optional>
 
 #include "domain/audio_content_probe.hpp"
 #include "domain/matching_policy.hpp"
+#include "domain/product_names.hpp"
 #include "domain/track_matching.hpp"
 
 namespace seabass::domain
@@ -69,6 +71,40 @@ std::optional<bool> audioAgrees(const Track &a, const Track &b, AudioContentProb
     return std::fabs(spanA->contentSeconds() - spanB->contentSeconds()) <= MatchingPolicy::exactMatchSeconds();
 }
 
+// A file's place as its stick spells it ("/Contents/A/b.mp3"), for a
+// page; its name alone where it is not under the root as spelled.
+std::string spelledPlace(const std::string &filePath, const std::string &root)
+{
+    const std::string base = !root.empty() && root.back() == '/' ? root.substr(0, root.size() - 1) : root;
+    const auto separator = [](char c) { return c == '/' || c == '\\'; };  // path-ok: a file path
+    if (!base.empty() && filePath.size() > base.size() && filePath.compare(0, base.size(), base) == 0
+        && separator(filePath[base.size()])) {
+        return filePath.substr(base.size());
+    }
+    return basenameOf(filePath);
+}
+
+// "A and B", "A, B and C".
+std::string listed(const std::vector<std::string> &names)
+{
+    std::string text;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+    }
+    return text;
+}
+
+std::string countOf(std::size_t files)
+{
+    return files == 2 ? "two" : files == 3 ? "three" : std::to_string(files);
+}
+
+std::string byHand()
+{
+    return " Add it to that playlist on the other stick by hand, in " + std::string(product_names::kRekordbox) + " or "
+           + std::string(product_names::kEngineDj) + ".";
+}
+
 }  // namespace
 
 const StickTrackMatch::Candidate *StickTrackMatch::same() const
@@ -99,12 +135,12 @@ std::string stickPlaceKey(const std::string &filePath, const std::string &stickR
 std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &source, const std::string &sourceRoot,
                                                      const std::vector<Track> &target, const std::string &targetRoot,
                                                      const std::function<std::string(const std::string &)> &pathKey,
-                                                     AudioContentProbe *probe)
+                                                     AudioContentProbe *probe, const PlaceSpellings &spellings)
 {
     // The other stick's tracks by the three things a track is found by.
-    // One entry per place: two rows for one file that slipped through
-    // uncollapsed are still one track.
-    std::map<std::string, std::size_t> targetByPlace;
+    // A place key holds one file, or more where their names differ only
+    // in letter case or accent form (#435).
+    std::map<std::string, std::vector<std::size_t>> targetByPlace;
     std::map<std::string, std::vector<std::size_t>> targetByName;
     std::map<std::string, std::vector<std::size_t>> targetByTags;
     for (std::size_t i = 0; i < target.size(); ++i) {
@@ -113,9 +149,17 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
             continue;
         }
         const std::string place = stickPlaceKey(track.filePath, targetRoot, pathKey);
-        if (place.empty() || !targetByPlace.emplace(place, i).second) {
+        if (place.empty()) {
             continue;
         }
+        // Two rows of one file that slipped through uncollapsed, spelled
+        // alike, are still one track.
+        std::vector<std::size_t> &atPlace = targetByPlace[place];
+        if (std::any_of(atPlace.begin(), atPlace.end(),
+                        [&](std::size_t other) { return target[other].filePath == track.filePath; })) {
+            continue;
+        }
+        atPlace.push_back(i);
         targetByName[nameOf(track)].push_back(i);
         if (auto tags = titleArtistKey(track)) {
             targetByTags[*tags].push_back(i);
@@ -128,6 +172,9 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
     // and whether one of them has it at the same place.
     std::map<std::size_t, std::vector<std::size_t>> claims;
     std::map<std::size_t, std::size_t> claimedAtPlace;
+    // Every source track that has a target track at its own place: more
+    // than one only where this stick spells one place key two ways.
+    std::map<std::size_t, std::vector<std::size_t>> atPlaceClaims;
 
     for (std::size_t s = 0; s < source.size(); ++s) {
         const Track &track = source[s];
@@ -144,9 +191,27 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
 
         // 1. The same place.
         if (const auto at = targetByPlace.find(place); !place.empty() && at != targetByPlace.end()) {
-            const Track &other = target[at->second];
+            std::optional<std::size_t> picked;
+            if (at->second.size() == 1) {
+                picked = at->second.front();
+            } else if (spellings.pick) {
+                picked = spellings.pick(track, at->second);
+            }
+            if (!picked) {
+                std::vector<std::string> names;
+                for (const std::size_t t : at->second) {
+                    names.push_back(spelledPlace(target[t].filePath, targetRoot));
+                }
+                match.kind = StickTrackMatch::Kind::CannotTell;
+                match.reason = "The other stick has " + countOf(names.size())
+                               + " files whose names differ only in capitals or accents (" + listed(names)
+                               + "), and Seabass can't tell which one this is, so the track was left out." + byHand();
+                matches.push_back(std::move(match));
+                continue;
+            }
+            const Track &other = target[*picked];
             StickTrackMatch::Candidate candidate;
-            candidate.target = at->second;
+            candidate.target = *picked;
             if (sizesDiffer(track, other)) {
                 candidate.reason = "the same place, but " + std::to_string(sizeOf(other)) + " bytes there where this "
                                    "stick has " + std::to_string(sizeOf(track));
@@ -156,8 +221,9 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
                 candidate.strong = true;
                 candidate.reason = "the same place on both sticks";
             }
-            claims[at->second].push_back(s);
-            claimedAtPlace.emplace(at->second, s);
+            claims[*picked].push_back(s);
+            claimedAtPlace.emplace(*picked, s);
+            atPlaceClaims[*picked].push_back(s);
             match.candidates.push_back(std::move(candidate));
             matches.push_back(std::move(match));
             continue;
@@ -213,6 +279,45 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
             match.candidates.push_back(std::move(candidate));
         }
         matches.push_back(std::move(match));
+    }
+
+    // One file of the other stick at the place of two of this stick's:
+    // the one spelled like it takes it, the others are left out; with
+    // none or several spelled like it, every one of them is.
+    for (const auto &[t, claimants] : atPlaceClaims) {
+        if (claimants.size() < 2) {
+            continue;
+        }
+        std::vector<std::size_t> alike;
+        if (spellings.alike) {
+            std::copy_if(claimants.begin(), claimants.end(), std::back_inserter(alike),
+                         [&](std::size_t s) { return spellings.alike(source[s], target[t]); });
+        }
+        const std::optional<std::size_t> winner = alike.size() == 1 ? std::optional<std::size_t>(alike.front()) : std::nullopt;
+        std::vector<std::string> names;
+        for (const std::size_t s : claimants) {
+            names.push_back(spelledPlace(source[s].filePath, sourceRoot));
+        }
+        const std::string there = spelledPlace(target[t].filePath, targetRoot);
+        for (const std::size_t s : claimants) {
+            if (winner == s) {
+                continue;
+            }
+            StickTrackMatch &match = matches[s];
+            match.kind = StickTrackMatch::Kind::CannotTell;
+            match.candidates.clear();
+            match.reason = "This stick has " + countOf(names.size())
+                           + " files whose names differ only in capitals or accents (" + listed(names)
+                           + "), and the other stick has one of them, " + there
+                           + (winner ? ", which is the other track's, so this track was left out."
+                                     : ", and Seabass can't tell which one it is, so the track was left out.")
+                           + byHand();
+        }
+        if (winner) {
+            claimedAtPlace[t] = *winner;
+        } else {
+            claimedAtPlace.erase(t);
+        }
     }
 
     // The answers, once every claim is known.

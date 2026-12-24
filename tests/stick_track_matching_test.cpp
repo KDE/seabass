@@ -10,7 +10,10 @@
 #include <cassert>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "domain/audio_content_probe.hpp"
@@ -233,6 +236,93 @@ int main()
                              {track(B, "/Contents/a.flac", 2)});
         assert(m.size() == 2 && m[0].source == 0 && m[1].source == 1);
         assert(m[0].kind == Kind::Missing && m[1].kind == Kind::Same);
+    }
+
+    // 16.-20. Places whose names differ only in letter case (#435): a
+    //     case-sensitive stick holds both. The page's tools, by the
+    //     strings alone: alike is the place spelled the same, pick the
+    //     one spelled alike, else none.
+    {
+        int alikeAsked = 0;
+        int pickAsked = 0;
+        const auto placeOf = [](const Track &t, const std::string &root) { return t.filePath.substr(root.size()); };
+        std::vector<Track> b;
+        PlaceSpellings tools;
+        tools.alike = [&](const Track &onA, const Track &onB) {
+            ++alikeAsked;
+            return placeOf(onA, A) == placeOf(onB, B);
+        };
+        tools.pick = [&](const Track &onA, const std::vector<std::size_t> &atPlace) -> std::optional<std::size_t> {
+            ++pickAsked;
+            for (const std::size_t t : atPlace) {
+                if (placeOf(onA, A) == placeOf(b[t], B)) {
+                    return t;
+                }
+            }
+            return std::nullopt;
+        };
+        const auto spelled = [&](const std::vector<Track> &a, const PlaceSpellings &with) {
+            return matchTracksAcrossSticks(a, A, b, B, key, nullptr, with);
+        };
+        const auto saysItCannotTell = [](const StickTrackMatch &m) {
+            return m.kind == Kind::CannotTell && m.candidates.empty() && m.same() == nullptr
+                   && m.reason.find("differ only in capitals or accents") != std::string::npos
+                   && m.reason.find("left out") != std::string::npos && m.reason.find("--") == std::string::npos
+                   && m.reason.find("\u2014") == std::string::npos;
+        };
+
+        // 16. Two files at the place, the same size: the one spelled like
+        //     it, whichever comes first; the other is still found by name.
+        b = {track(B, "/Contents/X/intro.mp3", 1000, "t", "x", 200), track(B, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)};
+        auto m = spelled({track(A, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)}, tools);
+        assert(m[0].kind == Kind::Same && m[0].same()->target == 1 && pickAsked == 1);
+        std::swap(b[0], b[1]);
+        m = spelled({track(A, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)}, tools);
+        assert(m[0].kind == Kind::Same && m[0].same()->target == 0);
+        m = spelled({track(A, "/Contents/Old/intro.mp3", 1000)}, tools);
+        assert(m[0].kind == Kind::Unsure && m[0].candidates.size() == 2);
+        std::cout << "16 (two files at one place: the one spelled alike) OK\n";
+
+        // 17. Neither spelled like it: left out, both named, nothing asked.
+        m = spelled({track(A, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)}, tools);
+        assert(saysItCannotTell(m[0]));
+        assert(m[0].reason.find("/Contents/X/Intro.mp3") != std::string::npos
+               && m[0].reason.find("/Contents/X/intro.mp3") != std::string::npos);
+        // 18. Without the tools such a place is never decided.
+        assert(saysItCannotTell(spelled({track(A, "/Contents/X/Intro.mp3", 1000)}, {})[0]));
+        std::cout << "17-18 (two files at one place, neither told: left out) OK\n";
+
+        // 19. One file at every place: neither tool is asked.
+        alikeAsked = pickAsked = 0;
+        b = {track(B, "/Contents/one/A.MP3", 1000, "t", "x", 200), track(B, "/Contents/b.flac", 2),
+             track(B, "/Contents/New/c.flac", 4242)};
+        m = spelled({track(A, "/Contents/One/a.mp3", 1000, "t", "x", 200), track(A, "/Contents/b.flac", 2),
+                     track(A, "/Contents/Old/c.flac", 4242)},
+                    tools);
+        assert(m[0].kind == Kind::Same && m[1].kind == Kind::Same && m[2].kind == Kind::Same);
+        assert(alikeAsked == 0 && pickAsked == 0);
+        std::cout << "19 (one file per place: the stick is not asked) OK\n";
+
+        // 20. Two tracks of this stick at the place of one file of the
+        //     other, the same size: the one spelled like it takes it,
+        //     whichever comes first; the other is left out. Neither
+        //     spelled like it, or no tools: both are.
+        b = {track(B, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)};
+        const Track upper = track(A, "/Contents/X/Intro.mp3", 1000, "t", "x", 200);
+        const Track lower = track(A, "/Contents/X/intro.mp3", 1000, "t", "x", 200);
+        for (const bool upperFirst : {true, false}) {
+            m = spelled(upperFirst ? std::vector<Track>{upper, lower} : std::vector<Track>{lower, upper}, tools);
+            const StickTrackMatch &ofUpper = m[upperFirst ? 0 : 1];
+            const StickTrackMatch &ofLower = m[upperFirst ? 1 : 0];
+            assert(ofUpper.kind == Kind::Same && ofUpper.same()->target == 0);
+            assert(saysItCannotTell(ofLower) && ofLower.reason.find("the other track's") != std::string::npos);
+        }
+        m = spelled({upper, lower}, {});
+        assert(saysItCannotTell(m[0]) && saysItCannotTell(m[1]));
+        b = {track(B, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)};
+        m = spelled({upper, lower}, tools);
+        assert(saysItCannotTell(m[0]) && saysItCannotTell(m[1]));
+        std::cout << "20 (two of this stick's tracks at one file's place: the one spelled alike) OK\n";
     }
 
     std::cout << "stick_track_matching_test: all passed\n";

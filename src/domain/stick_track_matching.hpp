@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,12 +28,17 @@ class AudioContentProbe;
 //            too weak to say so (another name; another size at the same
 //            place; a length the audio could not settle). A person
 //            decides; until then nothing is done with the track.
+// And one the page does not ask about:
+//   CannotTell  its place is shared by files whose names differ only in
+//            letter case or accent form (#435), and which file it is
+//            cannot be told: the track is left out, with the reason.
 struct StickTrackMatch
 {
     enum class Kind {
         Same,
         Missing,
         Unsure,
+        CannotTell,
     };
 
     // A track on the other stick that may be this one, and why.
@@ -53,6 +59,21 @@ struct StickTrackMatch
 
     // The other stick's track for Same, else nullptr.
     const Candidate *same() const;
+};
+
+// For files whose places share a key but are spelled apart, in letter
+// case or accent form (#435): a case-sensitive stick, or exFAT and NTFS
+// for accents, can hold both. Asked only where a place key has more than
+// one file; with neither given, such a place is never decided.
+struct PlaceSpellings
+{
+    // Whether `source`'s place on its stick is spelled exactly as
+    // `target`'s on the other.
+    std::function<bool(const Track &source, const Track &target)> alike;
+    // Which of the other stick's tracks sharing `source`'s place key
+    // (indices into its tracks) `source` is: the one spelled alike, else
+    // the one that stick says it is. nullopt when it cannot be told.
+    std::function<std::optional<std::size_t>(const Track &source, const std::vector<std::size_t> &atPlace)> pick;
 };
 
 // The tracks of one stick each paired with the other stick's. Both lists
@@ -77,6 +98,12 @@ struct StickTrackMatch
 //     or no opinion from it, it stays a weak candidate: a track left
 //     Unsure costs a person a look, one called Missing would be copied a
 //     second time.
+// Two files of the other stick at one place key: `spellings.pick` names
+// the one, or the track is CannotTell. Two tracks of this stick at the
+// place of one file of the other: the one spelled like it
+// (`spellings.alike`) takes it, the others are CannotTell; with none or
+// several spelled like it, every one of them is. Places with one file on
+// each side never ask either.
 // Same needs exactly one candidate and a strong one. A track on the
 // other stick that two of this stick's tracks could be is Unsure for
 // every one of them it is not the same place for: which of two copies it
@@ -89,7 +116,7 @@ struct StickTrackMatch
 std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &source, const std::string &sourceRoot,
                                                      const std::vector<Track> &target, const std::string &targetRoot,
                                                      const std::function<std::string(const std::string &)> &pathKey,
-                                                     AudioContentProbe *probe);
+                                                     AudioContentProbe *probe, const PlaceSpellings &spellings = {});
 
 // A file's place on its stick ("/Contents/A/b.mp3"), by its key and the
 // stick root's key, both from `pathKey`; empty when the file is not under

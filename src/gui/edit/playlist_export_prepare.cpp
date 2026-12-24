@@ -34,6 +34,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -869,8 +870,63 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
 
     const auto pathKey = [](const std::string &path) { return application::normalizedPathKey(path); };
-    const std::vector<domain::StickTrackMatch> matches =
-        domain::matchTracksAcrossSticks(inPlaylist, sourceRootText, targetTracks, targetRootText, pathKey, nullptr);
+    // B's files by key: more than one where their names differ only in
+    // letter case or accent form (#435), which only such a key asks the
+    // stick about.
+    std::map<std::string, std::vector<std::size_t>> targetByKey;
+    bool targetSpellsTwice = false;
+    for (std::size_t i = 0; i < targetTracks.size(); ++i) {
+        if (!targetTracks[i].filePath.empty()) {
+            auto &files = targetByKey[pathKey(targetTracks[i].filePath)];
+            files.push_back(i);
+            targetSpellsTwice = targetSpellsTwice || files.size() > 1;
+        }
+    }
+    // Which of B's files `atKey` (sharing one key) the path `spelled` on B
+    // is: the one spelled alike, else the only one B's folders say it is.
+    // Never one whose rows the scan could not tell from another file's.
+    // Asked of each file, the folders answer for the two names alone: a
+    // third spelling that folds to both of a pair on a disk ignoring case
+    // reads as each of them, so two such answers are no answer.
+    infrastructure::paths::FolderNames targetFolders;
+    const auto targetNamed = [&](const std::vector<std::size_t> &atKey,
+                                 const std::string &spelled) -> std::optional<std::size_t> {
+        for (const std::size_t i : atKey) {
+            if (targetTracks[i].spellingUnsure) {
+                return std::nullopt;
+            }
+        }
+        for (const std::size_t i : atKey) {
+            if (infrastructure::paths::spelledAlike(targetTracks[i].filePath, spelled)) {
+                return i;
+            }
+        }
+        std::optional<std::size_t> said;
+        for (const std::size_t i : atKey) {
+            if (infrastructure::paths::sameFileOnStick(targetTracks[i].filePath, spelled, targetFolders)
+                == std::optional<bool>(true)) {
+                if (said) {
+                    return std::nullopt;
+                }
+                said = i;
+            }
+        }
+        return said;
+    };
+    domain::PlaceSpellings spellings;
+    spellings.alike = [&](const domain::Track &onA, const domain::Track &onB) {
+        const std::string place = placeUnder(onA.filePath, sourceRootText);
+        return !place.empty() && place == placeUnder(onB.filePath, targetRootText);
+    };
+    spellings.pick = [&](const domain::Track &onA, const std::vector<std::size_t> &atPlace) -> std::optional<std::size_t> {
+        const std::string place = placeUnder(onA.filePath, sourceRootText);
+        if (place.empty()) {
+            return std::nullopt;
+        }
+        return targetNamed(atPlace, underRoot(targetRootText, place));
+    };
+    const std::vector<domain::StickTrackMatch> matches = domain::matchTracksAcrossSticks(
+        inPlaylist, sourceRootText, targetTracks, targetRootText, pathKey, nullptr, spellings);
     cancel.throwIfCancelled();
 
     // The playlist on B.
@@ -1080,6 +1136,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                     row.choice = chosen->second ? "keep" : "leave";
                 }
             }
+        } else if (match.kind == domain::StickTrackMatch::Kind::CannotTell) {
+            // Neither copied nor asked about: which file it is cannot be
+            // told, and its place on B is taken (#435).
+            row.status = Row::Status::LeftOut;
         } else if (match.kind == domain::StickTrackMatch::Kind::Missing) {
             row.status = Row::Status::Copy;
             toCopy.push_back(track.filePath);
@@ -1306,11 +1366,25 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 row.reason = "the other stick has the very same file";
                 // The same track as one the matching found the same: what
                 // B's rows hold of it may differ from A's all the same.
-                const std::string targetKey = pathKey(row.targetFile);
-                const auto onB = std::find_if(targetTracks.begin(), targetTracks.end(),
-                                              [&](const domain::Track &one) { return pathKey(one.filePath) == targetKey; });
+                // Of the files B has under that key, the one it is (#435).
+                std::optional<std::size_t> named;
+                if (const auto atKey = targetByKey.find(pathKey(row.targetFile)); atKey != targetByKey.end()) {
+                    named = atKey->second.size() == 1 ? std::optional<std::size_t>(atKey->second.front())
+                                                      : targetNamed(atKey->second, row.targetFile);
+                    if (!named) {
+                        row.status = Row::Status::LeftOut;
+                        row.reason = "The other stick has this very file beside another whose name differs only in "
+                                     "capitals or accents, and Seabass can't tell which one its entries are, so the "
+                                     "track was left out. Add it to that playlist on the other stick by hand, in "
+                                     + std::string(domain::product_names::kRekordbox) + " or "
+                                     + std::string(domain::product_names::kEngineDj) + ".";
+                        row.targetFile.clear();
+                        continue;
+                    }
+                }
                 const auto onA = sourceTrackOf.find(row.sourceFile);
-                if (onB != targetTracks.end() && onA != sourceTrackOf.end()) {
+                if (named && onA != sourceTrackOf.end()) {
+                    const domain::Track *onB = &targetTracks[*named];
                     row.targetCueCount = cueCountOf(*onB);
                     row.targetBpm = onB->bpm;
                     const auto difference = playlist_export_rules::differenceOf(*onA->second, *onB);
@@ -1415,6 +1489,22 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         std::map<std::string, std::set<std::string>> playlistsIn;
     };
     std::map<std::string, Listed> listed;
+    // A file's entry in `listed`: by its key, and where B has more than
+    // one file under that key, by which of them it is too, or as one
+    // that cannot be told (#435).
+    const std::string apart(1, '\0');
+    const auto listedKey = [&](const std::string &file) {
+        std::string key = pathKey(file);
+        if (!targetSpellsTwice) {
+            return key;
+        }
+        const auto atKey = targetByKey.find(key);
+        if (atKey == targetByKey.end() || atKey->second.size() < 2) {
+            return key;
+        }
+        const auto named = targetNamed(atKey->second, file);
+        return key + apart + (named ? std::to_string(*named) : std::string("?"));
+    };
     const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> byLibrary[] = {
         {"rekordbox", &target.catalogs.rekordbox}, {"onelibrary", &target.catalogs.oneLibrary}, {"engine", &target.catalogs.engine}};
     for (const auto &[library, catalog] : byLibrary) {
@@ -1422,7 +1512,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         for (const domain::Track &row : **catalog) {
-            Listed &known = listed[pathKey(row.filePath)];
+            Listed &known = listed[listedKey(row.filePath)];
             if (!known.track.listedIn.contains(QLatin1String(library))) {
                 known.track.listedIn << QLatin1String(library);
             } else if (!known.track.severalRowsIn.contains(QLatin1String(library))) {
@@ -1437,11 +1527,24 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
     }
     const OnStickLookup onStick = [&](const std::string &file, const std::string &name) {
-        const auto known = listed.find(pathKey(file));
+        const std::string key = listedKey(file);
+        const auto known = listed.find(key);
         if (known == listed.end()) {
             return OnStickTrack{};
         }
         OnStickTrack track = known->second.track;
+        // A row of that key that cannot be told to be another file's may
+        // be this one's: as a second row of it, the track is left out.
+        if (const auto cut = key.find(apart); cut != std::string::npos) {
+            if (const auto unsure = listed.find(key.substr(0, cut) + apart + "?");
+                unsure != listed.end() && unsure != known) {
+                for (const QString &library : unsure->second.track.listedIn) {
+                    if (!track.severalRowsIn.contains(library)) {
+                        track.severalRowsIn << library;
+                    }
+                }
+            }
+        }
         for (const auto &[library, playlists] : known->second.playlistsIn) {
             // Only of B's very playlist: a membership of another node that
             // reads the same is not one of it.

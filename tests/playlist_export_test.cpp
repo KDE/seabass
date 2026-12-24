@@ -2014,8 +2014,245 @@ int main(int argc, char **argv)
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
     std::cout << "case 30 (an answer on the page: A read again only where it changed) done\n";
 
+    // 31. Names that differ only in letter case or accent form (#435), on
+    //     whatever the scratch disk keeps apart, found out by trying it: a
+    //     case-sensitive disk holds a case pair, one that folds case but
+    //     keeps accents (NTFS) a composed and a decomposed name, and one
+    //     that folds both (APFS) only one of them, so there the export
+    //     goes the ordinary way. B has export.pdb only, so that its rows
+    //     can be written with a second spelling.
+    //     a. B has two files at the place of A's track, the same size, the
+    //        wrong one's rows first: B's playlist gets the one spelled
+    //        like A's.
+    //     b. B has two files at the place of A's track, neither spelled
+    //        like it: left out, saying so, and nothing copied.
+    //     c. A has two files at the place of one of B's, the same size, the
+    //        other one first in the playlist: B's file goes to the one
+    //        spelled like it, the other is left out.
+    {
+        const std::string composed = "Caf\u00e9 Intro.mp3";
+        const fs::path probing = b.root.parent_path() / "case31-probe";
+        fs::remove_all(probing);
+        fs::create_directories(probing);
+        std::ofstream(probing / pathFromUtf8(composed)) << 'a';
+        const bool foldsCase = fs::exists(probing / pathFromUtf8("caf\u00e9 intro.mp3"));
+        const bool foldsAccents = fs::exists(probing / pathFromUtf8("Cafe\u0301 Intro.mp3"));
+        // The other spelling, and one that is neither, by what the disk
+        // keeps apart; none where it keeps nothing apart.
+        std::string other;
+        const std::string neither = "CAF\u00c9 INTRO.mp3";
+        if (!foldsCase) {
+            other = "caf\u00e9 intro.mp3";
+        } else if (!foldsAccents) {
+            other = "Cafe\u0301 Intro.mp3";
+        }
+        if (!other.empty()) {
+            std::ofstream(probing / pathFromUtf8(other)) << 'b';
+            require(std::distance(fs::directory_iterator(probing), fs::directory_iterator()) == 2,
+                    "31: the scratch disk keeps \"" + other + "\" beside \"" + composed + "\"");
+        } else {
+            std::ofstream(probing / pathFromUtf8("caf\u00e9 intro.mp3")) << 'b';
+            std::ofstream(probing / pathFromUtf8("Cafe\u0301 Intro.mp3")) << 'c';
+            require(std::distance(fs::directory_iterator(probing), fs::directory_iterator()) == 1,
+                    "31: a scratch disk that folds case and accents holds one file of the three spellings");
+        }
+        fs::remove_all(probing);
+        std::cout << "  31: the scratch disk " << (other.empty() ? "folds case and accents"
+                                                   : foldsCase ? "folds case, keeps accents apart"
+                                                               : "keeps letter case apart")
+                  << "\n";
+
+        // A folder of each run's own on both sticks: A keeps the rows of
+        // the runs before.
+        std::string folder;
+        const std::string plainName = "Plain 435.mp3";
+        // A stand-in file of the one size every file here has, its own tag
+        // making its bytes its own.
+        int planted = 0;
+        const auto plantOn = [&](const fs::path &root, const std::string &name) {
+            const fs::path file = root / pathFromUtf8(folder) / pathFromUtf8(name);
+            fs::create_directories(file.parent_path());
+            fs::copy_file(standInAudio, file, fs::copy_options::overwrite_existing);
+            std::string tag = "TAG435 " + std::to_string(++planted);
+            tag.resize(128, '\0');
+            std::ofstream(file, std::ios::binary | std::ios::app) << tag;
+            return file;
+        };
+        // Rows in export.pdb for `names` under the folder, in that order. The
+        // writer takes no second name of one key, so such a row goes in
+        // under a stand-in of the same length, put right in the bytes after
+        // (export.pdb spells a string in UTF-8 or UTF-16LE).
+        const auto addRows = [&](const fs::path &pioneer, const fs::path &root, const std::vector<std::string> &names) {
+            std::vector<std::pair<std::string, std::string>> standIns;
+            std::set<std::string> keys;
+            {
+                infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+                for (const std::string &name : names) {
+                    std::string spelled = name;
+                    if (!keys.insert(key(name)).second) {
+                        spelled[spelled.size() - 5] = 'z';
+                        standIns.emplace_back(spelled, name);
+                    }
+                    infrastructure::rekordbox::PdbRowWriter::NewTrack row;
+                    row.pathOnStick = "/" + folder + "/" + spelled;
+                    row.title = name == plainName ? "Plain 435" : "Intro 435";
+                    row.artist = "Spellings";
+                    row.durationSeconds = 200;
+                    row.fileSizeBytes = fs::file_size(root / pathFromUtf8(folder) / pathFromUtf8(name));
+                    row.date = "2026-12-24";
+                    pdb.addTrack(row);
+                }
+                require(pdb.commit(), "31: export.pdb takes the rows: " + pdb.commitRefusal());
+            }
+            if (standIns.empty()) {
+                return;
+            }
+            const fs::path exportPdb = pioneer / "rekordbox" / "export.pdb";
+            std::ifstream in(exportPdb, std::ios::binary);
+            std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            in.close();
+            const auto utf16 = [](const std::string &text) {
+                const QString wide = QString::fromUtf8(text.c_str());
+                return std::string(reinterpret_cast<const char *>(wide.utf16()), static_cast<std::size_t>(wide.size()) * 2);
+            };
+            for (const auto &[standIn, name] : standIns) {
+                std::size_t patched = 0;
+                for (const auto &[from, to] : {std::pair(standIn, name), std::pair(utf16(standIn), utf16(name))}) {
+                    require(from.size() == to.size(), "31: a stand-in is as long as its name");
+                    for (auto at = bytes.find(from); at != std::string::npos; at = bytes.find(from, at + to.size())) {
+                        bytes.replace(at, to.size(), to);
+                        ++patched;
+                    }
+                }
+                require(patched > 0, "31: the stand-in for \"" + name + "\" is in export.pdb");
+            }
+            std::ofstream(exportPdb, std::ios::binary | std::ios::trunc) << bytes;
+        };
+        const fs::path awayEngine = b.root.parent_path() / "case31-engine-away";
+        const fs::path oneLibraryDb = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(b.pioneer)));
+        const fs::path awayOneLibrary = b.root.parent_path() / "case31-onelibrary-away";
+        int run = 0;
+        // A's playlist of `onA` (in that order) exported to B holding
+        // `onB` (rows in that order), each file planted; the rows of the
+        // prepared export, by the name of A's file, and B's playlist after
+        // the save.
+        struct Exported
+        {
+            PreparedPlaylistExport prepared;
+            std::map<std::string, PlaylistExportRow> rows;
+            std::vector<std::string> onB;
+            std::set<std::string> filesOnB;
+        };
+        const auto exportOf = [&](const std::vector<std::string> &onA, const std::vector<std::string> &onB) {
+            bareAgain();
+            const std::string name = "Spellings 435 " + std::to_string(++run);
+            folder = "Contents/" + name;
+            fs::remove_all(awayEngine);
+            fs::rename(b.engine, awayEngine);
+            fs::remove_all(awayOneLibrary);
+            fs::rename(oneLibraryDb, awayOneLibrary);
+            for (const std::string &name : onB) {
+                plantOn(b.root, name);
+            }
+            addRows(b.pioneer, b.root, onB);
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            const QStringList pdbOnly{QStringLiteral("rekordbox")};
+            changes.push_back(std::make_shared<CreatePlaylistChange>(a.pioneerPath(), a.enginePath(), name, pdbOnly,
+                                                                     static_cast<int>(onA.size()) + 1));
+            for (const std::string &file : onA) {
+                plantOn(a.root, file);
+                changes.push_back(std::make_shared<AddToPlaylistChange>(
+                    a.pioneerPath(), a.enginePath(), name, pathToUtf8(a.root / pathFromUtf8(folder) / pathFromUtf8(file)),
+                    QString(), pdbOnly));
+            }
+            addRows(a.pioneer, a.root, onA);
+            const auto made = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+            require(made.error.isEmpty() && made.skippedIds.isEmpty(), "31: A gets the playlist: " + made.error.toStdString());
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+            PlaylistExportRequest request = requestFor(a, b, name, probe, tags);
+            request.sourceFormat = "rekordbox";
+            request.targetEnginePath.clear();
+            Exported exported;
+            exported.prepared = prepare(request, b);
+            for (const auto &row : exported.prepared.rows) {
+                exported.rows[pathToGenericUtf8(pathFromUtf8(row.sourceFile)).substr(pathToGenericUtf8(a.root).size() + folder.size() + 2)] = row;
+            }
+            if (exported.prepared.refusal.empty() && exported.prepared.staged) {
+                const auto saved = testing::saveChanges(exported.prepared.staging.changes, b.pioneerPath(), QString());
+                expect(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "31: the export saves: " + saved.error.toStdString());
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+                for (const std::string &place :
+                     playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(b.pioneer)).readAll(), name, b.root)) {
+                    exported.onB.push_back(place.substr(folder.size() + 1));
+                }
+            }
+            for (const auto &entry : fs::directory_iterator(b.root / pathFromUtf8(folder))) {
+                exported.filesOnB.insert(pathToUtf8(entry.path().filename()));
+            }
+            fs::rename(awayEngine, b.engine);
+            fs::rename(awayOneLibrary, oneLibraryDb);
+            return exported;
+        };
+        const auto statusOf = [](const Exported &exported, const std::string &file) {
+            const auto row = exported.rows.find(file);
+            return row == exported.rows.end() ? std::optional<PlaylistExportRow::Status>() : std::optional(row->second.status);
+        };
+        const auto reasonOf = [](const Exported &exported, const std::string &file) {
+            const auto row = exported.rows.find(file);
+            return row == exported.rows.end() ? std::string() : row->second.reason;
+        };
+        const auto saysWhy = [&](const Exported &exported, const std::string &file) {
+            const std::string why = reasonOf(exported, file);
+            return why.find("differ only in capitals or accents") != std::string::npos
+                   && why.find("left out") != std::string::npos && why.find("by hand") != std::string::npos
+                   && why.find("--") == std::string::npos && why.find("\u2014") == std::string::npos;
+        };
+
+        if (other.empty()) {
+            // The ordinary way: B's one file is A's track.
+            const Exported plain = exportOf({composed, plainName}, {composed, plainName});
+            expect(statusOf(plain, composed) == PlaylistExportRow::Status::OnTarget && plain.prepared.leftOut == 0,
+                   "31: on a disk that folds both, the track is found on B: " + reasonOf(plain, composed));
+            expect(plain.onB == std::vector<std::string>{composed, plainName}, "31: and B's playlist holds it");
+            std::cout << "case 31 (a disk that folds case and accents: the export goes the ordinary way) done\n";
+        } else {
+            // a.
+            const Exported exact = exportOf({composed, plainName}, {other, composed, plainName});
+            expect(statusOf(exact, composed) == PlaylistExportRow::Status::OnTarget && exact.prepared.leftOut == 0,
+                   "31a: the track spelled like A's is found on B: " + reasonOf(exact, composed));
+            expect(exact.onB == std::vector<std::string>{composed, plainName},
+                   "31a: B's playlist holds the file spelled like A's, not the other one");
+            std::cout << "case 31a (two files at the place on B: the one spelled like A's) done\n";
+
+            // b.
+            const Exported unknown = exportOf({neither, plainName}, {other, composed, plainName});
+            expect(statusOf(unknown, neither) == PlaylistExportRow::Status::LeftOut && saysWhy(unknown, neither),
+                   "31b: neither spelled like A's: left out, saying why: " + reasonOf(unknown, neither));
+            expect(reasonOf(unknown, neither).find(other) != std::string::npos
+                       && reasonOf(unknown, neither).find(composed) != std::string::npos,
+                   "31b: both of B's files named");
+            expect(unknown.prepared.toCopy == 0 && unknown.prepared.bytesToCopy == 0
+                       && statusOf(unknown, plainName) == PlaylistExportRow::Status::OnTarget,
+                   "31b: nothing copied, the plain track found");
+            expect(unknown.onB == std::vector<std::string>{plainName}, "31b: B's playlist holds only the plain track");
+            expect(unknown.filesOnB == std::set<std::string>{other, composed, plainName}, "31b: no file added on B");
+            std::cout << "case 31b (two files at the place on B, neither spelled like A's: left out) done\n";
+
+            // c.
+            const Exported mirror = exportOf({other, composed, plainName}, {composed, plainName});
+            expect(statusOf(mirror, composed) == PlaylistExportRow::Status::OnTarget,
+                   "31c: A's track spelled like B's file takes it: " + reasonOf(mirror, composed));
+            expect(statusOf(mirror, other) == PlaylistExportRow::Status::LeftOut && saysWhy(mirror, other),
+                   "31c: A's other track is left out, saying why: " + reasonOf(mirror, other));
+            expect(mirror.onB == std::vector<std::string>{composed, plainName},
+                   "31c: B's playlist holds B's file once, for A's track spelled like it");
+            expect(mirror.filesOnB == std::set<std::string>{composed, plainName}, "31c: no file added on B");
+            std::cout << "case 31c (two files at the place on A, one on B: the one spelled like it) done\n";
+        }
+    }
+
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 30 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 31 failed\n";
         return 1;
     }
     return 0;
