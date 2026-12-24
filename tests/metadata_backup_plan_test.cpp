@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@ using seabass::domain::CuePoint;
 using seabass::domain::MetadataBackupPlan;
 using seabass::domain::MetadataBackupProposal;
 using seabass::domain::planMetadataBackup;
+using seabass::domain::ReplacedValues;
 using seabass::domain::Track;
 using seabass::domain::ValueOrigins;
 
@@ -458,6 +460,83 @@ int main()
         assert(only(planMetadataBackup({withEngines(20000.0)}, {stored}, StickWrittenRecently, {"A", {{"7", from}}}))
                    .replaced.conflict);
         std::cout << "case replaces (Engine's own cues) OK\n";
+    }
+
+    // The name of a cue that stays (#460): typed by the DJ, so losing it is
+    // told, and a conflict where it is another stick's.
+    {
+        const auto named = [](CuePoint cue, const std::string &name, const std::string &color = {}) {
+            cue.comment = name;
+            cue.color = color;
+            return cue;
+        };
+        Track stored = storedTrack("Zwielicht");
+        stored.cues = {named(hotCue(1, 1000.0), "Drop", "#ff0000"), named(hotCue(2, 5000.0), "Break")};
+        // A third cue is the reason to take this stick's list.
+        const auto after = [&](std::vector<CuePoint> cues, const ValueOrigins &from) {
+            Track stick = stickTrack("Zwielicht");
+            stick.format = "rekordbox";
+            stick.cues = std::move(cues);
+            stick.cues.push_back(hotCue(3, 12000.0));
+            const auto p = only(planMetadataBackup({stick}, {stored}, StickWrittenRecently, {"A", {{"7", from}}}));
+            assert(p.cuesOffered);
+            return p.replaced;
+        };
+        const ValueOrigins own = ValueOrigins::all("A");
+        const ValueOrigins others = ValueOrigins::all("B");
+        auto gone = after({hotCue(1, 1000.0), named(hotCue(2, 5000.0), "Break")}, others);
+        assert(gone.cues == 0 && gone.cueNames == 1 && gone.any() && gone.conflict);
+        gone = after({hotCue(1, 1000.0), named(hotCue(2, 5000.0), "Outro")}, own);
+        assert(gone.cueNames == 2 && !gone.conflict && "this stick's own is an ordinary update");
+        // The same names, another colour: nothing goes.
+        assert(!after({named(hotCue(1, 1000.0), "Drop", "#00ff00"), named(hotCue(2, 5000.0), "Break")}, others).any());
+        // A cue that goes takes its name along, and is told once.
+        gone = after({named(hotCue(1, 1000.0), "Drop")}, others);
+        assert(gone.cues == 1 && gone.cueNames == 0);
+        // A name added is no loss, nor one Engine gave.
+        stored.cues = {hotCue(1, 1000.0), named(hotCue(2, 5000.0), "Cue 2")};
+        assert(!after({named(hotCue(1, 1000.0), "Drop"), hotCue(2, 5000.0)}, others).any());
+        std::cout << "case replaces (the names of cues) OK\n";
+    }
+
+    // Playlists of another stick (#460): told, and no conflict.
+    {
+        Track stored = storedTrack("Zwielicht");
+        stored.playlists = {{"Warmup", 1}, {"Festival", 1}};
+        Track stick = stickTrack("Zwielicht");
+        stick.playlists = {{"Warmup", 1}};
+        const auto from = [&](const std::set<std::string> &last) {
+            return only(planMetadataBackup({stick}, {stored}, StickWrittenRecently, {"A", {}, last}));
+        };
+        assert(from({}).playlistsOffered && from({}).replaced.playlists && !from({}).replaced.conflict);
+        assert(from({"7"}).playlistsOffered && !from({"7"}).replaced.any() && "its own playlists, changed");
+        // One more than the backup has: nothing goes.
+        stick.playlists = {{"Warmup", 1}, {"Festival", 1}, {"Afterhour", 1}};
+        assert(from({}).playlistsOffered && !from({}).replaced.any());
+        std::cout << "case replaces (another stick's playlists) OK\n";
+    }
+
+    // What goes against what a row said would (#460).
+    {
+        Track stored = storedTrack("Zwielicht");
+        stored.rating = 4;
+        stored.cues = {hotCue(1, 1000.0)};
+        Track stick = stickTrack("Zwielicht");
+        stick.rating = 3;
+        stick.cues = {hotCue(1, 7000.0)};
+        const auto gone = [&](const std::string &whose) {
+            return only(planMetadataBackup({stick}, {stored}, StickWrittenRecently, {"A", {{"7", ValueOrigins::all(whose)}}})).replaced;
+        };
+        const auto said = gone("A");
+        assert(!said.goesBeyond(said) && said.goesBeyond({}) && !ReplacedValues{}.goesBeyond(said));
+        assert(gone("B").goesBeyond(said) && !said.goesBeyond(gone("B")) && "the same, but another stick's");
+        // As many cues and a rating as before, but others.
+        stored.cues = {hotCue(1, 3000.0)};
+        assert(gone("A").goesBeyond(said));
+        stored.cues = {hotCue(1, 1000.0)};
+        stored.rating = 2;
+        assert(gone("A").goesBeyond(said));
+        std::cout << "case replaces (more than the row said) OK\n";
     }
 
     // ---- nothing to recognise it by ----------------------------------

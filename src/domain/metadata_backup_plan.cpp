@@ -87,7 +87,62 @@ bool identityWouldChange(const Track &stick, const Track &stored)
         || numberChanges(stick.bpm, stored.bpm, 0.05);
 }
 
+// One cue, or its name, as ReplacedValues::each has it.
+std::string spelled(const char *what, const CuePoint &cue)
+{
+    return what + std::string(cue.kind == CuePoint::Kind::Hot ? " hot " : " memory ") + std::to_string(cue.hotCueNumber) + " "
+        + std::to_string(cue.positionMs) + (cue.isLoop ? " to " + std::to_string(cue.loopEndMs) : std::string());
+}
+
 }  // namespace
+
+ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const Track &stored, const BackupTakes &takes,
+                                const KnownOrigins &origins)
+{
+    ReplacedValues gone;
+    const ValueOrigins from = origins.of(stored.sourceId);
+    const double toleranceMs = cueToleranceMsFor(stick.bpm, stored.bpm);
+    const std::vector<CuePoint> storedCues = withoutJunkCues(stored.cues);
+    const auto lose = [&](const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, const std::string &whose) {
+        const std::vector<CuePoint> cues = cuesGoneFrom(before, after, toleranceMs);
+        const std::vector<CuePoint> names = cuesLosingTheirName(before, after, toleranceMs);
+        for (const CuePoint &cue : cues) {
+            gone.each.insert(spelled("cue", cue));
+        }
+        for (const CuePoint &cue : names) {
+            gone.each.insert(spelled("name", cue) + " " + cue.comment);
+        }
+        gone.cueNames += static_cast<int>(names.size());
+        gone.conflict = gone.conflict || (cues.size() + names.size() > 0 && !origins.isThisStick(whose));
+        return static_cast<int>(cues.size());
+    };
+    if (takes.cues) {
+        gone.cues = lose(storedCues, split.cues, from.cues);
+    }
+    if (takes.engineCues) {
+        // One that rekordbox has now as well moves to the shared cues.
+        std::vector<CuePoint> after = split.engine;
+        const std::vector<CuePoint> &shared = takes.cues ? split.cues : storedCues;
+        after.insert(after.end(), shared.begin(), shared.end());
+        gone.engineCues = lose(withoutJunkCues(stored.engineCues), after, from.engineCues);
+    }
+    if (takes.rating && stick.rating && stored.rating && *stick.rating != *stored.rating) {
+        gone.rating = stored.rating;
+        gone.each.insert("rating " + std::to_string(*stored.rating));
+        gone.conflict = gone.conflict || !origins.isThisStick(from.rating);
+    }
+    if (takes.comment && !stick.comment.empty() && !stored.comment.empty() && stick.comment != stored.comment) {
+        gone.comment = stored.comment;
+        gone.each.insert("comment " + stored.comment);
+        gone.conflict = gone.conflict || !origins.isThisStick(from.comment);
+    }
+    // A count only goes up with playing, so a lower one is another stick's,
+    // and the higher one is lost.
+    if (takes.playCount && stick.playCount && stored.playCount && *stored.playCount > *stick.playCount) {
+        gone.playCount = stored.playCount;
+    }
+    return gone;
+}
 
 int MetadataBackupProposal::cuesAdded() const
 {
@@ -187,16 +242,6 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesOffered =
             backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs);
         proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt.engineCues, toleranceMs);
-        if (proposal.cuesOffered) {
-            proposal.replaced.cues = cuesGoneFrom(storedCues, stickCues, toleranceMs);
-        }
-        if (proposal.engineCuesOffered) {
-            // One that rekordbox has now as well moves to the shared cues.
-            std::vector<CuePoint> after = split.engine;
-            const std::vector<CuePoint> &shared = proposal.cuesOffered ? stickCues : storedCues;
-            after.insert(after.end(), shared.begin(), shared.end());
-            proposal.replaced.engineCues = cuesGoneFrom(withoutJunkCues(stored->engineCues), after, toleranceMs);
-        }
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }
@@ -211,40 +256,35 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         // ---- rating ----
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
         proposal.ratingOffered = takeIncomingRating(stick.rating, stored->rating, stickModifiedAt, storedAt.rating);
-        if (proposal.ratingOffered && proposal.ratingConflict) {
-            proposal.replaced.rating = stored->rating;
-        }
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
         proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt.comment);
-        if (proposal.commentOffered && proposal.commentConflict) {
-            proposal.replaced.comment = stored->comment;
-        }
 
         // ---- play count ----
         proposal.playCountOffered =
             takeIncomingPlayCount(stick.playCount, stored->playCount, stickModifiedAt, storedAt.playCount);
-        // A count only goes up with playing, so a lower one is another
-        // stick's, and the higher one is lost.
-        if (proposal.playCountOffered && stored->playCount && *stored->playCount > *stick.playCount) {
-            proposal.replaced.playCount = stored->playCount;
-        }
 
-        // ---- whose values go ----
-        const ValueOrigins from = origins.of(stored->sourceId);
-        const ReplacedValues &gone = proposal.replaced;
-        proposal.replaced.conflict = (gone.cues > 0 && !origins.isThisStick(from.cues))
-            || (gone.engineCues > 0 && !origins.isThisStick(from.engineCues))
-            || (gone.rating && !origins.isThisStick(from.rating))
-            || (!gone.comment.empty() && !origins.isThisStick(from.comment));
+        // ---- what goes for it, and whose it is ----
+        proposal.replaced = replacedByBackup(stick, split, *stored,
+                                             {.cues = proposal.cuesOffered,
+                                              .engineCues = proposal.engineCuesOffered,
+                                              .rating = proposal.ratingOffered,
+                                              .comment = proposal.commentOffered,
+                                              .playCount = proposal.playCountOffered},
+                                             origins);
 
         // ---- playlist membership ----
         // Compared as a set of names, which is what store() writes and
         // all the store shows. Position within a playlist rides along
         // and is not worth listing a track for on its own.
         proposal.playlistsOffered = !stick.playlists.empty() && !playlistNamesEqual(stick, *stored);
+        proposal.replaced.playlists = proposal.playlistsOffered && !origins.lastFromThisStick.contains(stored->sourceId)
+            && std::any_of(stored->playlists.begin(), stored->playlists.end(), [&](const PlaylistMembership &old) {
+                   return std::none_of(stick.playlists.begin(), stick.playlists.end(),
+                                       [&](const PlaylistMembership &now) { return now.name == old.name; });  // path-ok: the backup keeps names only
+               });
 
         // ---- cover art ----
         // Only into a gap, mirroring store(), which does not re-hash an

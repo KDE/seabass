@@ -187,10 +187,14 @@ taken unasked, and once it is backed up the newest stick offers its own again.
 
 Unasked, because one tick takes every value of the track that wins (#460). A
 row therefore names each value of the backup that goes ("replaces 1 cue, 4
-stars and the comment"). That covers cues, Engine's own cues, rating, comment
-and a play count that goes down. A play count that goes up, playlists, and
-the title, artist and other details are what a backup is meant to keep fresh,
-and do not count as replaced; nor do cues the stick has all of, and more.
+stars and the comment"). That covers cues, Engine's own cues, the names of
+cues that stay, rating, comment and a play count that goes down. A name only
+added is no loss, nor one Engine gave itself ("Cue 3"), nor a colour. A play
+count that goes up, the title, artist and other details are what a backup is
+meant to keep fresh, and do not count as replaced; nor do cues the stick has
+all of, and more. Playlists are named only where the row was last stored from
+another stick, or one that is not known, and one of its playlists is not on
+this stick.
 
 A value that came from this same stick is only brought up to date, and Select
 All takes the track. A value from another stick, or whose stick is not known,

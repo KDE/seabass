@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace seabass::domain
@@ -33,6 +35,9 @@ struct KnownOrigins
 {
     std::string stick;  // the plan's own; empty when it has no id to trust
     std::map<std::string, ValueOrigins> ofStored;  // by the stored Track::sourceId
+    // The stored tracks this stick was the last to be backed up to: their
+    // playlists are its own.
+    std::set<std::string> lastFromThisStick = {};
 
     ValueOrigins of(const std::string &storedId) const
     {
@@ -44,21 +49,36 @@ struct KnownOrigins
 
 // The values of a track that go when others are written over them. One tick
 // takes every value that wins, so each that goes over another is told apart
-// from one that fills a blank. Only what the DJ would miss: not playlists or
-// details, which are meant to be refreshed, nor a play count that only went up.
+// from one that fills a blank. Only what the DJ would miss: not details or the
+// stick's own playlists, which are meant to be refreshed, nor a play count that
+// only went up.
 struct ReplacedValues
 {
     int cues = 0;        // that have no copy in what is written
     int engineCues = 0;  // the same of Engine's own
+    int cueNames = 0;    // of cues that stay, Engine's own among them
     std::optional<int> rating;
     std::string comment;
     std::optional<int> playCount;  // a higher one than is written
-    // Cues, a rating or a comment among them came from another stick, or
-    // nothing tells from which: decided by hand, Select All leaves the
-    // track. Never for a play count, which no one sets.
+    bool playlists = false;  // some, and another stick may have brought them
+    // Cues, their names, a rating or a comment among them came from another
+    // stick, or nothing tells from which: decided by hand, Select All leaves
+    // the track. Never for a play count, which no one sets, or playlists.
     bool conflict = false;
+    // Each cue, name, rating and comment of these by itself, to compare what
+    // goes with what was said would go. Filled for a backup.
+    std::set<std::string> each;
 
-    bool any() const { return cues > 0 || engineCues > 0 || rating || !comment.empty() || playCount; }
+    // Whether something goes, or may be another stick's, that `said` does not
+    // have: whoever read `said` has not agreed to it.
+    bool goesBeyond(const ReplacedValues &said) const
+    {
+        return (conflict && !said.conflict) || !std::includes(said.each.begin(), said.each.end(), each.begin(), each.end());
+    }
+    bool any() const
+    {
+        return cues > 0 || engineCues > 0 || cueNames > 0 || rating || !comment.empty() || playCount || playlists;
+    }
 };
 
 }  // namespace seabass::domain

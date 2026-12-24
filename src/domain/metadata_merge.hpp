@@ -69,10 +69,13 @@ bool takeIncomingCues(const std::vector<CuePoint> &incoming, const std::vector<C
 // Whether each of `cues` has one of its own in `in`: kind, pad and place.
 bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &in, double toleranceMs);
 
-// How many of `before` have no copy in `after`. Closer than the merge rule
+// The cues of `before` that have no copy in `after`. Closer than the merge rule
 // looks, which takes a cue moved by less than half a beat for the same one:
 // that is right for whether to write, but here the old place is gone.
-int cuesGoneFrom(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs);
+std::vector<CuePoint> cuesGoneFrom(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs);
+// And those that have one, but not with the name they had: a name is typed by
+// the DJ. Not one Engine gave, nor a colour.
+std::vector<CuePoint> cuesLosingTheirName(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs);
 
 // A file's cues, strays left out, as a backup keeps them: `cues` go to every
 // library, `engine` to Engine alone.

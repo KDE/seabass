@@ -38,7 +38,7 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
         const int added = proposal.cuesAdded();
         if (added > 0) {
             parts << QLatin1Char('+') + metadataCounted(added, "cue");
-        } else if (proposal.replaced.cues == 0) {
+        } else if (proposal.replaced.cues + proposal.replaced.cueNames == 0) {
             // "+0 cues" reads as "nothing happens". Cues in other places
             // are named at the end, as what they replace.
             parts << QStringLiteral("cues");
@@ -53,7 +53,7 @@ QString changeSummaryOf(const MetadataBackupProposal &proposal)
     if (proposal.commentOffered && proposal.replaced.comment.empty()) {
         parts << QStringLiteral("comment");
     }
-    if (proposal.playlistsOffered) {
+    if (proposal.playlistsOffered && !proposal.replaced.playlists) {
         parts << QStringLiteral("playlists");
     }
     if (proposal.playCountOffered && !proposal.replaced.playCount) {

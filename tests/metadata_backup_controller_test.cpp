@@ -1380,8 +1380,8 @@ int main(int argc, char **argv)
         check(controller.stagedAddCount() == 1
                   && said
                       == QStringList{QStringLiteral(
-                          "1 track was left as it is: backing it up would replace cues, a rating or a comment in the "
-                          "backup that may come from another stick. Tick it by hand to back it up.")},
+                          "1 track was left as it is: backing it up would replace cues, their names, a rating or a comment "
+                          "in the backup that may come from another stick. Tick it by hand to back it up.")},
               "12: one left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
         said.clear();
         controller.toggleStagedForAdd(1);
@@ -1393,8 +1393,8 @@ int main(int argc, char **argv)
         check(controller.stagedAddCount() == 0
                   && said
                       == QStringList{QStringLiteral(
-                          "2 tracks were left as they are: backing them up would replace cues, ratings or comments in "
-                          "the backup that may come from another stick. Tick them by hand to back them up.")},
+                          "2 tracks were left as they are: backing them up would replace cues, their names, ratings or "
+                          "comments in the backup that may come from another stick. Tick them by hand to back them up.")},
               "12: both left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
         QObject::disconnect(feedback);
         controller.proposals()->clear();

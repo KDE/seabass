@@ -1863,6 +1863,19 @@ std::map<std::string, domain::ValueOrigins> MetadataStore::valueOriginsBySourceI
     return origins;
 }
 
+domain::KnownOrigins MetadataStore::knownOriginsFor(const std::string &strongId)
+{
+    domain::KnownOrigins origins{strongId, valueOriginsBySourceId(), {}};
+    if (!strongId.empty()) {
+        Stmt last(m_db, "SELECT id FROM tracks WHERE library_id = ?");
+        last.bind(1, strongId);
+        while (last.step()) {
+            origins.lastFromThisStick.insert(std::to_string(last.columnInt64(0)));
+        }
+    }
+    return origins;
+}
+
 void MetadataStore::keepValueOrigins(std::int64_t trackId, const std::string &authoredAt, const domain::ValueOrigins &origins)
 {
     Stmt clear(m_db, "DELETE FROM field_sources WHERE track_id = ?");

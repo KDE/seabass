@@ -87,12 +87,35 @@ bool everyCueIn(const std::vector<CuePoint> &cues, const std::vector<CuePoint> &
     });
 }
 
-int cuesGoneFrom(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs)
+std::vector<CuePoint> cuesGoneFrom(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs)
 {
     const double closeMs = std::min(toleranceMs, CueFallbackToleranceMs);
-    return static_cast<int>(std::count_if(before.begin(), before.end(), [&](const CuePoint &cue) {
-        return !everyCueIn({cue}, after, closeMs);
-    }));
+    std::vector<CuePoint> gone = before;
+    std::erase_if(gone, [&](const CuePoint &cue) { return everyCueIn({cue}, after, closeMs); });
+    return gone;
+}
+
+std::vector<CuePoint> cuesLosingTheirName(const std::vector<CuePoint> &before, const std::vector<CuePoint> &after, double toleranceMs)
+{
+    const double closeMs = std::min(toleranceMs, CueFallbackToleranceMs);
+    std::vector<CuePoint> losing = before;
+    std::erase_if(losing, [&](const CuePoint &cue) {
+        const std::string name = withoutTrailingNuls(cue.comment);
+        if (name.empty() || isEngineDefaultCueName(cue)) {
+            return true;
+        }
+        bool there = false;
+        for (const CuePoint &other : after) {
+            if (everyCueIn({cue}, {other}, closeMs)) {
+                there = true;
+                if (withoutTrailingNuls(other.comment) == name) {
+                    return true;
+                }
+            }
+        }
+        return !there;  // gone itself
+    });
+    return losing;
 }
 
 namespace

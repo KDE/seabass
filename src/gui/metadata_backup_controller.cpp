@@ -164,7 +164,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         const auto stickLabels = store.stickLabelsByTrackId();
         // Whose values a backup would replace (#460). For what the page
         // says and Select All leaves, not for the merging either.
-        const domain::KnownOrigins origins{strongId.toStdString(), store.valueOriginsBySourceId()};
+        const domain::KnownOrigins origins = store.knownOriginsFor(strongId.toStdString());
         progress.finish();
         result.storedTrackCount = static_cast<int>(storedTracks.size());
 
@@ -1243,11 +1243,11 @@ void MetadataBackupController::stageAllForAdd()
     emit selectionChanged();
     if (left > 0) {
         emit actionFeedback(left == 1
-                                ? QStringLiteral("1 track was left as it is: backing it up would replace cues, a "
-                                                 "rating or a comment in the backup that may come from another stick. "
+                                ? QStringLiteral("1 track was left as it is: backing it up would replace cues, their "
+                                                 "names, a rating or a comment in the backup that may come from another stick. "
                                                  "Tick it by hand to back it up.")
                                 : QStringLiteral("%1 tracks were left as they are: backing them up would replace cues, "
-                                                 "ratings or comments in the backup that may come from another stick. "
+                                                 "their names, ratings or comments in the backup that may come from another stick. "
                                                  "Tick them by hand to back them up.")
                                       .arg(left),
                             false);

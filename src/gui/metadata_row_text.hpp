@@ -67,6 +67,9 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
     if (replaced.engineCues > 0) {
         gone << QStringLiteral("%1 of Engine's own cues").arg(replaced.engineCues);
     }
+    if (replaced.cueNames > 0) {
+        gone << metadataCounted(replaced.cueNames, "cue name");
+    }
     if (replaced.rating) {
         gone << metadataCounted(*replaced.rating, "star");
     }
@@ -75,6 +78,9 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
     }
     if (!replaced.comment.empty()) {
         gone << QStringLiteral("the comment");
+    }
+    if (replaced.playlists) {
+        gone << QStringLiteral("the playlists");
     }
     return gone.isEmpty() ? QString() : QStringLiteral("replaces ") + metadataSpokenList(gone);
 }
@@ -93,6 +99,10 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
     if (replaced.engineCues > 0) {
         gone << QStringLiteral("%1 of Engine's own cues").arg(replaced.engineCues);
     }
+    if (replaced.cueNames > 0) {
+        gone << (replaced.cueNames == 1 ? QStringLiteral("the name of 1 cue")
+                                        : QStringLiteral("the names of %1 cues").arg(replaced.cueNames));
+    }
     if (replaced.rating) {
         gone << QStringLiteral("its ") + metadataCounted(*replaced.rating, "star");
     }
@@ -101,6 +111,9 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
     }
     if (!replaced.comment.empty()) {
         gone << QStringLiteral("its comment “%1”").arg(QString::fromStdString(replaced.comment).simplified());
+    }
+    if (replaced.playlists) {
+        gone << QStringLiteral("its playlists");
     }
     if (gone.isEmpty()) {
         return {};

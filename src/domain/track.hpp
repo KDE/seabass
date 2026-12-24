@@ -102,6 +102,15 @@ inline std::string withoutTrailingNuls(std::string text)
     return text;
 }
 
+// "Cue 3" or "Loop 3" on pad 3: what Engine OS calls a cue nobody named
+// (the cue-offsets fixture, WHALESHARK2).
+inline bool isEngineDefaultCueName(const CuePoint &cue)
+{
+    const std::string pad = std::to_string(cue.hotCueNumber);
+    const std::string name = withoutTrailingNuls(cue.comment);
+    return cue.kind == CuePoint::Kind::Hot && (name == "Cue " + pad || name == "Loop " + pad);
+}
+
 // Whether Engine can hold this memory cue. Engine keeps one memory-style
 // cue per track (its main cue) as a sample offset, and offset 0 is how it
 // spells "no cue set": a memory cue at 0:00 written there reads back as

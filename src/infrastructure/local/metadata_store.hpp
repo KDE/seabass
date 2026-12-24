@@ -223,6 +223,9 @@ public:
     // known of is left out. Not on domain::Track either, as no merge rule
     // may turn on it.
     std::map<std::string, domain::ValueOrigins> valueOriginsBySourceId();
+    // The same with the stick of `strongId` (MetadataSource::strongId) as the
+    // one that asks.
+    domain::KnownOrigins knownOriginsFor(const std::string &strongId);
 
     // Total bytes of copied cover art, for the page that has to say what
     // this feature costs on disk.

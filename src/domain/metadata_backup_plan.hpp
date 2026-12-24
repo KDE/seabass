@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/metadata_merge.hpp"
 #include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 
@@ -152,6 +153,20 @@ struct MetadataBackupPlan
     // say so. Filled by the scan; their files are in the two lists above too.
     std::vector<Track> cuesAtAGuess;
 };
+
+// `takes` is what the merge rule lets in. The store asks this again as it writes.
+struct BackupTakes
+{
+    bool cues = false;
+    bool engineCues = false;
+    bool rating = false;
+    bool comment = false;
+    bool playCount = false;
+};
+// What `stored` loses to `stick`, all but playlists. `split` is
+// splitCues(stick, ...) of the two.
+ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const Track &stored, const BackupTakes &takes,
+                                const KnownOrigins &origins);
 
 // Pairs each stick track with its stored copy and works out what storing
 // it would change.
