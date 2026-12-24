@@ -64,6 +64,7 @@ set -u
 set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
 . "$here/macos-bundle-check.sh" || { echo "cannot read $here/macos-bundle-check.sh" >&2; exit 1; }
+. "$here/sdl3-pins.sh" || { echo "cannot read $here/sdl3-pins.sh" >&2; exit 1; }
 . "$here/ffmpeg-audio-only.sh" || { echo "cannot read $here/ffmpeg-audio-only.sh" >&2; exit 1; }
 
 [ "$#" -eq 3 ] || { sed -n '9,10p' "$0" | sed 's/^# //' >&2; exit 2; }
@@ -263,6 +264,50 @@ build_ffmpeg() {  # <arch> <prefix>
         { echo "(the FFmpeg for $a)" >&2; return 1; }
 }
 
+# SDL3, for one architecture: static, the joystick part only (video and
+# audio off: the game uses neither), the pins in tools/sdl3-pins.sh, the
+# same as every package's. macOS needs no SDL_UNIX_CONSOLE_BUILD (that is
+# for a Linux build with no windowing system).
+build_sdl3() {  # <arch> <prefix>
+    local a="$1" p="$2"
+    echo "== SDL3 $sdl3_version (static, joystick only, $a, macOS $target)"
+    fetch "$sdl3_url" "SDL3-$sdl3_version.tar.gz" "$sdl3_sha256" || return 1
+    rm -rf "$deps/sdl3-$a" && mkdir -p "$deps/sdl3-$a" &&
+        tar -xzf "$deps/SDL3-$sdl3_version.tar.gz" -C "$deps/sdl3-$a" --strip-components 1 || return 1
+    (cmake -S "$deps/sdl3-$a" -B "$deps/sdl3-$a/build" -G Ninja "${sdl3_build_args[@]}" \
+            -DCMAKE_INSTALL_PREFIX="$p" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_OSX_ARCHITECTURES="$a" -DCMAKE_OSX_DEPLOYMENT_TARGET="$target" -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+            >"$deps/sdl3-$a.log" 2>&1 &&
+        cmake --build "$deps/sdl3-$a/build" >>"$deps/sdl3-$a.log" 2>&1 &&
+        cmake --install "$deps/sdl3-$a/build" >>"$deps/sdl3-$a.log" 2>&1) ||
+        { echo "SDL3 ($a) failed; see $deps/sdl3-$a.log" >&2; tail -n 40 "$deps/sdl3-$a.log" >&2; return 1; }
+    cp "$deps/sdl3-$a/LICENSE.txt" "$p/sdl3-LICENSE.txt" || return 1
+    [ -f "$p/lib/libSDL3.a" ] || { echo "SDL3 ($a) made no libSDL3.a" >&2; return 1; }
+}
+
+sdl3_stamp="$prefix/lib/sdl3-$sdl3_version.built"
+if [ ! -f "$sdl3_stamp" ]; then
+    for a in "${arches[@]}"; do
+        p="$deps/single-$a"
+        [ -f "$p/lib/sdl3-$sdl3_version.built" ] || { build_sdl3 "$a" "$p" && touch "$p/lib/sdl3-$sdl3_version.built"; } || exit 1
+    done
+    echo "== joining SDL3: $arch_list"
+    inputs=()
+    for a in "${arches[@]}"; do inputs+=("$deps/single-$a/lib/libSDL3.a"); done
+    lipo -create "${inputs[@]}" -output "$prefix/lib/libSDL3.a" || exit 1
+    # Headers, CMake and pkg-config files are the same for every
+    # architecture (the first's, moved to the joined prefix).
+    first="$deps/single-${arches[0]}"
+    rm -rf "$prefix/include/SDL3" "$prefix/lib/cmake/SDL3" &&
+        cp -R "$first/include/SDL3" "$prefix/include/SDL3" || exit 1
+    mkdir -p "$prefix/lib/cmake" "$prefix/lib/pkgconfig" &&
+        cp -R "$first/lib/cmake/SDL3" "$prefix/lib/cmake/SDL3" &&
+        cp "$first/lib/pkgconfig/sdl3.pc" "$prefix/lib/pkgconfig/" &&
+        cp "$first/sdl3-LICENSE.txt" "$prefix/sdl3-LICENSE.txt" || exit 1
+    sed -i '' "s|$first|$prefix|g" "$prefix/lib/pkgconfig/sdl3.pc" "$prefix/lib/cmake/SDL3/"*.cmake || exit 1
+    touch "$sdl3_stamp" || exit 1
+fi
+
 mkdir -p "$prefix/lib" "$prefix/include" || exit 1
 # Named for its version: a pin that moved builds again, and a run cut
 # short before the end leaves no stamp.
@@ -344,6 +389,7 @@ cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$qt;$prefix" -DCMAKE_FIND_FRAMEWORK=LAST \
     -DSEABASS_TESTS=OFF -DSEABASS_LIBDJINTEROP_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Boost=ON \
     -DSEABASS_RELEASE_CHANNEL="${SEABASS_RELEASE_CHANNEL:-dev}" -DSEABASS_PUBLISHED_BUILD=ON \
+    -DSEABASS_SDL3=ON \
     >"$work/configure.log" 2>&1 ||
     { echo "configure failed; see $work/configure.log" >&2; tail -n 60 "$work/configure.log" >&2; exit 1; }
 # A TagLib found anywhere but here would be the host's own, of one
@@ -358,6 +404,13 @@ grep -q "Analysis decoder: FFmpeg's libraries" "$work/configure.log" ||
 grep -q "SEABASS_FFMPEG_LIBRARY_DIRS:INTERNAL=$prefix/lib" "$build/CMakeCache.txt" ||
     { echo "the build did not find the FFmpeg built here" >&2
       grep "SEABASS_FFMPEG_" "$build/CMakeCache.txt" >&2; exit 1; }
+# The package carries the game's joystick support: a build without it
+# plays with the keyboard only and says nothing.
+grep -q "Game controllers: SDL3 found, joystick support built" "$work/configure.log" ||
+    { echo "the build has no joystick support: SDL3 was not found" >&2
+      grep "Game controllers" "$work/configure.log" >&2; exit 1; }
+grep -q "$prefix" "$build/CMakeCache.txt" && grep -q "SDL3_DIR:PATH=$prefix" "$build/CMakeCache.txt" ||
+    { echo "the build did not find the SDL3 built here" >&2; grep "SDL3" "$build/CMakeCache.txt" >&2; exit 1; }
 cmake --build "$build" >"$work/build.log" 2>&1 ||
     { echo "build failed; see $work/build.log" >&2; tail -n 60 "$work/build.log" >&2; exit 1; }
 
@@ -372,6 +425,11 @@ rm -rf "$app" && cp -R "$built_app" "$app" || exit 1
 cp "$cli" "$app/Contents/MacOS/seabass-cli" || exit 1
 mkdir -p "$app/Contents/Frameworks" || exit 1
 cp "$prefix/lib/libsqlcipher.0.dylib" "$app/Contents/Frameworks/" || exit 1
+# SDL3 is inside the program (static); its licence (zlib) goes beside it.
+mkdir -p "$app/Contents/Resources" && cp "$prefix/sdl3-LICENSE.txt" "$app/Contents/Resources/sdl3-LICENSE.txt" || exit 1
+if otool -L "$app/Contents/MacOS/seabass" | grep -q libSDL3; then
+    echo "bin seabass asks for libSDL3 at run time" >&2; exit 1
+fi
 # No rpath left into the build machine (see build_sqlcipher), in any slice.
 if otool -arch all -l "$app/Contents/Frameworks/libsqlcipher.0.dylib" | grep -q LC_RPATH; then
     echo "SQLCipher still names an rpath" >&2; exit 1

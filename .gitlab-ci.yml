@@ -1363,23 +1363,47 @@ linux:package:
     - ffmpeg_where="$(tools/linux-static-ffmpeg.sh "$PWD/ffmpeg-static" | tail -n 1)"
     - export "${ffmpeg_where}${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     - echo "$PKG_CONFIG_PATH"
+    # The game's joysticks and gamepads, through an SDL3 built here the
+    # same way (tools/linux-static-sdl3.sh: static, the joystick part only,
+    # a pinned version with a checked checksum). Its prefix goes first, so
+    # the image's SDL3, if it has one, is never the one found. libudev-dev
+    # is in the image already (the stick hardware probe); SDL3 opens
+    # libudev at run time, so the package gains no library to ask for.
+    - sdl3_where="$(tools/linux-static-sdl3.sh "$PWD/sdl3-static" | tail -n 1)"
+    - export "${sdl3_where}${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+    - echo "$CMAKE_PREFIX_PATH"
     - |
       cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF \
         -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON \
-        -DSEABASS_QML_BYTECODE_ONLY=ON -DSEABASS_SDL3=OFF 2>&1 | tee configure.log
+        -DSEABASS_QML_BYTECODE_ONLY=ON -DSEABASS_SDL3=ON 2>&1 | tee configure.log
     - |
       grep -q "Analysis decoder: FFmpeg's libraries" configure.log || { echo "the build did not find FFmpeg"; exit 1; }
-      # The package does not carry SDL3, so the game's joystick support stays out.
-      grep -q "Game controllers: SDL3 not used" configure.log || { echo "the build would link SDL3, which the package does not ship"; exit 1; }
+      # The package carries SDL3, so the game's joystick support is in: a
+      # build without it plays with the keyboard only and says nothing.
+      grep -q "Game controllers: SDL3 found, joystick support built" configure.log || { echo "the build has no joystick support: SDL3 was not found"; exit 1; }
+      grep -q "$PWD/sdl3-static/prefix" build-rel/CMakeCache.txt || { echo "the build did not find the SDL3 built here"; exit 1; }
       grep -q "$PWD/ffmpeg-static/prefix" build-rel/CMakeCache.txt || { echo "the build did not find the FFmpeg built here"; exit 1; }
     - cmake --build build-rel --target seabass seabass-cli
     - name="seabass-${SEABASS_VERSION}_${SEABASS_CHANNEL}_linux"
     - ffmpeg_version_in_package="$(. tools/ffmpeg-audio-only.sh && echo "$ffmpeg_version")"
+    - sdl3_version_in_package="$(. tools/sdl3-pins.sh && echo "$sdl3_version")"
     - mkdir -p "stage/$name/bin" package-out
     # The app links to src/gui/seabass since the GUI became its own target
     # (the macOS bundle lives there too); the CLI stays at the top.
     - cp build-rel/src/gui/seabass build-rel/seabass-cli "stage/$name/bin/"
+    # SDL3 is inside the game's program and nowhere else, on the same
+    # terms as FFmpeg below: no libSDL3 to find at run time, and none of
+    # its functions offered to the rest of the process (Qt's own plugins
+    # may load an SDL of the distribution's).
+    - |
+      grep -aq "SDL_INIT_JOYSTICK\|SDL_JOYSTICK_DISABLE_UDEV\|SDL_GetJoysticks" "stage/$name/bin/seabass" || { echo "bin/seabass has no SDL3 inside"; exit 1; }
+      if readelf -d "stage/$name/bin/seabass" | grep -E 'NEEDED.*libSDL3'; then
+        echo "bin/seabass asks for libSDL3 at run time"; exit 1
+      fi
+      if nm -D --defined-only "stage/$name/bin/seabass" | grep -E ' SDL_'; then
+        echo "bin/seabass exports SDL3's functions"; exit 1
+      fi
     # FFmpeg is inside both programs and nowhere else: neither asks for
     # one of its libraries at run time, and neither offers its functions
     # to the rest of the process. The player's FFmpeg is the
@@ -1407,6 +1431,8 @@ linux:package:
     - cp -P /usr/lib/x86_64-linux-gnu/libtag.so.2* "stage/$name/lib/"
     - cp /usr/share/doc/libtag2/copyright "stage/$name/lib/libtag2-copyright.txt"
     - cp ffmpeg-static/prefix/ffmpeg-COPYING.LGPLv2.1 "stage/$name/lib/ffmpeg-COPYING.LGPLv2.1.txt"
+    # SDL3's licence (zlib) travels with the program that carries it.
+    - cp sdl3-static/prefix/sdl3-LICENSE.txt "stage/$name/lib/sdl3-LICENSE.txt"
     - patchelf --set-rpath '$ORIGIN/../lib' "stage/$name/bin/seabass" "stage/$name/bin/seabass-cli"
     - patchelf --print-rpath "stage/$name/bin/seabass"
     # It runs with any Qt from 6.10 on, so nothing private to this one.
@@ -1435,7 +1461,9 @@ linux:package:
       QtSvg), plus sqlite3, zlib and SQLCipher 4. TagLib 2 is in lib/
       (its licence beside it), for distributions that have none. The
       decoder Seabass analyses tracks with is FFmpeg $ffmpeg_version_in_package, audio
-      only, built into the programs (LGPL, its licence in lib/). It was
+      only, built into the programs (LGPL, its licence in lib/). The game's
+      joystick and gamepad support is SDL3 $sdl3_version_in_package, built into bin/seabass (zlib
+      licence, in lib/). It was
       built on Ubuntu 26.04, where this is everything it needs:
 
         sudo apt install libqt6gui6 libqt6widgets6 libqt6qml6 libqt6quick6 libqt6svg6 \\
