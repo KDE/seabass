@@ -2031,7 +2031,11 @@ void LibraryConsistencyController::attachSession()
                         // fresh check across every format could catch:
                         // re-scan once the save is done (see
                         // saveFinished below).
-                        if (changeId.startsWith(QStringLiteral("repair:rekordbox:"))) {
+                        // One the save left alone is still broken, and
+                        // worked out from cues that have changed (#425):
+                        // looked at again too.
+                        if (changeId.startsWith(QStringLiteral("repair:rekordbox:"))
+                            || m_session->lastSkippedIds().contains(changeId)) {
                             m_rescanAfterSave = true;
                         }
                         int index = indexOfIssueKey(it->first);
@@ -2058,6 +2062,11 @@ void LibraryConsistencyController::attachSession()
                         // listed, unstaged, after the save had written it
                         // off the stick: the list Sebastian saw still full
                         // after Save on 2026-10-17 (TESTSHARK, 409 cues).
+                        // One the save skipped may still be there: only a
+                        // fresh look tells (#425).
+                        if (m_session->lastSkippedIds().contains(changeId)) {
+                            m_rescanAfterSave = true;
+                        }
                         const QString key = it->first;
                         m_stagedJunk.erase(it);
                         for (int index = indexOfJunkKey(key); index >= 0; index = indexOfJunkKey(key)) {
