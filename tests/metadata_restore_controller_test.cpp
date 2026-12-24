@@ -329,12 +329,16 @@ void padsThroughTheApp(const fs::path &fixture, const fs::path &scratch, gui::Ed
     }
     restore.stage(model->rowOfSourceIndex(row));
     check(model->isMetadataStaged(row), "8, changed: ticked");
-    set({cue(1, 10'000), cue(5, 50'000)}, {cue(1, 10'000)});
+    // In both libraries: one left as it was would get its pad back.
+    set({cue(1, 10'000), cue(5, 50'000)}, {cue(1, 10'000), cue(5, 50'000)});
     save();
-    check(padAt(5, "rekordbox") == 50 && padAt(3, "rekordbox") == -1 && padAt(3, "engine") == -1,
-          "8, changed: the save left the track as the DJ made it");
+    for (const std::string format : {"rekordbox", "engine"}) {
+        check(padAt(5, format) == 50 && padAt(3, format) == -1,
+              "8, changed: the save left the track as the DJ made it in " + format + ": pad 5 at "
+                  + std::to_string(padAt(5, format)) + " s, pad 3 at " + std::to_string(padAt(3, format)) + " s");
+    }
     row = scan();
-    check(row >= 0 && model->changedSinceChosen(row) && !model->isStaged(row), "8, changed: listed again, marked and not ticked");
+    check(row >= 0 && model->changedSinceChosen(row) && !model->isStaged(row), "8, changed: listed again, marked and not ticked: row " + std::to_string(row));
     restore.stageAll();
     check(row >= 0 && !model->isStaged(row), "8, changed: Select All leaves it");
     restore.unstageAll();
