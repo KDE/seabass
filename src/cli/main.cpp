@@ -1369,9 +1369,14 @@ int runBackupsCommand(bool wantRekordbox, bool wantEngine, const std::optional<s
             return 1;
         }
         if (pruned.noteUnreadable) {
-            Console::error("no backup was removed: Seabass's note of a save that did not finish cannot be read, so "
-                            "Seabass cannot tell which backups Undo Last Save needs. Take the stick out and plug it in "
-                            "again, then run this again.");
+            Console::error(std::string("no backup was removed: Seabass's note of a save that did not finish ")
+                           + (pruned.noteReadFailed ? "could not be read" : "is damaged")
+                           + ", so Seabass cannot tell which backups Undo Last Save needs. "
+                           + (pruned.noteReadFailed
+                                  ? "Take the stick out and plug it in again, then run this again."
+                                  : "Saving a change to this stick in Seabass replaces the note, and then you can run "
+                                    "this again. After that, Undo Last Save cannot undo the save that did not finish "
+                                    "any more."));
             return 1;
         }
         Console::info("freed " + humanSize(pruned.bytesFreed) + " from " + std::to_string(pruned.removed) +

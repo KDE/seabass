@@ -1691,6 +1691,7 @@ application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
     const InterruptedSaveNote unfinished = readInterruptedSaveNote(pathToUtf8(m_baseDirectory));
     if (unfinished.unreadable) {
         result.noteUnreadable = true;
+        result.noteReadFailed = unfinished.readFailed;
         return result;
     }
     sweepDeadRecords(m_baseDirectory);

@@ -1921,7 +1921,7 @@ int main()
                 writeFile(note, ids[0]);
             }
             const auto nothing = store.prune(0);
-            assert(nothing.noteUnreadable && nothing.removed == 0 && nothing.failed == 0 && nothing.keptForUndo == 0);
+            assert(nothing.noteUnreadable && !nothing.noteReadFailed && nothing.removed == 0 && nothing.failed == 0 && nothing.keptForUndo == 0);
             assert(store.list().size() == 4 && fs::exists(dead));
             fs::remove_all(note);
         }

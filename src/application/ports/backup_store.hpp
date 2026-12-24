@@ -68,6 +68,9 @@ struct PruneResult
     // The note of such a save is there and does not read. It may name any
     // backup, so none was removed.
     bool noteUnreadable = false;
+    // It could not be read just now, and may be once the stick is plugged
+    // in again. False for a damaged one, which stays so.
+    bool noteReadFailed = false;
 };
 
 // Port for keeping "undo" copies of files before a mutating write touches

@@ -7,7 +7,8 @@
 #
 # 1. The backups its note names stay, the other old one goes, and the output
 #    says what was kept and why.
-# 2. A note that does not read: exits 1, says so, and nothing goes.
+# 2. A damaged note: exits 1, says so and what ends it, not to plug the stick
+#    in again, and nothing goes.
 #
 #   -DCLI=<seabass-cli> -DSCRATCH=<a directory of the test's own>
 
@@ -63,4 +64,5 @@ endfunction()
 
 clean_keeps("a save that did not finish" "20260101T120000-sync\n20260103T120000-sync\n" 0
     "also kept 2 older backup.s.: the last save to this stick did not finish" 134)
-clean_keeps("a note that does not read" "20260101T1200" 1 "no backup was removed: Seabass's note" 1234)
+clean_keeps("a damaged note" "20260101T1200" 1
+    "no backup was removed: Seabass's note of a save that did not finish is damaged, .*needs. Saving a change to this stick" 1234)
