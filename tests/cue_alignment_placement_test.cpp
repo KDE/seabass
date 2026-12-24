@@ -24,6 +24,9 @@
 //   refresh saved, what was written is off the list at once, before the
 //           read that follows, and stays off it after; one the save left
 //           alone stays listed
+//   marked  a track left alone because the DJ set a cue on it meanwhile
+//           is listed again and marked; Select All leaves it out until it
+//           is ticked on its own (#425)
 //   playlist narrows the list only: Select All, Select None and the save
 //           take in what it does not show//
 // usage: cue_alignment_placement_test FIXTURE_DIR CASE
@@ -44,10 +47,12 @@
 #include "gui/cue_alignment_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
@@ -406,6 +411,52 @@ void testRefresh()
     check(c.stagedCount() == 0 && c.tickedCount() == 0, "nothing staged or ticked");
 }
 
+void testMarked()
+{
+    const Stick stick = copyStick("placement_marked");
+    CueAlignmentController c;
+    open(c, stick);
+    const QString key = QStringLiteral("rekordbox:102");
+    const auto marked = [&c](const QString &which) {
+        return rowMap(c, which).value(QStringLiteral("changedSinceChosen")).toBool();
+    };
+    check(c.tickableCount() == 3 && !marked(key), "three rows to tick, none marked");
+    c.setTicked(rowOf(c, key), true);
+    check(c.stagedCount() == 1, "one is staged");
+
+    // The DJ sets a hot cue on that track, two beats before the one it
+    // has, with the stick out.
+    const double onBeat = firstPoint(c, key).value(QStringLiteral("beats")).toList()[0].toDouble();
+    const std::string pioneer = pathToUtf8(stick.root / "PIONEER");
+    const Track before = trackById(seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(), "102");
+    std::vector<CuePoint> cues = before.cues;
+    CuePoint added;
+    added.kind = CuePoint::Kind::Hot;
+    added.hotCueNumber = 6;
+    added.positionMs = std::round(onBeat);
+    for (const CuePoint &cue : cues) {
+        check(cue.kind != CuePoint::Kind::Hot || cue.hotCueNumber != added.hotCueNumber, "a pad the track does not use");
+    }
+    cues.push_back(added);
+    seabass::infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(before.analysisFile, cues);
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+
+    saveAndWait(stick, 0);
+    waitIdle(c);
+    check(rowOf(c, key) >= 0, "the track left alone is listed again");
+    check(marked(key), "and marked as changed since it was chosen");
+    check(!rowMap(c, key).value(QStringLiteral("ticked")).toBool() && c.stagedCount() == 0, "not ticked");
+    check(c.tickableCount() == 2, "Select All has two left to tick");
+
+    c.tickAll(true);
+    check(c.stagedCount() == 2 && !rowMap(c, key).value(QStringLiteral("staged")).toBool(), "and leaves the marked one");
+    check(marked(key), "which keeps its mark");
+    c.setTicked(rowOf(c, key), true);
+    check(c.stagedCount() == 3 && !marked(key) && c.tickableCount() == 3, "ticked on its own, it is chosen again");
+    sessionOf(stick)->discard();
+    check(c.stagedCount() == 0 && c.tickableCount() == 3, "discarded, all three are there to tick");
+}
+
 // The playlist chosen narrows what is shown, not what is ticked or saved.
 void testPlaylist()
 {
@@ -467,7 +518,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: cue_alignment_placement_test FIXTURE_DIR points|place|save|mixed|tick|refresh|playlist\n";
+        std::cerr << "usage: cue_alignment_placement_test FIXTURE_DIR points|place|save|mixed|tick|refresh|marked|playlist\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -492,6 +543,8 @@ int main(int argc, char **argv)
         testTick();
     } else if (which == "refresh") {
         testRefresh();
+    } else if (which == "marked") {
+        testMarked();
     } else if (which == "playlist") {
         testPlaylist();
     } else {
