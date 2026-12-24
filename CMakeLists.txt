@@ -5591,6 +5591,17 @@ if(TARGET seabass_edit)
         set_tests_properties(health_pathless_entry_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Library Health holds back a repair OneLibrary would refuse, says why
+        # on its row, and Repair All stages the rest (#444).
+        add_executable(health_kept_row_held_test ${health_controller_sources} tests/health_kept_row_held_test.cpp)
+        target_include_directories(health_kept_row_held_test PRIVATE src tests)
+        target_link_libraries(health_kept_row_held_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME health_kept_row_held_test COMMAND health_kept_row_held_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_kept_row_held_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Stage Removing All on Stray Cues knows one audio file by its folded
         # path in every library, and a row without a path as its own (#447).
         add_executable(junk_cue_file_key_test ${health_controller_sources} tests/junk_cue_file_key_test.cpp)

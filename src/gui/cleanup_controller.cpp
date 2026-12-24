@@ -75,6 +75,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/remove_unused_files_change.hpp"
@@ -972,6 +973,15 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             alignment->save();
         }
 
+        // Opened once, and only when a plan asks it (#444).
+        std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+        const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> openPlus =
+            [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
+            if (!plus) {
+                plus.emplace(path.toStdString());
+            }
+            return *plus;
+        };
         std::vector<domain::DuplicateCleanupPlan> plans;
         for (const auto &group : groups) {
             // Removing a copy whose cues could not be read would lose them.
@@ -1018,6 +1028,18 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                   << QString::fromStdString(plan.survivor.artist) << "): the copy it would keep,"
                                   << QString::fromStdString(plan.survivor.filePath)
                                   << (kept == KeptCopyFile::Missing ? ", is not there" : ", could not be read");
+                continue;
+            }
+            // Nor one whose kept copy OneLibrary lists under another file's
+            // name, does not list, or cannot be read for: removing the other
+            // copies there would move their playlist entries onto a wrong row
+            // or none (#444). The save asks again.
+            if (const auto answer = keptRowInPlusFor(plan, format.toStdString(), path.toStdString(), openPlus);
+                keptRowInPlusHolds(answer)) {
+                result.keptRowHeld.emplace_back(plan.survivor, answer);
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << "("
+                                  << QString::fromStdString(plan.survivor.artist)
+                                  << "): OneLibrary's entry of the copy it would keep is not right for it";
                 continue;
             }
             // Not offered at all, rather than offered-but-unchecked like
@@ -1229,6 +1251,20 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
                                  "they are. Check the stick, then try again.");
             return result;
         }
+        std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+        if (const auto answer = keptRowInPlusFor(plan, format.toStdString(), path.toStdString(),
+                                                 [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
+                                                     if (!plus) {
+                                                         plus.emplace(path.toStdString());
+                                                     }
+                                                     return *plus;
+                                                 });
+            keptRowInPlusHolds(answer)) {
+            result.errorMessage = QStringLiteral("Both were left as they are: %1, so removing the other could lose "
+                                                 "the track there. %2")
+                                      .arg(keptRowInPlusProblem(answer), keptRowInPlusRemedy(answer, true));
+            return result;
+        }
         result.plans = {std::move(plan)};
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
@@ -1320,6 +1356,29 @@ QString unreadableKeptText(const std::vector<domain::Track> &held)
     return groupsNotOfferedText(held)
         + QStringLiteral(": the file of the copy that would be kept could not be read from the stick. Check the "
                          "stick, then scan again.");
+}
+
+// And for the groups held back for OneLibrary's entry of the kept copy, one
+// sentence per answer (#444). `held` is not empty.
+QString keptRowHeldText(
+    const std::vector<std::pair<domain::Track, infrastructure::onelibrary::KeptRowInPlus>> &held)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    QStringList said;
+    for (const Kept answer : {Kept::RowOfAnotherFile, Kept::NotListed, Kept::CannotTell}) {
+        std::vector<domain::Track> these;
+        for (const auto &[track, why] : held) {
+            if (why == answer) {
+                these.push_back(track);
+            }
+        }
+        if (!these.empty()) {
+            said << groupsNotOfferedText(these)
+                    + QStringLiteral(": %1, so removing the other copies could lose the track there. %2")
+                          .arg(keptRowInPlusProblem(answer), keptRowInPlusRemedy(answer, true));
+        }
+    }
+    return said.join(QLatin1Char(' '));
 }
 
 // What the page says about the groups held back because the file that would be
@@ -1613,6 +1672,12 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
         m_audioComparisonNote += unreadableKeptText(result.unreadableKeptHeld);
     }
+    if (!result.keptRowHeld.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += keptRowHeldText(result.keptRowHeld);
+    }
     if (!result.strandingHeld.empty()) {
         const std::string &file = result.strandingHeld.front().filePath;
         const std::string onStick =
@@ -1628,7 +1693,8 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
     }
     m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
                                        + result.spellingHeld.size() + result.missingHeld.size()
-                                       + result.unreadableKeptHeld.size() + result.strandingHeld.size());
+                                       + result.unreadableKeptHeld.size() + result.keptRowHeld.size()
+                                       + result.strandingHeld.size());
     m_model.setPlans(std::move(result.plans));
     // Groups a library could not be compared for: offered, but not ticked,
     // as their save would leave them alone, and said here with the library

@@ -60,6 +60,12 @@ const std::vector<Allowed> &allowed()
     static const std::vector<Allowed> all = {
         {"src/cli/main.cpp", "OneLibraryCueWriter files(",
          "read only: asks cueFilesForPath() which analysis files to back up before the sync writes"},
+        {"src/gui/cleanup_controller.cpp", "std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;",
+         "read only: asks keptRowFor() whether OneLibrary lists the copy a group would keep (#444), at the scan and "
+         "for a pair picked by hand"},
+        {"src/gui/library_consistency_controller.cpp",
+         "std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;",
+         "read only: asks keptRowFor()/keptRowForId() whether OneLibrary lists the copy a repair would keep (#444)"},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter writer(pioneer)",
          "read only: counts the playlists at a path and reads the playlist tree"},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter(pioneer).contentIdsForFile(",

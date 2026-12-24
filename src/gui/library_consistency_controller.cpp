@@ -177,6 +177,8 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
             return QStringLiteral("conflict");
         case LibraryConsistencyIssue::Kind::Missing:
             return QStringLiteral("missing");
+        case LibraryConsistencyIssue::Kind::Held:
+            return QStringLiteral("held");
         }
         return {};
     case FormatRole:
@@ -194,6 +196,8 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
         return !issue.survivorCues.empty();
     case CuesCannotBeLinedUpRole:
         return issue.cuesCannotBeLinedUp;
+    case HeldBackRole:
+        return QString::fromStdString(issue.heldBack);
     case StagedRole:
         return static_cast<size_t>(index.row()) < m_stagedDescriptions.size()
             && !m_stagedDescriptions[static_cast<size_t>(index.row())].isEmpty();
@@ -214,6 +218,7 @@ QHash<int, QByteArray> LibraryConsistencyIssueListModel::roleNames() const
         {BrokenTracksRole, "brokenTracks"},
         {CueMergeNeededRole, "cueMergeNeeded"},
         {CuesCannotBeLinedUpRole, "cuesCannotBeLinedUp"},
+        {HeldBackRole, "heldBack"},
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
     };
@@ -557,6 +562,63 @@ std::atomic_int &runningScanTasks()
 // result; the legs after it get it from the controller and continue the
 // one bar at their own offset. `chainFormats`, `rekordboxPath` and
 // `enginePath` are for that count.
+// Holds back each repair OneLibrary would refuse (#444): one that takes a
+// broken row out of OneLibrary, by path from a rekordbox repair or by id from
+// a OneLibrary one, while OneLibrary's entry of the copy to keep is missing,
+// belongs to another file or cannot be read. Such a repair becomes Held, its
+// reason on its row, and Repair All leaves it. The save asks again.
+void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &issues, const QString &format,
+                                  const QString &path)
+{
+    using Kept = infrastructure::onelibrary::KeptRowInPlus;
+    if (format != QLatin1String("rekordbox") && format != QLatin1String("onelibrary")) {
+        return;
+    }
+    const std::string root = path.toStdString();
+    std::optional<bool> there;
+    std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+    for (auto &issue : issues) {
+        if (issue.kind != domain::LibraryConsistencyIssue::Kind::Repairable || !issue.survivor
+            || issue.survivor->filePath.empty()) {
+            continue;
+        }
+        if (!there) {
+            there = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(root);
+        }
+        if (!*there) {
+            return;
+        }
+        Kept answer = Kept::Fine;
+        try {
+            if (!plus) {
+                plus.emplace(root);
+            }
+            for (const auto &broken : issue.brokenGroup) {
+                if (format == QLatin1String("rekordbox")) {
+                    if (broken.filePath.empty()) {
+                        continue;
+                    }
+                    answer = plus->keptRowFor(broken.filePath, issue.survivor->filePath);
+                } else {
+                    answer = plus->keptRowForId(std::stoll(broken.sourceId), issue.survivor->filePath);
+                }
+                if (keptRowInPlusHolds(answer)) {
+                    break;
+                }
+            }
+        } catch (const std::exception &) {
+            answer = Kept::CannotTell;  // the database did not open
+        }
+        if (keptRowInPlusHolds(answer)) {
+            issue.kind = domain::LibraryConsistencyIssue::Kind::Held;
+            issue.heldBack = (keptRowInPlusProblem(answer)
+                              + QStringLiteral(", so removing the broken rows could lose the track there. ")
+                              + keptRowInPlusRemedy(answer, true))
+                                 .toStdString();
+        }
+    }
+}
+
 LibraryConsistencyScanResult runScanTask(QString format, QString path, QString playlistName,
                                           LibraryConsistencyController::ScanDepth depth,
                                           std::shared_ptr<QtProgressReporter> reporter,
@@ -1056,6 +1118,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             }
         }
         result.issues = domain::LibraryConsistencyChecker::check(healthy, broken);
+        holdRepairsOneLibraryRefuses(result.issues, format, path);
 
         if (lastLeg) {
             // #103: the rows every leg found missing (the earlier legs'
@@ -2203,8 +2266,14 @@ void LibraryConsistencyController::repairAll()
         setErrorMessage(QStringLiteral("%1 repairs were not staged. The first of them: %2").arg(refused).arg(firstRefusal));
     }
     if (staged > 0) {
+        // Not staged and not refused: each says why on its row (#444).
+        const auto held = std::count_if(m_model.issues().begin(), m_model.issues().end(), [](const auto &issue) {
+            return issue.kind == LibraryConsistencyIssue::Kind::Held;
+        });
         setStagedStatusMessage(
-            QStringLiteral("Staged %1 repair(s). Press Save to write them to the stick.").arg(staged));
+            QStringLiteral("Staged %1 repair(s). Press Save to write them to the stick.").arg(staged)
+            + (held == 0 ? QString()
+                         : QStringLiteral(" %1 held back, each row says why.").arg(held)));
     }
 }
 

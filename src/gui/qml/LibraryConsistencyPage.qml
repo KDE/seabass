@@ -387,15 +387,16 @@ HealthCheckPage {
             required property var brokenTracks
             required property bool cueMergeNeeded
             required property bool cuesCannotBeLinedUp
+            required property string heldBack
             required property bool staged
             required property string stagedDescription
 
             property bool expanded: false
 
             readonly property color kindColor: kind === "repairable" ? Theme.good
-                : (kind === "conflict" ? Theme.conflictText : Theme.danger)
+                : (kind === "conflict" || kind === "held" ? Theme.conflictText : Theme.danger)
             readonly property string kindLabel: kind === "repairable" ? "REPAIRABLE"
-                : (kind === "conflict" ? "CONFLICT" : "MISSING")
+                : (kind === "conflict" ? "CONFLICT" : (kind === "held" ? "HELD" : "MISSING"))
             // Survivor first (when there is one), then every broken
             // copy -- what the expanded detail view below iterates,
             // and how "isSurvivor" (the only one enabled for Play,
@@ -445,6 +446,9 @@ HealthCheckPage {
                                     t += " Its cues will be merged onto that copy first.";
                                 }
                                 return t;
+                            }
+                            if (issueDelegate.kind === "held") {
+                                return issueDelegate.heldBack;
                             }
                             if (issueDelegate.kind === "conflict" && issueDelegate.cuesCannotBeLinedUp) {
                                 const brokenCues = issueDelegate.brokenTracks.length > 0
@@ -571,6 +575,17 @@ HealthCheckPage {
                         size: Theme.iconSizeSmall * 0.75
                         color: Theme.textMuted
                     }
+                }
+                // Why a repair is held back (#444), on the row itself:
+                // Repair All leaves it, so the badge alone would hide it.
+                Label {
+                    objectName: "heldBackReason"
+                    visible: issueDelegate.kind === "held"
+                    text: issueDelegate.heldBack
+                    wrapMode: Text.Wrap
+                    color: Theme.conflictText
+                    font.pointSize: Theme.fontSmall
+                    Layout.fillWidth: true
                 }
             }
             }

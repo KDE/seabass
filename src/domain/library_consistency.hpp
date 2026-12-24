@@ -5,6 +5,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "domain/track.hpp"
@@ -34,6 +35,12 @@ struct LibraryConsistencyIssue
         // broken row with no match, and a group where every copy is
         // broken).
         Missing,
+        // Repairable by the cues, but the scan found the repair cannot be
+        // done safely in another catalog the same file is in, and why is in
+        // heldBack: OneLibrary's entry of the copy to keep is missing,
+        // belongs to another file or cannot be read (#444). Never staged by
+        // Repair All. Set by the page's scan, never by check().
+        Held,
     };
 
     Kind kind = Kind::Missing;
@@ -45,6 +52,8 @@ struct LibraryConsistencyIssue
     // row's cues would have to cross to the survivor's file, and a file
     // that is gone cannot be lined up with another.
     bool cuesCannotBeLinedUp = false;
+    // Held only: why, in the words the page shows.
+    std::string heldBack;
 };
 
 // Pure classification: no filesystem or database access. Callers split a

@@ -75,6 +75,7 @@ public:
         BrokenTracksRole,  // QVariantList of {sourceId, title, artist, filePath}
         CueMergeNeededRole,
         CuesCannotBeLinedUpRole,
+        HeldBackRole,
         // This issue's repair/deletion is staged in the edit session.
         StagedRole,
         StagedDescriptionRole,

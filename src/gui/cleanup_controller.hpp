@@ -18,6 +18,7 @@
 #include <set>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "infrastructure/audio/alignment_probe_factory.hpp"
@@ -28,6 +29,7 @@
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
+#include "infrastructure/onelibrary/kept_row_in_plus.hpp"
 
 namespace seabass::gui
 {
@@ -308,6 +310,10 @@ struct CleanupTaskResult
     // is not there, or could not be read (keptCopyFile(), #434).
     std::vector<domain::Track> missingHeld;
     std::vector<domain::Track> unreadableKeptHeld;
+    // Of each group held back for OneLibrary's entry of the copy it would
+    // keep, that copy and what OneLibrary said (keptRowInPlusFor(), #444).
+    std::vector<std::pair<domain::Track, infrastructure::onelibrary::KeptRowInPlus>>
+        keptRowHeld;
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 

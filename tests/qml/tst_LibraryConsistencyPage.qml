@@ -383,7 +383,7 @@ TestCase {
             playlists: [], durationMs: 0, sourceId: String(i + 1), artworkPath: "", format: "onelibrary"}));
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
             {kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: tracks, cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         waitForRendering(page);
@@ -408,7 +408,7 @@ TestCase {
         // Plain arrays, so brokenTracks is one, as the real model gives it.
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
             {kind: "missing", format: "engine", survivor: {}, brokenTracks: [track], cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         // What the MISSING badge says on hover.
@@ -432,6 +432,33 @@ TestCase {
             mouseMove(badge);
             wait(1500);
             grabImage(testCase.Window.window.contentItem).save(screenshotDir + "/LibraryConsistencyPage-missing-row.png");
+        }
+    }
+
+    // A repair the scan held back (#444) says why on its row, not only on
+    // hover, and offers no Repair button.
+    function test_aHeldRepairSaysWhyOnItsRow() {
+        const why = "OneLibrary lists the copy to keep only under the name of another file, so removing the broken "
+            + "rows could lose the track there. Scanning again would find the same, as OneLibrary keeps that entry "
+            + "until rekordbox exports the library to the stick again. Export it from rekordbox, then scan again.";
+        const kept = {title: "A track", artist: "An artist", filePath: "/Contents/kept.mp3", cues: [], playlists: [],
+                      durationMs: 0, sourceId: "1", artworkPath: "", format: "rekordbox"};
+        const broken = {title: "A track", artist: "An artist", filePath: "/Contents/gone.mp3", cues: [],
+                        playlists: [], durationMs: 0, sourceId: "2", artworkPath: "", format: "rekordbox"};
+        const controller = createTemporaryObject(controllerComponent, testCase, {issues: [
+            {kind: "held", format: "rekordbox", survivor: kept, brokenTracks: [broken], cueMergeNeeded: false,
+             cuesCannotBeLinedUp: false, heldBack: why, staged: false, stagedDescription: ""}]});
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        tryVerify(() => findText(page, "HELD") !== null, 5000, "the row is marked held");
+        const reason = findChild(page, "heldBackReason");
+        verify(reason !== null, "the row has its reason line");
+        tryVerify(() => reason.visible && reason.text === why, 5000, "and says why: " + reason.text);
+        const repair = findButton(page, "Repair");
+        verify(repair === null || !repair.visible, "no Repair button for a held repair");
+        if (screenshotDir) {
+            waitForRendering(page);
+            grabImage(testCase.Window.window.contentItem).save(screenshotDir + "/LibraryConsistencyPage-held-row.png");
         }
     }
 
