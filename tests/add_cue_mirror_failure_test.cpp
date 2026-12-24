@@ -208,7 +208,38 @@ int main()
         }
     }
 
+    // ---- a track no longer listed is left alone, and the rest is saved (#425) --
+    {
+        const fs::path pioneerRoot = freshCopy("seabass_add_cue_track_gone");
+        const Target target = findTarget(pioneerRoot);
+        assert(target.freeSlot != 0);
+        const QString root = seabass::gui::pathToQString(pioneerRoot);
+        const auto cueOn = [&](const QString &sourceId, const QString &title) {
+            return std::make_shared<AddCueChange>(QStringLiteral("rekordbox"), root, sourceId, 1234.0,
+                                                  QStringLiteral("hot"), target.freeSlot, QStringLiteral("#FF0000"),
+                                                  QString(), false, 0.0, title);
+        };
+        const auto gone = cueOn(QStringLiteral("99999999"), QStringLiteral("Gone Track"));
+        const auto good = cueOn(QString::fromStdString(target.sourceId), QString::fromStdString(target.title));
+        const auto before = snapshot(pioneerRoot);
+        CancellationToken token;
+        SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), {}, root, {});
+        const SaveLoopResult result = runSaveLoop({gone, good}, ctx);
+        if (!result.error.isEmpty()) {
+            std::cerr << "case 3 failed: " << result.error.toStdString() << "\n";
+        }
+        assert(result.error.isEmpty() && "a track gone does not fail the save");
+        assert(result.leftAloneIds == QStringList{gone->id()} && result.skippedIds == QStringList{gone->id()});
+        assert(result.changedSinceStagedIds.isEmpty() && "there is nothing to offer again");
+        assert(result.appliedIds.contains(good->id()) && snapshot(pioneerRoot) != before && "the other cue is on the stick");
+        assert(result.notes.join(QLatin1Char('\n')).contains(
+            QStringLiteral("Gone Track was left alone: DeviceLibrary no longer lists it. Open Browse Library again to "
+                           "see what it holds.")));
+        std::cout << "case 3 (a track no longer listed is left alone, and the other cue is saved) OK\n";
+    }
+
     std::error_code ec;
+    fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_track_gone", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_mirror_ok", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_mirror_readonly", ec);
     std::cout << "add_cue_mirror_failure_test passed\n";
