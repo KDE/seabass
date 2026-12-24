@@ -115,7 +115,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 return ChangeOutcome::failure(
                     QStringLiteral("Engine has no single playlist with the titles %1 to update (%2). It may have been "
                                    "renamed or moved since it was read. Open Sync after rekordbox Export again, "
-                                   "then sync again.")
+                                   "then try again.")
                         .arg(quotedPath(m_playlist), QString::fromStdString(error.what())));
             }
         } else {

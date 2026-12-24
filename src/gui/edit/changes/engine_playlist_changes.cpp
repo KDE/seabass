@@ -46,7 +46,7 @@ std::vector<std::string> titlesOrOne(const std::string &path, std::vector<std::s
 QString titlesUnknown(const std::string &path)
 {
     return QStringLiteral("Seabass does not know which folders %1 lies in, so nothing was written. Open Sync "
-                          "after rekordbox Export again, then sync again.")
+                          "after rekordbox Export again, then try again.")
         .arg(quotedPath(path));
 }
 
@@ -252,7 +252,7 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         if (m_engineId != 0 && fromId != m_engineId) {
             return ChangeOutcome::failure(
                 QStringLiteral("Seabass did not rename %1: Engine has another playlist there than when the stick was "
-                               "read. Open Sync after rekordbox Export again, then sync again.")
+                               "read. Open Sync after rekordbox Export again, then try again.")
                     .arg(quotedPath(m_from)));
         }
         if (m_from == m_to) {
@@ -295,7 +295,7 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(
             QStringLiteral("Engine could not rename the playlist %1 to %2. Open Sync after rekordbox Export "
-                           "again, then sync again; if it fails the same way, this is the detail to report: %3")
+                           "again, then try again; if it fails the same way, this is the detail to report: %3")
                 .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(e.what())));
     }
     return ChangeOutcome::success();
@@ -342,7 +342,7 @@ public:
             if (ids.size() == 1 && m_engineId != 0 && ids.front() != m_engineId) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Seabass did not delete %1: Engine has another playlist there than when the stick was "
-                                   "read. Open Sync after rekordbox Export again, then sync again.")
+                                   "read. Open Sync after rekordbox Export again, then try again.")
                         .arg(quotedPath(m_path)));
             }
             if (ids.size() == 1) {
