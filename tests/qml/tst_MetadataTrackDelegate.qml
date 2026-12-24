@@ -398,6 +398,18 @@ TestCase {
     }
 
     // An unrated row shows five grey stars, and a rated one its rating.
+    // #425: a row a save left alone says why it is back, and not ticked.
+    function test_aRowChangedSinceItWasChosenSaysSo() {
+        const row = createTemporaryObject(rowComponent, testCase, {index: 0});
+        const note = findChild(row, "changedSinceChosenNote");
+        verify(note !== null, "the row has the line");
+        compare(note.visible, false, "but not on a row like any other");
+        row.changedSinceChosen = true;
+        compare(note.visible, true);
+        compare(note.text, "Changed on the stick since you chose it");
+        tryVerify(() => note.height > 0, 2000, "with room of its own");
+    }
+
     function test_anUnratedRowShowsFiveGreyStars() {
         const row = createTemporaryObject(rowComponent, testCase, {index: 0, rating: -1});
         const stars = findChild(row, "rowRating");

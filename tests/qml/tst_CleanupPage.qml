@@ -758,6 +758,7 @@ TestCase {
             property int scanTotal: 0
             property int includedCount: 0
             property int includedVisibleCount: 0
+            property int changedSinceChosenCount: 0
             property int stagedCount: 0
             property int unreferencedFiles: 0
             property string includedWastedBytes: "0 B"
@@ -814,6 +815,45 @@ TestCase {
                 included: false, staged: staged, stagedDescription: "", survivorReason: "",
                 hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
                 mixedFormatsNote: "", alignmentNote: "", changedSinceChosen: false};
+    }
+
+    // #425: a group a save left alone says why it is back and not ticked, and
+    // Select All says before it is pressed that it leaves the group out.
+    function test_aGroupChangedSinceItWasChosenIsMarkedAndLeftOut() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {changedSinceChosenCount: 1});
+        for (let i = 0; i < 3; ++i) {
+            const plan = fakePlan(i, false);
+            plan.changedSinceChosen = i === 1;
+            fake.plans.append(plan);
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        tryVerify(() => list.count === 3 && list.itemAtIndex(2) !== null, 5000, "the rows are made");
+        for (let i = 0; i < 3; ++i) {
+            const note = findChild(list.itemAtIndex(i), "changedSinceChosenNote");
+            verify(note !== null, "row " + i + " has the line");
+            compare(note.visible, i === 1, "row " + i);
+        }
+        const all = findByObjectName(page, "selectAllButton");
+        const dialog = findChild(page, "confirmSelectAllDialog");
+        verify(dialog !== null);
+        compare(all.enabled, true);
+        compare(dialog.title, "Select All 2 Duplicate Groups?");
+        verify(dialog.headline.startsWith("This marks 2 currently listed duplicate groups - "), dialog.headline);
+        verify(dialog.detailText.startsWith("1 group changed on the stick since you chose it and is left out. "
+                                            + "Look at it, then tick it on its own."), dialog.detailText);
+        fake.changedSinceChosenCount = 3;
+        compare(all.enabled, false, "nothing for it to select");
+        verify(dialog.detailText.startsWith("3 groups changed on the stick since you chose them and are left out. "
+                                            + "Look at them, then tick each on its own."), dialog.detailText);
+        fake.changedSinceChosenCount = 0;
+        compare(dialog.title, "Select All 3 Duplicate Groups?");
+        verify(dialog.headline.startsWith("This marks all 3 currently listed duplicate groups - "), dialog.headline);
+        verify(dialog.detailText.indexOf("changed on the stick") < 0, dialog.detailText);
+        page.destroy();
+        wait(0);
     }
 
     // #434: groups the scan left out are not "none found", and no tick.

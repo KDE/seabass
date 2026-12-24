@@ -495,6 +495,28 @@ TestCase {
         return {page: page, list: list};
     }
 
+    // #425: a group a save left alone says why it is back.
+    function test_aGroupChangedSinceItWasChosenIsMarked() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 2; ++i) {
+            const plan = fakePlan(i, "unambiguous", true, [fakeTrack(i)]);
+            plan.changedSinceChosen = i === 1;
+            fake.plans.append(plan);
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake, width: 960, height: 660,
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        tryVerify(() => list.count === 2 && list.itemAtIndex(1) !== null, 5000, "the rows are made");
+        compare(findChild(list.itemAtIndex(0), "changedSinceChosenNote").visible, false);
+        const note = findChild(list.itemAtIndex(1), "changedSinceChosenNote");
+        compare(note.visible, true);
+        compare(note.text, "Changed on the stick since you chose it");
+        page.destroy();
+        wait(0);
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
     // in order, with the focused control checked after every key press
     // and fully in view, and at either end the focus leaves the list

@@ -1448,6 +1448,30 @@ TestCase {
                 durationMs: 0, cuePoints: [], changedSinceChosen: false};
     }
 
+    // #425: a track a save left alone says why it is back and not ticked.
+    function test_aTrackChangedSinceItWasChosenIsMarked() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {tickableCount: 1});
+        for (let i = 0; i < 2; ++i) {
+            const row = fakeTrackRow(i, false);
+            row.changedSinceChosen = i === 1;
+            fake.tracks.append(row);
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "alignList");
+        tryVerify(() => list.count === 2 && list.itemAtIndex(1) !== null, 5000, "the rows are made");
+        compare(findChild(list.itemAtIndex(0), "changedSinceChosenNote").visible, false);
+        const note = findChild(list.itemAtIndex(1), "changedSinceChosenNote");
+        compare(note.visible, true);
+        compare(note.text, "Changed on the stick since you chose it");
+        compare(findChild(list.itemAtIndex(1), "rowTick").enabled, true, "and can be ticked on its own");
+        page.destroy();
+        wait(0);
+    }
+
     // Select All and Select None look alike. Where no row shown can be
     // ticked, the page says why, and what puts it right, instead of
     // offering greyed ticks and buttons alone.

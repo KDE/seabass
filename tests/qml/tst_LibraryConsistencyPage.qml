@@ -38,6 +38,7 @@ TestCase {
             property bool stickReadOnly: false
             property int repairableCount: 0
             property int unstagedRepairableCount: 0
+            property int changedRepairableCount: 0
             property int sampleRateMissingCount: 0
             property int sampleRateFixableCount: 0
             property bool sampleRateFillStaged: false
@@ -321,6 +322,50 @@ TestCase {
 
         controller.unstagedRepairableCount = 0;
         compare(repairAll.enabled, false, "everything staged: nothing left to press it for");
+        page.destroy();
+        wait(0);
+    }
+
+    // #425: a repair a save left alone says why it is back, and Stage All
+    // says that it leaves it out, in its question and once only such are left.
+    function test_aRepairChangedSinceItWasChosenIsMarkedAndLeftOut() {
+        const track = {title: "A track", artist: "An artist", filePath: "/a.mp3", cues: [], playlists: [],
+                       durationMs: 0, sourceId: "1", artworkPath: "", format: "onelibrary"};
+        const issue = (changed) => ({kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: [track],
+                                     cueMergeNeeded: false, cuesCannotBeLinedUp: false, heldBack: "",
+                                     staged: false, stagedDescription: "", changedSinceChosen: changed});
+        const controller = createTemporaryObject(controllerComponent, testCase, {
+            issues: [issue(false), issue(true)], repairableCount: 3, unstagedRepairableCount: 2,
+            changedRepairableCount: 1});
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        function notes(item, out) {
+            if (item.objectName === "changedSinceChosenNote") {
+                out.push(item);
+            }
+            for (const child of item.children) {
+                notes(child, out);
+            }
+            return out;
+        }
+        tryVerify(() => notes(page, []).length === 2, 5000, "both rows have the line");
+        compare(notes(page, []).filter((note) => note.visible).length, 1, "and one shows it");
+
+        const repairAll = findButton(page, "Stage All Safe Repairs");
+        compare(repairAll.enabled, true);
+        const dialog = findChild(page, "confirmRepairAllDialog");
+        verify(dialog !== null);
+        compare(dialog.title, "Stage repairing 2 rows?");
+        verify(dialog.detailText.endsWith(" 1 row changed on the stick since you chose it and is left out. "
+                                          + "Look at it, then repair it on its own."), dialog.detailText);
+        controller.changedRepairableCount = 3;
+        controller.unstagedRepairableCount = 0;
+        compare(repairAll.enabled, false);
+        compare(repairAll.ToolTip.text, "The safe repairs left changed on the stick since you chose them. "
+                + "Look at them, then repair each on its own.");
+        controller.changedRepairableCount = 0;
+        compare(repairAll.ToolTip.text, "Every safe repair is staged already. Press Save to write them.");
+        verify(dialog.detailText.indexOf("changed on the stick") < 0, dialog.detailText);
         page.destroy();
         wait(0);
     }
