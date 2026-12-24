@@ -747,6 +747,15 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
         || !sameSinceStaged(m_rows.oneLibrary, now.oneLibrary, field, m_value)
         || !sameSinceStaged(m_rows.engine, now.engine, field, m_value)) {
         m_sinceStaged = 1;
+        return;
+    }
+    // The room for a comment can have shrunk since it was typed. Found by
+    // the writer it would fail the save, and every save after it.
+    if (field == TrackField::Comment) {
+        if (const QString why = commentNoLongerFits(m_value.text, found.index.limitFor(now)); !why.isEmpty()) {
+            m_sinceStaged = 4;
+            m_listingNote = subject() + QStringLiteral(" was left alone: its new comment can no longer be written. ") + why;
+        }
     }
 }
 
@@ -1000,6 +1009,35 @@ std::string commentLimitRefusal(const std::string &comment, const CommentLimit &
     }
     return infrastructure::rekordbox::PdbRowWriter::trackCommentRefusal(
         comment, infrastructure::rekordbox::PdbRowWriter::TrackCommentCapacity{limit.units, !limit.asciiOnly});
+}
+
+QString commentNoLongerFits(const std::string &comment, const CommentLimit &limit)
+{
+    if (!limit.limited) {
+        return {};
+    }
+    const QString library = formatLabel("rekordbox");
+    if (limit.unwritable) {
+        return QStringLiteral("%1 keeps this track in a form Seabass does not rewrite, so its comment stays as it is.")
+            .arg(library);
+    }
+    if (commentLimitRefusal(comment, limit).empty()) {
+        return {};
+    }
+    const QString text = QString::fromStdString(comment);
+    if (limit.units == 0) {
+        return QStringLiteral("%1 has no room left for a comment on this track.").arg(library);
+    }
+    if (static_cast<std::size_t>(text.size()) > limit.units) {
+        return QStringLiteral("%1 now has room for %2 characters in this track's comment, and yours has %3. Choose a "
+                              "shorter one.")
+            .arg(library)
+            .arg(limit.units)
+            .arg(text.size());
+    }
+    return QStringLiteral("%1 now takes only plain letters in this track's comment. Choose one without accents or "
+                          "other special characters.")
+        .arg(library);
 }
 
 }  // namespace seabass::gui

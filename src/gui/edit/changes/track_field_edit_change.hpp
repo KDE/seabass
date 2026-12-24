@@ -267,4 +267,9 @@ std::string limitReason(const CommentLimit &limit);
 // Why `comment` cannot be written under `limit`, or empty when it can.
 std::string commentLimitRefusal(const std::string &comment, const CommentLimit &limit);
 
+// The same for a comment that could be written when it was typed and no
+// longer can (#425), with what to do: whole sentences, for the message
+// every user gets. Also for no comment on a row that takes none at all.
+QString commentNoLongerFits(const std::string &comment, const CommentLimit &limit);
+
 }  // namespace seabass::gui
