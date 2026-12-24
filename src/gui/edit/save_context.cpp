@@ -26,6 +26,7 @@
 #include <system_error>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <fstream>
 #include <array>
 
@@ -307,7 +308,7 @@ application::OperationLog &SaveContext::log()
 // this save made, so a save that never finishes can still be undone by a
 // session opened later; see infrastructure/backup/interrupted_save.hpp.
 // The session removes the note when the save finishes.
-void SaveContext::noteSaveInProgress()
+bool SaveContext::noteSaveInProgress()
 {
     // The second half of one click names the first half's records first:
     // they are the older ones, and the session that takes the note up
@@ -336,7 +337,7 @@ void SaveContext::noteSaveInProgress()
         // of the same click made any: nothing to undo from, and no note to
         // say otherwise.
         noteAsBeforeSave();
-        return;
+        return true;
     }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
     if (!m_noteBefore) {
@@ -354,7 +355,9 @@ void SaveContext::noteSaveInProgress()
         // interruption is not. Said, not a reason to refuse the save.
         log().record("could not note the save in progress in " + backupDir
                      + "; if this save is interrupted, undo it from Manage Backups");
+        return false;
     }
+    return true;
 }
 
 void SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
@@ -636,9 +639,19 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         // are no longer needed and may be released. The note stops naming
         // them first, so a pull in between does not leave it naming a
         // record that is gone (the next session would refuse a good undo).
+        // Not known to be on the stick, no record goes, and they stay named
+        // here as they may still be there.
         if (m_noteStands && !m_undoRecords.empty() && !m_spareOfThisClick.empty()) {
-            m_undoRecords.clear();
-            noteSaveInProgress();
+            const std::vector<std::string> putBack = std::exchange(m_undoRecords, {});
+            const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+            if (!noteSaveInProgress()
+                || !infrastructure::fsyncDirectoryContaining(
+                    pathToUtf8(infrastructure::backup::interruptedSaveNote(backupDir)))) {
+                m_undoRecords = putBack;
+                log().record("save: the stick is short of room, but no automatic backup was deleted: the note of the "
+                             "save in progress may still name them");
+                return 0;
+            }
         } else if (m_noteStands && !m_undoRecords.empty()) {
             // Any other undo, gone through: nothing is unfinished any more.
             // On the stick before a record goes; and while it is there, no

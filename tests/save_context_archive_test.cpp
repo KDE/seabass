@@ -16,6 +16,7 @@
 #include <QString>
 
 #include <cassert>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -36,6 +37,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -345,6 +347,54 @@ int main()
         assert(FilesystemBackupStore(backups).isRestorable(unfinished) && recordIds(stick).size() == 2);
         assert(stickLog(stick).find("the note of an earlier unfinished save could not be read") != std::string::npos);
         std::cout << "case 6b (a torn note of an earlier unfinished save: no record goes) OK\n";
+    }
+
+    // Case 6c: Carry On's put-back, short of room. The records it put back
+    // go only once the note no longer names them: with the note not
+    // written, or not known to be on the stick, none goes (#428).
+    {
+        const fs::path stick = freshStick(scratch, "tight-put-back");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const std::string backups = seabass::pathToUtf8(backupsOf(stick));
+        std::vector<std::string> ids;
+        for (const char *label : {"First half", "Put back", "Put back too"}) {
+            SaveContext earlier(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(earlier.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), label));
+            ids.push_back(earlier.backupIdOf(seabass::pathToUtf8(rb / "export.pdb")));
+        }
+        const auto noted = [&] { return seabass::infrastructure::backup::interruptedSaveRecords(backups); };
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        ctx.spareBackupsOfThisClick({ids[0]});
+        ctx.noteUndoInProgress({ids[1], ids[2]});
+        assert(noted() == ids);
+        seabass::infrastructure::backup::StickSpace tight;
+        tight.capacityBytes = 64ull << 30;
+        tight.freeBytes = 0;
+
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [](const std::string &path, seabass::infrastructure::DurableStep) {
+                return path.find(".save-in-progress") != std::string::npos ? EIO : 0;
+            });
+        const auto notWritten = ctx.releaseAutomaticBackupsIfTight(tight);
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        assert(notWritten == 0 && recordIds(stick).size() == 3 && noted() == ids);
+
+        seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) -> std::error_code {
+            return seabass::pathFromUtf8(folder) == backupsOf(stick) ? std::make_error_code(std::errc::io_error)
+                                                                    : std::error_code();
+        });
+        const auto notFlushed = ctx.releaseAutomaticBackupsIfTight(tight);
+        seabass::infrastructure::setDirectorySyncFailureForTests({});
+        assert(notFlushed == 0 && recordIds(stick).size() == 3);
+
+        // The note on the stick: it names the first half's alone, and the
+        // older of the two goes (the newest record always stays).
+        assert(ctx.releaseAutomaticBackupsIfTight(tight) > 0);
+        assert(noted() == std::vector<std::string>{ids[0]});
+        const FilesystemBackupStore store(backups);
+        assert(store.isRestorable(ids[0]) && !store.isRestorable(ids[1]) && store.isRestorable(ids[2]));
+        std::cout << "case 6c (a put-back's records go only once the note stops naming them) OK\n";
     }
 
     // Case 7: finish hooks. Every hook runs even after one throws; a

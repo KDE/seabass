@@ -138,8 +138,9 @@ public:
     QString pathFor(const QString &format) const;
     std::string stickRoot() const;
     // Rewrites the stick's note of the records this save has made; see
-    // infrastructure/backup/interrupted_save.hpp.
-    void noteSaveInProgress();
+    // infrastructure/backup/interrupted_save.hpp. False, and logged, when
+    // there are records to name and the note could not be written.
+    bool noteSaveInProgress();
     // Undo Last Save, before it writes: the records it restores go into
     // that note, so an undo that never finishes is offered again.
     void noteUndoInProgress(std::vector<std::string> recordIds);
