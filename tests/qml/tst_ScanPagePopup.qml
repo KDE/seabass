@@ -1239,26 +1239,41 @@ TestCase {
     }
 
     // A big playlist in a big library plays at once: the queue is made with
-    // one index lookup per track, not a scan of the library for each. The
-    // old per-track scan took seconds at this size.
+    // one index lookup per track, not a scan of the library for each. A scan
+    // is cheap for the first rows and dear for the last; a lookup costs the
+    // same for both. So the test compares the two in the same run rather than
+    // holding either to a clock, which a slow or busy machine missed (#419).
     function test_aBigPopupQueueIsMadeAtOnce() {
         const t = makeDragPage(true, 20000);
-        const tracks = [];
-        // The last rows of the library: a scan for each reaches far.
-        for (let i = 16000; i < 20000; ++i) {
-            tracks.push(t.controller.tracks.trackAt(i));
+        function rows(from) {
+            const tracks = [];
+            for (let i = from; i < from + 4000; ++i) {
+                tracks.push(t.controller.tracks.trackAt(i));
+            }
+            return tracks;
         }
-        compare(tracks[3999].sourceId !== undefined, true, "the library has the rows");
-        const started = Date.now();
-        const queue = t.page.popupQueueFor(tracks);
-        const took = Date.now() - started;
-        console.log("popup queue of 4000 tracks in a library of 20000: " + took + " ms");
-        compare(queue.count, 4000);
-        queue.destroy();
-        // A lookup per track by scanning the library took seconds here; the
-        // bound is wide because this build is unoptimised (about 130 ms), and
-        // far below any scan.
-        verify(took < 500, "the queue took " + took + " ms");
+        // The lower of two runs: one pause on the machine does not decide.
+        function fastest(tracks) {
+            let best = Infinity;
+            for (let run = 0; run < 2; ++run) {
+                const started = Date.now();
+                const queue = t.page.popupQueueFor(tracks);
+                best = Math.min(best, Date.now() - started);
+                compare(queue.count, tracks.length);
+                queue.destroy();
+            }
+            return best;
+        }
+        const first = rows(0);
+        const last = rows(16000);
+        compare(last[3999].sourceId !== undefined, true, "the library has the rows");
+        const firstTook = fastest(first);
+        const lastTook = fastest(last);
+        console.log("popup queue of 4000 tracks in a library of 20000: first rows "
+                    + firstTook + " ms, last rows " + lastTook + " ms");
+        verify(lastTook <= 3 * firstTook + 200,
+               "the last rows took " + lastTook + " ms against " + firstTook
+               + " ms for the first: a scan per track, not a lookup");
         realPlayback.stop();
         cleanupExperimental();
     }
