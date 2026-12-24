@@ -559,9 +559,10 @@ void deadRowNotOffered(const fs::path &scratch, bool deadInDeviceLibrary)
     expectHeld(stick, what, "spell a file name in different ways");
 }
 
-// #434: both libraries' spellings open the one file, which the folder lists
-// under a third.
-void thirdSpellingNotOffered(const fs::path &scratch)
+// #435: both libraries' spellings open the one file, which the folder lists
+// under a third. It is one file, so the group is offered: the other copy goes,
+// and the file both rows open stays.
+void thirdSpellingOffered(const fs::path &scratch)
 {
     const std::string what = "a third spelling on disk";
     const fs::path stick = fs::canonical(scratch) / "STICK-third";
@@ -572,7 +573,35 @@ void thirdSpellingNotOffered(const fs::path &scratch)
         std::cout << "SKIPPED on a disk that tells letter case apart: " << what << std::endl;
         return;
     }
-    expectHeld(stick, what, "spell a file name in different ways");
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (controller.plansModel()->plans().size() != 1 || controller.groupsLeftOut() != 0) {
+        fail(what + ": not offered: " + controller.audioComparisonNote().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    session->save();
+    waitForSave(saved);
+    waitIdle(controller);
+    const std::string copyNamed = catalogsNaming(stick, folder / "other copy.mp3");
+    const std::string keptNamed = catalogsNaming(stick, folder / "KEPT.mp3");
+    const std::set<std::string> deletable = listed(controller, stick);
+    if (!copyNamed.empty() || keptNamed != "ro" || deletable.size() != 1
+        || deletable.count("Contents/spellings/other copy.mp3") != 1) {
+        std::string all;
+        for (const std::string &file : deletable) {
+            all += " [" + file + "]";
+        }
+        fail(what + ": after the save the other copy is named by \"" + copyNamed + "\", the kept file by \"" + keptNamed
+             + "\", and listed for deletion:" + all);
+    }
+    std::cout << what << " is one file OK\n";
 }
 
 // The export.pdb row ids of the two planted copies.
@@ -1014,7 +1043,7 @@ int main(int argc, char **argv)
     unsureSpellingNotOffered(scratch);
     deadRowNotOffered(scratch, true);
     deadRowNotOffered(scratch, false);
-    thirdSpellingNotOffered(scratch);
+    thirdSpellingOffered(scratch);
     keptFileNotOffered(scratch, false);
     keptFileNotOffered(scratch, true);
     stillOffered(scratch, true);
