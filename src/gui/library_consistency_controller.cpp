@@ -657,26 +657,13 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 auto differences = domain::findPlaylistDifferences(index, stopBetween);
                 std::map<std::string, QString> heldBy;
                 // Each library's playlist tree, read only when a repair
-                // would create a playlist somewhere (#327), or a conflict
-                // asks what the library has.
+                // would create a playlist somewhere (#327).
                 std::map<std::string, PlaylistPathsRead> trees;
-                const auto lacks = [&](const std::string &path) {
-                    return std::any_of(catalogs.begin(), catalogs.end(), [&](const auto &catalog) {
-                        if (catalog.format == "engine") {
-                            return false;
-                        }
-                        auto tree = trees.find(catalog.format);
-                        if (tree == trees.end()) {
-                            tree = trees.emplace(catalog.format, playlistPathsIn(catalog.format, rekordboxPath.toStdString())).first;
-                        }
-                        const auto &nodes = tree->second.nodes;
-                        return std::none_of(nodes.begin(), nodes.end(), [&](const auto &node) { return node.path == path; });
-                    });
-                };
-                for (const TracksChildConflict &conflict : tracksChildConflicts(unsure)) {
-                    std::set<std::string> holds = conflict.holds;
-                    std::copy_if(conflict.holdsNew.begin(), conflict.holdsNew.end(), std::inserter(holds, holds.end()), lacks);
-                    for (const auto &path : holds) {
+                // What the conflicts say to do, and what waits for them, goes
+                // by what every library has.
+                const PairedPlaylists stick = unsure.empty() ? PairedPlaylists{} : PairedPlaylists::read(rekordboxPath, enginePath);
+                for (const TracksChildConflict &conflict : tracksChildConflicts(unsure, stick)) {
+                    for (const auto &path : conflict.holds) {
                         heldBy[path] = QStringLiteral("Seabass cannot make the libraries match here yet: the conflict for "
                                                       "\"%1\" is about \"%2\" too. Settle that one first, "
                                                       "then check the library again.")

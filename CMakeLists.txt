@@ -2148,9 +2148,12 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # stick. Those are in tst_PlaylistFolderMoves, tst_PlaylistFolderMaking
         # and tst_PlaylistFolderNames since: 191, 148 and 165 s alone there at
         # full speed. They keep the bound.
+        # tst_LibraryHealthHub, tst_PlaylistNames: 258 and 251 s two at a time
+        # on miro, past 600 s beside seven others (2026-12-24).
         set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200
             tst_OwnRecordingsPlaylist=1200 tst_OwnRecordingsSaves=1200 tst_PlaylistFolderMaking=1200
-            tst_PlaylistFolderMoves=1200 tst_PlaylistFolderNames=1200)
+            tst_PlaylistFolderMoves=1200 tst_PlaylistFolderNames=1200
+            tst_LibraryHealthHub=1200 tst_PlaylistNames=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
@@ -6617,6 +6620,10 @@ endif()
         add_test(NAME align_playlist_folders_test_${part} COMMAND align_playlist_change_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree
             folders ${part} 4)
+        # What a conflict says to do, done, in every state (#420).
+        add_test(NAME align_playlist_advice_test_${part} COMMAND align_playlist_change_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree
+            advice ${part} 4)
     endforeach()
 
     # Sync after Rekordbox Export's changes, each through the save loop on a

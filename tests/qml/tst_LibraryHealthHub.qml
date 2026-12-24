@@ -1246,6 +1246,9 @@ TestCase {
             {tag: "the folder", titles: ["Holder"], to: "Box", folder: true, inside: true},
             {tag: "Engine's, holding a playlist", titles: ["Box"], to: "Holder", folder: true, inside: true},
             {tag: "Engine's, holding none", titles: ["Box"], to: "Holder", folder: false, inside: false},
+            // OneLibrary's tracks playlist still has the name Seabass gave it.
+            {tag: "the folder, the child renamed in rekordbox", titles: ["Holder"], to: "Box", folder: true, inside: true, only: ["rekordbox"]},
+            {tag: "Engine's, the child renamed in rekordbox", titles: ["Box"], to: "Holder", folder: true, inside: true, only: ["rekordbox"]},
         ];
     }
     function test_whatTheConflictSaysCanBeDoneInBrowse(data) {
@@ -1266,7 +1269,7 @@ TestCase {
             verify(stickFixture.plantEnginePlaylistOf(stick, ["Box", "Sub"], [files[1]], []), "Engine's Box/Sub");
         }
         verify(stickFixture.pairTracksChild(stick, "Holder", "Holder", "Box"), "paired");
-        verify(stickFixture.renamePlaylistIn(stick, both, ["Holder", "Holder tracks"], "Mine"));
+        verify(stickFixture.renamePlaylistIn(stick, data.only || both, ["Holder", "Holder tracks"], "Mine"));
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
         verify(session !== null);
         session.discard();
@@ -1289,7 +1292,7 @@ TestCase {
         };
         let found = rows();
         const conflict = found.find((d) => d.name === "Holder").conflict;
-        verify(conflict.indexOf("give the folder \"Holder\" and \"Box\" in Engine DJ the same name and place in Browse") > 0, conflict);
+        verify(conflict.indexOf("give the folder \"Holder\" and \"Box\" in Engine DJ the same name in Browse") > 0, conflict);
         for (const held of data.inside ? ["Box", "Box/Sub"] : ["Box"]) {
             verify(found.find((d) => d.name === held).heldBy.length > 0, held + " waits for the conflict");
         }

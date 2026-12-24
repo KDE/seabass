@@ -244,6 +244,35 @@ struct PlaylistPathsRead
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
 
+// Every library's playlists and the pairings (#361), read from the stick,
+// and what Browse allows on them because of a pairing. Browse asks it when a
+// rename is staged and Library Health before its text names one (#420), so
+// that the text never names a rename Browse refuses.
+struct PairedPlaylists
+{
+    std::vector<PlaylistPathsRead::Node> engine;
+    std::vector<PlaylistPathsRead::Node> rekordbox;
+    std::vector<PlaylistPathsRead::Node> oneLibrary;
+    domain::PlaylistTracksChildren pairs;
+    QStringList unreadable;
+
+    static PairedPlaylists read(const QString &pioneerRoot, const QString &enginePath);
+    // Whether `from` and `to` are one playlist that has two names now: a
+    // folder and the Engine playlist it is paired with, or the tracks
+    // playlist in that folder in the one Pioneer library and in the other.
+    // Never where a library has both.
+    bool joins(const std::string &from, const std::string &to) const;
+    // Whether Browse renames `from` to `to`: nothing has that name, or it
+    // joins two.
+    bool allowsRename(const std::string &from, const std::string &to) const;
+};
+// Whether the Pioneer library `format` with these `nodes` has the playlist
+// `path`: a playlist, or a folder paired with a tracks playlist that is in
+// it. Another folder of that name is none: following the playlist there
+// makes one in it.
+bool pioneerHasPlaylist(const std::vector<PlaylistPathsRead::Node> &nodes, const domain::PlaylistTracksChildren &pairs,
+                        const std::string &format, const std::string &path);
+
 // What a rename of Engine's playlist at path `from` to `to` takes along
 // (#324). Engine only: in export.pdb and OneLibrary a playlist holds no
 // others, and a folder is not renamed. `titles`: of the one playlist of
@@ -258,9 +287,8 @@ struct RenameReach {
     QStringList taken;
     // The libraries that could not be read.
     QStringList unreadable;
-    // #420: `from` and `to` are the folder and the Engine playlist a pairing
-    // names, under two names, and no library has both: the rename brings
-    // them together, so `to` being there is no reason to refuse it.
+    // #420: PairedPlaylists::joins(), so `to` being there is no reason to
+    // refuse the rename.
     bool joinsPaired = false;
 };
 // `folder`: a folder rename (RenameFolderChange), which renames the
@@ -296,14 +324,15 @@ struct TracksChildConflict
     std::set<std::string> covers;
     QString text;
     // Playlists that keep their own row, but cannot be followed before
-    // this is settled: another one of Engine's where the folder is now.
+    // this is settled: another one of Engine's where the folder is now, and
+    // where a follow would make a second copy (#420): Engine's playlist that
+    // may be the paired one and those inside it, where rekordbox or
+    // OneLibrary lacks one, and those inside the folder that Engine lacks.
     std::set<std::string> holds;
-    // The same, but only where rekordbox or OneLibrary lacks one: there a
-    // follow would make a second copy (#420). Engine's playlist that may be
-    // the paired one, and those inside it.
-    std::set<std::string> holdsNew;
 };
-std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure);
+// `stick`: what the text and the playlists held go by.
+std::vector<TracksChildConflict> tracksChildConflicts(const std::vector<domain::UnsureTracksChild> &unsure,
+                                                      const PairedPlaylists &stick);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each
@@ -917,7 +946,8 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
 // (domain::judgeRenamedTracksChild()): `own`, or `refusal` when `path` is
 // one the conflict over such a child stands for, or its folder's; neither
 // for any other playlist. Read before the first
-// write; `filesOf` gives a playlist's files by its id.
+// write; `filesOf` gives a playlist's files by its id. `makesInEngine`: the
+// follow would make `path` in Engine.
 struct RenamedTracksChildAt
 {
     bool own = false;
@@ -926,7 +956,8 @@ struct RenamedTracksChildAt
 RenamedTracksChildAt renamedTracksChildAt(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                                           const std::string &format, const std::vector<PioneerPlaylistNode> &tree,
                                           const std::string &path,
-                                          const std::function<std::vector<std::string>(std::int64_t)> &filesOf);
+                                          const std::function<std::vector<std::string>(std::int64_t)> &filesOf,
+                                          bool makesInEngine);
 // The Pioneer libraries where following a reference for the playlist
 // `titles` (from the top level down) fills a folder's "<name> tracks"
 // playlist rather than a playlist of that name (#361), as the change

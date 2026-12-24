@@ -116,6 +116,9 @@ struct RenamedTracksChild
     // are not the child's.
     bool engineAtChild = false;
     bool engineAtChildDiffers = false;
+    // Engine has a playlist where the folder is under another id than the
+    // paired one's, whatever it holds and wherever that one is.
+    bool otherAtFolder = false;
 };
 
 // Whether Engine's playlist was named `name` when it was paired. The path
@@ -173,6 +176,7 @@ RenamedTracksChild renamedTracksChildIn(const PlaylistTracksChild &pair, const s
         }
         const bool paired = list.id == pair.engineId;
         const bool atFolder = list.path == folderPath;
+        child.otherAtFolder = child.otherAtFolder || (!paired && atFolder);
         if (!paired && (!atFolder || child.folderAtEnginePath)) {
             continue;
         }
@@ -200,14 +204,6 @@ RenamedTracksChild renamedTracksChildIn(const PlaylistTracksChild &pair, const s
         }
     }
     return child;
-}
-
-// Whether Engine has a playlist where the folder is that is not the paired
-// one: neither can then be given the other's name there.
-inline bool folderNameTaken(const RenamedTracksChild &child)
-{
-    return child.anotherAtFolder
-           || (child.folderAtEnginePath && child.engineAtPath && (child.engineElsewhere || !child.engineMaybe.empty()));
 }
 
 struct TracksChildVerdict
@@ -257,8 +253,17 @@ struct UnsureTracksChild
     bool engineAtChildDiffers = false;  // with other tracks
     std::string engineMaybe;  // Engine's playlist that may be the paired one (#420)
     std::vector<std::string> engineInside;  // the playlists in that one, or in the paired one elsewhere
-    bool folderNameTaken = false;  // Engine has another playlist at folderPath, the pairing's path or not
+    bool otherAtFolder = false;  // Engine has another playlist at folderPath, whatever it holds
 };
+
+// Where Engine's playlist is that is the paired one or may be, when that is
+// not where the folder is; empty otherwise. While it is there, following a
+// playlist inside the one makes the other a second time (#420).
+inline std::string engineAwayFromFolder(const UnsureTracksChild &child)
+{
+    const std::string &at = child.engineMaybe.empty() ? child.engineNow : child.engineMaybe;
+    return at == child.folderPath ? std::string() : at;
+}
 
 // What the fold asks of Engine to find those, and where it lists them.
 struct UnsureTracksChildren
@@ -341,7 +346,7 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
                 unsure->found.push_back({format, folder->path, folder->titles.back(), child->path, child->titles.back(),
                                          pair.enginePath, verdict.why, renamed.engineNow, renamed.anotherAtFolder,
                                          renamed.engineAtChild, renamed.engineAtChildDiffers, renamed.engineMaybe,
-                                         renamed.engineInside, folderNameTaken(renamed)});
+                                         renamed.engineInside, renamed.otherAtFolder});
             }
             if (verdict.is != TracksChildIs::Own) {
                 continue;

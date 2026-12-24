@@ -18,6 +18,7 @@
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QRegularExpression>
 #include <QString>
 #include <algorithm>
 #include <cassert>
@@ -434,7 +435,7 @@ struct CrateStick
             fold("rekordbox", infrastructure::rekordbox::KaitaiRekordboxReader(pioneerText).readTracks());
         }
         fold("onelibrary", infrastructure::onelibrary::OneLibraryReader(pioneerText).readTracks());
-        return tracksChildConflicts(unsure);
+        return tracksChildConflicts(unsure, PairedPlaylists::read(pathToQString(pioneer), withEngine ? pathToQString(engine) : QString()));
     }
     // The folder "Crate" renamed on the Pioneer side.
     void renameFolder(const std::string &name) const
@@ -1001,9 +1002,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             const QString wanted = QStringLiteral(
                 "In OneLibrary the folder \"Crate\" holds \"Mine\", the playlist Seabass made for the tracks of "
                 "\"Crate\", under another name. Seabass cannot tell it is still that playlist: it holds no tracks that "
-                "would show it. So nothing was changed. If it is still that playlist, rename it to \"Crate tracks\" in "
-                "Browse. If it is a playlist of your own, move it out of the folder in Browse. Then check the library "
-                "again.");
+                "would show it. So nothing was changed. Check the library in Library Health: it says what you can do.");
             check(result.appliedIds.empty() && result.error == wanted, tag + "said: " + result.error.toStdString());
         }
         is(stick.inOneLibrary(), Children{{"Mine", 0}, {"Inner", 0}, {"(itself)", 0}}, tag + "OneLibrary as it was");
@@ -1073,7 +1072,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     {
         const auto engineDb = [](const CrateStick &s) { return djinterop::engine::load_database(pathToUtf8(s.engine)); };
         const QString both = QStringLiteral("In rekordbox and OneLibrary the folder ");
-        const QString asked = QStringLiteral("If it is still that playlist, rename it to ");
+        const QString asked = QStringLiteral("If it is still that playlist, rename \"Mine\" to ");
         struct State
         {
             std::string name;
@@ -1086,12 +1085,10 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
             std::set<std::string> also{};
             std::set<std::string> notFor{};
         };
-        const QString sameName = QStringLiteral("First give the folder \"%1\" and \"%2\" in Engine DJ the same name "
-                                                "and place in Browse. Then, if \"%3\" is still that playlist, give it the folder's name "
-                                                "with \" tracks\" after it.");
+        const QString sameName = QStringLiteral("If it is still that playlist, first give the folder \"%1\" and \"%2\" in Engine DJ "
+                                                "the same name in Browse.");
         // Browse cannot: Engine has another one of the folder's name (#420).
-        const QString inRekordbox = QStringLiteral("give the folder \"%1\" the name and place of \"%2\" in rekordbox and export "
-                                                   "to the stick again (Engine DJ has another \"%1\")");
+        const QString otherFirst = QStringLiteral("first rename the other \"%1\" in Engine DJ to a name nothing else has.");
         const auto mine = [](const CrateStick &s) { s.renameChild("Mine"); };
         const State states[] = {
             {"foreign", [&](const CrateStick &s) { mine(s); s.addToChild("Mine", "a03.mp3", A03); },
@@ -1106,7 +1103,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
              QStringLiteral("\"Crate\" is not in Engine DJ, so there is nothing to compare it with."), {"Crate", "Mine"},
              QStringLiteral("If you want \"Crate\" in Engine DJ, rename \"Mine\" to \"Crate tracks\" in Browse.")},
             {"engine_renamed", [&](const CrateStick &s) { mine(s); engineDb(s).root_playlist_by_name("Crate")->set_name("Box"); },
-             QStringLiteral("\"Crate\" in Engine DJ is \"Box\" now."), {"Crate", "Mine"}, sameName.arg("Crate", "Box", "Mine"),
+             QStringLiteral("\"Crate\" in Engine DJ is \"Box\" now."), {"Crate", "Mine"}, sameName.arg("Crate", "Box"),
              {"Box"}},
             // A new Engine library gave the id to a playlist of its own.
             {"id_on_another", [&](const CrateStick &s) {
@@ -1115,7 +1112,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                  s.engineHolds("House", {A03});
              },
              QStringLiteral("\"House\" in Engine DJ may be the playlist it was made for, renamed since, or another one."), {"Crate", "Mine"},
-             QStringLiteral("If \"House\" is another one, rename \"Mine\" to \"Crate tracks\" in Browse."),
+             QStringLiteral("If it is another one, rename \"Mine\" to \"Crate tracks\" in Browse."),
              {}, {"House"}},
             // So too, but Crate is there again with the child's tracks: that
             // one is it, and nobody is asked about House (#420).
@@ -1128,9 +1125,9 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
              },
              QStringLiteral("it holds tracks that \"Crate\" in Engine DJ does not."), {"Crate", "Mine"}, asked},
             {"folder_renamed", [&](const CrateStick &s) { mine(s); s.renameFolder("Box"); },
-             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, sameName.arg("Box", "Crate", "Mine")},
+             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, sameName.arg("Box", "Crate")},
             {"another_at_folder", [&](const CrateStick &s) { mine(s); s.renameFolder("Box"); s.engineHolds("Box", {A03}); },
-             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, inRekordbox.arg("Box", "Crate"), {},
+             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, otherFirst.arg("Box"), {},
              {"Box"}},
             {"another_took_the_name", [&](const CrateStick &s) {
                  mine(s);
@@ -1140,10 +1137,10 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                  s.engineHolds("Crate", {A01});
              },
              QStringLiteral("\"House\" in Engine DJ may be the playlist it was made for, renamed since, or another one."), {"Crate", "Mine"},
-             inRekordbox.arg("Crate", "House"), {}, {"House"}},
+             otherFirst.arg("Crate"), {}, {"House"}},
             {"only_folder_renamed", [&](const CrateStick &s) { s.renameFolder("Box"); },
              QStringLiteral("the folder was \"Crate\" then."), {"Box", "Crate tracks"},
-             sameName.arg("Box", "Crate", "Crate tracks")},
+             sameName.arg("Box", "Crate")},
             // Half of its tracks are Engine's Crate's.
             {"half_shared", [&](const CrateStick &s) {
                  mine(s);
@@ -1151,7 +1148,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                  s.takeFromChild("Mine", 2, A02);
                  s.renameFolder("Box");
              },
-             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, sameName.arg("Box", "Crate", "Mine")},
+             QStringLiteral("the folder was \"Crate\" then."), {"Box", "Mine"}, sameName.arg("Box", "Crate")},
             {"both_renamed", [&](const CrateStick &s) {
                  mine(s);
                  s.renameFolder("Box");
@@ -1206,7 +1203,6 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
                     check(conflicts.front().covers == covers,
                           tag + "in place of the rows for Crate, wherever Engine has it now, the folder and Mine");
                     auto held = conflicts.front().holds;
-                    held.insert(conflicts.front().holdsNew.begin(), conflicts.front().holdsNew.end());
                     std::erase_if(held, [](const auto &path) { return path.ends_with("/Inner"); });
                     check(held == state.notFor, tag + "Engine's other playlist is held until it is settled");
                 }
@@ -1319,7 +1315,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         stick.addToChild("Mine", "a03.mp3", A03);
         djinterop::engine::load_database(pathToUtf8(stick.engine)).root_playlist_by_name("Crate")->set_name("Box");
         const auto before = stick.conflicts();
-        check(before.size() == 1 && before.front().text.contains(QStringLiteral("First give the folder \"Crate\" and \"Box\" in Engine DJ the same name")),
+        check(before.size() == 1 && before.front().text.contains(QStringLiteral("first give the folder \"Crate\" and \"Box\" in Engine DJ the same name in Browse")),
               tag + "the conflict says one name first");
         const auto one = stick.save(toCrate ? stick.renameInBrowse({"Box"}, "Crate", {QStringLiteral("engine")})
                                             : std::make_shared<RenameFolderChange>(pathToQString(stick.pioneer), pathToQString(stick.engine),
@@ -1353,8 +1349,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         stick.addToChild("Mine", "a03.mp3", A03);
         stick.moveInEngine("Crate", "A");
         const auto before = stick.conflicts();
-        check(before.size() == 1 && before.front().text.contains(QStringLiteral("First give the folder \"Crate\" and \"A/Crate\" in Engine DJ the same name and place")),
-              tag + "the conflict says one place first");
+        check(before.size() == 1 && before.front().text.contains(QStringLiteral("first give \"A/Crate\" the name and place of the folder \"Crate\" in Engine DJ")),
+              tag + "the conflict says one place first, in Engine DJ, as Browse has no one rename for it");
         const auto one = stick.save(stick.moveFolder({"Crate"}, {"A"}));
         check(one.error.isEmpty() && one.appliedIds.size() == 1, tag + "one place: " + one.error.toStdString());
         check(stick.conflicts().size() == 1, tag + "still to be told, by the child's name");
@@ -1964,12 +1960,12 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture, s
         if (oneOnly) {
             std::erase_if(pairsBefore, [](const auto &p) { return p.format != "rekordbox"; });
         }
-        // What a refused Follow says, from its reason on: the same
-        // as the conflict, whichever library it names first.
+        // Why, in a refused Follow: the same as in the conflict, whichever
+        // library it names first. What to do is only in the conflict.
         const auto reasonIn = [](QString text) {
-            text.replace(QStringLiteral("So it changes neither."), QStringLiteral("So nothing was changed."));
             const auto at = text.indexOf(QStringLiteral("Seabass cannot tell it is still that playlist: "));
-            return at < 0 ? QString() : text.mid(at);
+            const auto end = std::max(text.indexOf(QStringLiteral(" So it changes neither.")), text.indexOf(QStringLiteral(" So nothing was changed.")));
+            return at < 0 || end < at ? QString() : text.mid(at, end - at);
         };
         std::set<QString> reasons;
         for (const auto &conflict : stick.conflicts()) {
@@ -2246,6 +2242,207 @@ int unclearChildStates(const fs::path &pdbFixtures, const fs::path &olFixture, s
     std::cout << unclearStates << " states cannot be told, " << clearStates << " can, " << saves << " saves, " << folderMoves
               << " folders moved, " << undos << " undone, " << failures << " wrong\n";
     return failures + (unclearStates == 0 || folderMoves != unclearStates || undos == 0 ? 1 : 0);
+}
+
+// #420: what a conflict's text says to do, one act each, as the user does
+// it: in Browse by its own changes, or in Engine DJ.
+struct AdvisedAct
+{
+    std::string says;
+    // Whether what decides it when Browse stages it says yes. In Engine DJ
+    // everything goes but a name that is taken.
+    bool accepted = false;
+    std::function<QString(const CrateStick &)> act;  // returns the error
+};
+
+std::vector<AdvisedAct> actsNamedIn(const CrateStick &stick, const QString &text)
+{
+    std::vector<AdvisedAct> acts;
+    const auto titlesOf = [](const std::string &path) {
+        std::vector<std::string> titles;
+        for (const QString &t : QString::fromStdString(path).split(QLatin1Char('/'))) {
+            titles.push_back(t.toStdString());
+        }
+        return titles;
+    };
+    const auto parentOf = [](const std::string &path) { return path.substr(0, path.rfind('/') == std::string::npos ? 0 : path.rfind('/') + 1); };
+    const auto leafOf = [&](const std::string &path) { return path.substr(parentOf(path).size()); };
+    const auto whereIs = [](const CrateStick &s, const std::string &path) {
+        return playlistWhereabouts(pathToQString(s.pioneer), pathToQString(s.engine), path);
+    };
+    // A rename in Browse, as PlaylistEditController decides it.
+    const auto inBrowse = [&](const std::string &from, const std::string &to, bool folder) {
+        const auto reach = renameReach(pathToQString(stick.pioneer), pathToQString(stick.engine), from, to, titlesOf(from), folder);
+        const auto here = whereIs(stick, from);
+        const bool accepted = parentOf(from) == parentOf(to) && !here.having.isEmpty() && here.several.isEmpty()
+                              && reach.unreadable.isEmpty() && reach.taken.isEmpty()
+                              && (whereIs(stick, to).having.isEmpty() || reach.joinsPaired);
+        acts.push_back({"Browse: " + from + " to " + to, accepted, [=](const CrateStick &s) {
+                            const QStringList having = whereIs(s, from).having;
+                            return s.save(folder ? s.renameFolderInBrowse(titlesOf(from), leafOf(to), having)
+                                                 : s.renameInBrowse(titlesOf(from), leafOf(to), having)).error;
+                        }});
+    };
+    const auto inEngineDj = [&](const std::string &path, bool paired, const std::string &to) {
+        const auto idIn = [=](const CrateStick &s) {
+            std::int64_t id = 0;
+            const auto pairs = s.pairs();
+            for (const auto &list : infrastructure::engine::listEnginePlaylists(pathToUtf8(s.engine))) {
+                const bool isPaired = std::any_of(pairs.begin(), pairs.end(), [&](const auto &p) { return p.engineId == list.id; });
+                id = list.path == path && (paired || !isPaired) ? list.id : id;
+            }
+            return id;
+        };
+        acts.push_back({"Engine DJ: " + path + " to " + to, idIn(stick) != 0 && !stick.enginePaths().contains(to), [=](const CrateStick &s) {
+                            const std::int64_t id = idIn(s);
+                            if (parentOf(to) == "A/" && !s.enginePaths().contains("A")) {
+                                (void)djinterop::engine::load_database(pathToUtf8(s.engine)).create_root_playlist("A");
+                            }
+                            return infrastructure::engine::renameEnginePlaylistById(pathToUtf8(s.engine), id, titlesOf(to))
+                                       ? QString() : QStringLiteral("not renamed");
+                        }});
+    };
+    const auto each = [](const QString &in, const char *pattern, const std::function<void(const std::string &, const std::string &)> &then) {
+        for (auto m = QRegularExpression(QString::fromUtf8(pattern)).globalMatch(in); m.hasNext();) {
+            const auto match = m.next();
+            then(match.captured(1).toStdString(), match.captured(2).toStdString());
+        }
+    };
+    for (const QString &one : text.split(QStringLiteral("\n\n"))) {
+        std::string folder;
+        each(one, R"x(the folder "([^"]+)" holds )x", [&](const auto &f, const auto &) { folder = f; });
+        each(one, R"x(give the folder "([^"]+)" and "([^"]+)" in Engine DJ the same name in Browse)x", [&](const auto &f, const auto &e) {
+            inBrowse(f, e, true);
+            inBrowse(e, f, whereIs(stick, e).holdingOthers.contains(QStringLiteral("engine")));
+        });
+        each(one, R"x(give "([^"]+)" the name and place of the folder "([^"]+)" in Engine DJ)x",
+             [&](const auto &e, const auto &f) { inEngineDj(e, true, f); });
+        each(one, R"x(rename the other "([^"]+)" in Engine DJ to a name nothing else has)x",
+             [&](const auto &e, const auto &) { inEngineDj(e, false, parentOf(e) + "Nothing Else"); });
+        each(one, R"x(rename the other playlist "([^"]+)" in Browse to a name nothing else has)x",
+             [&](const auto &p, const auto &) { inBrowse(p, parentOf(p) + "Nothing Else", false); });
+        each(one, R"x(rename "([^"]+)" to "([^"]+)" in Browse)x",
+             [&](const auto &from, const auto &to) { inBrowse(folder + "/" + from, folder + "/" + to, false); });
+    }
+    return acts;
+}
+
+// Every way the conflicts' texts name is one that is accepted, and done one
+// after the other each way ends without a conflict. `steps` counts them.
+int followTheAdvice(const CrateStick &stick, const std::string &state, int depth, int &steps)
+{
+    const auto conflicts = stick.conflicts();
+    if (conflicts.empty()) {
+        return 0;
+    }
+    if (depth == 6) {
+        std::cout << "FAILED " << state << ": no end to it\n";
+        return 1;
+    }
+    int failures = 0;
+    const QString text = conflicts.front().text;
+    const auto acts = actsNamedIn(stick, text);
+    if (acts.empty()) {
+        std::cout << "FAILED " << state << ": nothing to do is named: " << text.toStdString() << "\n";
+        return 1;
+    }
+    for (const AdvisedAct &act : acts) {
+        ++steps;
+        const std::string way = state + "; " + act.says;
+        if (!act.accepted) {
+            ++failures;
+            std::cout << "FAILED " << way << ": is named, and refused: " << text.toStdString() << "\n";
+            continue;
+        }
+        CrateStick next(stick, "advice_" + std::to_string(depth));
+        if (const QString error = act.act(next); !error.isEmpty()) {
+            ++failures;
+            std::cout << "FAILED " << way << ": " << error.toStdString() << "\n";
+        } else {
+            failures += followTheAdvice(next, way, depth + 1, steps);
+        }
+        fs::remove_all(next.root);
+    }
+    return failures;
+}
+
+// The advice in every state, and in those where a name it would give is
+// taken; there the rows that would make a second copy wait, and Save
+// refuses them too. Part `part` of `parts`.
+int adviceIsAccepted(const fs::path &pdbFixtures, const fs::path &olFixture, std::size_t part, std::size_t parts)
+{
+    struct Also
+    {
+        std::string name;
+        ChildState state;
+        std::function<void(CrateStick &)> make;
+        // Held, and refused at Save when followed from the library named.
+        std::vector<std::pair<std::string, std::string>> waits;
+    };
+    std::vector<Also> all;
+    for (const ChildState &state : ChildStates) {
+        all.push_back({nameOf(state), state, [](CrateStick &) {}, {}});
+    }
+    for (const std::string child : {"renamed", "rekordbox"}) {
+        const ChildState renamed{"same", child, "three more", "renamed", "", ""};
+        const std::string tag = ", child " + child;
+        all.push_back({"a folder Box" + tag, renamed, [](CrateStick &s) { s.makeBoth("", "Box", true); }, {{"Box", "engine"}}});
+        all.push_back({"a folder Box with Inner" + tag, renamed,
+                       [](CrateStick &s) { s.makeBoth("", "Box", true); s.makeBoth("Box", "Inner", false); }, {{"Box", "engine"}}});
+        all.push_back({"a playlist Box" + tag, renamed, [](CrateStick &s) { s.makeBoth("", "Box", false); }, {}});
+        all.push_back({"Crate/Sub in the folder" + tag, renamed,
+                       [](CrateStick &s) { s.makeBoth("Crate", "Sub", false); s.addToChild("Sub", "a03.mp3", A03); },
+                       {{"Crate/Sub", "rekordbox"}, {"Crate/Sub", "onelibrary"}, {"Box", "engine"}, {"Box/Inner", "engine"}}});
+        all.push_back({"Engine's other at the folder holds most" + tag, {"renamed", child, "one more", "same", "", ""},
+                       [](CrateStick &s) { s.engineHolds("Box", {A01, A02}); }, {}});
+        if (child == "renamed") {
+            all.push_back({"another Crate tracks in the folder", {"same", child, "one more", "same", "", ""},
+                           [](CrateStick &s) { s.makeBoth("Crate", "Crate tracks", false); }, {}});
+        }
+    }
+    CrateStick base(pdbFixtures, olFixture, "advice_base", CrateStick::Pioneer::Folder);
+    base.makeBoth("Crate", "Inner", false);
+    base.makeBoth("", "A", true);
+    const auto first = base.save(base.follow({"Crate"}));
+    int failures = first.error.isEmpty() && base.pairs().size() == 2 ? 0 : 1;
+    int steps = 0;
+    int waited = 0;
+    for (std::size_t n = part; n < all.size(); n += parts) {
+        const Also &one = all[n];
+        CrateStick stick = stickIn(base, one.state, "advice");
+        one.make(stick);
+        const auto conflicts = stick.conflicts();
+        for (const auto &[path, reference] : one.waits) {
+            ++waited;
+            if (conflicts.size() != 1 || !conflicts.front().holds.contains(path)) {
+                ++failures;
+                std::cout << "FAILED " << one.name << ": \"" << path << "\" does not wait\n";
+            }
+            CrateStick copy(stick, "advice_follow");
+            const auto before = copy.everyPlaylist();
+            const auto follow = copy.followFrom(QString::fromStdString(path).split(QLatin1Char('/')).size() == 1
+                                                    ? std::vector<std::string>{path}
+                                                    : std::vector<std::string>{path.substr(0, path.find('/')), path.substr(path.find('/') + 1)},
+                                                reference);
+            const auto result = follow ? copy.save(follow) : decltype(copy.save(follow)){};
+            const auto after = copy.everyPlaylist();
+            if (!follow || result.error.isEmpty() || after.size() != before.size()) {
+                ++failures;
+                std::cout << "FAILED " << one.name << ": follow " << reference << " for \"" << path << "\" "
+                          << (follow ? "is not refused" : "is not there to try") << "\n";
+            }
+            fs::remove_all(copy.root);
+        }
+        if (one.state.afterMove.empty() && n >= ChildStates.size() && conflicts.empty()) {
+            ++failures;
+            std::cout << "FAILED " << one.name << ": no conflict\n";
+        }
+        failures += followTheAdvice(stick, one.name, 0, steps);
+        fs::remove_all(stick.root);
+    }
+    fs::remove_all(base.root);
+    std::cout << steps << " acts named, " << waited << " rows that wait, " << failures << " wrong\n";
+    return failures + (steps == 0 ? 1 : 0);
 }
 
 // The folder moved and renamed on the Pioneer side, back and forth: every
@@ -2615,10 +2812,13 @@ int main(int argc, char **argv)
     // The three-library stick.
     const fs::path pdbFixtures = pathFromUtf8(argv[1]);
     const fs::path olFixture = pathFromUtf8(argv[2]);
-    if (argc > 3 && (std::string(argv[3]) == "states" || std::string(argv[3]) == "folders")) {
+    if (argc > 3 && (std::string(argv[3]) == "states" || std::string(argv[3]) == "folders" || std::string(argv[3]) == "advice")) {
         const std::size_t part = argc > 4 ? std::stoul(argv[4]) : 0;
         const std::size_t parts = argc > 5 ? std::stoul(argv[5]) : 1;
         assert(part < parts);
+        if (std::string(argv[3]) == "advice") {
+            return adviceIsAccepted(pdbFixtures, olFixture, part, parts) == 0 ? 0 : 1;
+        }
         const bool folders = std::string(argv[3]) == "folders";
         int failures = folders ? foldersBackAndForth(pdbFixtures, olFixture, part, parts)
                                : unclearChildStates(pdbFixtures, olFixture, part, parts);

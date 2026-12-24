@@ -344,7 +344,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         const auto askRenamedChild = [&](const char *format, const std::vector<PioneerPlaylistNode> &tree,
                                          const std::function<std::vector<std::string>(std::int64_t)> &filesOf) {
             const RenamedTracksChildAt child =
-                renamedTracksChildAt(ctx, m_pioneerRoot, m_enginePath, format, tree, m_playlist, filesOf);
+                renamedTracksChildAt(ctx, m_pioneerRoot, m_enginePath, format, tree, m_playlist, filesOf, engineCreates);
             pioneerTracksChild = pioneerTracksChild || (engineCreates && child.own);
             unsureChild = unsureChild.isEmpty() ? child.refusal : unsureChild;
         };
