@@ -994,11 +994,19 @@ void differingLists()
                   "501 ms apart");
     }
 
-    // The old list in the .EXT damaged: its pads are not known.
-    const Stick damaged("lists-damaged");
-    const auto onDamaged = staged(damaged, set(6, 8000.0));
-    changeList(damaged.ext(), Pcob, 1, [](std::string &bytes) { testing::putBE(bytes, 18, 7, 2); });
-    leftAlone(damaged, onDamaged, {"Analyse again repairs the file"}, "a damaged old list in the .EXT");
+    // The old list in the .EXT damaged: its pads are not known. With a count
+    // too high the whole file does not read; with one too low (pads 4 and 5
+    // there, one counted) it does, and only the look at that list notices.
+    for (const std::uint32_t count : {7u, 1u}) {
+        const std::string what = "a damaged old list in the .EXT, count " + std::to_string(count);
+        const Stick damaged("lists-damaged-" + std::to_string(count));
+        const auto onDamaged = staged(damaged, set(6, 8000.0));
+        changeList(damaged.ext(), Pcob, 1, [&](std::string &bytes) {
+            check(numberAt(bytes, 18, 2) == 2, what + ": two pads to start with");
+            testing::putBE(bytes, 18, count, 2);
+        });
+        leftAlone(damaged, onDamaged, {"Analyse again repairs the file"}, what);
+    }
 }
 
 // Rows of exportLibrary.db, value after value.
