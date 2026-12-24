@@ -26,6 +26,14 @@
 // flight stick) with axis 0/1, the hat and buttons by number. A few sticks
 // SDL calls gamepads are opened raw on purpose (kOpenRaw). Both kinds are
 // mapped by ONE table at the top of game_controller.cpp.
+//
+// Tests set SEABASS_TEST_JOYSTICKS in their own main() or initTestCase, so
+// that a stick plugged into the machine running them, and someone playing
+// on it, never reaches the game. Set to "virtual", only SDL's virtual sticks
+// are opened, never a real one, also not one plugged in during the run. Set
+// to "virtual-counts-as-real", a virtual stick is taken for a real one too
+// and nothing is opened: a test can then feed a stick the game must ignore.
+// Unset, as in the app, every stick is opened.
 
 #include <QObject>
 #include <QString>

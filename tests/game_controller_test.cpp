@@ -16,9 +16,7 @@ namespace
 {
 
 // Sticks really plugged into the machine, not this test's virtual ones.
-// The tests count only their own devices, so a joystick attached to the
-// machine running them (or plugged in or pulled during the run) changes
-// nothing.
+// Only the case that runs without the switch counts them.
 int pluggedIn()
 {
     int n = 0;
@@ -33,12 +31,19 @@ int pluggedIn()
     return plugged;
 }
 
-// An active controller opens every stick, a plugged-in one included; an
-// inactive one has none open.
-int ownDevices(const GameController &c)
+// The switch (game_controller.hpp) for the length of one test case, put
+// back to "virtual" at its end.
+struct Switch
 {
-    return c.active() ? c.deviceCount() - pluggedIn() : c.deviceCount();
-}
+    explicit Switch(const char *mode)
+    {
+        if (mode)
+            qputenv("SEABASS_TEST_JOYSTICKS", mode);
+        else
+            qunsetenv("SEABASS_TEST_JOYSTICKS");
+    }
+    ~Switch() { qputenv("SEABASS_TEST_JOYSTICKS", "virtual"); }
+};
 
 // One virtual device, attached and opened for the length of a test.
 struct Virtual
@@ -98,29 +103,12 @@ class GameControllerTest : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
+        // A stick plugged into the machine running the tests, plugged in
+        // or pulled during the run, is never opened, so every count below
+        // is this test's own devices.
+        qputenv("SEABASS_TEST_JOYSTICKS", "virtual");
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         QVERIFY(SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD));
-        // A stick already plugged in is not opened at all, so it is never
-        // the first device (deviceName()) and sends nothing. One plugged
-        // in later is still opened; ownDevices() leaves it out of counts.
-        QStringList ignore;
-        int n = 0;
-        SDL_JoystickID *ids = SDL_GetJoysticks(&n);
-        for (int i = 0; ids && i < n; ++i) {
-            if (!SDL_IsJoystickVirtual(ids[i])) {
-                ignore << QStringLiteral("0x%1/0x%2")
-                              .arg(SDL_GetJoystickVendorForID(ids[i]), 4, 16, QLatin1Char('0'))
-                              .arg(SDL_GetJoystickProductForID(ids[i]), 4, 16, QLatin1Char('0'));
-            }
-        }
-        SDL_free(ids);
-        if (!ignore.isEmpty()) {
-            qInfo("ignoring the sticks plugged in: %s", qPrintable(ignore.join(u',')));
-            SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
-            SDL_SetHint(SDL_HINT_JOYSTICK_BLACKLIST_DEVICES, qPrintable(ignore.join(u',')));
-            QVERIFY(SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD));
-            QCOMPARE(pluggedIn(), 0);
-        }
     }
     void cleanupTestCase() { SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD); }
     void init() { log.clear(); }
@@ -141,7 +129,7 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(ownDevices(c), 1);
+        QCOMPARE(c.deviceCount(), 1);
         QCOMPARE(c.deviceName(), QStringLiteral("Test Stick"));
         v.axis(0, -1.0f);
         settle();
@@ -425,7 +413,7 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(ownDevices(c), 1);
+        QCOMPARE(c.deviceCount(), 1);
         v.axis(SDL_GAMEPAD_AXIS_LEFTX, -1.0f);
         settle();
         QVERIFY(log.contains("held:left:1"));
@@ -485,14 +473,14 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(ownDevices(c), 1);
+        QCOMPARE(c.deviceCount(), 1);
         v->button(1, true); // fire (left) held when it is pulled out
         settle();
         log.clear();
         v->detach();
         settle();
         QVERIFY(log.contains("removed"));
-        QCOMPARE(ownDevices(c), 0);
+        QCOMPARE(c.deviceCount(), 0);
         QVERIFY(log.contains("held:fire:0")); // nothing is left held
     }
 
@@ -501,11 +489,11 @@ private Q_SLOTS:
         GameController c;
         connectLog(c);
         c.setActive(true);
-        QCOMPARE(ownDevices(c), 0);
+        QCOMPARE(c.deviceCount(), 0);
         Virtual v(false, 2);
         settle();
         QVERIFY(log.contains("added"));
-        QCOMPARE(ownDevices(c), 1);
+        QCOMPARE(c.deviceCount(), 1);
         v.axis(0, 1.0f);
         settle();
         QVERIFY(log.contains("held:right:1"));
@@ -524,7 +512,67 @@ private Q_SLOTS:
         c.setActive(false);
         QVERIFY(log.contains("held:right:0"));
         QVERIFY(log.contains("held:fire:0"));
-        QCOMPARE(ownDevices(c), 0);
+        QCOMPARE(c.deviceCount(), 0);
+    }
+
+    // The tests' switch lets virtual sticks through, at start and plugged
+    // in later, while it ignores the real ones.
+    void virtualSticksStillCountWhenRealOnesAreIgnored()
+    {
+        QCOMPARE(qgetenv("SEABASS_TEST_JOYSTICKS"), QByteArray("virtual"));
+        Virtual before(false, 2);
+        GameController c;
+        connectLog(c);
+        c.setActive(true);
+        QCOMPARE(c.deviceCount(), 1);
+        Virtual later(true, 0);
+        settle();
+        QCOMPARE(c.deviceCount(), 2);
+        later.button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        settle();
+        QVERIFY(log.contains("held:fire:1"));
+    }
+
+    // A stick the switch counts as real is not opened, whether it was there
+    // at start or plugged in later, and nothing it does reaches the game.
+    void aStickCountedRealIsNeverOpened()
+    {
+        Switch s("virtual-counts-as-real");
+        Virtual before(false, 2);
+        QVERIFY(before.joy);
+        GameController c;
+        connectLog(c);
+        c.setMenu(true);
+        c.setActive(true);
+        Virtual later(true, 0);
+        QVERIFY(later.joy);
+        settle();
+        QCOMPARE(c.deviceCount(), 0);
+        QVERIFY(c.deviceName().isEmpty());
+        before.button(1, true);
+        before.axis(1, 1.0f);
+        later.button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        later.button(SDL_GAMEPAD_BUTTON_START, true);
+        settle();
+        later.detach();
+        settle();
+        QVERIFY2(log.isEmpty(), qPrintable(log.join(',')));
+    }
+
+    // Without the switch, as in the app, every stick is opened: the
+    // virtual one and each one plugged into the machine.
+    void withoutTheSwitchEveryStickIsOpened()
+    {
+        Switch s(nullptr);
+        Virtual v(false, 2);
+        QVERIFY(v.joy);
+        GameController c;
+        connectLog(c);
+        c.setActive(true);
+        QCOMPARE(c.deviceCount(), 1 + pluggedIn());
+        v.button(1, true);
+        settle();
+        QVERIFY(log.contains("held:fire:1"));
     }
 };
 

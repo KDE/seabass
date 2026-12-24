@@ -4,6 +4,9 @@
 
 #include <QQmlContext>
 #include <QQmlEngine>
+#if SEABASS_HAVE_SDL3
+#include <SDL3/SDL.h>
+#endif
 #if SEABASS_HAVE_QUICK_PRIVATE
 #include <QtQmlModels/private/qqmlobjectmodel_p.h>
 #include <QtQuick/private/qquickitemview_p_p.h>
@@ -4073,6 +4076,89 @@ private:
     std::string m_refusedPdb;
 };
 
+// An SDL virtual joystick for tst_GameView, attached from outside the game
+// as a stick plugged into the machine would be, and the tests' switch
+// (gui/game_controller.hpp) to say what the game may open. Without SDL3
+// `available` is false and the rest does nothing.
+class VirtualStickFixture : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool available READ available CONSTANT)
+#if SEABASS_HAVE_SDL3
+    SDL_JoystickID m_id = 0;
+    SDL_Joystick *m_joy = nullptr;
+    bool m_sdlUp = false;
+#endif
+
+public:
+    explicit VirtualStickFixture(QObject *parent = nullptr) : QObject(parent) {}
+    ~VirtualStickFixture() override
+    {
+        detach();
+#if SEABASS_HAVE_SDL3
+        if (m_sdlUp)
+            SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+#endif
+    }
+    bool available() const
+    {
+#if SEABASS_HAVE_SDL3
+        return true;
+#else
+        return false;
+#endif
+    }
+    // "virtual" (main() sets it for the whole run) or "virtual-counts-as-real".
+    Q_INVOKABLE void setSwitch(const QString &mode) { qputenv("SEABASS_TEST_JOYSTICKS", mode.toUtf8()); }
+    // A two-button raw stick: button 1 fires (in a menu: chooses).
+    Q_INVOKABLE bool attach()
+    {
+#if SEABASS_HAVE_SDL3
+        if (!m_sdlUp) {
+            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+            SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+            m_sdlUp = SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+            if (!m_sdlUp)
+                return false;
+        }
+        detach();
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_UNKNOWN;
+        desc.naxes = 2;
+        desc.nbuttons = 2;
+        desc.name = "Test Stick";
+        m_id = SDL_AttachVirtualJoystick(&desc);
+        if (m_id)
+            m_joy = SDL_OpenJoystick(m_id);
+        return m_joy != nullptr;
+#else
+        return false;
+#endif
+    }
+    Q_INVOKABLE void button(int b, bool down)
+    {
+#if SEABASS_HAVE_SDL3
+        if (m_joy)
+            SDL_SetJoystickVirtualButton(m_joy, b, down);
+#else
+        Q_UNUSED(b)
+        Q_UNUSED(down)
+#endif
+    }
+    Q_INVOKABLE void detach()
+    {
+#if SEABASS_HAVE_SDL3
+        if (m_joy)
+            SDL_CloseJoystick(m_joy);
+        m_joy = nullptr;
+        if (m_id)
+            SDL_DetachVirtualJoystick(m_id);
+        m_id = 0;
+#endif
+    }
+};
+
 // Every page that reads a stick through the catalog cache, run against
 // one whose rekordbox read a test holds at a gate: the rule of
 // docs/async-requests.md is about what a page does while a read is
@@ -6780,6 +6866,7 @@ void seedMetadataStoreForTests()
         engine->rootContext()->setContextProperty(QStringLiteral("browseFixture"), new BrowseFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("engineGridFixture"), new EngineGridFixture(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("catalogGate"), new CatalogGateFixture(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("virtualStick"), new VirtualStickFixture(engine));
     }
 
 public:
@@ -6842,6 +6929,9 @@ bool runsLiveTests(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    // The game opens no stick plugged into the machine running the suite,
+    // so someone playing on it cannot move a test (gui/game_controller.hpp).
+    qputenv("SEABASS_TEST_JOYSTICKS", "virtual");
     if (!runsLiveTests(argc, argv)) {
         seabass::tests::assumeNothingElseRunning();
         seabass::tests::AnalysisReadHold::instance();

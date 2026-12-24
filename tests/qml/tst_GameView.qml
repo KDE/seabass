@@ -36,6 +36,11 @@ TestCase {
         }
     }
 
+    Component {
+        id: padComponent
+        GameController {}
+    }
+
     SignalSpy {
         id: exitSpy
         signalName: "exitRequested"
@@ -569,5 +574,50 @@ TestCase {
         compare(view.mode, "paused");
         view.visible = true;
         verify(view.shown);
+    }
+
+    // A stick plugged in from outside presses fire on the title menu, which
+    // chooses "New game". Returns the view's mode afterwards, or "" without
+    // SDL3, where the game has no stick input at all.
+    function fireFromAStick(dir, mode) {
+        const probe = createTemporaryObject(padComponent, testCase);
+        compare(probe.available, virtualStick.available);
+        if (!virtualStick.available) {
+            return "";
+        }
+        virtualStick.setSwitch(mode);
+        try {
+            const view = makeView(dir);
+            compare(view.mode, "title");
+            verify(view.shown);
+            verify(virtualStick.attach(), "no virtual stick");
+            wait(150);
+            virtualStick.button(1, true);
+            wait(150);
+            virtualStick.button(1, false);
+            wait(150);
+            return view.mode;
+        } finally {
+            virtualStick.detach();
+            virtualStick.setSwitch("virtual");
+        }
+    }
+
+    // The suite's own sticks reach the game: what makes the next test mean
+    // something.
+    function test_aStickTheGameOpensStartsAGame() {
+        const mode = fireFromAStick(scratch + "-ownstick", "virtual");
+        if (virtualStick.available) {
+            compare(mode, "playing");
+        }
+    }
+
+    // A stick the game must not open (a real one plugged into the machine
+    // running the tests, here a virtual one taken for real) moves nothing.
+    function test_aStickTheGameMustNotOpenMovesNothing() {
+        const mode = fireFromAStick(scratch + "-foreignstick", "virtual-counts-as-real");
+        if (virtualStick.available) {
+            compare(mode, "title");
+        }
     }
 }

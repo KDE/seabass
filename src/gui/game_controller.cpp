@@ -4,6 +4,7 @@
 
 #include "game_controller.hpp"
 
+#include <QByteArray>
 #include <QElapsedTimer>
 #include <QList>
 #include <QTimer>
@@ -76,6 +77,18 @@ bool opensRaw(SDL_JoystickID id)
         if (u.vendor == vendor && u.product == product)
             return true;
     return false;
+}
+
+// The tests' switch (see game_controller.hpp): unset, every stick is opened;
+// set, only SDL's virtual sticks are, and with "virtual-counts-as-real" not
+// even those.
+bool mayOpen(SDL_JoystickID id)
+{
+    const QByteArray mode = qgetenv("SEABASS_TEST_JOYSTICKS");
+    if (mode.isEmpty())
+        return true;
+    const bool real = !SDL_IsJoystickVirtual(id) || mode == "virtual-counts-as-real";
+    return !real;
 }
 #endif
 
@@ -189,6 +202,8 @@ struct GameController::Impl
         for (const Device &d : devices)
             if (d.id == id)
                 return;
+        if (!mayOpen(id))
+            return;
         Device d;
         d.id = id;
         if (SDL_IsGamepad(id) && !opensRaw(id)) {
