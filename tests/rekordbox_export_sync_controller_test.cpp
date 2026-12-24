@@ -2157,7 +2157,8 @@ void testWaitingAnswers()
 // 19. #425: a row the last save left alone, changed on the stick since it was
 //     chosen, comes back marked and not ticked, and takes what depends on it
 //     along. A section's tick and "all" answers leave it out; ticked on its
-//     own, or through a row that needs it, it is chosen again.
+//     own, it is chosen again. Ticked through a row that needs it, it keeps
+//     its mark, so that it is still seen.
 void testChangedSinceChosen()
 {
     namespace d = seabass::domain;
@@ -2232,10 +2233,25 @@ void testChangedSinceChosen()
            && "one answer for all leaves the marked conflict open");
 
     assert(model.setIncluded(at("playlist:3", false), true));
-    assert(row("playlist:1").included && !row("playlist:1").changedSinceChosen && leftOut() == 0
-           && "ticked on its own, it is chosen again");
+    assert(row("playlist:3").included && row("playlist:1").included && "a tick brings what the row needs");
+    assert(row("playlist:1").changedSinceChosen
+           && model.index(at("playlist:1", false)).data(RekordboxExportSyncListModel::ChangedSinceChosenRole).toBool()
+           && "brought along by another row's tick, it keeps its mark");
+    assert(leftOut() == 0 && "nothing is left to tick");
     assert(model.resolveConflict(at("playlist:5", true), true));
     assert(!row("playlist:5", true).changedSinceChosen && row("playlist:5").included);
+    assert(row("playlist:1").included && row("playlist:1").changedSinceChosen && "an answer elsewhere leaves both");
+    model.clearStaged();
+    assert(row("playlist:1").included && row("playlist:3").included && row("playlist:1").changedSinceChosen
+           && "and so does a discard");
+    model.setProposal(proposal, "/stick");
+    assert(row("playlist:1").changedSinceChosen && !row("playlist:1").included && !row("playlist:3").included
+           && "read again, it is still not chosen");
+
+    model.setIncluded(at("playlist:3", false), true);
+    model.setIncluded(at("playlist:1", false), true);
+    assert(row("playlist:1").included && !row("playlist:1").changedSinceChosen
+           && "ticked on its own, it is chosen again");
     model.setProposal(proposal, "/stick");
     assert(row("playlist:1").included && row("playlist:3").included && !row("playlist:5", true).changedSinceChosen);
     std::cout << "case 19 (a row changed since it was chosen is marked, not ticked, and left out by its section) OK\n";
