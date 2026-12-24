@@ -781,6 +781,67 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
     } catch (const std::exception &) {
         // Not a failed analysis: the save leaves these ratings alone and
         // says so (RestoreMetadataChange::setOneLibraryRatingAsRead()).
+        return;
+    }
+
+    // A rating OneLibrary holds that is neither the one the row would
+    // write nor the one export.pdb holds now: the page would otherwise
+    // never show it, and a tick taken as given would write over it. The
+    // row's reason line names it, and the row is not ticked by itself, so
+    // writing over it is a choice. Either side of a conflict that writes
+    // onto rekordbox names it too; a conflict is never ticked by itself.
+    const auto oneLibraryOtherwise = [&](const MetadataEdit &m) -> std::optional<std::string> {
+        const auto found = result.oneLibraryRatings.find(m.rekordbox.filePath);
+        if (found == result.oneLibraryRatings.end()) {
+            return std::nullopt;
+        }
+        std::optional<int64_t> oneLibrary;
+        if (!infrastructure::onelibrary::oneRatingOf(found->second, &oneLibrary)) {
+            return std::nullopt;
+        }
+        const auto stars = [](const std::optional<int> &rating) {
+            return infrastructure::onelibrary::oneLibraryStars(rating ? std::optional<int64_t>(*rating) : std::nullopt);
+        };
+        if (oneLibrary == stars(m.rating) || oneLibrary == stars(m.rekordbox.rating)) {
+            return std::nullopt;
+        }
+        const std::string words = !oneLibrary ? std::string("no rating")
+            : *oneLibrary == 1                ? std::string("1 star")
+                                              : std::to_string(*oneLibrary) + " stars";
+        return "OneLibrary has " + words + ".";
+    };
+    const auto remark = [](domain::EngineUpdateItemHeader &header, const std::string &text) {
+        std::string &reason = header.reasonText;
+        if (!reason.empty()) {
+            reason += reason.back() == '.' ? " " : ". ";
+        }
+        reason += text;
+    };
+    for (auto &m : result.proposal.restoresToRekordbox) {
+        if (m.field != MetadataEdit::Field::Rating || m.direction != MetadataEdit::Direction::ToRekordbox) {
+            continue;
+        }
+        if (const auto text = oneLibraryOtherwise(m)) {
+            remark(m.header, *text);
+            m.header.checkedByDefault = false;
+        }
+    }
+    for (auto &c : result.proposal.conflicts) {
+        for (auto *choice : {&c.rekordboxChoice, &c.engineChoice}) {
+            for (auto &edit : *choice) {
+                auto *m = std::get_if<MetadataEdit>(&edit);
+                if (!m || m->field != MetadataEdit::Field::Rating
+                    || m->direction != MetadataEdit::Direction::ToRekordbox) {
+                    continue;
+                }
+                if (const auto text = oneLibraryOtherwise(*m)) {
+                    remark(m->header, *text);
+                    if (c.header.reasonText.find(*text) == std::string::npos) {
+                        remark(c.header, *text);
+                    }
+                }
+            }
+        }
     }
 }
 

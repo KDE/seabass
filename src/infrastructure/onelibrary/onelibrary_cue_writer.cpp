@@ -3560,7 +3560,7 @@ void OneLibraryCueWriter::writeAnnotationForPath(const std::string &filePath, co
 }
 
 OneLibraryCueWriter::RatingSinceRead OneLibraryCueWriter::writeRatingForPathIfAsRead(
-    const std::string &filePath, int stars, const OneLibraryRatingsAsRead &asRead)
+    const std::string &filePath, int stars, const OneLibraryRatingsAsRead &asRead, OneLibraryRatingsAsRead *found)
 {
     checkNotStale();
 
@@ -3597,8 +3597,30 @@ OneLibraryCueWriter::RatingSinceRead OneLibraryCueWriter::writeRatingForPathIfAs
         if (!leave && (unreadable(now) || unreadable(asRead))) {
             leave = RatingSinceRead::Unreadable;
         }
-        if (!leave && now != asRead) {
-            leave = RatingSinceRead::Changed;
+        if (found) {
+            *found = now;
+        }
+        const auto idsOf = [](const OneLibraryRatingsAsRead &rows) {
+            std::vector<int64_t> ids;
+            for (const auto &r : rows) {
+                ids.push_back(r.contentId);
+            }
+            std::sort(ids.begin(), ids.end());
+            return ids;
+        };
+        if (!leave && idsOf(now) != idsOf(asRead)) {
+            leave = RatingSinceRead::RowsChanged;
+        }
+        if (!leave) {
+            for (const auto &row : now) {
+                const auto then = std::find_if(asRead.begin(), asRead.end(), [&](const OneLibraryRatingAsRead &r) {
+                    return r.contentId == row.contentId;
+                });
+                if (oneLibraryStars(then->rating) != oneLibraryStars(row.rating)) {
+                    leave = RatingSinceRead::Changed;
+                    break;
+                }
+            }
         }
         if (!leave && now.empty()) {
             leave = RatingSinceRead::NotListed;

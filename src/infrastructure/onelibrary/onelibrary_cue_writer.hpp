@@ -481,15 +481,19 @@ public:
     // says an earlier read found them (#440), compared inside the
     // transaction that writes, so nothing can come between the look and
     // the write. Written: every row took `stars`, read back. NotListed: no
-    // row lists the file now, nor did one then; nothing written. Changed:
-    // a row's rating, or which rows list the file, is not as read. Unreadable:
-    // a rating that is not a whole number, now or then, rows in two other
-    // spellings, or a read that failed. Changed and Unreadable write
-    // nothing. Throws when the write itself fails, as
+    // row lists the file now, nor did one then; nothing written.
+    // RowsChanged: other rows list the file than then. Changed: the same
+    // rows, and a row's rating is another (0 stars and NULL are the same
+    // rating, oneLibraryStars()). Unreadable: a rating that is not a whole
+    // number, now or then, rows in two other spellings, or a read that
+    // failed. Only Written writes anything. `found`, when given, gets the
+    // rows as this read found them, for the caller to name the rating
+    // there now. Throws when the write itself fails, as
     // writeAnnotationForPath() does.
-    enum class RatingSinceRead { Written, NotListed, Changed, Unreadable };
+    enum class RatingSinceRead { Written, NotListed, RowsChanged, Changed, Unreadable };
     RatingSinceRead writeRatingForPathIfAsRead(const std::string &filePath, int stars,
-                                               const OneLibraryRatingsAsRead &asRead);
+                                               const OneLibraryRatingsAsRead &asRead,
+                                               OneLibraryRatingsAsRead *found = nullptr);
 
     // Sets a content row's play count (djPlayCount). Clean Up's survivor
     // gets its duplicate copies' counts added up. Read back before it is

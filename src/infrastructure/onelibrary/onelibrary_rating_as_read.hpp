@@ -8,6 +8,7 @@
 // onelibrary_cue_writer.hpp so a caller that includes sqlite3.h can hold
 // one: sqlcipher_dyn.hpp declares SQLite's names of its own.
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -32,6 +33,32 @@ struct OneLibraryRatingAsRead
 // rows (the exact spelling, else the one other spelling the stick's
 // filesystem folds to it): empty when no row lists the file.
 using OneLibraryRatingsAsRead = std::vector<OneLibraryRatingAsRead>;
+
+// A stored rating as the readers give it: 0 stars is no rating, as NULL
+// is, so the two are the same rating and neither is a change from the
+// other.
+inline std::optional<int64_t> oneLibraryStars(const std::optional<int64_t> &rating)
+{
+    return rating && *rating > 0 ? rating : std::nullopt;
+}
+
+// The rating every row of `rows` holds, as the readers give it, in
+// `*stars` (nullopt for none). False when no row lists the file, a row's
+// rating is unreadable, or the rows hold different ratings: then there is
+// no one rating to name.
+inline bool oneRatingOf(const OneLibraryRatingsAsRead &rows, std::optional<int64_t> *stars)
+{
+    if (rows.empty() || std::any_of(rows.begin(), rows.end(), [](const OneLibraryRatingAsRead &r) { return !r.readable; })) {
+        return false;
+    }
+    const std::optional<int64_t> first = oneLibraryStars(rows.front().rating);
+    if (std::any_of(rows.begin(), rows.end(),
+                    [&](const OneLibraryRatingAsRead &r) { return oneLibraryStars(r.rating) != first; })) {
+        return false;
+    }
+    *stars = first;
+    return true;
+}
 
 // The ratings of `filePaths` (absolute, on the stick) in the stick's
 // exportLibrary.db, by file path, in one query over the content table,
