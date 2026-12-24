@@ -18,6 +18,7 @@
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -62,6 +63,16 @@ std::vector<domain::CuePoint> cuesWithoutJunk(std::vector<domain::CuePoint> cues
             || std::any_of(alsoRemove.begin(), alsoRemove.end(), same);
     });
     return cues;
+}
+
+// Whether the scan had no rate to place the Engine row's cues at: they were
+// read at a guess, or lie at 0:00, which is there at any rate.
+bool readWithoutARate(const domain::Track &track)
+{
+    return track.format == "engine" && track.cueRateUnverified
+        && std::all_of(track.cues.begin(), track.cues.end(), [&](const domain::CuePoint &cue) {
+               return cue.guessedRateOf || (cue.isLoop ? cue.loopEndMs : cue.positionMs) <= track.cueTimelineShiftMs;
+           });
 }
 
 int listedNotIn(const std::vector<domain::CuePoint> &cues, const domain::Track &track,
@@ -208,9 +219,18 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     }
     // From the cues the track has now: an earlier change of this save may
     // have written others than the scan saw (#264).
-    const std::vector<domain::CuePoint> cuesNow =
-        cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues);
-    const std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(cuesNow, m_track, m_alsoRemove);
+    // Removing a cue places none: without a rate the row is read as the scan
+    // read it, and the others go back at their own samples (#433).
+    const std::optional<double> anyRate = readWithoutARate(m_track)
+        ? std::optional<double>(infrastructure::engine::FallbackSampleRate) : std::nullopt;
+    std::vector<domain::CuePoint> cuesNow;
+    if (anyRate) {
+        cuesNow = w.engine->storedCues(m_track.sourceId, anyRate).value_or(m_track.cues);
+        infrastructure::engine::shiftCuePositions(cuesNow, m_track.cueTimelineShiftMs);
+    } else {
+        cuesNow = cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues);
+    }
+    std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(cuesNow, m_track, m_alsoRemove);
     // One that was not where the scan saw it when the save began is not
     // removed by it, and the summary counts it as skipped.
     m_notFound = listedNotIn(cuesBeforeSave(ctx, m_track, cuesNow), m_track, m_alsoRemove);
@@ -275,7 +295,12 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
             }
         }
     } else if (format == "engine") {
-        w.engine->writeHotCues(m_track.sourceId, remainingCues);
+        if (anyRate) {
+            infrastructure::engine::shiftCuePositions(remainingCues, -m_track.cueTimelineShiftMs);
+            w.engine->writeEngineStoredCues(m_track.sourceId, remainingCues, anyRate);
+        } else {
+            w.engine->writeHotCues(m_track.sourceId, remainingCues);
+        }
         w.engineSession->noteItemApplied();
     } else if (format == "onelibrary") {
         // The row listed (its sourceId is its content id) and the rows

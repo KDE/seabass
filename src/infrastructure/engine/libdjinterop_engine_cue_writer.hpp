@@ -149,7 +149,10 @@ public:
     // them. Nothing when the row is not there; throws DamagedEngineRowError
     // when its cue blobs are damaged, as a write does, and
     // UnknownEngineRateError when it has cues and no rate can be told.
-    std::optional<std::vector<domain::CuePoint>> storedCues(const std::string &trackSourceId);
+    // `anyRate`: at that rate instead, no file asked. Only for cues that go
+    // straight back at it (writeEngineStoredCues()), each at its own sample.
+    std::optional<std::vector<domain::CuePoint>> storedCues(const std::string &trackSourceId,
+                                                            std::optional<double> anyRate = std::nullopt);
 
     // The complete set of the row's cues as Engine's own stored positions:
     // nothing taken off, and the mark left exactly as it is. For a caller
@@ -159,8 +162,10 @@ public:
     // marked row holds rekordbox's positions, one taken from a played row
     // Engine's. Left with the mark it had, the row is as before the write.
     // Each pad's colour is written as it was read: a cue without one stays
-    // without one, never given the pad's default.
-    void writeEngineStoredCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues);
+    // without one, never given the pad's default. `anyRate`: the one
+    // storedCues() was given.
+    void writeEngineStoredCues(const std::string &trackSourceId, const std::vector<domain::CuePoint> &cues,
+                               std::optional<double> anyRate = std::nullopt);
 
     // The same write at a sample rate the caller read from the audio file,
     // for a row that does not record one, which writeHotCues() would read

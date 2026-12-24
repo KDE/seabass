@@ -228,9 +228,10 @@ void LibdjinteropEngineCueWriter::writeHotCuesAtSampleRate(const std::string &tr
 }
 
 void LibdjinteropEngineCueWriter::writeEngineStoredCues(const std::string &trackSourceId,
-                                                         const std::vector<domain::CuePoint> &cues)
+                                                         const std::vector<domain::CuePoint> &cues,
+                                                         std::optional<double> anyRate)
 {
-    writeCues(trackSourceId, cues, std::nullopt, CuePositions::EngineStored);
+    writeCues(trackSourceId, cues, anyRate, CuePositions::EngineStored);
 }
 
 std::string LibdjinteropEngineCueWriter::audioFileOf(djinterop::track &track) const
@@ -422,7 +423,8 @@ double LibdjinteropEngineCueWriter::storedCuesShiftMs(const std::string &trackSo
     return hasRekordboxImportMark(std::stoll(trackSourceId)) ? 0.0 : shiftMs;
 }
 
-std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::storedCues(const std::string &trackSourceId)
+std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::storedCues(const std::string &trackSourceId,
+                                                                                       std::optional<double> anyRate)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));
     if (!track) {
@@ -432,6 +434,9 @@ std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::stored
     // not come back from every damaged blob (a truncated quickCues spins).
     const EngineBlobs damaged =
         refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
+    if (anyRate) {
+        return engineRowCues(*track, *anyRate);
+    }
     // The rate writeCues() takes when it is given none. A row without cues
     // has no position to tell, so neither a rate nor its file is needed.
     if (!rowRateOf(*track, damaged) && engineRowCues(*track, 1.0).empty()) {
