@@ -217,6 +217,32 @@ Page {
         function onTracksSaved() {
             root.rescan();
         }
+        // Ratings and comments the save left alone are staged again (#425):
+        // said in its summary while that is open, else together over the
+        // list, a line each.
+        function onStagedAgain(notes, said) {
+            const rest = [];
+            for (let i = 0; i < said.length; ++i) {
+                if (!editHost.replaceSummaryNote(notes[i], said[i])) {
+                    rest.push(said[i]);
+                }
+            }
+            const shown = rest.slice(0, 3);
+            if (rest.length > shown.length) {
+                const more = rest.length - shown.length;
+                shown.push(more + (more === 1 ? " more is staged again. Its" : " more are staged again. Their")
+                           + " track details show what the stick has now.");
+            }
+            if (shown.length > 0) {
+                savedToast.show(shown.join("\n"));
+            }
+        }
+    }
+    // Leaving with that save: nothing is staged again behind the user.
+    Binding {
+        target: root.hasTrackEditing && ("leavingAfterSave" in root.trackEditController) ? root.trackEditController : null
+        property: "leavingAfterSave"
+        value: editHost.leavingAfterSave
     }
 
     // Playlist editing (out of the experimental setting since 2026-11-19):
@@ -4408,6 +4434,8 @@ Page {
     ConfirmationToast {
         id: savedToast
         objectName: "savedToast"
+        // A text of several sentences (#425) stays long enough to read.
+        duration: Math.min(20000, Math.max(6000, 60 * savedToast.text.length))
         // A child of the page, not of the list: with the Track panel open
         // the list's column is narrow, and a toast held to the list's
         // width wraps to a sliver the list's own clip cuts off (#273).
@@ -6994,13 +7022,21 @@ Page {
                                                         trackDelegate.rating > 0 ? trackDelegate.rating : -1, target);
                                                 }
                                             }
+                                            // The stick's own rating, for one staged again after
+                                            // it had changed there (#425).
+                                            readonly property string onStick: root.hasTrackEditing
+                                                && root.trackEditController.pendingRevision >= 0 && rowStars.pending
+                                                && typeof root.trackEditController.stickRatingNow === "function"
+                                                ? root.trackEditController.stickRatingNow(trackDelegate.filePath) : ""
                                             // What the last refused click said, also when the stars
                                             // can no longer be clicked (the stick could not be read);
                                             // else, for a row that cannot be rated here, what the
                                             // stars say.
-                                            ToolTip.visible: (rowStars.shownRefusal.length > 0 || !rowStars.editable) && starsHover.hovered
+                                            ToolTip.visible: (rowStars.shownRefusal.length > 0 || rowStars.onStick.length > 0
+                                                || !rowStars.editable) && starsHover.hovered
                                             ToolTip.delay: rowStars.shownRefusal.length > 0 ? 0 : 400
                                             ToolTip.text: rowStars.shownRefusal.length > 0 ? rowStars.shownRefusal
+                                                : rowStars.onStick.length > 0 ? rowStars.onStick
                                                 : rowStars.shown > 0
                                                 ? "Rated " + rowStars.shown + (rowStars.shown === 1 ? " star" : " stars") : "Not rated"
                                             HoverHandler { id: starsHover }

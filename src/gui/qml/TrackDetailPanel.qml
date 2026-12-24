@@ -221,6 +221,14 @@ Pane {
     readonly property string shownComment: panel.trackEditController !== null
         && panel.trackEditController.pendingRevision >= 0 && panel.commentPending
         ? panel.trackEditController.stagedComment(panel.trackFilePath) : panel.trackComment
+    // What the stick holds now, for an edit staged again after a save left
+    // it alone because the stick had changed (#425); else empty.
+    readonly property string ratingOnStick: panel.ratingPending && panel.trackEditController.pendingRevision >= 0
+        && typeof panel.trackEditController.stickRatingNow === "function"
+        ? panel.trackEditController.stickRatingNow(panel.trackFilePath) : ""
+    readonly property string commentOnStick: panel.commentPending && panel.trackEditController.pendingRevision >= 0
+        && typeof panel.trackEditController.stickCommentNow === "function"
+        ? panel.trackEditController.stickCommentNow(panel.trackFilePath) : ""
     readonly property var commentLimit: panel.trackEditController !== null
         && panel.trackEditController.commentLimit.filePath === panel.trackFilePath
         ? panel.trackEditController.commentLimit
@@ -690,6 +698,17 @@ Pane {
                             onUndo: panel.trackEditController.unstageRating(panel.trackFilePath)
                         }
                     }
+                    Item { visible: panel.ratingOnStick.length > 0 }
+                    Label {
+                        objectName: "ratingOnStick"
+                        visible: panel.ratingOnStick.length > 0
+                        text: panel.ratingOnStick
+                        textFormat: Text.PlainText
+                        color: Theme.warnText
+                        font.pointSize: Theme.fontSmall
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
 
                     FactLabel { visible: panel.trackPlayCount > 0; text: "Plays" }
                     FactValue { visible: panel.trackPlayCount > 0; text: panel.trackPlayCount }
@@ -820,6 +839,16 @@ Pane {
                     what: "comment"
                     onUndo: panel.trackEditController.unstageComment(panel.trackFilePath)
                 }
+            }
+            Label {
+                objectName: "commentOnStick"
+                visible: panel.commentOnStick.length > 0
+                text: panel.commentOnStick
+                textFormat: Text.PlainText
+                color: Theme.warnText
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
             TrackCommentEditor {
                 id: commentEditor

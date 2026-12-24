@@ -243,6 +243,8 @@ Item {
                 width: Math.min(implicitWidth, toast.textRoom)
                 wrapMode: Text.Wrap
                 text: toast.text
+                // It may hold a comment read from the stick.
+                textFormat: Text.PlainText
                 color: Theme.good
                 font.pointSize: Theme.fontLarge
             }

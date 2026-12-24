@@ -217,6 +217,22 @@ Item {
     // to step back once its one job is done -- after the save the user
     // asked for, never instead of it.
     signal summaryDismissed()
+    // The page is left once the running save is done and nothing is staged.
+    readonly property bool leavingAfterSave: internal.leaveAfterSave
+    // Says something newer in place of one line of the summary's notes
+    // (#425: an edit left alone has been staged again since), or after
+    // them when it has no such line: a toast would be behind the summary.
+    // False when the summary is not open: the page then says it.
+    function replaceSummaryNote(note, said) {
+        if (!summaryDialog.visible) {
+            return false;
+        }
+        const lines = String(summaryDialog.summary.notes || "").split("\n").filter(line => line.length > 0);
+        const at = note.length > 0 ? lines.indexOf(note) : -1;
+        lines.splice(at < 0 ? lines.length : at, at < 0 ? 0 : 1, said);
+        summaryDialog.summary = Object.assign({}, summaryDialog.summary, {notes: lines.join("\n")});
+        return true;
+    }
 
     z: 900  // above page content, below BusyOverlay (1000): a scan's scrim covers the Save button
 
