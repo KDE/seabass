@@ -1343,6 +1343,7 @@ void CleanupController::scan(const QString &format, const QString &path, const Q
     m_playlistName = playlistName;
     m_searchQuery = searchQuery;
     m_pendingOnly = false;
+    m_handPicked = false;
     attachSession();
     rescan();
 }
@@ -1379,8 +1380,14 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
     m_pathStrongId = EditSessionRegistry::instance()->strongStickIdentityAt(EditSessionRegistry::instance()->mountPointForPath(path));
     m_librariesAtLoad = stickLibrariesPresent(path.toStdString());
     m_pendingOnly = false;
+    m_handPicked = true;
     attachSession();
     setErrorMessage({});
+    // Whatever the list held is not this pair's: a pair refused keeps
+    // nothing under its names, neither the previous pair's plan nor any
+    // other group, so nothing is left ticked for "Merge These Tracks"
+    // (#424).
+    clearPlans();
     // Also cleared here (unlike rescan(), which never needs to): a
     // second merge in the same page session must not have the previous
     // one's leftover success message hide this new plan's own preview
@@ -1392,6 +1399,15 @@ void CleanupController::planManualMerge(const QString &format, const QString &pa
                      [format, path, sourceIdA, sourceIdB, reporter](application::CancellationToken cancel) {
                          return runManualMergeTask(format, path, sourceIdA, sourceIdB, reporter, cancel);
                      });
+}
+
+void CleanupController::clearPlans()
+{
+    m_model.setPlans({});
+    m_audioComparisonNote.clear();
+    m_groupsLeftOut = 0;
+    emit plansChanged();
+    emit includedChanged();
 }
 
 void CleanupController::rescan(bool restart)
@@ -1664,6 +1680,9 @@ void CleanupController::attachSession()
                 if (changeId == QStringLiteral("undo:last-save")) {
                     if (m_pendingOnly) {
                         refreshPendingDeletions();  // the lists are back as they were
+                    } else if (m_handPicked) {
+                        clearPlans();  // the pair is back as it was, to be picked again
+                        refreshPendingDeletions();
                     } else {
                         rescan(true);  // prior file bytes are back; the plan list is stale
                     }
@@ -1700,8 +1719,11 @@ void CleanupController::attachSession()
                         // as the stick has it now, and no group is staged
                         // later from what the page read before the save.
                         // Each group told comes through here, so the last
-                        // one finds none staged and reads.
-                        if (m_stagedBySurvivor.empty() && !m_pendingOnly) {
+                        // one finds none staged and reads. Never after a
+                        // pair picked by hand: that page lists the pair
+                        // alone, and a scan would list every group of the
+                        // stick under it, ticked.
+                        if (m_stagedBySurvivor.empty() && !m_pendingOnly && !m_handPicked) {
                             rescan(true);
                         }
                         break;

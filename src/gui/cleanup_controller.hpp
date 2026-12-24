@@ -611,6 +611,8 @@ private:
     // restart: supersede even a scan of the same scope, because what it
     // read is out of date (after an undo or a write).
     void rescan(bool restart = false);
+    // Empties the list of groups, and what the page says about it.
+    void clearPlans();
     void startScanRequest(const QString &key, bool restart, AsyncRequest<CleanupTaskResult>::Work work);
     void onRescanFinished(CleanupTaskResult &&result);
     // Stages the ticked files (or backups) as one change, or unstages it
@@ -667,6 +669,10 @@ private:
     // Opened by loadPendingDeletionsOnly() (Free Up Space): there is no
     // duplicate scan to run again after an undo, only the lists.
     bool m_pendingOnly = false;
+    // Opened by planManualMerge(): the list holds the one pair picked by
+    // hand, never the stick's other groups. After its save or an undo there
+    // is no scan to run again, and the list is only emptied (#424).
+    bool m_handPicked = false;
     QString m_format;
     QString m_playlistName;
     QStringList m_playlistNames;

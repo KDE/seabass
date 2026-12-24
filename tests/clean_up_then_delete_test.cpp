@@ -23,10 +23,13 @@
 #include <QTemporaryDir>
 #include <QVariantMap>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -742,6 +745,149 @@ void handPickedSaved(const fs::path &scratch)
     std::cout << what << " is saved OK\n";
 }
 
+// The fixture with three groups every catalog lists, and an open session.
+LibraryEditSession *stickWithGroups(const fs::path &stick, std::vector<Pair> &pairs)
+{
+    stickWithOneTrack(stick);
+    pairs = addDuplicates(stick);
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    return registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                 pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+}
+
+// export.pdb's row ids of a group's two copies.
+QStringList rowsTitled(const fs::path &stick, const std::string &title)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    QStringList ids;
+    for (const auto &track : seabass::application::ScanLibrary(rekordbox).execute()) {
+        if (track.title == title) {
+            ids << QString::fromStdString(track.sourceId);
+        }
+    }
+    if (ids.size() != 2) {
+        fail("expected two rows titled \"" + title + "\", got " + std::to_string(ids.size()));
+    }
+    return ids;
+}
+
+// #424: a pair picked by hand, then a pair that is refused. The refused pair
+// leaves nothing in the list, neither the first pair's plan nor, after the
+// first pair was saved, the stick's other groups, so "Merge These Tracks"
+// (enabled by a ticked group, on Browse and Library Consistency alike) has
+// nothing to stage.
+void refusedPairListsNothing(const fs::path &scratch, bool savedFirst)
+{
+    const std::string what =
+        savedFirst ? "a pair refused after a hand-picked pair was saved" : "a pair refused after a hand-picked pair";
+    const fs::path stick = fs::canonical(scratch) / (savedFirst ? "STICK-refused-saved" : "STICK-refused");
+    std::vector<Pair> pairs;
+    LibraryEditSession *session = stickWithGroups(stick, pairs);
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    const QString pioneer = pathToQString(stick / "PIONEER");
+    const QStringList first = rowsTitled(stick, pairs[0].title);
+    CleanupController controller;
+    controller.planManualMerge(QStringLiteral("rekordbox"), pioneer, first[0], first[1]);
+    waitIdle(controller);
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": the first pair was not planned: " + controller.errorMessage().toStdString());
+    }
+    // Refused whichever row the save kept: no row has this id.
+    const QString kept = first[0];
+    if (savedFirst) {
+        controller.setAllIncluded(true);
+        controller.apply();
+        session->save();
+        const QVariantMap summary = waitForSave(saved);
+        waitIdle(controller);
+        if (!summary.value(QStringLiteral("error")).toString().isEmpty()) {
+            fail(what + ": the first save: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        }
+        if (!controller.plansModel()->plans().empty()) {
+            fail(what + ": after the save the list holds " + std::to_string(controller.plansModel()->plans().size())
+                 + " groups");
+        }
+    }
+    controller.planManualMerge(QStringLiteral("rekordbox"), pioneer, kept, QStringLiteral("999999"));
+    waitIdle(controller);
+    if (controller.errorMessage().isEmpty() || !controller.plansModel()->plans().empty()
+        || controller.includedCount() != 0) {
+        fail(what + ": the refused pair lists " + std::to_string(controller.plansModel()->plans().size())
+             + " groups, " + std::to_string(controller.includedCount()) + " ticked, and says \""
+             + controller.errorMessage().toStdString() + "\"");
+    }
+    const int pendingBefore = session->pendingCount();
+    controller.apply();
+    if (session->pendingCount() != pendingBefore) {
+        fail(what + ": Merge These Tracks staged " + std::to_string(session->pendingCount() - pendingBefore)
+             + " changes");
+    }
+    session->discard();
+    std::cout << what << " lists nothing OK\n";
+}
+
+// #424: the scan and the hand-picked path plan one pair the same: the same
+// copy kept, the same rows removed in every catalog, the same cues merged.
+void handPickedPlansAsTheScan(const fs::path &scratch)
+{
+    const std::string what = "a pair picked by hand against the scan";
+    const fs::path stick = fs::canonical(scratch) / "STICK-same-plan";
+    std::vector<Pair> pairs;
+    LibraryEditSession *session = stickWithGroups(stick, pairs);
+    const QString pioneer = pathToQString(stick / "PIONEER");
+    const auto described = [](const seabass::domain::DuplicateCleanupPlan &plan) {
+        std::vector<std::string> removed;
+        for (const auto &track : plan.toRemove) {
+            removed.push_back(track.format + ":" + track.sourceId + ":" + track.filePath);
+        }
+        std::sort(removed.begin(), removed.end());
+        std::vector<std::string> cues;
+        for (const auto &cue : plan.mergedCuesForSurvivor) {
+            cues.push_back(std::to_string(cue.hotCueNumber) + "@" + std::to_string(std::llround(cue.positionMs)));
+        }
+        std::sort(cues.begin(), cues.end());
+        std::string text = "kept " + plan.survivor.format + ":" + plan.survivor.sourceId + ":" + plan.survivor.filePath
+            + "; removed";
+        for (const auto &item : removed) {
+            text += " " + item;
+        }
+        text += "; cues";
+        for (const auto &item : cues) {
+            text += " " + item;
+        }
+        text += "; left out " + std::to_string(plan.cuesLeftOut);
+        return text;
+    };
+    CleanupController scanned;
+    scanned.scan(QStringLiteral("rekordbox"), pioneer);
+    waitIdle(scanned);
+    std::map<std::string, std::string> byTitle;
+    for (const auto &plan : scanned.plansModel()->plans()) {
+        byTitle[plan.survivor.title] = described(plan);
+    }
+    if (byTitle.size() != pairs.size()) {
+        fail(what + ": the scan planned " + std::to_string(byTitle.size()) + " groups");
+    }
+    for (const Pair &pair : pairs) {
+        for (const bool reversed : {false, true}) {
+            const QStringList ids = rowsTitled(stick, pair.title);
+            CleanupController byHand;
+            byHand.planManualMerge(QStringLiteral("rekordbox"), pioneer, ids[reversed ? 1 : 0], ids[reversed ? 0 : 1]);
+            waitIdle(byHand);
+            if (byHand.plansModel()->plans().size() != 1) {
+                fail(what + ": not planned by hand: " + byHand.errorMessage().toStdString());
+            }
+            const std::string hand = described(byHand.plansModel()->plans().front());
+            if (hand != byTitle[pair.title]) {
+                fail(what + ": the scan plans \"" + byTitle[pair.title] + "\", by hand \"" + hand + "\"");
+            }
+        }
+    }
+    (void)session;
+    std::cout << what << " is the same plan OK\n";
+}
+
 void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
 {
     namespace infra = seabass::infrastructure;
@@ -1148,6 +1294,9 @@ int main(int argc, char **argv)
     keptFileGoneBeforeSave(scratch, false);
     keptFileGoneBeforeSave(scratch, true);
     handPickedSaved(scratch);
+    refusedPairListsNothing(scratch, false);
+    refusedPairListsNothing(scratch, true);
+    handPickedPlansAsTheScan(scratch);
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
     return EXIT_SUCCESS;
