@@ -67,19 +67,28 @@ inline QString unreadCuesText(const domain::MetadataBackupPlan &plan)
         QStringLiteral("Some cues of 1 track could not be read, so its cues are not in the backup yet: "),
         QStringLiteral("Some cues of %1 tracks could not be read, so their cues are not in the backup yet: "));
     const QStringList guessed = titlesOf(plan.cuesAtAGuess, [](const domain::Track &) { return false; });
+    // Only where the backup has some of theirs.
+    const bool someKept = std::any_of(plan.cuesKept.begin(), plan.cuesKept.end(), [&](const domain::Track &track) {
+        return track.catalogRows.empty() ? atAGuess(track.format, track.sourceId)
+                                         : std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const domain::CatalogRowRef &row) {
+                                               return atAGuess(row.format, row.sourceId);
+                                           });
+    });
     if (guessed.size() == 1) {
         said << QStringLiteral("Seabass could not tell the sample rate of 1 track, so its Engine cue points are not "
                                "backed up this time: ")
                 + guessed.first()
-                + QStringLiteral(". The backup keeps the cue points it already has for it. Check that the track's file "
-                                 "is on the stick and plays, then back up again.");
+                + (someKept ? QStringLiteral(". The backup keeps the cue points it already has for it.") : QStringLiteral("."))
+                + QStringLiteral(" Check that the track's file is on the stick and plays, then back up again. If this "
+                                 "note comes back, have your player or Engine DJ analyse the track first.");
     } else if (!guessed.isEmpty()) {
         said << QStringLiteral("Seabass could not tell the sample rate of %1 tracks, so their Engine cue points are "
                                "not backed up this time: ")
                     .arg(guessed.size())
                 + namedTracks(guessed)
-                + QStringLiteral(". The backup keeps the cue points it already has for them. Check that their files "
-                                 "are on the stick and play, then back up again.");
+                + (someKept ? QStringLiteral(". The backup keeps the cue points it already has for them.") : QStringLiteral("."))
+                + QStringLiteral(" Check that their files are on the stick and play, then back up again. If this note "
+                                 "comes back, have your player or Engine DJ analyse the tracks first.");
     }
     return said.join(QLatin1Char(' '));
 }

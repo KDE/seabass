@@ -1299,8 +1299,9 @@ int main(int argc, char **argv)
         scanUntil(true);
         check(controller.unreadCuesNote()
                   == QStringLiteral("Seabass could not tell the sample rate of 1 track, so its Engine cue points are not "
-                                    "backed up this time: Unplaced. The backup keeps the cue points it already has for it. "
-                                    "Check that the track's file is on the stick and plays, then back up again."),
+                                    "backed up this time: Unplaced. Check that the track's file is on the stick and plays, "
+                                    "then back up again. If this note comes back, have your player or Engine DJ analyse "
+                                    "the track first."),
               "11: the page names the track and says what to do: " + controller.unreadCuesNote().toStdString());
         saveAll();
         check(storedAt() == "no cues", "11: the track is stored, its cues at a guess are not: " + storedAt());
@@ -1315,6 +1316,8 @@ int main(int argc, char **argv)
         fs::remove(audio, gone);
         check(!gone, "11: the file taken away again");
         scanUntil(true);
+        check(controller.unreadCuesNote().contains(QStringLiteral("Unplaced. The backup keeps the cue points it already has for it. Check")),
+              "11: with cues in the backup, the page says they stay: " + controller.unreadCuesNote().toStdString());
         saveAll();
         check(storedAt() == right, "11: and what the backup has stays: " + storedAt());
 
@@ -1342,7 +1345,8 @@ int main(int argc, char **argv)
                   == QStringLiteral("Some cues of 1 track could not be read, so the backup keeps the cues it has for it: Drei. "
                                     "Seabass could not tell the sample rate of 2 tracks, so their Engine cue points are not "
                                     "backed up this time: Eins, Zwei. The backup keeps the cue points it already has for them. "
-                                    "Check that their files are on the stick and play, then back up again."),
+                                    "Check that their files are on the stick and play, then back up again. If this note "
+                                    "comes back, have your player or Engine DJ analyse the tracks first."),
               "11: two of them, and a damaged one: " + said.toStdString());
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep
