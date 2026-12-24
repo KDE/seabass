@@ -24,6 +24,7 @@
 // takes it, flagged or not; a move keeps a memory loop's row apart from a
 // memory cue's at the same place.
 // colours: a cue's colour index is the row's it keeps, a new cue's 0.
+// orphan-link: a new cue's cue_id is above any a bank link names.
 // two-rows: rows written as one with different tables; the row dropping
 // the highest cue_id does not hand it to the other's new row, and the
 // write passes its read-back.
@@ -38,7 +39,7 @@
 // columns reset; a row in the same place keeps them. Undo Last Save puts
 // B and its bank link back.
 //
-//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | two-rows
+//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | orphan-link | two-rows
 //   onelibrary_cue_bank_links_test save <tests/fixtures/anonymized_library>
 
 #include <cstdint>
@@ -432,6 +433,23 @@ int coloursCase()
     return 0;
 }
 
+// A bank link left naming cue_id 3, which no cue has (an orphan): a new
+// cue does not get cue_id 3, so it does not appear in that bank.
+int orphanLinkCase()
+{
+    const SmallStick stick = smallStick("orphan_link");
+    exec(stick, "INSERT INTO cue (cue_id, content_id, kind, colorTableIndex, isActiveLoop, inUsec, outUsec) VALUES "
+                "(1, 1, 1, 0, 0, 1000000, 1000000), (2, 1, 2, 0, 0, 5000000, 5000000);");
+    link(stick.pioneer, 1, 3, 1);
+    writeRow1(stick, {CuePoint{CuePoint::Kind::Hot, 1, 1000.0, "", ""}, CuePoint{CuePoint::Kind::Hot, 2, 5000.0, "", ""},
+                      CuePoint{CuePoint::Kind::Hot, 3, 9000.0, "", ""}});
+    const auto ids = cueIds(stick.pioneer, 1);
+    check(ids.count({3, 9000000}) && ids.at({3, 9000000}) > 3, "the new pad C gets a cue_id above the orphan link's 3");
+    fs::remove_all(stick.scratch);
+    std::cout << "orphan link case done\n";
+    return 0;
+}
+
 int writerCase()
 {
     const SmallStick stick = smallStick("writer");
@@ -722,6 +740,8 @@ int main(int argc, char **argv)
         rc = microsecondsCase();
     } else if (which == "swapped") {
         rc = swappedPadsCase();
+    } else if (which == "orphan-link") {
+        rc = orphanLinkCase();
     } else if (which == "colours") {
         rc = coloursCase();
     } else if (which == "loop-flag") {
@@ -731,7 +751,7 @@ int main(int argc, char **argv)
     } else if (which == "save" && argc > 2) {
         rc = saveCase(argv[2]);
     } else {
-        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | two-rows | save <fixture dir>\n";
+        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | orphan-link | two-rows | save <fixture dir>\n";
         return 2;
     }
     if (rc != 0 || failures > 0) {

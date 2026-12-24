@@ -1238,6 +1238,16 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
 
     db.exec("BEGIN IMMEDIATE;");
     try {
+        // A new row's cue_id is above every cue_id the cue table and the
+        // bank lists name: a bank link left naming a cue that is gone (an
+        // orphan) then never takes in a new cue the DJ did not put there.
+        int64_t nextCueId = 1;
+        {
+            SqlCipherStatement highest(db, "SELECT max(ifnull((SELECT max(cue_id) FROM cue), 0), "
+                                           "ifnull((SELECT max(cue_id) FROM hotCueBankList_cue), 0))");
+            highest.step();
+            nextCueId = highest.columnInt64(0) + 1;
+        }
         for (int64_t contentId : contentIds) {
             const std::vector<int64_t> &colourOf = coloursByContentId[contentId];
             const RowPlan &plan = plans[contentId];
@@ -1273,7 +1283,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                                         "cueComment = ?, isActiveLoop = ?, inUsec = ?, outUsec = ?"
                                             + (plan.placeChanged[index] ? resetSql : std::string()) + " WHERE cue_id = ?"
                                       : std::string("INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, "
-                                                    "isActiveLoop, inUsec, outUsec) VALUES (?, ?, ?, ?, ?, ?, ?)"));
+                                                    "isActiveLoop, inUsec, outUsec, cue_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
                     insert.bindInt64(1, contentId);
                     insert.bindInt64(2, kind);
                     // colorTableIndex: no verified RGB/hex to index mapping
@@ -1293,9 +1303,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     insert.bindInt64(5, cue.isLoop ? 1 : 0);
                     insert.bindInt64(6, inUsec);
                     insert.bindInt64(7, outUsec);
-                    if (keptCueId) {
-                        insert.bindInt64(8, *keptCueId);
-                    }
+                    insert.bindInt64(8, keptCueId ? *keptCueId : nextCueId++);
                     insert.run();
             }
         }
