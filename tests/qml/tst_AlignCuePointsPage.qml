@@ -1445,7 +1445,7 @@ TestCase {
         return {key: "engine:" + i, format: "engine", title: "Track " + i, artist: "An artist",
                 offCount: 1, largestOffMs: 3, detail: "Pad 1 3 ms late", sameOffset: sameOffset,
                 libraryOffset: false, ticked: false, staged: false, sourceId: "", libraryPath: "",
-                durationMs: 0, cuePoints: []};
+                durationMs: 0, cuePoints: [], changedSinceChosen: false};
     }
 
     // Select All and Select None look alike. Where no row shown can be

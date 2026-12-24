@@ -479,7 +479,7 @@ TestCase {
         return {kind: kind, filename: "Track " + i + ".mp3",
                 description: "Two copies of Track " + i, actionable: actionable,
                 tracks: tracks, wastedBytesDescription: "1 MB", staged: false, stagedDescription: "",
-                alignmentNote: ""};
+                alignmentNote: "", changedSinceChosen: false};
     }
 
     function tabPage(fake, planCount) {

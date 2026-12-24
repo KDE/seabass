@@ -383,7 +383,8 @@ TestCase {
             playlists: [], durationMs: 0, sourceId: String(i + 1), artworkPath: "", format: "onelibrary"}));
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
             {kind: "missing", format: "onelibrary", survivor: {}, brokenTracks: tracks, cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
+             changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         waitForRendering(page);
@@ -408,7 +409,8 @@ TestCase {
         // Plain arrays, so brokenTracks is one, as the real model gives it.
         var controller = createTemporaryObject(controllerComponent, testCase, {issues: [
             {kind: "missing", format: "engine", survivor: {}, brokenTracks: [track], cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: "", staged: false, stagedDescription: "",
+             changedSinceChosen: false}]});
         var page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         // What the MISSING badge says on hover.
@@ -447,7 +449,8 @@ TestCase {
                         playlists: [], durationMs: 0, sourceId: "2", artworkPath: "", format: "rekordbox"};
         const controller = createTemporaryObject(controllerComponent, testCase, {issues: [
             {kind: "held", format: "rekordbox", survivor: kept, brokenTracks: [broken], cueMergeNeeded: false,
-             cuesCannotBeLinedUp: false, heldBack: why, staged: false, stagedDescription: ""}]});
+             cuesCannotBeLinedUp: false, heldBack: why, staged: false, stagedDescription: "",
+             changedSinceChosen: false}]});
         const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
         verify(page !== null, "the page must instantiate");
         tryVerify(() => findText(page, "HELD") !== null, 5000, "the row is marked held");

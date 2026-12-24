@@ -813,7 +813,7 @@ TestCase {
                 unreferencedHeldBackCount: 0, wastedBytesHuman: "1 MB", newCueCount: 0,
                 included: false, staged: staged, stagedDescription: "", survivorReason: "",
                 hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
-                mixedFormatsNote: "", alignmentNote: ""};
+                mixedFormatsNote: "", alignmentNote: "", changedSinceChosen: false};
     }
 
     // #434: groups the scan left out are not "none found", and no tick.
