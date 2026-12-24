@@ -204,6 +204,8 @@ QVariant LibraryConsistencyIssueListModel::data(const QModelIndex &index, int ro
     case StagedDescriptionRole:
         return static_cast<size_t>(index.row()) < m_stagedDescriptions.size()
             ? m_stagedDescriptions[static_cast<size_t>(index.row())] : QString();
+    case ChangedSinceChosenRole:
+        return changedSinceChosen(index.row());
     default:
         return {};
     }
@@ -221,7 +223,73 @@ QHash<int, QByteArray> LibraryConsistencyIssueListModel::roleNames() const
         {HeldBackRole, "heldBack"},
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
+        {ChangedSinceChosenRole, "changedSinceChosen"},
     };
+}
+
+QStringList LibraryConsistencyIssueListModel::markKeysAt(int index) const
+{
+    QStringList keys;
+    if (index < 0 || static_cast<size_t>(index) >= m_issues.size()) {
+        return keys;
+    }
+    const auto &issue = m_issues[static_cast<size_t>(index)];
+    // With the library: the ids of two libraries are the same numbers.
+    const auto keyOf = [](const domain::Track &track) {
+        return QString::fromStdString(track.format + ":" + track.sourceId);
+    };
+    if (issue.survivor) {
+        keys << keyOf(*issue.survivor);
+    }
+    for (const auto &track : issue.brokenGroup) {
+        keys << keyOf(track);
+    }
+    return keys;
+}
+
+bool LibraryConsistencyIssueListModel::changedSinceChosen(int index) const
+{
+    return !m_changed.isEmpty() && index >= 0 && static_cast<size_t>(index) < m_issues.size()
+        && m_stagedDescriptions[static_cast<size_t>(index)].isEmpty() && m_changed.hasAny(markKeysAt(index));
+}
+
+void LibraryConsistencyIssueListModel::markChangedSinceChosen(int index)
+{
+    m_changed.add(markKeysAt(index));
+    repaintChangedSinceChosen();
+}
+
+void LibraryConsistencyIssueListModel::forgetChangedSinceChosen(int index)
+{
+    if (!m_changed.isEmpty() && m_changed.forget(markKeysAt(index))) {
+        repaintChangedSinceChosen();
+    }
+}
+
+void LibraryConsistencyIssueListModel::clearChangedSinceChosen()
+{
+    if (!m_changed.isEmpty()) {
+        m_changed.clear();
+        repaintChangedSinceChosen();
+    }
+}
+
+int LibraryConsistencyIssueListModel::repairableChangedSinceChosen() const
+{
+    int n = 0;
+    for (int i = 0; !m_changed.isEmpty() && i < count(); ++i) {
+        if (m_issues[static_cast<size_t>(i)].kind == LibraryConsistencyIssue::Kind::Repairable && changedSinceChosen(i)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+void LibraryConsistencyIssueListModel::repaintChangedSinceChosen()
+{
+    if (!m_issues.empty()) {
+        emit dataChanged(index(0), index(count() - 1), {ChangedSinceChosenRole});
+    }
 }
 
 void LibraryConsistencyIssueListModel::clear()
@@ -262,7 +330,8 @@ void LibraryConsistencyIssueListModel::setStaged(int index, bool staged, const Q
         return;
     }
     m_stagedDescriptions[static_cast<size_t>(index)] = staged ? description : QString();
-    emit dataChanged(this->index(index), this->index(index), {StagedRole, StagedDescriptionRole});
+    emit dataChanged(this->index(index), this->index(index),
+                     {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
 }
 
 void LibraryConsistencyIssueListModel::clearStaged()
@@ -1858,7 +1927,8 @@ int LibraryConsistencyIssueListModel::repairableUnstaged() const
     int n = 0;
     for (std::size_t i = 0; i < m_issues.size(); ++i) {
         const bool staged = i < m_stagedDescriptions.size() && !m_stagedDescriptions[i].isEmpty();
-        if (!staged && m_issues[i].kind == LibraryConsistencyIssue::Kind::Repairable) {
+        if (!staged && m_issues[i].kind == LibraryConsistencyIssue::Kind::Repairable
+            && !changedSinceChosen(static_cast<int>(i))) {
             n++;
         }
     }
@@ -1927,6 +1997,7 @@ void LibraryConsistencyController::attachSession()
     if (session != m_session) {
         if (m_session) {
             disconnect(m_session, nullptr, this, nullptr);
+            m_model.clearChangedSinceChosen();  // another stick's
         }
         m_session = session;
         // The session may have a save to undo already, one kept from a page
@@ -1938,6 +2009,7 @@ void LibraryConsistencyController::attachSession()
                     &LibraryConsistencyController::canUndoChanged);
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
+                    m_model.clearChangedSinceChosen();
                     rescanAfterWrite();
                     return;
                 }
@@ -2041,6 +2113,11 @@ void LibraryConsistencyController::attachSession()
                         int index = indexOfIssueKey(it->first);
                         m_stagedIssues.erase(it);
                         if (index >= 0) {
+                            // Changed on the stick since it was chosen:
+                            // known again when it is read below (#425).
+                            if (m_session->lastChangedSinceStagedIds().contains(changeId)) {
+                                m_model.markChangedSinceChosen(index);
+                            }
                             m_model.removeIssueAt(index);
                         }
                         clearStagedStatusIfNothingStaged();
@@ -2123,6 +2200,7 @@ void LibraryConsistencyController::attachSession()
                 emit importStateChanged();
                 emit sampleRatesChanged();
                 m_model.clearStaged();
+                m_model.clearChangedSinceChosen();
                 m_junkCueModel.clearStaged();
                 clearStagedStatusIfNothingStaged();
                 emit artworkChanged();
@@ -2210,6 +2288,7 @@ bool LibraryConsistencyController::stageIssue(int index)
         return false;  // the session reported the lock refusal; the page shows it
     }
     m_stagedIssues[key] = {changeId, description};
+    m_model.forgetChangedSinceChosen(index);
     m_model.setStaged(index, true, description);
     emit issuesChanged();
     return true;
@@ -2262,6 +2341,11 @@ void LibraryConsistencyController::repairAll()
         if (issue.kind != LibraryConsistencyIssue::Kind::Repairable || m_stagedIssues.count(issueKeyFor(issue))) {
             continue;
         }
+        // Changed on the stick since it was chosen: on its own, once it
+        // has been looked at (#425).
+        if (m_model.changedSinceChosen(static_cast<int>(i))) {
+            continue;
+        }
         if (stageIssue(static_cast<int>(i))) {
             staged++;
         } else if (m_session && !m_session->lockHeld()) {
@@ -2281,10 +2365,16 @@ void LibraryConsistencyController::repairAll()
         const auto held = std::count_if(m_model.issues().begin(), m_model.issues().end(), [](const auto &issue) {
             return issue.kind == LibraryConsistencyIssue::Kind::Held;
         });
+        const int left = m_model.repairableChangedSinceChosen();
         setStagedStatusMessage(
             QStringLiteral("Staged %1 repair(s). Press Save to write them to the stick.").arg(staged)
             + (held == 0 ? QString()
-                         : QStringLiteral(" %1 held back, each row says why.").arg(held)));
+                         : QStringLiteral(" %1 held back, each row says why.").arg(held))
+            + (left == 0   ? QString()
+               : left == 1 ? QStringLiteral(" 1 changed on the stick since you chose it. Look at it, then stage it on its own.")
+                           : QStringLiteral(" %1 changed on the stick since you chose them. Look at them, then stage each "
+                                            "on its own.")
+                                 .arg(left)));
     }
 }
 

@@ -22,6 +22,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/changed_since_chosen.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "domain/playlist_sync.hpp"
@@ -79,6 +80,9 @@ public:
         // This issue's repair/deletion is staged in the edit session.
         StagedRole,
         StagedDescriptionRole,
+        // A save left this repair alone, changed on the stick since it was
+        // chosen (#425): Stage All Safe Repairs leaves it out.
+        ChangedSinceChosenRole,
     };
 
     explicit LibraryConsistencyIssueListModel(QObject *parent = nullptr);
@@ -103,16 +107,30 @@ public:
     void clearStaged();
     int count() const { return static_cast<int>(m_issues.size()); }
 
+    // --- repairs whose choice no longer stands (#425) ------------------
+    // Known by every row of the issue, over every scan. Not of a staged
+    // one, which was chosen again.
+    bool changedSinceChosen(int index) const;
+    void markChangedSinceChosen(int index);
+    void forgetChangedSinceChosen(int index);
+    void clearChangedSinceChosen();
+    // Repairable and marked: what Stage All Safe Repairs leaves out.
+    int repairableChangedSinceChosen() const;
+
 signals:
     void countChanged();
 
 private:
+    QStringList markKeysAt(int index) const;
+    void repaintChangedSinceChosen();
+
+    ChangedSinceChosen m_changed;
     std::vector<domain::LibraryConsistencyIssue> m_issues;
     std::vector<QString> m_stagedDescriptions;  // empty = not staged; parallel to m_issues
 
 public:
-    // Repairable rows nobody has staged yet: what "Stage All Safe
-    // Repairs" would actually do if pressed.
+    // Repairable rows nobody has staged yet, but for those marked as
+    // changed: what "Stage All Safe Repairs" would actually do if pressed.
     int repairableUnstaged() const;
 
 private:
@@ -455,6 +473,9 @@ private:
     // staged everything it can offer is a button with nothing behind it,
     // and it should look like one.
     Q_PROPERTY(int unstagedRepairableCount READ unstagedRepairableCount NOTIFY issuesChanged)
+    // Safe repairs that Stage All leaves out, changed on the stick since
+    // they were chosen (#425).
+    Q_PROPERTY(int changedRepairableCount READ changedRepairableCount NOTIFY issuesChanged)
     Q_PROPERTY(int unstagedJunkCueCount READ unstagedJunkCueCount NOTIFY issuesChanged)
     // What "Remove All" would stage now, and the unstaged rows it leaves
     // to be staged one by one: those of a track with hot cues crowded into
@@ -674,6 +695,7 @@ public:
     // silently undercount on a long list.
     int repairableCount() const;
     int unstagedRepairableCount() const { return m_model.repairableUnstaged(); }
+    int changedRepairableCount() const { return m_model.repairableChangedSinceChosen(); }
     int unstagedJunkCueCount() const { return m_junkCueModel.unstagedCount(); }
     int removeAllCueCount() const;
     int removeAllLeavesCueCount() const;
