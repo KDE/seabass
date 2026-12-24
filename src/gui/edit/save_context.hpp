@@ -727,8 +727,6 @@ public:
     // it (RekordboxBaseline::authorUnknown); no unless said.
     void noteRecordInStep(bool inStep) { m_recordInStep = inStep; }
     bool recordInStep() const { return m_recordInStep; }
-    void noteUndoesASave() { m_undoesASave = true; }
-    bool undoesASave() const { return m_undoesASave; }
 
     // A sentence for the save's summary, beside its count: what part of
     // the save did that the count's unit cannot say (the beat grids and
@@ -991,6 +989,11 @@ private:
     std::unique_ptr<application::OperationLog> m_log;
     std::unique_ptr<infrastructure::backup::FilesystemBackupStore> m_backupStore;
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
+    // The save's first "backed up" line is on the stick before the save
+    // writes there: pulled halfway, the stick would else keep what was
+    // written and an "in step" line from before it as the log's last (#457).
+    void syncBackupLine();
+    bool m_backupLineSynced = false;
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     void noteRecordFiles(const std::vector<std::string> &files);
     std::vector<std::string> m_recordFiles;
@@ -1042,7 +1045,6 @@ private:
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
     bool m_recordInStep = false;
-    bool m_undoesASave = false;
     QStringList m_summaryNotes;
     QStringList m_playlistOrderers;
     QStringList m_oneLibraryWrittenUnchecked;

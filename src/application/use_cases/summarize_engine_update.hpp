@@ -34,11 +34,6 @@ bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
 // sides; not a cue's, a beat grid's or a waveform's.
 bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &proposal);
 
-// The item key of everything the plan names, refusals, Engine's own and
-// suppressed items included, with the cue items of a row and what a
-// conflict holds back: what a record must not move past while it is open.
-std::set<std::string> engineUpdateItemKeys(const domain::EngineUpdateProposal &proposal);
-
 // The badge's answer from the page's own plan (EngineUpdatePlanner::plan
 // over the Tracks stage, no cues read), so the badge never says "library"
 // for a stick the page finds nothing on: rekordbox moved away from the

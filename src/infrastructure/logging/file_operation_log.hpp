@@ -57,6 +57,7 @@ public:
     void record(const std::string &message) override;
     // Windows: lets go of the file until the next line (see the .cpp).
     void release() override;
+    void sync() override;
 
 private:
     std::string m_stickRoot;

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
@@ -105,6 +106,17 @@ void FileOperationLog::release()
     // it again, through the folder check above.
     m_out.close();
 #endif
+}
+
+void FileOperationLog::sync()
+{
+    if (!m_out.is_open()) {
+        return;
+    }
+    // A record, not a gate, as in record(): a failure is not one of the save's.
+    std::string error;
+    const std::string folder = pathToUtf8(pathFromUtf8(m_logFilePath).parent_path());
+    flushWrittenFiles(m_stickRoot.empty() ? folder : m_stickRoot, {m_logFilePath}, error);
 }
 
 }  // namespace seabass::infrastructure::logging

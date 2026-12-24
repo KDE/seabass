@@ -3618,10 +3618,10 @@ target_include_directories(rekordbox_baseline_test PRIVATE src)
 add_test(NAME rekordbox_baseline_test COMMAND rekordbox_baseline_test)
 
 # #457: what a save of Seabass's own takes into the record.
-add_executable(adopt_save_changes_test tests/adopt_save_changes_test.cpp)
-target_link_libraries(adopt_save_changes_test PRIVATE seabass_core_testing)
-target_include_directories(adopt_save_changes_test PRIVATE src)
-add_test(NAME adopt_save_changes_test COMMAND adopt_save_changes_test)
+add_executable(adopt_agreed_test tests/adopt_agreed_test.cpp)
+target_link_libraries(adopt_agreed_test PRIVATE seabass_core_testing)
+target_include_directories(adopt_agreed_test PRIVATE src)
+add_test(NAME adopt_agreed_test COMMAND adopt_agreed_test)
 
 # The baseline's file on the stick: gzip around BackupManifest-style TSV
 # with a #sha256 line. Round trip of every field, and every way the file
@@ -5913,7 +5913,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(testshark_t73_test PRIVATE seabass_taglib)
     endif()
-    set(_t73_cases fixture proposal save insync replay folder reused reusedrenamed renamedparent conflictedparent deleteunderunticked deletechained deletebesiderenamed deletebesiderenamedcreate foldermovedout folderholdsown reusedpulled reusedpath kindrefused remembered leftover ownsaves)
+    set(_t73_cases fixture proposal save insync replay folder reused reusedrenamed renamedparent conflictedparent deleteunderunticked deletechained deletebesiderenamed deletebesiderenamedcreate foldermovedout folderholdsown reusedpulled reusedpath kindrefused remembered leftover ownsaves cutoff)
     # "Copy beat grids/waveforms from rekordbox to Engine when syncing" on
     # that save: completing a created row takes its file's own sample
     # count, which only TagLib reads.

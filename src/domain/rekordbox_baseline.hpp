@@ -394,46 +394,64 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::function<std::string(const std::string &)> &pathKeyOf,
                                BaselineGaps *gaps = nullptr);
 
-// Engine's side as a save left it, for adoptSaveChanges: the pathKeys of
-// its tracks, and its playlists and folders by path with their members in
-// order.
+// Engine after a save, as adoptAgreed compares it: its tracks under the
+// record's keys, its playlists by path.
 struct EngineAfterSave
 {
+    struct Track
+    {
+        std::optional<int> rating;
+        std::string comment;
+        int rows = 1;  // more than one for a file: which is meant is not known
+    };
     struct Node
     {
         bool folder = false;
         int count = 1;  // more than one node at the path: which is meant is not known
         std::vector<std::string> members;
+        std::vector<std::string> titles;  // top level first; empty when not known
     };
-    std::set<std::string> tracks;
+    std::map<std::string, Track> tracks;
     std::map<std::string, Node> playlists;
 };
 
 struct AdoptedChanges
 {
-    int taken = 0;                  // items the record now has as the save left them
-    std::vector<std::string> left;  // item keys the save changed that the record keeps as it had them
+    int taken = 0;                  // items the record now has as both libraries have them
+    std::vector<std::string> left;  // keys of the items rekordbox has otherwise than the record
 };
 
-// Takes the changes one save of Seabass's own made to the rekordbox side
-// into the record, item by item (#457): without them the next sync takes a
-// playlist Seabass deleted for one rekordbox deleted, and undoes what the
-// player did with it since.
+// Moves the record on after a save of Seabass's own (#457), item by item
+// and only to what rekordbox and Engine now both have: a playlist's place
+// and name, each member, the order, a track, its rating, its comment.
+// Without it the next sync takes a playlist Seabass deleted for one
+// rekordbox deleted, and undoes what the player did with it since. Who
+// changed an item, and in how many saves, does not matter: with both alike
+// there is nothing left to sync, and a later change is a new one. Whatever
+// is not clearly the same in both stays as the record had it, and the next
+// sync offers it: changed in one library, two playlists at Engine's path,
+// two Engine rows of one file.
 //
 // `before` and `after` are baselineFrom over export.pdb right before and
-// right after the save: what differs between them is the save's, and only
-// that is taken. What rekordbox changed earlier is in both, so the record
-// keeps its older value of it and the next sync still offers it, in the
-// same playlist too: its path, each member and the order are items of their
-// own. An item is taken only where Engine has it the same way after the
-// save, at the path the record has it at; one that reached rekordbox alone
-// is still to be synced, and goes into `left`.
+// right after the save; the same one twice for a save that left it alone.
+// What differs between them is the save's own. That decides only where both
+// having it does not say enough:
+// - A playlist new to the record, or one whose old path another playlist
+//   has now, is taken whole or not at all, unless the save made it so.
+// - A playlist whose name or place is still open, and which shares no track
+//   with the recorded one or has its old path taken by another: the id may
+//   be another playlist's by now. Its list is taken whole where both have
+//   the same, or else only the save's own members and moves.
+// - A row's id and analysis file, which Engine does not have.
 //
-// Tracks: presence, and the row's id and analysis file. Their ratings,
-// comments and cues are recordSeabassWrites'; a row that comes new is taken
-// as `after` has it, so the caller fills in its cues first. The sequence is
-// the caller's.
-AdoptedChanges adoptSaveChanges(RekordboxBaseline &record, const RekordboxBaseline &before,
-                                const RekordboxBaseline &after, const EngineAfterSave &engine);
+// `held`: keys of ratings and comments with an answer that still holds.
+// They keep the recorded value, which the answer stands for. Any other
+// answer to an item taken here is dropped with the old value.
+//
+// Cues are recordSeabassWrites'; a row that comes new is taken as `after`
+// has it, so the caller fills in its cues first. The sequence is the
+// caller's.
+AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
+                           const EngineAfterSave &engine, const std::set<std::string> &held = {});
 
 }  // namespace seabass::domain

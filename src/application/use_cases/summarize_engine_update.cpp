@@ -43,37 +43,6 @@ bool engineUpdateLeavesOpen(const domain::EngineUpdateProposal &p)
     });
 }
 
-std::set<std::string> engineUpdateItemKeys(const domain::EngineUpdateProposal &p)
-{
-    std::set<std::string> keys(p.declinedSuppressed.begin(), p.declinedSuppressed.end());
-    const auto add = [&](const auto &items) {
-        for (const auto &item : items) {
-            keys.insert(item.header.key);
-            for (const auto &cue : item.header.cueItems) {
-                keys.insert(cue.key);
-            }
-        }
-    };
-    add(p.playlistsToCreate);
-    add(p.tracksToAdd);
-    add(p.playlistsToRename);
-    add(p.membership);
-    add(p.metadataToEngine);
-    add(p.cuesToEngine);
-    add(p.cueMovesToEngine);
-    add(p.playlistsToDelete);
-    add(p.tracksToRemove);
-    add(p.restoresToRekordbox);
-    add(p.cuesToRekordbox);
-    add(p.conflicts);
-    add(p.engineOwnKept);
-    add(p.notAdded);
-    for (const auto &conflict : p.conflicts) {
-        keys.insert(conflict.heldWhileOpen.begin(), conflict.heldWhileOpen.end());
-    }
-    return keys;
-}
-
 EngineUpdateNeed summarizeEngineUpdate(const domain::EngineUpdateProposal &tracksStagePlan, std::uint64_t engineCounter)
 {
     if (engineUpdateTouchesLibrary(tracksStagePlan)) {

@@ -561,9 +561,13 @@ bool savedSinceRecordInStep(const std::filesystem::path &stickRoot, bool *before
             const std::string_view whole = std::string_view(text).substr(firstWhole);
             const std::size_t inStep = whole.rfind(RecordInStepLogLine);
             std::size_t save = whole.rfind(": backed up ");
-            if (const std::size_t undone = whole.rfind(RecordNotInStepLogLine);
-                undone != std::string_view::npos && (save == std::string_view::npos || undone > save)) {
-                save = undone;
+            // An undo takes no backup: this Seabass says how it left the
+            // record, one before #457 only that it restored.
+            for (const std::string_view line : {std::string_view(RecordNotInStepLogLine), std::string_view("  undo: restored ")}) {
+                if (const std::size_t undone = whole.rfind(line);
+                    undone != std::string_view::npos && (save == std::string_view::npos || undone > save)) {
+                    save = undone;
+                }
             }
             if (before != nullptr && inStep != std::string_view::npos) {
                 *before = whole.substr(inStep + std::string_view(RecordInStepLogLine).size()).starts_with(RecordInStepBefore);

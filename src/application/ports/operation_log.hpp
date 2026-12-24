@@ -21,6 +21,9 @@ public:
     // Between two steps of a work: a log that keeps a file open may let go of it (a stick's, on Windows, so
     // the stick can be pulled). The next record() opens it again. Most logs have nothing to let go of.
     virtual void release() {}
+    // Has what was recorded so far on the medium, not only on its way there: for a line that must not be
+    // lost where what is written after it is kept (a stick pulled in a save).
+    virtual void sync() {}
 };
 
 }  // namespace seabass::application

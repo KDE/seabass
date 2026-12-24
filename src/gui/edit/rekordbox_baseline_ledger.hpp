@@ -56,6 +56,8 @@ struct BaselineAtSaveStart
     // Also asked of a save without a rekordbox path, which changes nothing
     // the record holds.
     bool inStep = false;
+    // And had them before the last save too (RecordInStepBefore).
+    bool inStepBefore = false;
     // Whether the record is there could not be told (why): never taken
     // for no record, and never written over.
     std::string notLookedAt;
@@ -72,34 +74,19 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 // a record: it reads the whole of export.pdb.
 void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start);
 
-// The origin ledger of a save that does not record the baseline itself:
-// merges the save's rekordbox writes into the baseline as Seabass's own
-// (domain::recordSeabassWrites), and advances its pdb sequence to
-// export.pdb's after the save only when the baseline was current at save
-// start (its sequence equal to export.pdb's then). It advances on any save
-// that moved the sequence, with or without such writes: a playlist, folder,
-// import or grid copy save moves it too (#404). Not current means rekordbox
-// exported in between, and advancing would hide that export's changes;
-// then only the ledger is merged, unless Engine turns out level with all of
-// rekordbox's library after the save: then the record moves on whole, but
-// for the cue, grid and waveform items and the refusals, which are asked
-// again (#451).
+// The record after a save that does not make it itself. First, item by
+// item, what rekordbox and Engine both have now, whoever changed it and in
+// however many saves (domain::adoptAgreed, #457): after every save, one that
+// wrote to Engine alone included. Then the save's rekordbox writes as
+// Seabass's own (domain::recordSeabassWrites).
 //
-// The playlists, folders, members, order and tracks the save changed are
-// taken into the record item by item (domain::adoptSaveChanges, #457). When
-// either side of the comparison could not be read, the record stays as it
-// is, its sequence too, and the log says why: a record behind asks again,
-// a wrong one would undo what somebody did.
-//
-// A record not in step (an older Seabass saved and left its own changes out)
-// stays that way, and the plan asks instead of guessing, until a save finds
-// nothing left to ask: then it is levelled as above and in step from then on.
-//
-// Nothing when the stick had no baseline, or the save wrote nothing on the
-// rekordbox side and left export.pdb's sequence where it was (a failed
-// save among them). Written atomically, `label`'s record backing the file up
-// first if the upfront pass did not. Returns a warning, empty when it
-// recorded or had nothing to record.
+// The record's pdb sequence says which export has been dealt with. It
+// follows export.pdb where the record was current at save start (its
+// sequence equal to export.pdb's then), whatever moved it (#404). Not
+// current means rekordbox exported in between: then it moves on only once
+// Sync would have nothing to write or to ask in the library (#451). What
+// Sync refuses, and cues, grids and waveforms, do not hold the sequence
+// back; the record keeps its own value of them, so they are still offered.
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label);
 // What Undo Last Save put back is in step when the record says so, and either

@@ -84,6 +84,12 @@ Planted plantedStick(const fs::path &fixture, const std::string &name, std::uint
     p.tracks = testing::rekordboxTracks(p.stick, 2);
     p.k1 = testing::keyOf(p.stick, p.tracks[0]);
     p.k2 = testing::keyOf(p.stick, p.tracks[1]);
+    // Each library its own rating for the first, another than the record's:
+    // still to be synced, so no save takes it over.
+    const bool rated = testing::sqlExec(p.stick.db, "UPDATE Track SET rating = 40 WHERE filename = '"
+                                                        + pathToUtf8(pathFromUtf8(p.tracks[0].filePath).filename()) + "';");
+    assert(rated);
+    (void)rated;
     domain::RekordboxBaseline baseline;
     baseline.pdbSequence = sequence;
     baseline.engineUuid = "uuid-ledger";
@@ -494,6 +500,22 @@ int main(int argc, char **argv)
         assert(saved.warning.contains(QStringLiteral("could not check whether Engine and the rekordbox library still match")));
         assert(!saved.warning.contains(QStringLiteral("export.pdb changed")));
         std::cout << "case 13 (export.pdb unreadable after an Engine-only save: warned, no change claimed) OK\n";
+    }
+
+    // 14. A record nothing vouches for (no log), and a save without Engine,
+    //     which cannot compare the two: it records what it wrote and does
+    //     not vouch for the rest.
+    {
+        const Planted p = plantedStick(fixture, "ledger_unknown_no_engine", testing::FixtureSequence);
+        const SaveLoopResult saved = testing::saveChanges({restoreOntoRekordbox(p)}, p.stick.pioneerPath(), QString());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        const auto b = testing::readBaseline(p.stick);
+        assert(b && b->pdbSequence == 15133);
+        secondTrackRestored(*b, p.k2);
+        assert(b->authorUnknown && "still not known who changed what");
+        assert(!infrastructure::local::rekordboxBaselineInStep(pathFromUtf8(testing::stickRootOf(p.stick))));
+        std::cout << "case 14 (a record in doubt stays so after a save without Engine) OK\n";
     }
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";

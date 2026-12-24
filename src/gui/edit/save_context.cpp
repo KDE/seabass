@@ -994,6 +994,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 noteRecordFiles(absent);
             }
             log().record(label + ": backed up " + std::to_string(files.size()) + " file(s) -> " + record.path);
+            syncBackupLine();
             for (const std::string &file : absent) {
                 log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
                              + " is not there yet; undoing this save removes it");
@@ -1428,6 +1429,7 @@ void SaveContext::collectUndoCopy()
                              QString::fromStdString(made.record.id), QString::fromStdString(stickRoot()), QString::fromStdString(made.record.identity)});
         log().record(made.label + ": backed up " + std::to_string(made.files.size()) + " file(s) -> "
                      + made.record.path);
+        syncBackupLine();
         for (const std::string &file : made.absent) {
             log().record(made.label + ": " + pathToUtf8(pathFromUtf8(file).filename())
                          + " is not there yet; undoing this save removes it");
@@ -1519,6 +1521,14 @@ void SaveContext::discardBackupsTakenThisSave()
     }
 }
 
+void SaveContext::syncBackupLine()
+{
+    if (!m_backupLineSynced) {
+        log().sync();
+        m_backupLineSynced = true;
+    }
+}
+
 bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 {
     // Every file a save backs up is one Carry On compares (#232).
@@ -1585,6 +1595,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         noteChangeTimeNotEdit(secondsSince(started));
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
+    syncBackupLine();
     m_backedUp[application::normalizedPathKey(file)] = record.id;
     // Last, as it also checks that the file is still the one backed up.
     protectForThisChange(file);

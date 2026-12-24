@@ -63,6 +63,9 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
     BaselineAtSaveStart start;
     const std::string stickRoot = ctx.stickRoot();
     start.inStep = !stickRoot.empty() && infrastructure::local::rekordboxBaselineInStep(pathFromUtf8(stickRoot));
+    if (start.inStep) {
+        infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot), &start.inStepBefore);
+    }
     if (ctx.rekordboxPath().isEmpty()) {
         return start;  // a save that cannot write the rekordbox side keeps out of it
     }
@@ -133,8 +136,8 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
 {
     domain::EngineAfterSave out;
     for (const auto &node : side.facts.enginePlaylists) {
-        const auto [it, first] =
-            out.playlists.try_emplace(node.path, domain::EngineAfterSave::Node{node.folder, node.countAtPath, {}});
+        const auto [it, first] = out.playlists.try_emplace(
+            node.path, domain::EngineAfterSave::Node{node.folder, node.countAtPath, {}, node.titles});
         if (!first) {
             it->second.count = std::max(it->second.count + 1, node.countAtPath);
         }
@@ -149,7 +152,10 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
         if (key.empty()) {
             continue;
         }
-        out.tracks.insert(key);
+        const auto [it, first] = out.tracks.try_emplace(key, domain::EngineAfterSave::Track{row.rating, row.comment, 1});
+        if (!first) {
+            ++it->second.rows;
+        }
         for (const auto &membership : row.playlists) {
             entries[membership.name].push_back({membership.position, seen++, key});
         }
@@ -169,10 +175,16 @@ domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::ve
 void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
                          const RekordboxSide &side, const PairedRows &paired)
 {
+    // Not one that Engine lacks: it does not go in, and every save of a
+    // stick with an import still to be synced would read it again.
+    std::set<const domain::Track *> inEngine;
+    for (const auto &[engineRow, rekordboxRow] : paired) {
+        inEngine.insert(rekordboxRow);
+    }
     std::vector<domain::Track> fresh;
     for (const auto &track : side.tracks) {
         const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
-        if (!key.empty() && !record.findTrack(key)) {
+        if (!key.empty() && !record.findTrack(key) && inEngine.contains(&track)) {
             fresh.push_back(track);
         }
     }
@@ -211,42 +223,35 @@ void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now,
     }
 }
 
-// The record once both libraries are level but for their cues, grids and
-// waveforms (#451): everything as rekordbox has it now, those items, the
-// refusals and every recorded cue as they were.
-domain::RekordboxBaseline levelRecord(const domain::RekordboxBaseline &record, const RekordboxSide &side,
-                                      const domain::RekordboxBaseline &now, const std::set<std::string> &open)
+// The ratings and comments whose remembered answer still holds.
+std::set<std::string> answersThatHold(const RekordboxSide &side, const domain::RekordboxBaseline &record)
 {
-    std::map<std::string, std::string> declined;
-    carryRememberedAnswers(side.facts.stickRoot, side.tracks, &record, {}, declined);
-    std::vector<domain::Track> tracks = side.tracks;
-    for (auto &track : tracks) {
-        // Not read here: nextBaseline keeps the recorded cues of a row whose
-        // cues are not known, and leaves out a new one, added below.
-        track.cuesDamaged = true;
+    std::map<std::string, std::string> valid;
+    carryRememberedAnswers(side.facts.stickRoot, side.tracks, &record, {}, valid);
+    std::set<std::string> keys;
+    for (const auto &[key, state] : valid) {
+        keys.insert(key);
     }
-    domain::RekordboxBaseline next = domain::nextBaseline(
-        &record, tracks, side.facts.rekordboxPlaylists, side.facts.currentSequence, open, {}, declined,
-        [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
-        [](const std::string &relative) { return baselinePathKey(relative); });
-    for (const auto &row : now.tracks) {
-        if (!record.findTrack(row.pathKey) && !open.contains(domain::trackItemKey(row.pathKey))) {
-            next.tracks.push_back(row);
+    return keys;
+}
+
+// The number and the rows' own facts as rekordbox has them now, once
+// nothing of its library is left to sync (#451). What the record has
+// otherwise than rekordbox stays so: a refusal says why it cannot be
+// synced yet, and is offered once that is out of the way.
+void moveToThisExport(domain::RekordboxBaseline &record, const domain::RekordboxBaseline &now)
+{
+    record.pdbSequence = now.pdbSequence;
+    for (auto &row : record.tracks) {
+        if (const domain::BaselineTrack *track = now.findTrack(row.pathKey);
+            track && now.trackRowsOf(row.pathKey).size() == 1) {
+            row.stickRelativePath = track->stickRelativePath;
+            row.analysisFile = track->analysisFile;
+            row.pdbId = track->pdbId;
+            row.bpm = track->bpm;
+            row.durationMs = track->durationMs;
         }
     }
-    next.trackIndex.invalidate();
-    next.authorUnknown = record.authorUnknown;
-    // A cue the DJ said no to stays a no: its value is kept with it.
-    for (const auto &[key, state] : record.declined) {
-        const auto item = domain::parseItemKey(key);
-        if (item
-            && (item->kind == domain::ItemKey::Kind::HotCue || item->kind == domain::ItemKey::Kind::MemoryCue
-                || item->kind == domain::ItemKey::Kind::MemoryLoop)
-            && next.findTrack(item->pathKey)) {
-            next.declined.emplace(key, state);
-        }
-    }
-    return next;
 }
 
 }  // namespace
@@ -264,7 +269,7 @@ void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
 }
 
 // What a record made from `rekordbox` keeps of the old one beyond the
-// items offered (stageSelected's save, and levelRecord's).
+// items offered (stageSelected's save).
 //
 // The analysis answers the record holds (#136) stay in it, whether or
 // not this save offered their track: nextBaseline keeps only the
@@ -376,11 +381,6 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
         }
         nowSequence = now.librarySequence;
     }
-    if (!hasWrites && nowSequence && *nowSequence == *start.pdbSequence && start.inStep) {
-        inStep = true;
-        return {};  // nothing written and nothing to follow
-    }
-
     const std::string stickRoot = ctx.stickRoot();
     std::string error;
     auto baseline = infrastructure::local::readRekordboxBaseline(pathFromUtf8(stickRoot), &error);
@@ -390,6 +390,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     if (!baseline) {
         return {};  // gone since the save started; nothing to merge into
     }
+    baseline->authorUnknown = !start.inStep;  // whatever becomes of the look below
     // The save's own playlists, members and tracks first, so a track that
     // came with this save is listed when its writes are merged.
     std::string sequenceNote = "sequence left at " + std::to_string(baseline->pdbSequence) + " (not current at save start)";
@@ -402,10 +403,9 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
           }();
     const bool moved = pdbNow && start.pdbSequence && *pdbNow != *start.pdbSequence;
     bool tookOver = false;
-    // Also on a save that left export.pdb alone while the record is behind:
-    // Engine may be level with it by now (#451). And on one while the record
-    // does not have all of Seabass's own changes, for the same reason.
-    if (pdbNow && start.pdbSequence && (moved || !current || !start.inStep) && !ctx.enginePath().isEmpty()) {
+    // Also on a save that left export.pdb alone: an edit made in rekordbox
+    // alone and then in Engine alone is in both only now.
+    if (pdbNow && start.pdbSequence && !ctx.enginePath().isEmpty()) {
         try {
             if (moved && !start.side) {
                 throw std::runtime_error("export.pdb was not read before the save"
@@ -423,12 +423,13 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             baseline->authorUnknown = !start.inStep;  // the log has this save's own backups by now
             domain::RekordboxBaseline now = asRecord(side);
             fillCuesOfNewTracks(ctx, now, *baseline, side, paired);
-            const auto adopted = moved
-                ? domain::adoptSaveChanges(*baseline, *start.side, now, engineAfterSave(side, engine, paired))
-                : domain::AdoptedChanges{};
+            const auto adopted =
+                domain::adoptAgreed(*baseline, moved ? *start.side : now, now, engineAfterSave(side, engine, paired),
+                                    answersThatHold(side, *baseline));
             tookOver = adopted.taken > 0;
-            itemsNote = "; took over " + std::to_string(adopted.taken) + " playlist and track change(s) of this save, "
-                + std::to_string(adopted.left.size()) + " left for the next sync";
+            itemsNote = "; took over " + std::to_string(adopted.taken)
+                + " playlist and track change(s) both libraries have, " + std::to_string(adopted.left.size())
+                + " left for the next sync";
             if (!current || !start.inStep) {
                 application::EngineUpdateStickFacts facts = side.facts;
                 facts.baseline = *baseline;
@@ -436,7 +437,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
                     application::buildEngineUpdateInput(side.tracks, std::move(engine), std::move(facts)));
                 if (!application::engineUpdateTouchesLibrary(plan)) {
                     tookOver = true;
-                    *baseline = levelRecord(*baseline, side, now, application::engineUpdateItemKeys(plan));
+                    moveToThisExport(*baseline, now);
                     // A refusal is still open, and the record keeps its item.
                     baseline->authorUnknown = baseline->authorUnknown && application::engineUpdateLeavesOpen(plan);
                     sequenceNote = "Engine has all of the export, sequence now " + std::to_string(baseline->pdbSequence);
@@ -452,7 +453,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     }
     if (!hasWrites && !tookOver && (!nowSequence || *nowSequence == *start.pdbSequence)) {
         inStep = wasInStep;
-        return {};  // behind, and nothing of this save's to add
+        return {};  // nothing both libraries have that the record lacks
     }
     const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites);
     const auto unlisted = domain::recordSeabassWrites(*baseline, writes);
@@ -507,17 +508,11 @@ void logRecordInStep(SaveContext &ctx, const BaselineAtSaveStart &start, bool we
         return;
     }
     const bool inStep = ctx.saveFailed() ? wentBack && start.inStep : ctx.recordInStep();
-    if (ctx.undoesASave() && !(ctx.saveFailed() && wentBack)) {
-        // Always said: the line there is the undone save's.
-        ctx.log().record(inStep ? infrastructure::local::RecordInStepLogLine
-                                : infrastructure::local::RecordNotInStepLogLine);
-        return;
-    }
     if (!inStep || !infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot))) {
         return;  // the last also for a save that took no backup, which nothing needs to be said of
     }
     std::string line = infrastructure::local::RecordInStepLogLine;
-    if (start.inStep && !ctx.saveFailed()) {
+    if (ctx.saveFailed() ? start.inStepBefore : start.inStep) {
         line += infrastructure::local::RecordInStepBefore;
     }
     ctx.log().record(line);

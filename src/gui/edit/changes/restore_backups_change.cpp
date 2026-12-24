@@ -920,7 +920,6 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
-    ctx.noteUndoesASave();
     bool before = false;
     const std::string stickRoot = ctx.stickRoot();
     if (!stickRoot.empty() && infrastructure::local::savedSinceRecordInStep(pathFromUtf8(stickRoot), &before)) {
@@ -1104,6 +1103,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     if (uncopied.empty()) {
         ctx.noteUndoInProgress(ids);
     }
+    // Until the end says how the record is (logRecordInStep): the stick may
+    // be pulled between two files, and the last line there is the undone
+    // save's.
+    ctx.log().record(infrastructure::local::RecordNotInStepLogLine);
+    ctx.log().sync();
 
     int restored = 0;
     std::size_t kept = 0;

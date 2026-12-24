@@ -340,16 +340,20 @@ by cached durations, so in rare cases its pairing can differ from the
 page's Full one.
 
 **What a save of Seabass's own leaves in the record (2026-12-24, #457):**
-the save loop reads export.pdb's tracks and playlists before its first
-write and after its commit; what differs is the save's own. Each such
-item (a playlist's existence and path, a member, an order, a track) goes
-into the record where Engine has it the same way after the save
-(`domain::adoptSaveChanges`). What rekordbox changed before the save is
-in both reads and stays open, in the same playlist too; what reached
-rekordbox alone is still to be synced. Before this, only the sequence
+after every save, one into Engine alone too, the record moves on item by
+item to what rekordbox and Engine now both have: a playlist's place and
+name, each member, the order, a track, its rating, its comment
+(`domain::adoptAgreed`). Who changed it, and in how many saves, does not
+matter: with both alike nothing is left to sync, and a later change on the
+player is a new one. Whatever is not clearly the same in both stays as the
+record had it and is offered: changed in one library, two playlists at
+Engine's path, two Engine rows of one file. Before this, only the sequence
 moved, and the next sync took Seabass's own delete for rekordbox's and
-undid what the player had done since. When either read fails the save
-counts and the record stays whole as it was, its sequence too.
+undid what the player had done since. The save loop reads export.pdb
+before its first write and after its commit; when either read fails the
+save counts and the record stays whole as it was, its sequence too. The
+sequence moves on when a sync would touch nothing (#451), whatever items
+are still open.
 
 ## Domain
 

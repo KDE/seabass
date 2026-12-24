@@ -355,6 +355,11 @@ void testInStepIsKeptAndLostWithAnOlderWriter()
     assert(savedSinceRecordInStep(stick) && "an undo that left it behind");
     writeBytes(log, save + inStep + undone + save + inStep);
     assert(!savedSinceRecordInStep(stick));
+    const std::string olderUndo = "2026-12-20T10:00:03  undo: restored 2 backup(s) of the last save\n";
+    writeBytes(log, save + inStep + olderUndo);
+    assert(savedSinceRecordInStep(stick) && "an undo of a Seabass that says no more");
+    writeBytes(log, save + inStep + olderUndo + inStep);
+    assert(!savedSinceRecordInStep(stick));
     bool before = true;
     writeBytes(log, save + inStep);
     assert(!savedSinceRecordInStep(stick, &before) && !before);
