@@ -101,8 +101,19 @@ TestCase {
                 return;
             }
         }
-        verify(turnMoves(view, kind, true), what + " scrolls with the " + kind + " (contentY " + view.contentY
-               + ", interactive " + view.interactive + ", rowHeld " + view.rowHeld + ")");
+        if (turnMoves(view, kind, true)) {
+            return;
+        }
+        // Red. Say what the view and the drag card were doing, then turn
+        // once more only to tell one lost event from a view that stays
+        // stuck: the test stays red either way.
+        const card = findChild(view.Window.contentItem, "trackDragItem");
+        const state = "contentY " + view.contentY + " of " + (view.contentHeight - view.height) + ", interactive "
+                + view.interactive + ", moving " + view.moving + ", rowHeld " + view.rowHeld + ", drag card "
+                + (card ? "visible " + card.visible + ", Drag.active " + card.Drag.active : "not found");
+        const again = turnMoves(view, kind, true);
+        fail(what + " scrolls with the " + kind + " (" + state + "; a second turn moved it: " + (again ? "yes" : "no")
+             + ")");
     }
     // One turn or swipe: whether it moved the view (given 3 s with
     // `waitLonger`, else 1 s).
