@@ -843,17 +843,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.warning = result.warning.isEmpty() ? warning : result.warning + QStringLiteral("; ") + warning;
         }
     }
-    if (finish.error) {
-        // Whatever the hooks were committing did not land: report every
-        // change as still pending rather than guess which did.
-        result.appliedIds.clear();
-        result.skippedIds.clear();
-        result.leftAloneIds.clear();
-        result.damagedRowIds.clear();
-        result.changedSinceStagedIds.clear();
-        if (result.error.isEmpty()) {
-            result.error = *finish.error;
-        }
+    if (finish.error && result.error.isEmpty()) {
+        // Whatever the hooks were committing did not land. Every change is
+        // still pending: the lists were emptied where the save was taken
+        // back (markSaveFailed() above).
+        result.error = *finish.error;
     }
     // Beside an error it is part of the error: a warning next to one is
     // dropped above, and this one is worth reading.
