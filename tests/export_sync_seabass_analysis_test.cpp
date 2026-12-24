@@ -732,11 +732,11 @@ int main(int argc, char **argv)
         analyze();
         require(rowIndex(QStringLiteral("rating"), "s four.wav") >= 0, "a rating row brings s four back");
         {
-            const Row *far = moveRowOf("s four.wav");
-            std::cout << "  after a save past it: s four's move " << (far ? "offered" : "gone") << ", grid question "
+            const Row *farMove = moveRowOf("s four.wav");
+            std::cout << "  after a save past it: s four's move " << (farMove ? "offered" : "gone") << ", grid question "
                       << gridQuestionOf("s four.wav") << "\n";
-            require(far != nullptr, "s four's far move is asked again after a save went past it");
-            require(!far->included, "and is unticked, as before");
+            require(farMove != nullptr, "s four's far move is asked again after a save went past it");
+            require(!farMove->included, "and is unticked, as before");
             require(!gridQuestionOf("s four.wav"), "its grid is no question of its own");
         }
         std::cout << "export_sync_seabass_analysis_test copied OK\n";
