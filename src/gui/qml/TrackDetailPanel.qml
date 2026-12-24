@@ -269,12 +269,14 @@ Pane {
     property string trackFormat: ""
     property string trackLibraryPath: ""
     // Whether the track shown is the one the player has loaded, playing
-    // or paused.
+    // or paused, also while the player shows its other library's side (#397).
     readonly property bool isLoadedTrack: panel.trackSourceId.length > 0
         && panel.playbackController.hasTrack === true
-        && panel.playbackController.currentSourceId === panel.trackSourceId
-        && panel.playbackController.currentFormat === panel.trackFormat
-        && panel.playbackController.currentLibraryPath === panel.trackLibraryPath
+        && ((panel.playbackController.currentSourceId === panel.trackSourceId
+             && panel.playbackController.currentFormat === panel.trackFormat
+             && panel.playbackController.currentLibraryPath === panel.trackLibraryPath)
+            || (typeof panel.playbackController.loadedIdIn === "function"
+                && panel.playbackController.loadedIdIn(panel.trackFormat, panel.trackLibraryPath) === panel.trackSourceId))
     property string trackTitle: ""
     property string trackArtist: ""
     property var trackCues: []

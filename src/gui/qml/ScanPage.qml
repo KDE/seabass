@@ -3774,8 +3774,9 @@ Page {
     // recording, or a track of another library.
     function playingTrackRow() {
         const player = root.playbackController;
-        const id = player.currentSourceId;
-        if (!player.hasTrack || id.length === 0 || player.currentLibraryPath !== root.currentPath()) {
+        // This library's id for it, also while its other side is shown.
+        const id = player.loadedIdIn(root.format, root.currentPath());
+        if (!player.hasTrack || id.length === 0) {
             return null;
         }
         const index = scanController.tracks.indexOfSourceId(id);
@@ -6453,8 +6454,11 @@ Page {
                         && !trackDelegate.awaitingRead && !trackDelegate.unreadable
 
                     readonly property bool isPlaying: playbackController.hasTrack
-                        && playbackController.currentFormat === root.format
-                        && playbackController.currentSourceId === trackDelegate.sourceId
+                        && ((playbackController.currentFormat === root.format
+                             && playbackController.currentSourceId === trackDelegate.sourceId)
+                            // Its other library's side is shown (#397).
+                            || (trackDelegate.sourceId.length > 0
+                                && playbackController.loadedIdIn(root.format, root.currentPath()) === trackDelegate.sourceId))
 
                     // Alternating row shading, makes it much easier to
                     // track a row across the wide, densely-columned list.

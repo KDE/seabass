@@ -287,7 +287,9 @@ public:
     // only what belongs to the library changes (format, ids, title,
     // artwork, cues, grid, waveform). The player is not touched: it plays
     // on, a file still loading or extracting goes on doing so, and a seek
-    // kept for it stays (#397). The queue stays too, for the switch back.
+    // kept for it stays (#397). The queue goes on as well, from the row
+    // the track was played from. bpm and musicKey are empty while the side
+    // shown is not the queue's: its row lists the other library's.
     // Returns false, with nothing changed, where it is other audio or
     // none that plays: load() it then.
     Q_INVOKABLE bool switchSide(const QString &format, const QString &libraryPath, const QString &sourceId,
@@ -297,6 +299,10 @@ public:
     // True during the trackChanged of switchSide(): for a listener that
     // starts something over for new audio.
     Q_INVOKABLE bool switchingSide() const { return m_switchingSide; }
+    // The id the loaded track has in that library, "" where it was not
+    // loaded or shown from it: for a row that stands for the track also
+    // while another library's side is shown. Changes with trackChanged.
+    Q_INVOKABLE QString loadedIdIn(const QString &format, const QString &libraryPath) const;
 
     // A plain audio file that no catalog lists: a set recording on the
     // stick (Clean Up Recordings). What load() does minus every catalog
@@ -422,7 +428,8 @@ public:
     Q_INVOKABLE void setQueue(QAbstractItemModel *model, const QString &format, const QString &libraryPath);
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
-    // The queue row the loaded track is on, or -1.
+    // The queue row the loaded track is on, or -1. Looked up by its id in
+    // the queue's library, whichever side is shown (switchSide()).
     Q_INVOKABLE int currentQueueRow() const;
     bool hasNext() const { return playableRowFrom(currentQueueRow(), +1) >= 0; }
     bool hasPrevious() const { return playableRowFrom(currentQueueRow(), -1) >= 0; }
@@ -496,6 +503,7 @@ private:
     // Levels back to zero and the meter's memory gone: nothing is
     // playing, or something else is about to.
     void clearLevels();
+    int queueRowOf(const QString &sourceId) const;
     int playableRowFrom(int row, int step) const;
     void dropQueue();
     void loadQueueRow(int row);
@@ -527,6 +535,16 @@ private:
     QString m_currentFormat;
     QString m_currentSourceId;
     QString m_currentLibraryPath;
+    // The loaded audio's track in each library it was loaded or shown
+    // from, one a library, the one played first: what finds its row in a
+    // queue of any of them.
+    struct LibraryTrack
+    {
+        QString format;
+        QString libraryPath;
+        QString sourceId;
+    };
+    std::vector<LibraryTrack> m_loadedAs;
     QString m_title;
     QString m_artist;
     double m_bpm = 0.0;

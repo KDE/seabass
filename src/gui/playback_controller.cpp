@@ -710,6 +710,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     // any more (#226).
     dropExtractedAudioFile();
 
+    m_loadedAs = {{format, libraryPath, sourceId}};
     takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
     m_cueShiftMs = 0.0;
     m_beatShiftMs = 0.0;
@@ -778,7 +779,7 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
                                        const QString &filePath, const QString &title, const QString &artist,
                                        const QString &artworkPath, const QString &fallbackArtworkPath)
 {
-    m_hasTrack = true;   // currentQueueRow() asks for it
+    m_hasTrack = true;
     m_currentFormat = format;
     m_currentSourceId = sourceId;
     m_currentLibraryPath = libraryPath;
@@ -786,10 +787,13 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
     m_title = title;
     m_artist = artist;
     m_artworkPath = artworkPath;
+    // Only of a queue of this side's library: another's row has the other
+    // library's tempo and key.
+    const int row = format == m_queueFormat && libraryPath == m_queueLibraryPath ? queueRowOf(sourceId) : -1;
     m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
-        ? queueValue(currentQueueRow(), "fallbackArtworkPath").toString() : fallbackArtworkPath;
-    m_bpm = queueValue(currentQueueRow(), "bpm").toDouble();
-    m_musicKey = queueValue(currentQueueRow(), "key").toString();
+        ? queueValue(row, "fallbackArtworkPath").toString() : fallbackArtworkPath;
+    m_bpm = queueValue(row, "bpm").toDouble();
+    m_musicKey = queueValue(row, "key").toString();
     // A catalog names its artwork without checking it is on the stick
     // (that check is a stage of the catalog cache no page asks for just
     // to play a track). Settled here, once, with one stat: the player
@@ -892,6 +896,9 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     clearLoadedAnalysis();
     dropDetailWaveform();
     m_analysisPending = false;
+    if (loadedIdIn(format, libraryPath).isEmpty()) {
+        m_loadedAs.push_back({format, libraryPath, sourceId});
+    }
     takeTrackInfo(format, libraryPath, sourceId, filePath, title, artist, artworkPath, fallbackArtworkPath);
     placeOnTimeline(cues);
     emit loadedAnalysisChanged();
@@ -904,6 +911,16 @@ bool PlaybackController::switchSide(const QString &format, const QString &librar
     emit cuesChanged();
     emit queueChanged();
     return true;
+}
+
+QString PlaybackController::loadedIdIn(const QString &format, const QString &libraryPath) const
+{
+    for (const LibraryTrack &track : m_loadedAs) {
+        if (track.format == format && track.libraryPath == libraryPath) {
+            return track.sourceId;
+        }
+    }
+    return {};
 }
 
 void PlaybackController::readLoadedAnalysis()
@@ -975,6 +992,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_currentFormat = format;
     m_currentSourceId = QStringLiteral("recording:") + filePath;
     m_currentLibraryPath = libraryPath;
+    m_loadedAs = {{format, libraryPath, m_currentSourceId}};
     m_currentFilePath = filePath;
     m_title = title;
     m_artist = artist;
@@ -1120,6 +1138,7 @@ void PlaybackController::setCurrentTrackForTest(const QString &format, const QSt
     m_hasTrack = !sourceId.isEmpty();
     m_currentFormat = format;
     m_currentSourceId = sourceId;
+    m_loadedAs = {{format, m_currentLibraryPath, sourceId}};
     Q_EMIT trackChanged();
 }
 
@@ -1662,9 +1681,14 @@ QVariant PlaybackController::queueValue(int row, const QByteArray &role) const
 
 int PlaybackController::currentQueueRow() const
 {
-    // A queue set for another library than the loaded track's has an id
-    // like it only by coincidence.
-    if (!m_queue || !m_hasTrack || m_currentFormat != m_queueFormat || m_currentLibraryPath != m_queueLibraryPath) {
+    // By the id it has in the queue's own library: another library has an
+    // id like it only by coincidence.
+    return m_hasTrack ? queueRowOf(loadedIdIn(m_queueFormat, m_queueLibraryPath)) : -1;
+}
+
+int PlaybackController::queueRowOf(const QString &sourceId) const
+{
+    if (!m_queue || sourceId.isEmpty()) {
         return -1;
     }
     const int role = m_queue->roleNames().key("sourceId", -1);
@@ -1673,7 +1697,7 @@ int PlaybackController::currentQueueRow() const
     }
     const int rows = m_queue->rowCount();
     for (int row = 0; row < rows; ++row) {
-        if (m_queue->data(m_queue->index(row, 0), role).toString() == m_currentSourceId) {
+        if (m_queue->data(m_queue->index(row, 0), role).toString() == sourceId) {
             // A recording among a list's rows (Browse's Own Recordings) is
             // no row of the queue: nothing comes next after one.
             return queueValue(row, "recording").toBool() ? -1 : row;
@@ -1716,7 +1740,8 @@ void PlaybackController::loadQueueRow(int row)
     if (refusedByRestore(queueValue(row, "filePath").toString(), m_queueLibraryPath)) {
         return;
     }
-    const QString previousSourceId = m_currentSourceId;
+    // The row left, as the queue's library names it.
+    const QString previousSourceId = loadedIdIn(m_queueFormat, m_queueLibraryPath);
     load(m_queueFormat, m_queueLibraryPath, queueValue(row, "sourceId").toString(),
          queueValue(row, "filePath").toString(), queueValue(row, "title").toString(),
          queueValue(row, "artist").toString(), queueValue(row, "artworkPath").toString(),
@@ -1888,6 +1913,7 @@ void PlaybackController::stop()
     setDamagedInBackup(false);
     m_currentFormat.clear();
     m_currentSourceId.clear();
+    m_loadedAs.clear();
     m_currentFilePath.clear();
     dropExtractedAudioFile();
     clearLoadedAnalysis();

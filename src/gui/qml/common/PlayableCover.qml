@@ -57,12 +57,17 @@ Rectangle {
         DamagedAudioMarks.remarkFor(cover.playSource.format || "", cover.playSource.libraryPath || "",
                                     cover.trackFilePath))
 
+    // Also while the player shows another library's side of it (#397).
     readonly property bool isCurrentTrack: cover.playbackController !== null
         && cover.playbackController.hasTrack
         && (cover.playSource.format || "").length > 0
-        && cover.playbackController.currentFormat === cover.playSource.format
-        && cover.playbackController.currentSourceId === (cover.playSource.sourceId || "")
-        && cover.playbackController.currentLibraryPath === (cover.playSource.libraryPath || "")
+        && ((cover.playbackController.currentFormat === cover.playSource.format
+             && cover.playbackController.currentSourceId === (cover.playSource.sourceId || "")
+             && cover.playbackController.currentLibraryPath === (cover.playSource.libraryPath || ""))
+            || ((cover.playSource.sourceId || "").length > 0
+                && typeof cover.playbackController.loadedIdIn === "function"
+                && cover.playbackController.loadedIdIn(cover.playSource.format, cover.playSource.libraryPath || "")
+                    === cover.playSource.sourceId))
     // Its track is the one loaded, and it is playing or about to: the key
     // pauses.
     readonly property bool playingThis: cover.isCurrentTrack

@@ -469,11 +469,12 @@ Page {
 
                 readonly property bool isPlaying: root.playbackController !== null
                     && root.playbackController.hasTrack
-                    && root.playbackController.currentFormat === junkDelegate.format
-                    && root.playbackController.currentSourceId === (junkDelegate.track.sourceId || "")
-                    // Another library's copy of the track, under the same
-                    // id, is not this row's (as on the cover).
-                    && root.playbackController.currentLibraryPath === root.pathForFormat(junkDelegate.format)
+                    && (junkDelegate.track.sourceId || "").length > 0
+                    // Its id in this row's own library (as on the cover):
+                    // another library's track under the same id is not this
+                    // one, this one shown from its other side is (#397).
+                    && root.playbackController.loadedIdIn(junkDelegate.format, root.pathForFormat(junkDelegate.format))
+                        === junkDelegate.track.sourceId
                 readonly property string streamingSource: junkDelegate.track.streamingSource || ""
 
                 // The row's boxes, for TabListView's Tab and Shift+Tab
