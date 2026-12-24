@@ -746,7 +746,8 @@ int main(int argc, char **argv)
         infrastructure::backup::clearSaveInProgress(infrastructure::backup::backupDirForStickRoot(pathToUtf8(a.root)));
 
         QString atA = QStringLiteral("STICK-A");
-        const QString rootA = QString::fromStdString(pathToUtf8(a.root));
+        // As the session asks: with forward slashes, on Windows too.
+        const QString rootA = pathToQString(a.root);
         EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
             return EditSessionRegistry::ProbedIdentity{root == rootA ? atA : QStringLiteral("STICK-B"), true};
         });
