@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "domain/import_field_checks.hpp"
+#include "domain/junk_cue.hpp"
 #include "application/path_key.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "application/ports/analysis_writer.hpp"
@@ -1405,8 +1406,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
     }
 
-    // Only an Engine row takes them; rekordbox's come with its files.
-    if (moment && toEngine && domain::anyCueAtAGuess(stickSource->cues)) {
+    // Only an Engine row takes them, a stray cue in the first second left
+    // out; rekordbox's come with its files.
+    if (moment && toEngine && domain::anyCueAtAGuess(domain::withoutJunkCues(stickSource->cues))) {
         return leaveOut(QString::fromLatin1(CuesWithoutAPlace));
     }
     // Read again, a long comment is cut as it is when staged.
@@ -2016,6 +2018,18 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                              + (stickAnlz ? std::to_string(stickAnlz->anlzFiles.size()) + " analysis file(s)"
                                           : std::string("no analysis files"))
                              + (stickSource->engineTrackId >= 0 ? " and its Engine analysis" : ""));
+            // Known since the second read only: the overview could not say
+            // it (playlist_export_rules::engineCuesStayBehindWarning()).
+            if (toEngine && stickSource->engineCuesStayBehind && !m_stickSource->engineCuesStayBehind) {
+                const QString note =
+                    QStringLiteral("%1 was exported without the hot cues and loops that only Engine DJ has for it: the "
+                                   "sample rate of its file could not be read, so where they belong is not known. The cue "
+                                   "points of its other library went along. The stick it comes from still has Engine DJ's: "
+                                   "look there to set them again on this stick.")
+                        .arg(subject());
+                ctx.addSummaryNote(note);
+                ctx.log().record(std::string(Label) + ": " + note.toStdString());
+            }
         }
         ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "

@@ -342,6 +342,10 @@ struct StickTrackSource
     // of the other stick's Engine row where it has one (loops included),
     // else those of its rekordbox rows.
     std::vector<domain::CuePoint> cues;
+    // Its Engine row has cues the above are not, as they were read at a
+    // guessed sample rate: hot cues and loops only that row has stay
+    // behind (playlist_export_rules::engineCuesStayBehind(), #433).
+    bool engineCuesStayBehind = false;
     // The fields the other stick's libraries hold, over what the file's
     // tags say (its rows may have been edited since it was tagged).
     // Empty text and a tempo of 0: not known there, the tag's stays.

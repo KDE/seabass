@@ -149,7 +149,7 @@ struct PreparedPlaylistExport
     std::string refusal;
     // What the export goes ahead in spite of, in words for the person:
     // A's libraries holding other tracks in the playlist, part of B that
-    // could not be read.
+    // could not be read, Engine cues that stay behind.
     std::vector<std::string> warnings;
     std::vector<PlaylistExportRow> rows;
     int toCopy = 0;
@@ -284,6 +284,14 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
 // Not Engine's when they were placed at a guessed sample rate (#433), unless
 // no other library has any: the track then goes to no Engine library.
 std::vector<domain::CuePoint> cuesToTake(const domain::Track &track);
+
+// Whether those are another library's because Engine's were placed at a
+// guess: a hot cue or loop only Engine has does not go along. A stray cue
+// in the first second is none to miss.
+bool engineCuesStayBehind(const domain::Track &track);
+
+// What the overview says of the tracks (`titles`) that is so for.
+std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles);
 
 // The libraries `formats` names ("rekordbox", "onelibrary", "engine"),
 // each as the page names it, joined by ", ".

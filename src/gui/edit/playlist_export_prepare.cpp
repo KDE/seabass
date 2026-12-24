@@ -20,6 +20,7 @@
 #include "application/ports/track_tag_reader.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/cue_tolerance.hpp"
+#include "domain/junk_cue.hpp"
 #include "domain/playlist_choice.hpp"
 #include "domain/product_names.hpp"
 #include "domain/stick_track_matching.hpp"
@@ -411,6 +412,7 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
         }
     }
     source.cues = playlist_export_rules::cuesToTake(track);
+    source.engineCuesStayBehind = playlist_export_rules::engineCuesStayBehind(track);
     source.title = track.title;
     source.artist = track.artist;
     source.album = track.album;
@@ -503,6 +505,36 @@ std::vector<domain::CuePoint> cuesToTake(const domain::Track &track)
         guessed = row->cues;
     }
     return guessed;
+}
+
+bool engineCuesStayBehind(const domain::Track &track)
+{
+    const domain::CatalogRowRef *engine = rowIn(track, "engine");
+    return engine != nullptr && domain::anyCueAtAGuess(domain::withoutJunkCues(engine->cues))
+           && !domain::anyCueAtAGuess(cuesToTake(track));
+}
+
+std::string engineCuesStayBehindWarning(const std::vector<std::string> &titles)
+{
+    constexpr std::size_t Named = 10;
+    std::string names;
+    for (std::size_t i = 0; i < titles.size() && i < Named; ++i) {
+        names += (i == 0 ? "\"" : ", \"") + titles[i] + "\"";
+    }
+    if (titles.size() > Named) {
+        names += " and " + std::to_string(titles.size() - Named) + " more";
+    }
+    if (titles.size() == 1) {
+        return "Hot cues and loops that only Engine DJ has for " + names
+               + " stay behind: the sample rate of its file could not be read, so where they belong is not known. The cue "
+                 "points of its other library go along. To take Engine DJ's instead, load the track once on a player or in "
+                 "Engine DJ, then export the playlist again.";
+    }
+    return "Hot cues and loops that only Engine DJ has for " + std::to_string(titles.size())
+           + " tracks stay behind: the sample rate of their files could not be read, so where they belong is not known. The "
+             "cue points of their other library go along. To take Engine DJ's instead, load the tracks once on a player or "
+             "in Engine DJ, then export the playlist again. The tracks are: "
+           + names + ".";
 }
 
 Difference differenceOf(const domain::Track &a, const domain::Track &b)
@@ -1379,7 +1411,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         cancel.throwIfCancelled();
         const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine);
-        if (formats.count("engine") > 0 && domain::anyCueAtAGuess(from.cues)) {
+        if (formats.count("engine") > 0 && domain::anyCueAtAGuess(domain::withoutJunkCues(from.cues))) {
             notCopied[file] =
                 std::string(CuesWithoutAPlace) + ". Check that the file plays, then export the playlist again";
             continue;
@@ -1476,6 +1508,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
     };
     count();
+    if (formats.count("engine") > 0) {
+        std::vector<std::string> behind;
+        for (const Row &row : prepared.rows) {
+            const bool copying = row.status == Row::Status::Copy || (row.status == Row::Status::Unsure && row.choice == "copy");
+            if (const auto track = sourceTrackOf.find(row.sourceFile);
+                copying && track != sourceTrackOf.end() && playlist_export_rules::engineCuesStayBehind(*track->second)) {
+                behind.push_back(track->second->title);
+            }
+        }
+        if (!behind.empty()) {
+            prepared.warnings.push_back(playlist_export_rules::engineCuesStayBehindWarning(behind));
+        }
+    }
     if (prepared.openQuestions > 0 || !prepared.fits || !playlist) {
         return prepared;
     }

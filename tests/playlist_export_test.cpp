@@ -107,6 +107,7 @@
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "unlookable.hpp"
+#include <djinterop/djinterop.hpp>
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -2490,18 +2491,23 @@ int main(int argc, char **argv)
             }
         }
     }
-    // 32. Two tracks A's Engine library has too, in rows without a sample
+    // 32. Three tracks A's Engine library has too, in rows without a sample
     //     rate, beside files that tell none (#433): one with cues in
-    //     rekordbox as well, which go along, and one with none there, which
-    //     is left out and says why. The others are exported.
+    //     rekordbox as well, which go along, and Engine's that stay behind
+    //     are said; one with none there, which is left out and says why;
+    //     and one with a stray cue only, which goes along as any other.
     {
         bareAgain();
         const std::string onlyEngine = inOrder[2];
+        const std::string onlyStray = inOrder[3];
         const domain::Track cued = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
         const domain::Track uncued = *byPlace(readBack(a).rekordbox, a.root).at(key(onlyEngine)).front();
         require(!cued.cues.empty(), "32: rekordbox has cues of the first");
-        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(a.pioneer)).writeHotCues(uncued.sourceId, {});
-        for (const domain::Track &track : {cued, uncued}) {
+        const domain::Track stray = *byPlace(readBack(a).rekordbox, a.root).at(key(onlyStray)).front();
+        for (const domain::Track &track : {uncued, stray}) {
+            infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(a.pioneer)).writeHotCues(track.sourceId, {});
+        }
+        const auto rowInEngine = [&](const domain::Track &track, double positionMs) {
             infrastructure::engine::NewEngineTrack row;
             row.source.title = track.title;
             row.source.artist = track.artist;
@@ -2511,7 +2517,7 @@ int main(int argc, char **argv)
             domain::CuePoint cue;
             cue.kind = domain::CuePoint::Kind::Hot;
             cue.hotCueNumber = 5;
-            cue.positionMs = 33333.0;
+            cue.positionMs = positionMs;
             row.source.cues = {cue};
             row.sampleRateHz = 48000.0;
             row.realEngineLibraryPath = a.engineUtf8();
@@ -2519,15 +2525,31 @@ int main(int argc, char **argv)
             std::string error;
             require(infrastructure::engine::createEngineTrack(a.engineUtf8(), row, &cover, &error) > 0,
                     "32: a row in A's Engine library: " + error);
+        };
+        const auto tellsNoRate = [](const domain::Track &track) {
             std::ofstream(pathFromUtf8(track.filePath), std::ios::binary | std::ios::trunc)
                 << "tells no sample rate: " << track.filePath;
+        };
+        rowInEngine(cued, 33333.0);
+        rowInEngine(uncued, 33333.0);
+        // A stray cue is not written with a new row: it moves there after.
+        rowInEngine(stray, 33333.0);
+        {
+            auto row = djinterop::engine::load_database(a.engineUtf8()).tracks_by_relative_path("../" + onlyStray);
+            require(row.size() == 1, "32: the row that gets a stray cue");
+            auto pads = row.front().hot_cues();
+            pads.at(4)->sample_offset = 500.0 * 48.0;
+            row.front().set_hot_cues(pads);
+        }
+        for (const domain::Track &track : {cued, uncued, stray}) {
+            tellsNoRate(track);
         }
         LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
         const Libraries onA = readBack(a);
         require(byPlace(onA.rekordbox, a.root).at(key(onlyEngine)).front()->cues.empty()
                     && byPlace(onA.oneLibrary, a.root).at(key(onlyEngine)).front()->cues.empty(),
                 "32: neither rekordbox library has cues of the other");
-        for (const std::string &place : {first, onlyEngine}) {
+        for (const std::string &place : {first, onlyEngine, onlyStray}) {
             require(domain::anyCueAtAGuess(byPlace(onA.engine, a.root).at(key(place)).front()->cues),
                     "32: Engine's row has a cue placed at a guess");
         }
@@ -2541,16 +2563,48 @@ int main(int argc, char **argv)
             expect(!isOut || row.reason.find("the sample rate of its file could not be read") != std::string::npos,
                    "32: with the reason: " + row.reason);
         }
+        const auto behind = [](const std::string &text) { return text.find("only Engine DJ has for") != std::string::npos; };
+        const auto said = std::count_if(ready.warnings.begin(), ready.warnings.end(), behind);
+        expect(said == 1 && std::any_of(ready.warnings.begin(), ready.warnings.end(), [&](const std::string &text) {
+                   return behind(text) && text.find("\"" + cued.title + "\"") != std::string::npos;
+               }),
+               "32: one warning names the track whose Engine cues stay behind (" + std::to_string(said) + ")");
         const auto done = saveOnB(ready);
         expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "32: it saves: " + done.error.toStdString());
+        const auto notesBehind = [&behind](const auto &saved) {
+            std::vector<std::string> notes;
+            for (const QString &note : saved.notes) {
+                if (behind(note.toStdString())) {
+                    notes.push_back(note.toStdString());
+                }
+            }
+            return notes;
+        };
+        expect(notesBehind(done).empty(), "32: what the overview said is not said again");
         expectPlaylistOnB(playlist, without(onlyEngine), "32");
         expectAsOnA(first, "32");
         expect(!fs::exists(b.root / pathFromUtf8(onlyEngine)), "32: no file of the one left out");
+
+        // Engine's cues of the second come after the overview: Save reads
+        // A again, takes rekordbox's and says so.
+        bareAgain();
+        const domain::Track later = *byPlace(readBack(a).rekordbox, a.root).at(key(second)).front();
+        require(!later.cues.empty(), "32: rekordbox has cues of the second");
+        tellsNoRate(later);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        const PreparedPlaylistExport before = staged();
+        rowInEngine(later, 33333.0);
+        const auto after = saveOnB(before);
+        expect(after.error.isEmpty() && after.skippedIds.isEmpty(), "32: it saves after that: " + after.error.toStdString());
+        const auto notes = notesBehind(after);
+        expect(notes.size() == 1 && notes.front().find(later.title) != std::string::npos,
+               "32: Save names the one track whose Engine cues stayed behind since (" + std::to_string(notes.size()) + ")");
+        expectAsOnA(second, "32, after a second read");
     }
-    std::cout << "case 32 (Engine's cues at a guessed sample rate: rekordbox's instead, else left out) done\n";
+    std::cout << "case 32 (Engine's cues at a guessed sample rate: rekordbox's instead, else left out; both said) done\n";
 
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 31 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 32 failed\n";
         return 1;
     }
     return 0;

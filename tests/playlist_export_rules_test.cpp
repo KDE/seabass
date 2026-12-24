@@ -443,6 +443,22 @@ void cuesOfTheLibraryThatPlacesThem()
     require(takes({row("rekordbox", {}), row("engine", {cue(1, true)})}) == 1.0,
             "Engine's all the same where no library has another: the track is then left out");
     std::cout << "the cues taken are of a library that knows where they are OK\n";
+
+    const auto behind = [](const std::vector<seabass::domain::CatalogRowRef> &rows) {
+        seabass::domain::Track track;
+        track.catalogRows = rows;
+        return seabass::gui::playlist_export_rules::engineCuesStayBehind(track);
+    };
+    require(behind({row("rekordbox", {cue(2000)}), row("engine", {cue(3000, true)})}), "Engine's are passed over");
+    require(!behind({row("rekordbox", {cue(2000)}), row("engine", {cue(3000)})}), "Engine's go along");
+    require(!behind({row("rekordbox", {}), row("engine", {cue(3000, true)})}), "nothing goes along: the track is left out");
+    require(!behind({row("rekordbox", {cue(2000)}), row("engine", {cue(500, true)})}), "a stray cue is none to miss");
+    using seabass::gui::playlist_export_rules::engineCuesStayBehindWarning;
+    require(engineCuesStayBehindWarning({"One"}).find("for \"One\" stay behind") != std::string::npos, "one track by its title");
+    const std::string many = engineCuesStayBehindWarning(std::vector<std::string>(12, "T"));
+    require(many.find("for 12 tracks stay behind") != std::string::npos && many.find("\"T\" and 2 more.") != std::string::npos,
+            "many tracks in one warning");
+    std::cout << "Engine cues that stay behind are said OK\n";
 }
 
 }  // namespace
