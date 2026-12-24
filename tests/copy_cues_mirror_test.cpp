@@ -53,6 +53,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 // After sqlcipher_dyn.hpp, whose constants its macros would replace.
@@ -301,6 +302,7 @@ int main()
         const fs::path engineRoot = scratch / "Engine Library";
         fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
                  engineRoot, fs::copy_options::recursive);
+        seabass::testing::giveRowsASampleRate(engineRoot);
 
         DuplicatesCopyOp op;
         {
@@ -385,6 +387,7 @@ int main()
         const fs::path engineRoot = scratch / "Engine Library";
         fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
                  engineRoot, fs::copy_options::recursive);
+        seabass::testing::giveRowsASampleRate(engineRoot);
 
         DuplicatesCopyOp op;
         {
@@ -505,6 +508,7 @@ int main()
         const fs::path engineRoot = scratch / "Engine Library";
         fs::copy(seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
                  engineRoot, fs::copy_options::recursive);
+        seabass::testing::giveRowsASampleRate(engineRoot);
 
         DuplicatesCopyOp op;
         {

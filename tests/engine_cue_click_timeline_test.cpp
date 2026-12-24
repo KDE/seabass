@@ -34,6 +34,7 @@
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::engine;
@@ -107,6 +108,10 @@ const CuePoint *findHot(const std::vector<CuePoint> &cues, int pad, bool loop)
 double clickAndCheck(const std::string &caseName, const fs::path &fixture)
 {
     const Library lib = makeLibrary(caseName, fixture);
+    if (fixture.extension() == ".wav") {
+        // silence.wav is 8 kHz, and a cue goes by its file's rate (#433).
+        seabass::testing::writeFileAtRate(seabass::pathFromUtf8(lib.file), static_cast<std::uint32_t>(Rate));
+    }
     const Track before = readOne(lib);
 
     // What the pane draws an Engine row's cues by, and what it now takes

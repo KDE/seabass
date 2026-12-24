@@ -61,6 +61,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "engine_rates_fixture.hpp"  // after the headers that bring sqlcipher_dyn.hpp
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -333,6 +334,7 @@ int main(int argc, char **argv)
 
     const fs::path root = scratch / "stick";
     fs::copy(pathFromUtf8(argv[1]), root, fs::copy_options::recursive);
+    testing::giveRowsASampleRate(root / "Engine Library");  // no cues without a rate (#433)
     const auto tracks = tracksOf(root);
 
     // Three tracks with cues and a set each.
@@ -453,10 +455,16 @@ int main(int argc, char **argv)
           "3: Select All ticks the gap, never the other grid");
     const bool gapHasCues = model->proposals()[static_cast<std::size_t>(indexOf(gap))].cuesOffered;
     check(gapHasCues, "3: the lost track's cues are offered too");
+    // Engine's cues can be refused (#433), so they go before anything of the
+    // track lands; rekordbox's go into the files the analysis puts back.
+    const auto inOrder = [](const QStringList &ids) {
+        return ids.size() == 3 && ids[0].startsWith(QStringLiteral("metadata-restore:engine:"))
+            && RestoreProposalListModel::isAnalysisChange(ids[1])
+            && ids[2].startsWith(QStringLiteral("metadata-restore:rekordbox:"));
+    };
     const QStringList staged = model->stagedChanges(indexOf(gap));
-    check(staged.size() > 1 && RestoreProposalListModel::isAnalysisChange(staged.front())
-              && !RestoreProposalListModel::isAnalysisChange(staged.back()),
-          "3: the analysis goes ahead of the cues: " + staged.join(QStringLiteral(", ")).toStdString());
+    check(inOrder(staged), "3: Engine's cues, the analysis, rekordbox's cues: "
+                               + staged.join(QStringLiteral(", ")).toStdString());
 
     // 4.
     controller.setAnalysesChosen(false);
@@ -475,8 +483,8 @@ int main(int argc, char **argv)
     // fixture offers, tracks without analysis files among them.
     controller.unstage(model->rowOfSourceIndex(indexOf(gap)));
     controller.stage(model->rowOfSourceIndex(indexOf(gap)));
-    check(session->pendingCount() > 2 && RestoreProposalListModel::isAnalysisChange(model->stagedChanges(indexOf(gap)).front()),
-          "5: the cues ticked after the analysis still go after it");
+    check(session->pendingCount() > 2 && inOrder(model->stagedChanges(indexOf(gap))),
+          "5: rekordbox's cues ticked after the analysis still go after it");
     QString error;
     bool finished = false;
     QObject::connect(session, &gui::LibraryEditSession::saveFinished, &app, [&](const QVariantMap &summary) {

@@ -11,9 +11,10 @@
 # pads are really new in rekordbox and not cues the write merely kept.
 #
 #   cmake -DCLI=<seabass-cli> -DFIXTURE=<tests/fixtures/anonymized_library>
-#         -DSCRATCH=<dir> -P cli_sync_names_new_pads.cmake
+#         -DGIVE_RATES=<give_engine_rows_a_rate> -DSCRATCH=<dir>
+#         -P cli_sync_names_new_pads.cmake
 
-foreach(var CLI FIXTURE SCRATCH)
+foreach(var CLI FIXTURE SCRATCH GIVE_RATES)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "${var} not given")
     endif()
@@ -27,6 +28,11 @@ endif()
 
 file(REMOVE_RECURSE "${SCRATCH}")
 file(COPY "${FIXTURE}/" DESTINATION "${SCRATCH}")
+# No audio in the fixture: the rows need a sample rate to get cues (#433).
+execute_process(COMMAND "${GIVE_RATES}" "${SCRATCH}/engine" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "the Engine rows got no sample rates")
+endif()
 
 function(scan_track out)
     execute_process(COMMAND "${CLI}" scan --rekordbox "${SCRATCH}/rekordbox" --track "4f0b5d"

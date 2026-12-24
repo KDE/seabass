@@ -20,6 +20,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::engine;
@@ -39,6 +40,7 @@ std::vector<Track> makeFixtureTracks(const fs::path &root, int count)
         t.title = "Song " + std::to_string(i);
         t.artist = "Artist " + std::to_string(i);
         t.filePath = seabass::pathToUtf8(root / ("song" + std::to_string(i) + ".mp3"));
+        seabass::testing::writeFileAtRate(seabass::pathFromUtf8(t.filePath), 44100);  // no cues without a rate (#433)
         t.bpm = 120.0;
         t.durationSeconds = 200.0;
         tracks.push_back(t);
@@ -114,6 +116,7 @@ int main()
         // close), so this only ever showed up on Windows, which locks it.
         {
             LibdjinteropEngineCueWriter scratchWriter(seabass::pathToUtf8(scratchDir));
+            scratchWriter.setAudioRoot(seabass::pathToUtf8(wholeFileLibrary));
             for (const auto &t : readBack) {
                 int index = std::stoi(t.title.substr(std::string("Song ").size()));
                 scratchWriter.writeHotCues(t.sourceId, cuesFor(index));

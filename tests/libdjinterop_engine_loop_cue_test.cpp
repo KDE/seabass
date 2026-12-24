@@ -18,6 +18,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::engine;
@@ -90,6 +91,7 @@ int main()
         hotLoop.loopEndMs = 14000.0;
 
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(root));
+        seabass::testing::writeFileAtRate(root / "song.mp3", 44100);  // no cues without a rate (#433)
         writer.writeHotCues(track->sourceId, {hotCue, hotLoop});
 
         LibdjinteropEngineReader readerAfter(seabass::pathToUtf8(root));
@@ -126,6 +128,7 @@ int main()
         assert(track != nullptr);
 
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(root));
+        seabass::testing::writeFileAtRate(root / "song.mp3", 44100);  // no cues without a rate (#433)
         writer.writeHotCues(track->sourceId, {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "#ff0000", "drop"}});
 
         LibdjinteropEngineReader midReader(seabass::pathToUtf8(root));
@@ -176,6 +179,7 @@ int main()
         memoryLoop.loopEndMs = 7000.0;
 
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(root));
+        seabass::testing::writeFileAtRate(root / "song.mp3", 44100);  // no cues without a rate (#433)
         writer.writeHotCues(track->sourceId, {memoryLoop});
 
         LibdjinteropEngineReader readerAfter(seabass::pathToUtf8(root));
@@ -207,6 +211,7 @@ int main()
             cues.push_back(c);
         }
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(root));
+        seabass::testing::writeFileAtRate(root / "song.mp3", 44100);  // no cues without a rate (#433)
         writer.writeHotCues(track->sourceId, cues);
 
         LibdjinteropEngineReader readerAfter(seabass::pathToUtf8(root));

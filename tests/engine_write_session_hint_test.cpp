@@ -34,6 +34,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "engine_change_fixture.hpp"
+#include "engine_rates_fixture.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -121,6 +122,7 @@ bool cueLanded(const testing::EngineChangeStick &stick, const std::string &id)
 void run(const fs::path &fixture, const std::string &name, int cues, bool scratchExpected)
 {
     const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+    testing::giveRowsASampleRate(stick.engine);
     const auto rows = testing::sqlRows(stick.db, "SELECT id FROM Track ORDER BY id LIMIT " + std::to_string(cues) + ";");
     assert(static_cast<int>(rows.size()) == cues);
     infrastructure::AnalysisFileWriteReader writes;

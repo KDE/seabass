@@ -130,6 +130,7 @@ public:
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::engine;
@@ -149,6 +150,9 @@ Track makeTrack(std::string id, std::string title, std::string artist, std::stri
     t.title = std::move(title);
     t.artist = std::move(artist);
     t.filePath = std::move(filePath);
+    if (!t.filePath.empty()) {
+        seabass::testing::writeFileAtRate(seabass::pathFromUtf8(t.filePath), 44100);  // no cues without a rate (#433)
+    }
     t.bpm = bpm;
     t.key = std::move(key);
     t.durationSeconds = duration;

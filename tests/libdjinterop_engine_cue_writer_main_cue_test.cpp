@@ -72,6 +72,7 @@ djinterop::track makeTrack(djinterop::database &db)
     djinterop::track_snapshot snapshot;
     snapshot.title = "Subject";
     snapshot.relative_path = "subject.mp3";
+    snapshot.sample_rate = SampleRate;
     return db.create_track(snapshot);
 }
 

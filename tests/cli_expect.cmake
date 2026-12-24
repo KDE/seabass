@@ -23,6 +23,8 @@
 #   -DDAMAGE=<files under COPY_TO, separated by |: each is overwritten with
 #       bytes no reader can use, after the copy is made>: for a run whose
 #       read or write of that file must fail
+#   -DRATES=<an Engine library under COPY_TO> -DGIVE_RATES=<the program>:
+#       its rows without a sample rate get one, for a run that writes cues
 #   -DUNCHANGED_TREE=<directory: no file under it may appear, go or change>
 #   -DEXISTS=<glob patterns, separated by |: each must name at least one
 #       file afterwards>
@@ -58,6 +60,12 @@ if(DEFINED COPY_FROM AND NOT COPY_FROM STREQUAL "")
     foreach(file IN LISTS damage)
         file(WRITE "${COPY_TO}/${file}" "damaged for this test: no reader can use these bytes")
     endforeach()
+    if(NOT "${RATES}" STREQUAL "")
+        execute_process(COMMAND "${GIVE_RATES}" "${COPY_TO}/${RATES}" RESULT_VARIABLE rates)
+        if(NOT rates EQUAL 0)
+            message(FATAL_ERROR "cli_expect.cmake: ${COPY_TO}/${RATES} got no sample rates")
+        endif()
+    endif()
 endif()
 
 # Every file under the tree with its SHA-256, one "path=digest" each.

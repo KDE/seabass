@@ -82,6 +82,7 @@
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "read_stops.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -1525,6 +1526,7 @@ int main(int argc, char **argv)
     // 2.18 in Track.
     {
         const Copy copy = freshCopy("rekordbox-import-mark-cues");
+        testing::giveRowsASampleRate(copy.root);  // no cues without a rate (#433)
         const auto mark = [&](std::int64_t id) {
             return column(copy.mdb, "PerformanceData", "trackId", id, "thirdPartySourceId");
         };

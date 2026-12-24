@@ -103,6 +103,7 @@
 // meant to be buildable Qt-free) failed with "'seabass::testing' has
 // not been declared" at the first use. CI builds with the GUI on, so
 // nothing caught it.
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 #include "fixture_copy.hpp"
 
@@ -264,6 +265,8 @@ std::optional<DataSet> committedSetCopy(const fs::path &dir)
             std::cout << "could not copy " << pathToUtf8(dir / "engine") << ": " << ec.message() << "\n";
             return std::nullopt;
         }
+        // The committed sets have no audio to take a rate from.
+        seabass::testing::giveRowsASampleRate(target / "engine", true);
     }
     auto set = asDataSet(target);
     if (set) {
@@ -999,6 +1002,7 @@ void caseEngineStability(const DataSet &set, const fs::path &scratch, const Cata
 
     int attempted = 0;
     int refused = 0;
+    int withoutRate = 0;
     // Scoped so the writer's own SQLite connection is closed before
     // remove_all() below deletes the tree -- POSIX happily unlinks a file
     // still open elsewhere in the same process (frees it on last close),
@@ -1017,6 +1021,10 @@ void caseEngineStability(const DataSet &set, const fs::path &scratch, const Cata
             ++attempted;
             try {
                 writer.writeHotCues(track.sourceId, {cue});
+            } catch (const infrastructure::engine::UnknownEngineRateError &e) {
+                // Right for a row that holds none (#433), and for no other.
+                check(track.cueRateUnverified, std::string("a row that holds its sample rate: ") + e.what());
+                ++withoutRate;
             } catch (const std::exception &) {
                 ++refused;
             }
@@ -1026,7 +1034,8 @@ void caseEngineStability(const DataSet &set, const fs::path &scratch, const Cata
     // batch with it: everything after a refused track still has to land.
     check(attempted == std::min<int>(sampleSize, static_cast<int>(catalogs.engine.size())),
           "the whole batch was attempted despite refusals");
-    std::cout << "    " << refused << " of " << attempted << " write(s) refused\n";
+    std::cout << "    " << refused << " of " << attempted << " write(s) refused, " << withoutRate
+              << " more for want of a sample rate\n";
     // Recorded rather than asserted to be zero: 30 of 50 tracks refused
     // the rejected snapshot-based write path on a real stick, so a
     // library where this is nonzero is a property to track, not a bug.

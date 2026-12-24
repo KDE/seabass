@@ -34,6 +34,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::gui;
@@ -51,6 +52,7 @@ int main()
     assert(fs::is_directory(source / "Database2"));
     const fs::path engineRoot = scratch / "Engine Library";
     fs::copy(source, engineRoot, fs::copy_options::recursive);
+    seabass::testing::giveRowsASampleRate(engineRoot);
 
     // A track that already carries a hot cue -- so its positions are known
     // to round-trip -- and still has a free slot, so the merge adds

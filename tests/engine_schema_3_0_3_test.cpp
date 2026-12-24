@@ -38,6 +38,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -239,6 +240,7 @@ int main(int argc, char **argv)
         loop.positionMs = 2000.0;
         loop.isLoop = true;
         loop.loopEndMs = 4000.0;
+        seabass::testing::giveRowsASampleRate(newer);
         LibdjinteropEngineCueWriter writer(pathToUtf8(newer));
 
         writer.writeHotCues(written, {hot, loop});

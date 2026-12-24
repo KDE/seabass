@@ -43,6 +43,7 @@
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -185,6 +186,7 @@ int main()
     const fs::path root = seabass::testing::scratchRoot() / "seabass_cue_comment_trailing_nul_test";
     fs::remove_all(root);
     fs::create_directories(root / "Contents");
+    seabass::testing::writeFileAtRate(root / "Contents" / "song.mp3", 44100);  // no cues without a rate (#433)
 
     // 1. The ANLZ reader.
     std::vector<CuePoint> fromAnlz;

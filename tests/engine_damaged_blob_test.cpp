@@ -80,6 +80,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -557,6 +558,12 @@ void checkLibrary(const std::string &name, const fs::path &pristine, const fs::p
     // The cue writer: a hot cue at one second on every damaged row.
     infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(library));
     for (const Damaged &d : damaged) {
+        // A row without a sample rate it can use takes its file's (#433).
+        const fs::path audio =
+            library / pathFromUtf8(before.at(std::to_string(d.id)).filePath).lexically_relative(pristine);
+        if (!fs::exists(audio)) {
+            testing::writeFileAtRate(audio, 44100);
+        }
         const std::string what = name + ": a cue write on row " + std::to_string(d.id) + " (" + d.column + ", " + d.damage + ")";
         const std::string title = before.at(std::to_string(d.id)).title;
         std::string refused;

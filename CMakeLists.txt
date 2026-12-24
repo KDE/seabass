@@ -4023,19 +4023,30 @@ set(_cli_catalogs
     "${_cli_rekordbox}/rekordbox/export.pdb|${_cli_rekordbox}/rekordbox/exportLibrary.db|${_cli_rekordbox}/rekordbox/exportLibrary.db-wal|${_cli_rekordbox}/rekordbox/exportLibrary.db-shm|${_cli_engine}/Database2/m.db")
 set(_cli_rekordbox_counts "tracks:           1161\\n|tracks with cues: 222\\n|total cues:       317\\n")
 set(_cli_engine_counts "tracks:           1564\\n|tracks with cues: 125\\n|total cues:       219\\n")
+# The fixture has no audio files, so an Engine row no player analysed has no
+# sample rate and gets no cues (#433): a test about something else gives its
+# copy's rows one first.
+add_executable(give_engine_rows_a_rate tests/give_engine_rows_a_rate.cpp)
+target_include_directories(give_engine_rows_a_rate PRIVATE src tests)
+target_link_libraries(give_engine_rows_a_rate PRIVATE SQLite::SQLite3)
+
 function(seabass_cli_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 cli "" "EXIT;COPY_FROM;COPY_TO;UNCHANGED_TREE;DAMAGE" "ARGS;EXPECT;FORBID;COUNT;EXISTS")
+    cmake_parse_arguments(PARSE_ARGV 1 cli "" "EXIT;COPY_FROM;COPY_TO;UNCHANGED_TREE;DAMAGE;RATES" "ARGS;EXPECT;FORBID;COUNT;EXISTS")
     list(JOIN cli_ARGS "|" _args)
     list(JOIN cli_EXISTS "|" _exists)
     list(JOIN cli_EXPECT "|" _expect)
     list(JOIN cli_FORBID "|" _forbid)
     list(JOIN cli_COUNT "|" _count)
     list(JOIN cli_DAMAGE "|" _damage)
+    set(_give_rates "")
+    if(cli_RATES)
+        set(_give_rates $<TARGET_FILE:give_engine_rows_a_rate>)
+    endif()
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:seabass-cli>" "-DARGS=${_args}" "-DEXIT=${cli_EXIT}"
                 "-DEXPECT=${_expect}" "-DFORBID=${_forbid}" "-DUNCHANGED=${_cli_catalogs}" "-DCOUNT=${_count}"
                 "-DCOPY_FROM=${cli_COPY_FROM}" "-DCOPY_TO=${cli_COPY_TO}" "-DUNCHANGED_TREE=${cli_UNCHANGED_TREE}"
-                "-DDAMAGE=${_damage}"
+                "-DDAMAGE=${_damage}" "-DRATES=${cli_RATES}" "-DGIVE_RATES=${_give_rates}"
                 "-DEXISTS=${_exists}" -P ${CMAKE_SOURCE_DIR}/tests/cli_expect.cmake)
     # A bare flag with no PATH would look for a real stick.
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
@@ -4152,6 +4163,7 @@ set(_cli_sync_unread "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_sync_unread_cu
 seabass_cli_test(cli_sync_unread_cues EXIT 0
     COPY_FROM ${_cli_fixture} COPY_TO ${_cli_sync_unread}
     DAMAGE "rekordbox/USBANLZ/P022/00023806/ANLZ0000.EXT"
+    RATES engine
     ARGS sync --auto --rekordbox ${_cli_sync_unread}/rekordbox --engine ${_cli_sync_unread}/engine
     EXPECT "Would copy cues to OneLibrary for 1 track\\(s\\):\\n  \"efd3b8\\.mp3\": 1 hot\\n"
            "left alone, its cues could not be read: 70abd2 Track"
@@ -4166,6 +4178,7 @@ add_test(NAME cli_sync_names_new_pads
     COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:seabass-cli>"
             "-DFIXTURE=${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library"
             "-DSCRATCH=${CMAKE_BINARY_DIR}/test-scratch/cli_sync_names_new_pads"
+            "-DGIVE_RATES=$<TARGET_FILE:give_engine_rows_a_rate>"
             -P ${CMAKE_SOURCE_DIR}/tests/cli_sync_names_new_pads.cmake)
 set_tests_properties(cli_sync_names_new_pads PROPERTIES
     ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
@@ -6287,7 +6300,7 @@ endif()
     target_include_directories(merge_cues_change_test PRIVATE src)
     target_compile_definitions(merge_cues_change_test PRIVATE
         SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(merge_cues_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    target_link_libraries(merge_cues_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
     if(NOT WIN32)
         target_link_libraries(merge_cues_change_test PRIVATE ${CMAKE_DL_LIBS})
     endif()

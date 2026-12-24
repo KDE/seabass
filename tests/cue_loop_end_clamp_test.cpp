@@ -41,6 +41,7 @@
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -270,6 +271,7 @@ int main()
         normal.isLoop = true;
         normal.loopEndMs = 24000.0;
         engine::LibdjinteropEngineCueWriter writer(pathToUtf8(engineRoot));
+        seabass::testing::writeFileAtRate(engineRoot / "song.mp3", 44100);  // no cues without a rate (#433)
         writer.writeHotCues(sourceId, {turnedRound, normal});
 
         engine::LibdjinteropEngineReader readerAfter(pathToUtf8(engineRoot));

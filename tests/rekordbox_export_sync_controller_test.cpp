@@ -91,6 +91,7 @@
 #include "application/sync_analysis_policy.hpp"
 #include "gui/edit/save_context.hpp"
 #include "engine_change_fixture.hpp"
+#include "engine_rates_fixture.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -611,6 +612,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
 void testSmallSave(const fs::path &fixture)
 {
     const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_save");
+    testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
     const testing::DatabaseDump before = testing::dumpDatabase(stick.db);
     const auto informationBefore = testing::sqlRows(stick.db, "SELECT id, uuid, schemaVersionMajor, schemaVersionMinor, "
                                                               "schemaVersionPatch, currentPlayedIndiciator, "
@@ -2260,6 +2262,7 @@ void testEmptyAnswerWithARecord(const fs::path &fixture)
 void testDamagedEngineRow(const fs::path &fixture)
 {
     const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_damaged_row");
+    testing::giveRowsASampleRate(stick.engine);  // damaged and nothing else (#433)
     RekordboxExportSyncController controller;
     analyze(controller, stick);
     assert(controller.errorMessage().isEmpty() && !controller.hasBaseline());
@@ -2943,6 +2946,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
     // A skip is not counted.
     {
         const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_analysis_off_skip");
+        testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
         RekordboxExportSyncController controller;
         analyze(controller, stick);
         assert(controller.errorMessage().isEmpty());
@@ -2993,6 +2997,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
     // A save stopped after its first change.
     {
         const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_analysis_off_partial");
+        testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
         RekordboxExportSyncController controller;
         analyze(controller, stick);
         assert(controller.errorMessage().isEmpty());

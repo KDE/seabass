@@ -756,8 +756,13 @@ void refusedStaging()
     const QStringList staged = c.model->stagedChanges(c.indexOf(lost));
     check(c.model->isAnalysisStaged(c.indexOf(lost)) && c.model->isMetadataStaged(c.indexOf(lost)),
           "11: the earlier tick is kept, the new one added");
-    check(!staged.isEmpty() && RestoreProposalListModel::isAnalysisChange(staged.front()), "11: the analysis first");
-    // And an analysis ticked after the cues goes ahead of them.
+    // Engine's cues can be refused (#433), so they go before anything of the
+    // track lands; rekordbox's go into the files the analysis puts back.
+    check(staged.size() == 3 && staged[0].startsWith(QStringLiteral("metadata-restore:engine:"))
+              && RestoreProposalListModel::isAnalysisChange(staged[1])
+              && staged[2].startsWith(QStringLiteral("metadata-restore:rekordbox:")),
+          "11: Engine's cues, the analysis, rekordbox's cues: " + staged.join(QLatin1Char(' ')).toStdString());
+    // And an analysis ticked after the cues goes ahead of rekordbox's.
     c.controller->unstageAnalysis(c.rowOf(lost));
     c.controller->stage(c.rowOf(lost));
     c.controller->stageAnalysis(c.rowOf(lost));

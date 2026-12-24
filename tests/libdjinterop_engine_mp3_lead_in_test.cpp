@@ -44,6 +44,7 @@
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "engine_rates_fixture.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::engine;
@@ -346,6 +347,8 @@ int main(int argc, char **argv)
     // Case 3: a WAV is never moved.
     {
         const Library lib = makeLibrary("writer-wav", "silence.wav");
+        // silence.wav is 8 kHz, and a cue goes by its file's rate (#433).
+        seabass::testing::writeFileAtRate(seabass::pathFromUtf8(lib.file), 44100);
         const Track before = readOne(lib);
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(lib.root));
         writer.writeHotCues(before.sourceId, theCues());
@@ -717,8 +720,8 @@ int main(int argc, char **argv)
 
     // Case 16: a file that is not an MP3 takes its rate from the source
     // Create Engine Library is handed: silence.wav is 8 kHz, so a hot cue
-    // at 50 ms is sample 400, not 2205. A source that cannot say leaves
-    // today's 44.1 kHz.
+    // at 50 ms is sample 400, not 2205. When the source cannot say, the
+    // start of the file does (#433).
     {
         const CuePoint hot{CuePoint::Kind::Hot, 1, 50.0, "#ff0000", "early"};
         std::vector<std::string> asked;
@@ -733,8 +736,8 @@ int main(int argc, char **argv)
 
         const Library blind = makeLibrary("creator-wav-unknown", "silence.wav", {hot},
                                           [](const std::string &) { return std::optional<double>(); });
-        assert(closeTo(raw(blind, readOne(blind).sourceId).hotCue, 50.0 * 44.1, 1e-6));
-        std::cout << "case 16 (Create Engine Library: a WAV at the source's rate, else 44.1 kHz) OK\n";
+        assert(closeTo(raw(blind, readOne(blind).sourceId).hotCue, 400.0, 1e-6));
+        std::cout << "case 16 (Create Engine Library: a WAV at the source's rate, else at its header's) OK\n";
     }
 
     // Case 17: a row Engine's rekordbox import made and no player has
@@ -848,6 +851,7 @@ int main(int argc, char **argv)
     // loop, marked.
     {
         const FixtureCopy copy = fixtureCopy("marked-round-trip");
+        seabass::testing::giveRowsASampleRate(copy.lib.root);
         const std::int64_t id = 618;
         const std::string sourceId = std::to_string(id);
         assert(markOf(copy.mdb, id) == 1);
