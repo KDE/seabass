@@ -1376,7 +1376,7 @@ TestCase {
         compare(row(o.c, n1).state, "Beat grid left out, waveform replaces Engine's");
         compare(findChild(o.page, "leftAloneLabel").text,
                 "Beat grid left out for \"T73 N1 Click 48k 120\": Engine's cue points would be off its beats. "
-                + "Engine keeps its beat grid, and its cue points stay on the beat.");
+                + "Engine keeps its beat grid, and its cue points stay as they are.");
         showPlaylist(o.page, "T73 Folder/T73 New");
         tryVerify(() => trackDelegate(o.page, n1) !== null, 5000, "the row is on screen");
         if (screenshotDir) {
@@ -1814,9 +1814,9 @@ TestCase {
                 ++keptForCues;
             }
         }
-        // Ten of the 188 analysed have cue points their new grid would strand.
-        compare(analysed, 178);
-        compare(keptForCues, 10);
+        // Three of the 188 analysed have cue points their new grid would strand.
+        compare(analysed, 185);
+        compare(keptForCues, 3);
     }
 
     // While the page works through the tracks, its bar says what it does

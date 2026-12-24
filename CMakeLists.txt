@@ -4280,14 +4280,14 @@ seabass_cli_test(cli_copy_beatgrids_dry_run EXIT 0
     ARGS copy-beatgrids --dry-run --rekordbox ${_cli_bg_dry}/rekordbox --engine ${_cli_bg_dry}/engine
     EXPECT "rekordbox tracks:  1161\\n" "engine tracks:     1469 \\(95 streaming, left out\\)\\n"
            "matched tracks:    1161\\n" "rekordbox only:    0\\n"
-           "\\ncopy-beatgrids preview\\n  would be written: +178\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +10\\n  total: +1161\\n"
+           "\\ncopy-beatgrids preview\\n  would be written: +185\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +3\\n  total: +1161\\n"
            "--dry-run: no changes made."
     FORBID "backed up" "copy-beatgrids summary" "Copy rekordbox's beat grid to the" "\\n  written:" "left out by")
 set(_cli_bg_declined "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_copy_beatgrids_declined")
 seabass_cli_test(cli_copy_beatgrids_declined EXIT 0
     COPY_FROM ${_cli_fixture} COPY_TO ${_cli_bg_declined} UNCHANGED_TREE ${_cli_bg_declined}
     ARGS copy-beatgrids --rekordbox ${_cli_bg_declined}/rekordbox --engine ${_cli_bg_declined}/engine
-    EXPECT "\\n  would be written: +178\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +10\\n  total: +1161\\n"
+    EXPECT "\\n  would be written: +185\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +3\\n  total: +1161\\n"
            "skipped: no changes made."
     FORBID "backed up" "copy-beatgrids summary")
 # The CLI prints a path the platform's way (pathToUtf8), so the backup
@@ -4297,15 +4297,15 @@ seabass_cli_test(cli_copy_beatgrids_run EXIT 0
     COPY_FROM ${_cli_fixture} COPY_TO ${_cli_bg_copy}
     ARGS copy-beatgrids --auto --rekordbox ${_cli_bg_copy}/rekordbox --engine ${_cli_bg_copy}/engine
     EXPECT "matched tracks:    1161\\n"
-           "\\n  would be written: +178\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +10\\n  total: +1161\\n"
+           "\\n  would be written: +185\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +3\\n  total: +1161\\n"
            "backed up Engine to [^\\n]*.Seabass.backups.[0-9T]+-copy-beatgrids\\n"
-           "\\ncopy-beatgrids summary\\n  written: +178\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +10\\n  total: +1161\\n"
+           "\\ncopy-beatgrids summary\\n  written: +185\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +3\\n  total: +1161\\n"
     FORBID "already the same" "failed" "edited on Engine" "locked on Engine"
     EXISTS "${_cli_bg_copy}/Seabass/beat-grids.tsv" "${_cli_bg_copy}/Seabass/backups/*-copy-beatgrids/*")
 set_tests_properties(cli_copy_beatgrids_run PROPERTIES FIXTURES_SETUP cli_copy_beatgrids_copy)
 seabass_cli_test(cli_copy_beatgrids_again EXIT 0 UNCHANGED_TREE ${_cli_bg_copy}
     ARGS copy-beatgrids --auto --rekordbox ${_cli_bg_copy}/rekordbox --engine ${_cli_bg_copy}/engine
-    EXPECT "\\n  would be written: +0\\n  already the same: +178\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +10\\n  total: +1161\\n"
+    EXPECT "\\n  would be written: +0\\n  already the same: +185\\n  not analysed by the player yet: +973\\n  left out, cues off its beats: +3\\n  total: +1161\\n"
            "nothing would be written: no changes made."
     FORBID "backed up" "failed" "copy-beatgrids summary")
 set_tests_properties(cli_copy_beatgrids_again PROPERTIES FIXTURES_REQUIRED cli_copy_beatgrids_copy)
@@ -5705,7 +5705,7 @@ if(TARGET seabass_edit)
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
         endforeach()
         # copy-beatgrids over the stick of the grid-cues case: the grid under
-        # an Engine cue point stays and is named, the other four are written.
+        # an Engine cue point stays and is named, the others are written.
         set(_cli_gc "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_copy_beatgrids_cues")
         foreach(_gc_run "" "_waveforms")
             add_test(NAME cli_copy_beatgrids_cues${_gc_run}_stick COMMAND analysis_workflows_test
@@ -5714,12 +5714,10 @@ if(TARGET seabass_edit)
                 FIXTURES_SETUP cli_copy_beatgrids_cues${_gc_run}_stick
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SEABASS_IGNORE_REMOVABLE_MEDIA=1")
         endforeach()
-        # Two are left out: the planted cue, and the Engine-only loop the fixture
-        # has on beats-D-lame-48000.
         set(_gc_named "\\n    \"[^\\n]+\" \\(Engine id [0-9]+\\)\\n")
         seabass_cli_test(cli_copy_beatgrids_cues EXIT 0
             ARGS copy-beatgrids --auto --rekordbox ${_cli_gc}/PIONEER --engine "${_cli_gc}/Engine Library"
-            EXPECT "\\n  left out, cues off its beats: +2\\n"
+            EXPECT "\\n  left out, cues off its beats: +1\\n"
                    "Engine keeps its beat grid for:${_gc_named}"
             FORBID "failed" "cues not comparable")
         set_tests_properties(cli_copy_beatgrids_cues PROPERTIES
@@ -5732,7 +5730,7 @@ if(TARGET seabass_edit)
         seabass_cli_test(cli_copy_beatgrids_cues_waveforms EXIT 0
             ARGS copy-beatgrids --waveforms --dry-run --rekordbox ${_cli_gc}_waveforms/PIONEER
                  --engine "${_cli_gc}_waveforms/Engine Library"
-            EXPECT "\\n  left out, cues off its beats: +2\\n"
+            EXPECT "\\n  left out, cues off its beats: +1\\n"
                    "Engine keeps its beat grid for:${_gc_named}"
             FORBID "failed")
         set_tests_properties(cli_copy_beatgrids_cues_waveforms PROPERTIES

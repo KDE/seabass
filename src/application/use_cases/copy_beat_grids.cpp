@@ -159,6 +159,7 @@ void countGrid(BeatGridCopyResult &result, const BeatGridWriteResult &grid, cons
         break;
     case Outcome::CuesOffBeat:
         result.cuesOffBeat.push_back(item);
+        result.cueSyncHelps += grid.cueSyncHelps ? 1 : 0;
         break;
     case Outcome::CuesNotCompared:
         result.cuesNotCompared.push_back(item);
@@ -208,20 +209,23 @@ void countWaveform(WaveformCopyCounts &counts, AnalysisImportResult::Waveform wa
 
 }  // namespace
 
-std::optional<BeatGridWriteResult::Outcome> gridKeptForCues(EngineRowGridAndCues &row,
+std::optional<BeatGridWriteResult> gridKeptForCues(EngineRowGridAndCues &row,
                                                             const std::string &engineTrackId,
                                                             const std::vector<domain::CuePoint> &rekordboxCues,
                                                             const std::vector<domain::Beat> &rekordboxBeats)
 {
-    switch (gridOverRowsCues(row, engineTrackId, rekordboxCues, rekordboxBeats)) {
+    BeatGridWriteResult kept;
+    switch (gridOverRowsCues(row, engineTrackId, rekordboxCues, rekordboxBeats, std::nullopt, &kept.cueSyncHelps)) {
     case GridOverCues::GoesIn:
-        break;
+        return std::nullopt;
     case GridOverCues::OffTheBeat:
-        return BeatGridWriteResult::Outcome::CuesOffBeat;
+        kept.outcome = BeatGridWriteResult::Outcome::CuesOffBeat;
+        break;
     case GridOverCues::CannotTell:
-        return BeatGridWriteResult::Outcome::CuesNotCompared;
+        kept.outcome = BeatGridWriteResult::Outcome::CuesNotCompared;
+        break;
     }
-    return std::nullopt;
+    return kept;
 }
 
 AnalysisImportResult importAnalysisKeepingCuedGrid(AnalysisWriter &writer, const std::string &engineTrackId,
@@ -230,11 +234,11 @@ AnalysisImportResult importAnalysisKeepingCuedGrid(AnalysisWriter &writer, const
                                                    const AnalysisImportOptions &options)
 {
     const auto kept = [&]() { return gridKeptForCues(writer, engineTrackId, rekordboxCues, analysis.beats); };
-    const auto theRest = [&](BeatGridWriteResult::Outcome why) {
+    const auto theRest = [&](const BeatGridWriteResult &why) {
         AnalysisImportOptions rest = options;
         rest.grids = false;
         AnalysisImportResult result = writer.importAnalysis(engineTrackId, analysis, rest);
-        result.grid = {why};
+        result.grid = why;
         return result;
     };
     if (!options.grids) {
@@ -298,7 +302,7 @@ BeatGridCopyResult copyBeatGrids(const BeatGridCopyPlan &plan, const BeatGridSou
                     const BeatGridWriteResult asked = writer.writeBeatGrid(item.engineTrackId, beats, how);
                     if (asked.outcome == Outcome::Written) {
                         if (const auto why = kept()) {
-                            return BeatGridWriteResult{*why};
+                            return *why;
                         }
                     }
                     return asked;
@@ -307,7 +311,7 @@ BeatGridCopyResult copyBeatGrids(const BeatGridCopyPlan &plan, const BeatGridSou
                     BeatGridWriteOptions ask = how;
                     ask.previewOnly = true;
                     if (writer.writeBeatGrid(item.engineTrackId, beats, ask).outcome == Outcome::Written) {
-                        return BeatGridWriteResult{*why};
+                        return *why;
                     }
                 }
                 return writer.writeBeatGrid(item.engineTrackId, beats, how);

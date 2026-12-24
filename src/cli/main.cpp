@@ -3236,7 +3236,8 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         line("failed:", r.failed);
         line("not reached:", r.notReached);
         line("total:", r.total(), true);
-        const auto keptGrids = [](const std::vector<app::BeatGridCopyItem> &items, const std::string &why) {
+        const auto keptGrids = [](const std::vector<app::BeatGridCopyItem> &items, const std::string &why,
+                                  const std::string &next = {}) {
             if (items.empty()) {
                 return;
             }
@@ -3244,11 +3245,25 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
             for (const app::BeatGridCopyItem &item : items) {
                 message += "\n    \"" + item.title + "\" (Engine id " + item.engineTrackId + ")";
             }
+            if (!next.empty()) {
+                message += "\n" + next;
+            }
             Console::info("");
             Console::warn(message);
         };
+        std::string syncFirst;
+        if (r.cueSyncHelps > 0) {
+            if (r.cueSyncHelps < static_cast<int>(r.cuesOffBeat.size())) {
+                syncFirst = "For " + std::to_string(r.cueSyncHelps) + " of them, if";
+            } else {
+                syncFirst = "If";
+            }
+            syncFirst += " rekordbox's cue points are the right ones, sync the cue points first, then copy the beat "
+                         "grid again.";
+        }
         keptGrids(r.cuesOffBeat,
-                  "Beat grid left out, as Engine's cue points would be off its beats. Engine keeps its beat grid for:");
+                  "Beat grid left out, as Engine's cue points would be off its beats. Engine keeps its beat grid for:",
+                  syncFirst);
         keptGrids(r.cuesNotCompared,
                   "Beat grid left out, as it could not be compared with Engine's at its cue points. Engine keeps its "
                   "beat grid for:");

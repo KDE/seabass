@@ -463,9 +463,18 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         }
         // rekordbox's cues go over Engine's in this save, and they belong to
         // rekordbox's grid. None of Engine's own is left beside them.
+        // The main cue the player set by itself is no one's to keep on a beat.
+        std::optional<double> untouched = writer.untouchedMainCueMs(pair.engine.sourceId);
+        if (untouched) {
+            *untouched += pair.engine.cueTimelineShiftMs;
+        }
+        const auto stranded = [&](const std::vector<domain::CuePoint> &cues) {
+            return application::gridOverCues(application::withoutMainCueAt(cues, untouched), engineBeats, newBeats)
+                != application::GridOverCues::GoesIn;
+        };
         if (const auto after = cuesAfterRow.find(pair.pathKey); !mustAsk && after != cuesAfterRow.end()
             && domain::unreadAmong({&pair.rekordbox}) == nullptr && !domain::rekordboxCuesUnread(pair.rekordbox)
-            && application::cuesOfEnginesGrid(after->second, pair.rekordbox.cues, engineBeats, newBeats).empty()) {
+            && !stranded(after->second)) {
             over.onlyWithCueRow = true;
             return settledUnlessAsked();
         }
@@ -475,6 +484,9 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             return replacedText + " Seabass could not read that beat grid, so it cannot tell whether they are on "
                                   "rekordbox's beats.";
         case GridAtCues::TooDifferent:
+            if (!stranded(pair.engine.cues)) {
+                return settledUnlessAsked();
+            }
             return replacedText + " The two beat grids differ too much to tell which beat a cue point was on: with "
                                   "rekordbox's, Engine's cue points stay where they are and may be off the beat.";
         case GridAtCues::Same:
@@ -484,6 +496,10 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
         }
         const application::CueGridPlan plan = application::planCueGridMoves(pair.engine.cues, engineBeats, newBeats);
         const auto keys = rowKeys.find(id);
+        // Nothing to move with the grid, and nothing it takes off a beat.
+        if (plan.verdict != application::CueGridPlan::Verdict::Moves && !stranded(pair.engine.cues)) {
+            return settledUnlessAsked();
+        }
         if (mustAsk || plan.verdict != application::CueGridPlan::Verdict::Moves || cueRows.count(pair.pathKey)
             || keys == rowKeys.end()) {
             return replacedText + cuesStay;

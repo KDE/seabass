@@ -53,6 +53,8 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "application/use_cases/carry_cues_to_new_grid.hpp"
@@ -601,6 +603,7 @@ int main()
     //     cues a save leaves on Engine are not rekordbox's (#414).
     {
         using application::GridOverCues;
+        using application::cueSyncLetsGridIn;
         using application::gridOverCues;
         using domain::CuePoint;
         const std::vector<double> old = grid(1100.0, 500.0, 40);
@@ -610,39 +613,81 @@ int main()
             tail[i] += 200.0;  // beats 20 on, from 11100
         }
         tail.resize(24);  // most beats as they were
-        assert(gridOverCues({hot(1, 2100.0), loop(5100.0, 7100.0)}, {}, old, tail) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 11100.0)}, {}, old, tail) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({loop(5100.0, 11100.0)}, {}, old, tail) == GridOverCues::OffTheBeat);  // its end alone
-        assert(gridOverCues({}, {}, old, later) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 300.0)}, {}, old, later) == GridOverCues::GoesIn);  // a stray press
-        assert(gridOverCues({hot(1, 2100.0)}, {}, old, later) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({hot(1, 2250.0)}, {}, old, later) == GridOverCues::OffTheBeat);  // on no beat, between two that move
-        assert(gridOverCues({hot(1, 2250.0)}, {}, old, grid(1300.0, 500.0, 40)) == GridOverCues::CannotTell);
-        assert(gridOverCues({hot(1, 2100.0)}, {}, {}, old) == GridOverCues::CannotTell);
-        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, {}, old) == GridOverCues::CannotTell);
+        assert(gridOverCues({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, tail) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 11100.0)}, old, tail) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({loop(5100.0, 11100.0)}, old, tail) == GridOverCues::OffTheBeat);  // its end alone
+        assert(gridOverCues({}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2100.0)}, old, later) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2100.0)}, old, {}) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2100.0)}, {}, old) == GridOverCues::CannotTell);
+        assert(gridOverCues({}, {}, old) == GridOverCues::GoesIn);
 
-        // Both have the cue. Nearer to rekordbox's beat it is no reason;
-        // nearer to Engine's it is, however it came to rekordbox.
-        assert(gridOverCues({hot(1, 2112.0)}, {hot(1, 2112.0)}, old, later) == GridOverCues::OffTheBeat);  // no quantize
-        assert(gridOverCues({hot(1, 2147.4)}, {hot(1, 2147.4)}, old, later) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({hot(1, 2147.6)}, {hot(1, 2147.6)}, old, later) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, {}) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({hot(1, 2200.0)}, {hot(1, 2200.0)}, old, later) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 2250.0)}, {hot(1, 2250.0)}, old, later) == GridOverCues::GoesIn);
-        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, later) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({loop(2250.0, 4100.0)}, {loop(2250.0, 4100.0)}, old, later) == GridOverCues::OffTheBeat);
-        assert(gridOverCues({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, grid(1103.0, 500.0, 40)) == GridOverCues::GoesIn);
+        // Only a cue on a beat of Engine's grid loses something: one that is
+        // off it already, on either side of the move, is no reason.
+        assert(gridOverCues({hot(1, 2250.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2112.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({loop(2250.0, 2850.0)}, old, later) == GridOverCues::GoesIn);
+        assert(gridOverCues({loop(2250.0, 4100.0)}, old, later) == GridOverCues::OffTheBeat);  // its end is on one
 
-        const auto left = [&](const std::vector<CuePoint> &after, const std::vector<CuePoint> &rekordbox) {
-            return application::cuesOfEnginesGrid(after, rekordbox, old, old).size();
+        // Off the beat is more than 5 ms, as elsewhere.
+        assert(gridOverCues({hot(1, 2100.0)}, old, grid(1105.0, 500.0, 40)) == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 2100.0)}, old, grid(1106.0, 500.0, 40)) == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 2104.0)}, old, grid(1097.0, 500.0, 40)) == GridOverCues::OffTheBeat);
+
+        // The first second counts; at or before 0 is no place anyone chose.
+        assert(gridOverCues({hot(1, 600.0)}, grid(100.0, 500.0, 40), grid(200.0, 500.0, 40))
+               == GridOverCues::OffTheBeat);
+        assert(gridOverCues({hot(1, 0.0), memory(-500.0)}, grid(0.0, 500.0, 40), grid(100.0, 500.0, 40))
+               == GridOverCues::GoesIn);
+        assert(gridOverCues({hot(1, 0.0)}, {}, later) == GridOverCues::GoesIn);
+
+        // Whether syncing rekordbox's cue points first would let the grid in:
+        // only where each cue in the way is a pad it replaces with one on a
+        // beat that stays.
+        assert(cueSyncLetsGridIn({hot(1, 2100.0)}, {hot(1, 2200.0)}, old, later));
+        assert(!cueSyncLetsGridIn({hot(1, 2100.0)}, {hot(1, 2100.0)}, old, later));  // the same cue there
+        assert(!cueSyncLetsGridIn({hot(1, 2100.0)}, {hot(2, 2200.0)}, old, later));
+        assert(!cueSyncLetsGridIn({hot(1, 2100.0)}, {memory(2200.0)}, old, later));
+        assert(!cueSyncLetsGridIn({memory(2100.0)}, {memory(2200.0)}, old, later));
+        assert(!cueSyncLetsGridIn({hot(4, 2100.0)}, {loop(2200.0, 4200.0)}, old, later));
+        assert(!cueSyncLetsGridIn({hot(1, 2100.0), hot(2, 3100.0)}, {hot(1, 2200.0)}, old, later));
+
+        // A row of its own: what it holds decides, and why it could not be
+        // compared is logged.
+        struct Row : application::EngineRowGridAndCues
+        {
+            application::EngineGridAndCues row;
+            application::EngineGridAndCues gridAndCuesOf(const std::string &) override
+            {
+                return row;
+            }
         };
-        assert(left({hot(1, 2100.0), hot(2, 3100.4)}, {hot(1, 2100.0), memory(3100.0)}) == 0);  // on a pad in Engine
-        assert(left({hot(1, 2100.0), hot(2, 3103.0)}, {hot(1, 2100.0), memory(3100.0)}) == 1);
-        assert(left({loop(5100.0, 7100.0)}, {loop(5100.0, 7100.0)}) == 0);
-        assert(left({loop(5100.0, 7100.0)}, {loop(5100.0, 7600.0)}) == 1);
-        assert(left({loop(5100.0, 7100.0)}, {hot(1, 5100.0)}) == 1);
-        assert(left({hot(1, 5100.0)}, {loop(5100.0, 7100.0)}) == 1);
-        assert(left({memory(300.0)}, {}) == 0);
+        std::vector<domain::Beat> beats;
+        for (const double at : later) {
+            beats.push_back({at, 1});
+        }
+        std::ostringstream log;
+        std::streambuf *const cerrWas = std::cerr.rdbuf(log.rdbuf());
+        Row row;
+        row.row.cues = std::vector<CuePoint>{hot(1, 2100.0)};
+        bool helps = false;
+        const auto over = [&] {
+            return application::gridOverRowsCues(row, "7", {hot(1, 2200.0)}, beats, std::nullopt, &helps);
+        };
+        assert(over() == GridOverCues::GoesIn);  // no grid: nothing was set against one
+        row.row.hasGrid = true;
+        row.row.beatsMs = old;
+        assert(over() == GridOverCues::OffTheBeat && helps);
+        assert(log.str().empty());
+        row.row.beatsMs.clear();
+        assert(over() == GridOverCues::CannotTell);
+        row.row.cues.reset();
+        assert(over() == GridOverCues::CannotTell);
+        std::cerr.rdbuf(cerrWas);
+        assert(log.str().find("id=7: rekordbox's beat grid could not be compared at its cue points: Engine's beat grid "
+                              "cannot be read")
+               != std::string::npos);
+        assert(log.str().find("its cue points cannot be read") != std::string::npos);
 
         // The player's own main cue, and only that.
         const std::vector<CuePoint> mixed{memory(1224.0), hot(1, 1224.0), memory(2100.0)};

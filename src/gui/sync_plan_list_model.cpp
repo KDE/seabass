@@ -436,7 +436,7 @@ QString SyncPlanListModel::analysisText(const SyncRowAnalysis &analysis)
         ? QStringLiteral("Beat grid left out: it could not be compared with Engine's at its cue points. Engine keeps its "
                          "beat grid, and its cue points stay as they are on it")
         : QStringLiteral("Beat grid left out: Engine's cue points would be off its beats. Engine keeps its beat grid, and "
-                         "its cue points stay on the beat");
+                         "its cue points stay as they are");
     if (!analysis.any()) {
         return leftOut;
     }

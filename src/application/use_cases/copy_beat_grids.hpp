@@ -158,6 +158,9 @@ struct BeatGridCopyResult
     // and CuesNotCompared): the tracks, to name them.
     std::vector<BeatGridCopyItem> cuesOffBeat;
     std::vector<BeatGridCopyItem> cuesNotCompared;
+    // Of cuesOffBeat, how many copying the cue points first would let in
+    // (BeatGridWriteResult::cueSyncHelps).
+    int cueSyncHelps = 0;
     int failed = 0;
     // Not reached: the run was cancelled first.
     int notReached = 0;
@@ -198,7 +201,7 @@ using BeatGridFileFactsSource = std::function<BeatGridFileFacts(const BeatGridCo
 // rekordbox's grid would strand cue points set against Engine's (#430):
 // why Engine keeps its grid, or nothing. An untouched default main cue
 // does not count, and a row with no grid has nothing to keep.
-std::optional<BeatGridWriteResult::Outcome> gridKeptForCues(EngineRowGridAndCues &row,
+std::optional<BeatGridWriteResult> gridKeptForCues(EngineRowGridAndCues &row,
                                                             const std::string &engineTrackId,
                                                             const std::vector<domain::CuePoint> &rekordboxCues,
                                                             const std::vector<domain::Beat> &rekordboxBeats);

@@ -71,6 +71,8 @@ public:
         bool gridLeftOut = false;
         // The same, for want of knowing: the two could not be compared.
         bool gridNotCompared = false;
+        // Left out, and syncing the cue points first would let it in.
+        bool cueSyncHelps = false;
         QString title;
         // Engine's cues that moved with rekordbox's grid (#236).
         int cuesMoved = 0;
@@ -136,8 +138,9 @@ QString analysisSummaryNote(const AnalysisNoteCounts &counts);
 
 // What Copy Beat Grids says of the grids it leaves out for Engine's cue
 // points (#430), before and after a save: the tracks by title, and that
-// Engine keeps its grid. Empty with none.
-QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notCompared);
+// Engine keeps its grid. Empty with none. cueSyncHelps: how many of offBeat
+// syncing the cue points first would let in, which it then says.
+QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notCompared, int cueSyncHelps);
 
 // Beat Grids & Waveforms, one Engine row: rekordbox's analysis (its beat
 // grid, its waveform, and for a row the player has not analysed, all it
@@ -222,7 +225,7 @@ public:
     // The preview left rekordbox's grid out for Engine's cue points
     // (CuesOffBeat or CuesNotCompared, #430): the save writes no grid
     // either, and says so.
-    void setGridKeptAtPreview(application::BeatGridWriteResult::Outcome why) { m_gridKept = why; }
+    void setGridKeptAtPreview(const application::BeatGridWriteResult &kept) { m_gridKept = kept; }
 
     // The track and the batch's tally: a page opened again takes its own
     // staged rest back by them (BeatGridsController::takeBackOwnRest()).
@@ -255,7 +258,7 @@ private:
     bool m_declaresFiles = true;
     std::shared_ptr<AnalysisSaveTally> m_tally;
     std::vector<std::pair<std::string, std::string>> m_ledgerRiders;
-    std::optional<application::BeatGridWriteResult::Outcome> m_gridKept;
+    std::optional<application::BeatGridWriteResult> m_gridKept;
 };
 
 // Sync after Rekordbox Export with "Copy beat grids/waveforms from

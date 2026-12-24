@@ -313,6 +313,9 @@ public:
     // record. Empty when the row has no grid set or its beat data cannot be
     // read. Throws when there is no such row.
     std::string gridFingerprintOf(const std::string &trackSourceId);
+    // Whether the row plays a grid at all: the one the player plays, of two
+    // markers or more, set on the player or its own analysis.
+    bool playsGrid(const std::string &trackSourceId);
 
     application::EngineGridAndCues gridAndCuesOf(const std::string &trackSourceId) override;
 

@@ -2728,10 +2728,23 @@ std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &tr
     return engineGridFingerprint(readRowNow(track->id(), false).columns);
 }
 
+bool LibdjinteropEngineCueWriter::playsGrid(const std::string &trackSourceId)
+{
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
+    if (!m_tables) {
+        return false;  // a schema whose analysis columns this writer does not know
+    }
+    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(readRowNow(track->id(), false).columns.beatData);
+    return existing && !emptyGrid(*existing);
+}
+
 application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const std::string &trackSourceId)
 {
     application::EngineGridAndCues row;
-    row.hasGrid = !gridFingerprintOf(trackSourceId).empty();
+    row.hasGrid = playsGrid(trackSourceId);
     if (!row.hasGrid) {
         return row;
     }

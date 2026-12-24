@@ -279,13 +279,16 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         std::optional<double> ms = writer.untouchedMainCueMs(engineRow.sourceId);
         return ms ? std::optional<double>(*ms + engineRow.cueTimelineShiftMs) : ms;
     };
-    const auto gridOverCuesOf = [&](const domain::Track &engineRow, const domain::Track &rekordboxRow,
-                                    const application::RekordboxAnalysis &analysis) {
-        if (writer.gridFingerprintOf(engineRow.sourceId).empty()) {
+    const auto gridOverCuesOf = [&](const domain::Track &engineRow, const application::RekordboxAnalysis &analysis) {
+        if (!writer.playsGrid(engineRow.sourceId)) {
             return application::GridOverCues::GoesIn;
         }
-        if (domain::unreadAmong({&engineRow}) != nullptr || engineRow.cueRateUnverified) {
+        const auto cannotTell = [&](const std::string &why) {
+            application::logGridNotCompared(engineRow.sourceId, why);
             return application::GridOverCues::CannotTell;
+        };
+        if (domain::unreadAmong({&engineRow}) != nullptr || engineRow.cueRateUnverified) {
+            return cannotTell("its cue points cannot be read whole");
         }
         const auto row = leftByRow.find(engineRow.sourceId);
         const std::vector<domain::CuePoint> cues =
@@ -301,7 +304,8 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         for (const domain::Beat &beat : analysis.beats) {
             newBeats.push_back(beat.timeMs);
         }
-        return application::gridOverCues(cues, rekordboxRow.cues, engineBeats, newBeats);
+        const application::GridOverCues over = application::gridOverCues(cues, engineBeats, newBeats);
+        return over == application::GridOverCues::CannotTell ? cannotTell("Engine's beat grid cannot be read") : over;
     };
     for (size_t i = 0; i < plan.items.size(); ++i) {
         if (cancel.cancelled()) {
@@ -319,7 +323,7 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
                 application::AnalysisItemOutcome outcome =
                     application::importAnalysisItem(item, analysis, writer, ledger, options, facts);
                 const auto overCues = outcome.result.grid.outcome == Outcome::Written
-                    ? gridOverCuesOf(*engine->second, *rekordbox->second, analysis)
+                    ? gridOverCuesOf(*engine->second, analysis)
                     : application::GridOverCues::GoesIn;
                 const bool leftOut = overCues != application::GridOverCues::GoesIn;
                 const bool notCompared = overCues == application::GridOverCues::CannotTell;
@@ -1215,7 +1219,7 @@ QString SyncController::analysisUncheckedText() const
     };
     leftOut(m_gridsLeftOut,
             QStringLiteral(": Engine's cue points would be off its beats. Engine keeps its beat grid, and its cue points stay "
-                           "on the beat."));
+                           "as they are."));
     leftOut(m_gridsNotCompared,
             QStringLiteral(": it could not be compared with Engine's at its cue points. Engine keeps its beat grid, and its "
                            "cue points stay as they are on it."));

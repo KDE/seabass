@@ -555,6 +555,7 @@ AnalysisSaveTally::Row analysisTallyRowOf(const application::AnalysisImportResul
     row.differs = result.grid.outcome == Outcome::DiffersFromEngine || result.waveform == Waveform::DiffersFromEngine;
     row.gridNotCompared = result.grid.outcome == Outcome::CuesNotCompared;
     row.gridLeftOut = result.grid.outcome == Outcome::CuesOffBeat || row.gridNotCompared;
+    row.cueSyncHelps = result.grid.cueSyncHelps;
     // One track, one bucket: a row the player has not analysed whose grid
     // is locked is left alone for the lock (the DJ's word), not counted
     // again as left for the player.
@@ -741,14 +742,16 @@ void CopyAnalysisChange::beforeSave(SaveContext &ctx)
     ctx.onAfterCommit([&ctx, tally = m_tally](const SaveContext::AfterCommit &after) {
         QStringList offBeat;
         QStringList notCompared;
+        int cueSyncHelps = 0;
         for (const QString &changeId : after.appliedIds) {
             if (const auto row = tally->rowFor(changeId)) {
                 if (row->gridLeftOut) {
                     (row->gridNotCompared ? notCompared : offBeat) << row->title;
+                    cueSyncHelps += row->cueSyncHelps ? 1 : 0;
                 }
             }
         }
-        const QString note = gridsKeptForCuesText(offBeat, notCompared);
+        const QString note = gridsKeptForCuesText(offBeat, notCompared, cueSyncHelps);
         if (!note.isEmpty()) {
             ctx.addSummaryNote(note);
             ctx.log().record("beat grids: " + note.toStdString());
@@ -843,7 +846,7 @@ ChangeOutcome CopyAnalysisChange::apply(SaveContext &ctx)
     application::AnalysisImportResult result = application::importAnalysisKeepingCuedGrid(
         writer, m_item.engineTrackId, analysis, m_item.cues, options);
     if (m_gridKept) {
-        result.grid = {*m_gridKept};
+        result.grid = *m_gridKept;
     }
     return landImport(ctx, session, id(), m_item, m_stickRoot, result, m_tally.get());
 }
@@ -1300,7 +1303,7 @@ QString counted(int n, const QString &one, const QString &many)
 
 }  // namespace
 
-QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notCompared)
+QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notCompared, int cueSyncHelps)
 {
     // Quoted, as Sync's line names them (#414).
     const auto named = [](const QStringList &titles) {
@@ -1314,10 +1317,24 @@ QString gridsKeptForCuesText(const QStringList &offBeat, const QStringList &notC
     if (!offBeat.isEmpty()) {
         sentences << (offBeat.size() == 1
                           ? QStringLiteral("Beat grid left out for %1: Engine's cue points would be off its beats. "
-                                           "Engine keeps its beat grid, and its cue points stay on the beat.")
+                                           "Engine keeps its beat grid, and its cue points stay as they are.")
                           : QStringLiteral("Beat grids left out for %1: Engine's cue points would be off their beats. "
-                                           "Engine keeps its beat grids, and its cue points stay on the beat."))
+                                           "Engine keeps its beat grids, and its cue points stay as they are."))
                          .arg(named(offBeat));
+    }
+    if (cueSyncHelps > 0) {
+        if (offBeat.size() == 1) {
+            sentences << QStringLiteral(
+                "If rekordbox's cue points are the right ones, sync the cue points first, then copy the beat grid again.");
+        } else if (cueSyncHelps == offBeat.size()) {
+            sentences << QStringLiteral(
+                "If rekordbox's cue points are the right ones, sync the cue points first, then copy the beat grids again.");
+        } else {
+            sentences << QStringLiteral(
+                             "For %1 of them, if rekordbox's cue points are the right ones, sync the cue points first, "
+                             "then copy the beat grid again.")
+                             .arg(cueSyncHelps);
+        }
     }
     if (!notCompared.isEmpty()) {
         sentences << (notCompared.size() == 1

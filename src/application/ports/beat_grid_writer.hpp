@@ -99,13 +99,17 @@ struct BeatGridWriteResult
     // AnalysisImportResult::analysedNothingStored): not filled with a grid
     // alone, RowNotAnalysed.
     bool analysedNothingStored = false;
+    // With CuesOffBeat: copying rekordbox's cue points first would let
+    // the grid in (cueSyncLetsGridIn()).
+    bool cueSyncHelps = false;
 };
 
 // What a new grid would go over in a row: the grid it plays and the cue
 // points set against it, all on rekordbox's timeline.
 struct EngineGridAndCues
 {
-    // Off: the row plays no grid, so no cue point was set against one.
+    // Off: the row plays no grid (fewer than two markers), so no cue point
+    // was set against one.
     bool hasGrid = false;
     // Nothing when they cannot be read. Where neither the row nor its file
     // gives a sample rate to place them by, gridAndCuesOf() throws.

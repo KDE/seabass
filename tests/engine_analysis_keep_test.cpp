@@ -955,6 +955,19 @@ int main(int argc, char **argv)
         writer.setSampleRateSource([](const std::string &) { return std::optional<double>(48000.0); });
         const auto fromFile = writer.gridAndCuesOf("15");
         check(fromFile.hasGrid && cueAt(fromFile, 28800.0), "12g. cue points placed at the file's sample rate");
+        // And compared there: on the row's own grid nothing leaves its beat,
+        // 200 ms on it does.
+        std::vector<domain::Beat> same;
+        std::vector<domain::Beat> off;
+        for (const double at : fromFile.beatsMs) {
+            same.push_back({at, 1});
+            off.push_back({at + 200.0, 1});
+        }
+        check(!same.empty() && !application::gridKeptForCues(writer, "15", {}, same),
+              "12g. cue points on both grids: the grid goes in");
+        const auto leftOut = application::gridKeptForCues(writer, "15", {}, off);
+        check(leftOut && leftOut->outcome == application::BeatGridWriteResult::Outcome::CuesOffBeat,
+              "12g. cue points off the new grid: it is left out");
 
         LibdjinteropEngineCueWriter unrated(pathToUtf8(stick.library));
         unrated.setSampleRateSource([](const std::string &) { return std::optional<double>(); });
@@ -962,9 +975,54 @@ int main(int argc, char **argv)
         for (int i = 0; i < 400; ++i) {
             beats.push_back({i * 500.0, i % 4 + 1});
         }
-        check(application::gridKeptForCues(unrated, "15", {}, beats)
-                  == std::optional(application::BeatGridWriteResult::Outcome::CuesNotCompared),
+        const auto unknown = application::gridKeptForCues(unrated, "15", {}, beats);
+        check(unknown && unknown->outcome == application::BeatGridWriteResult::Outcome::CuesNotCompared,
               "12g. with no sample rate anywhere the grid is left as it cannot be compared");
+    }
+
+    // 12h. #430: a row has a grid where the one the player plays has two
+    // markers or more, whatever the "set" flag says.
+    {
+        const auto withBeatData = [](const Stick &stick, const auto &change) {
+            EngineAnalysisColumns columns = snapshot(stick, 15);
+            const auto *start = reinterpret_cast<const std::byte *>(columns.beatData.bytes.data());
+            auto blob = djinterop::engine::v3::beat_data_blob::from_blob(
+                std::vector<std::byte>(start, start + columns.beatData.bytes.size()));
+            change(blob);
+            const auto encoded = blob.to_blob();
+            columns.beatData = application::EngineSqlValue::ofBlob(
+                std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
+            std::string error;
+            check(writeEngineAnalysisColumns(stick.mdb, 15, columns, &error), "12h. the beat data set: " + error);
+        };
+        std::vector<domain::Beat> beats;
+        for (int i = 0; i < 600; ++i) {
+            beats.push_back({137.0 + i * 500.0, i % 4 + 1});
+        }
+
+        // Engine's own analysis, never set on the player: still a grid.
+        const Stick own = freshStick("grid-cues-unset-grid");
+        withBeatData(own, [](auto &blob) {
+            blob.default_beat_grid = blob.adjusted_beat_grid;
+            blob.is_beatgrid_set = 0;
+        });
+        LibdjinteropEngineCueWriter ownWriter(pathToUtf8(own.library));
+        check(ownWriter.gridFingerprintOf("15").empty() && ownWriter.playsGrid("15"),
+              "12h. an unset row plays its own analysis");
+        check(application::gridKeptForCues(ownWriter, "15", {}, beats).has_value(),
+              "12h. and its cue points keep it");
+
+        // Set, and empty: no grid, so it is filled (#136).
+        const Stick empty = freshStick("grid-cues-empty-grid");
+        withBeatData(empty, [](auto &blob) {
+            blob.adjusted_beat_grid.clear();
+            blob.default_beat_grid.clear();
+            blob.is_beatgrid_set = 1;
+        });
+        LibdjinteropEngineCueWriter emptyWriter(pathToUtf8(empty.library));
+        check(!emptyWriter.playsGrid("15") && !emptyWriter.gridAndCuesOf("15").hasGrid,
+              "12h. an empty grid is no grid");
+        check(!application::gridKeptForCues(emptyWriter, "15", {}, beats), "12h. and nothing keeps it");
     }
 
     // 12f. What was kept of a row whose flag is down over the player's

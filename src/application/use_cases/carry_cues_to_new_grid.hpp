@@ -125,40 +125,40 @@ enum class GridAtCues {
 GridAtCues gridAtCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &oldBeats,
                       const std::vector<double> &newBeats);
 
-// Those of `after`, Engine's cues as a save leaves them, that were set
-// against Engine's grid and not rekordbox's (#414): each that rekordbox has
-// not within a millisecond as it stores places, a loop's end too, whatever
-// its pad (a memory cue is on one in Engine); and each both have that is, or
-// ends, more than CueOnBeatToleranceMs nearer to a beat of Engine's grid than
-// to any of rekordbox's: Seabass may have copied it there from Engine. All of them where Engine's grid is not
-// known. Junk (domain::isJunkCue) is no cue to the planners and is not among
-// them.
-std::vector<domain::CuePoint> cuesOfEnginesGrid(const std::vector<domain::CuePoint> &after,
-                                                const std::vector<domain::CuePoint> &rekordboxCues,
-                                                const std::vector<double> &engineBeats,
-                                                const std::vector<double> &rekordboxBeats);
-
-// Whether rekordbox's grid may go over Engine's while Engine's cues stay
-// where they are (#414).
+// Whether rekordbox's grid may go over Engine's while Engine's cue points
+// stay where they are (#414, #430).
 enum class GridOverCues {
-    // No cue of Engine's grid is at a beat it moves.
+    // No cue point of Engine's grid is taken off its beat.
     GoesIn,
-    // One would be off its beats.
+    // One would be off the beat.
     OffTheBeat,
-    // The grids cannot be compared there: unsure is left alone.
+    // Engine's beats are not known: unsure is left alone.
     CannotTell,
 };
-GridOverCues gridOverCues(const std::vector<domain::CuePoint> &after, const std::vector<domain::CuePoint> &rekordboxCues,
-                          const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats);
+// Each cue point, and each loop's end, for itself: on a beat of Engine's grid
+// (within CueOnBeatToleranceMs) and on none of rekordbox's, it would be taken
+// off the beat. One already off Engine's beats loses nothing. Positions at or
+// below 0 are no cue point anyone set; the player's untouched main cue is the
+// caller's to leave out (withoutMainCueAt()).
+GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &engineBeats,
+                          const std::vector<double> &rekordboxBeats);
+
+// Whether copying rekordbox's cue points first would let the grid in: each
+// cue point gridOverCues() objects to is a hot cue or loop on a pad where
+// rekordbox has one it does not object to.
+bool cueSyncLetsGridIn(const std::vector<domain::CuePoint> &cues, const std::vector<domain::CuePoint> &rekordboxCues,
+                       const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats);
 
 // gridOverCues() for a row as it is now, read through `row`: GoesIn with no
-// grid or no cue point there, CannotTell where they cannot be read.
-// `earlierMainCueMs`: an untouched main cue seen before, for a row that no
-// longer says it.
+// grid or no cue point there, CannotTell where they cannot be read, the
+// reason logged. `earlierMainCueMs`: an untouched main cue seen before, for a
+// row that no longer says it. `cueSyncHelps`: set with OffTheBeat.
 GridOverCues gridOverRowsCues(EngineRowGridAndCues &row, const std::string &engineTrackId,
                               const std::vector<domain::CuePoint> &rekordboxCues,
                               const std::vector<domain::Beat> &rekordboxBeats,
-                              std::optional<double> earlierMainCueMs = std::nullopt);
+                              std::optional<double> earlierMainCueMs = std::nullopt, bool *cueSyncHelps = nullptr);
+
+void logGridNotCompared(const std::string &engineTrackId, const std::string &why);
 
 // `cues` without the main cue at `mainCueMs`, one the player set by itself
 // and nobody moved: no one set it to a beat.

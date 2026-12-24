@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <stdexcept>
@@ -261,71 +262,68 @@ bool sameStoredPlace(const domain::CuePoint &a, const domain::CuePoint &b)
     return near(a.positionMs, b.positionMs) && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs));
 }
 
-// Nearer to a beat of the old grid than to any of the new one, by more than
-// a cue on a beat may be off it: one set without quantize, beside its beat,
-// belongs to it too.
-bool leavesItsBeat(const domain::CuePoint &cue, const std::vector<double> &oldBeats, const std::vector<double> &newBeats)
+// Set on a beat of Engine's grid, and on none of rekordbox's: the only cue
+// point rekordbox's grid takes anything from. One already off Engine's beats
+// loses nothing.
+bool stranded(double ms, const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats)
 {
-    if (oldBeats.empty() || newBeats.empty()) {
-        return !oldBeats.empty();
-    }
-    const auto off = [](const std::vector<double> &beats, double ms) { return std::abs(beats[nearestBeat(beats, ms)] - ms); };
-    const auto leaves = [&](double ms) { return off(newBeats, ms) - off(oldBeats, ms) > CueOnBeatToleranceMs; };
-    return leaves(cue.positionMs) || (cue.isLoop && leaves(cue.loopEndMs));
+    // At or before 0 is no place anyone set a cue point.
+    return ms > 0.0 && beatAt(engineBeats, ms) && !beatAt(rekordboxBeats, ms);
+}
+
+bool stranded(const domain::CuePoint &cue, const std::vector<double> &engineBeats,
+              const std::vector<double> &rekordboxBeats)
+{
+    return stranded(cue.positionMs, engineBeats, rekordboxBeats)
+        || (cue.isLoop && stranded(cue.loopEndMs, engineBeats, rekordboxBeats));
 }
 
 }  // namespace
 
-std::vector<domain::CuePoint> cuesOfEnginesGrid(const std::vector<domain::CuePoint> &after,
-                                                const std::vector<domain::CuePoint> &rekordboxCues,
-                                                const std::vector<double> &engineBeats,
-                                                const std::vector<double> &rekordboxBeats)
+GridOverCues gridOverCues(const std::vector<domain::CuePoint> &cues, const std::vector<double> &engineBeats,
+                          const std::vector<double> &rekordboxBeats)
 {
-    std::vector<domain::CuePoint> left;
-    std::copy_if(after.begin(), after.end(), std::back_inserter(left), [&](const domain::CuePoint &cue) {
-        return !domain::isJunkCue(cue)
-            && (engineBeats.size() < 2 || leavesItsBeat(cue, engineBeats, rekordboxBeats)
-                || std::none_of(rekordboxCues.begin(), rekordboxCues.end(),
-                                [&](const domain::CuePoint &theirs) { return sameStoredPlace(theirs, cue); }));
+    if (engineBeats.size() < 2) {
+        const bool anySet = std::any_of(cues.begin(), cues.end(), [](const domain::CuePoint &cue) {
+            return cue.positionMs > 0.0 || (cue.isLoop && cue.loopEndMs > 0.0);
+        });
+        return anySet ? GridOverCues::CannotTell : GridOverCues::GoesIn;
+    }
+    const bool any = std::any_of(cues.begin(), cues.end(), [&](const domain::CuePoint &cue) {
+        return stranded(cue, engineBeats, rekordboxBeats);
     });
-    return left;
+    return any ? GridOverCues::OffTheBeat : GridOverCues::GoesIn;
 }
 
-GridOverCues gridOverCues(const std::vector<domain::CuePoint> &after, const std::vector<domain::CuePoint> &rekordboxCues,
-                          const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats)
+bool cueSyncLetsGridIn(const std::vector<domain::CuePoint> &cues, const std::vector<domain::CuePoint> &rekordboxCues,
+                       const std::vector<double> &engineBeats, const std::vector<double> &rekordboxBeats)
 {
-    const std::vector<domain::CuePoint> cues = cuesOfEnginesGrid(after, rekordboxCues, engineBeats, rekordboxBeats);
-    if (cues.empty()) {
-        return GridOverCues::GoesIn;
-    }
-    // Known of one cue, whatever the rest of the grids is like.
-    if (std::any_of(cues.begin(), cues.end(),
-                    [&](const domain::CuePoint &cue) { return leavesItsBeat(cue, engineBeats, rekordboxBeats); })) {
-        return GridOverCues::OffTheBeat;
-    }
-    switch (gridAtCues(cues, engineBeats, rekordboxBeats)) {
-    case GridAtCues::Same:
-        return GridOverCues::GoesIn;
-    case GridAtCues::Moves:
-        return GridOverCues::OffTheBeat;
-    case GridAtCues::NoOldGrid:
-    case GridAtCues::TooDifferent:
-        break;
-    }
-    return GridOverCues::CannotTell;
+    return std::all_of(cues.begin(), cues.end(), [&](const domain::CuePoint &cue) {
+        return !stranded(cue, engineBeats, rekordboxBeats)
+            || (cue.kind == domain::CuePoint::Kind::Hot
+                && std::any_of(rekordboxCues.begin(), rekordboxCues.end(), [&](const domain::CuePoint &theirs) {
+                       return theirs.kind == cue.kind && theirs.hotCueNumber == cue.hotCueNumber
+                           && theirs.isLoop == cue.isLoop && !stranded(theirs, engineBeats, rekordboxBeats);
+                   }));
+    });
 }
 
 GridOverCues gridOverRowsCues(EngineRowGridAndCues &row, const std::string &engineTrackId,
                               const std::vector<domain::CuePoint> &rekordboxCues,
-                              const std::vector<domain::Beat> &rekordboxBeats, std::optional<double> earlierMainCueMs)
+                              const std::vector<domain::Beat> &rekordboxBeats, std::optional<double> earlierMainCueMs,
+                              bool *cueSyncHelps)
 {
+    const auto cannotTell = [&](const std::string &why) {
+        logGridNotCompared(engineTrackId, why);
+        return GridOverCues::CannotTell;  // Engine keeps its grid
+    };
     try {
         EngineGridAndCues engine = row.gridAndCuesOf(engineTrackId);
         if (!engine.hasGrid) {
             return GridOverCues::GoesIn;  // no cue was set against one
         }
         if (!engine.cues) {
-            return GridOverCues::CannotTell;
+            return cannotTell("its cue points cannot be read");
         }
         const std::vector<domain::CuePoint> cues = withoutMainCueAt(
             std::move(*engine.cues), engine.untouchedMainCueMs ? engine.untouchedMainCueMs : earlierMainCueMs);
@@ -337,10 +335,23 @@ GridOverCues gridOverRowsCues(EngineRowGridAndCues &row, const std::string &engi
         for (const domain::Beat &beat : rekordboxBeats) {
             newBeats.push_back(beat.timeMs);
         }
-        return gridOverCues(cues, rekordboxCues, engine.beatsMs, newBeats);
-    } catch (const std::exception &) {
-        return GridOverCues::CannotTell;  // Engine keeps its grid
+        const GridOverCues over = gridOverCues(cues, engine.beatsMs, newBeats);
+        if (over == GridOverCues::CannotTell) {
+            return cannotTell("Engine's beat grid cannot be read");
+        }
+        if (cueSyncHelps && over == GridOverCues::OffTheBeat) {
+            *cueSyncHelps = cueSyncLetsGridIn(cues, rekordboxCues, engine.beatsMs, newBeats);
+        }
+        return over;
+    } catch (const std::exception &e) {
+        return cannotTell(e.what());
     }
+}
+
+void logGridNotCompared(const std::string &engineTrackId, const std::string &why)
+{
+    std::cerr << "warning: engine track id=" << engineTrackId
+              << ": rekordbox's beat grid could not be compared at its cue points: " << why << "\n";
 }
 
 std::vector<domain::CuePoint> withoutMainCueAt(std::vector<domain::CuePoint> cues, std::optional<double> mainCueMs)
