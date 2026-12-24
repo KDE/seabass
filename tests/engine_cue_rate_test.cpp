@@ -859,6 +859,48 @@ void cleanUpGroups()
     check(result.leftAloneIds.size() == 4, "four groups left alone");
 }
 
+// A player set a pad on a copy read at a guess, after the group was
+// chosen: removing the copy as one that gives no cue would take the pad
+// with it (#424). Read at the guess both times; and at the guess when
+// chosen, at its file's rate now.
+void padSetSinceChosen(const Library &lib, const std::string &title, int pad, double offset)
+{
+    auto db = djinterop::engine::load_database(lib.utf8());
+    auto track = db.track_by_id(lib.ids.at(title));
+    auto snapshot = track->snapshot();
+    snapshot.hot_cues[pad - 1] =
+        djinterop::hot_cue{"P" + std::to_string(pad), offset, djinterop::engine::standard_pad_colors::pad_1};
+    track->update(snapshot);
+}
+
+void cleanUpGuessedCopyGotAPad()
+{
+    const Library lib = makeLibrary("cleanup-pad", {{"Keep A", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                    {"Guessed pad", File::NotAudio, {}, {{1, 44100.0}}},
+                                                    {"Keep B", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                    {"Back with pad", File::NotAudio, {}, {{1, 44100.0}}},
+                                                    {"Keep C", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                    {"Guessed same", File::NotAudio, {}, {{1, 44100.0}}}});
+    const auto keepA = stored(lib, "Keep A");
+    const auto keepB = stored(lib, "Keep B");
+    const std::vector<std::shared_ptr<gui::PendingChange>> changes = {
+        cleanUp(lib, "Keep A", "Guessed pad"), cleanUp(lib, "Keep B", "Back with pad"),
+        cleanUp(lib, "Keep C", "Guessed same")};
+    padSetSinceChosen(lib, "Guessed pad", 4, 88200.0);
+    padSetSinceChosen(lib, "Back with pad", 4, 96000.0);
+    fileComesBack(lib, "Back with pad");
+    const auto result = save(lib, changes, "Clean Up after a pad was set");
+    const std::vector<std::string> changedWords = {"changed on the stick after you chose this"};
+    check(rowThere(lib, "Guessed pad") && stored(lib, "Keep A") == keepA,
+          "a copy at a guess that got a pad since: its row stays: " + notesOf(result));
+    check(notesSay(result, {"Guessed pad was left alone", changedWords[0]}), "named as changed: " + notesOf(result));
+    check(rowThere(lib, "Back with pad") && stored(lib, "Keep B") == keepB,
+          "one whose file came back with a pad since: its row stays: " + notesOf(result));
+    check(notesSay(result, {"Back with pad was left alone", changedWords[0]}), "named as changed: " + notesOf(result));
+    check(!rowThere(lib, "Guessed same"), "one at a guess that nobody touched still goes: " + notesOf(result));
+    checkPad(lib, "Keep C", 1, 48000.0, "and the kept one is as it was");
+}
+
 void repair()
 {
     const Library lib = makeLibrary("repair", {{"Kept 1", File::At48k, 48000.0, {{1, 48000.0}}},
@@ -1200,6 +1242,7 @@ int main(int argc, char **argv)
         {"Copy to duplicates", copyToDuplicates},
         {"Clean Up", cleanUpGroups},
         {"Clean Up of folded rows", cleanUpFoldedRows},
+        {"Clean Up of a copy that got a pad", cleanUpGuessedCopyGotAPad},
         {"Repair", repair},
         {"no guess into rekordbox", [&] { noGuessIntoRekordbox(fixture); }},
         {"the other libraries", [&] { otherLibrariesStayWhole(fixture); }},

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -18,6 +19,7 @@
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
+#include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -280,12 +282,39 @@ SinceStaged oneLibrarySinceStaged(SaveContext &ctx, const std::string &pioneerRo
     return rowAnnotationSinceStaged(ctx, pioneerRoot, "onelibrary", id, staged, fields, changed);
 }
 
+// Where `a` and `b` hold cues, without where in the track: as many memory
+// cues, and the same pads, loops and main cue. What a reading at another
+// rate leaves as it is.
+bool sameCueSlots(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
+{
+    const auto slotCounts = [](const std::vector<domain::CuePoint> &cues) {
+        std::map<std::tuple<int, int, bool>, int> count;
+        for (const domain::CuePoint &cue : cues) {
+            const bool hot = cue.kind == domain::CuePoint::Kind::Hot;
+            ++count[{hot ? 1 : 0, hot ? cue.hotCueNumber : 0, cue.isLoop}];
+        }
+        return count;
+    };
+    return slotCounts(a) == slotCounts(b);
+}
+
 // One row's cues, as cuesSinceStaged() says it.
 SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row)
 {
     std::optional<std::vector<domain::CuePoint>> now;
+    bool nowAtGuess = false;
     try {
         now = cuesNow(ctx, catalogPath, row);
+    } catch (const infrastructure::engine::UnknownEngineRateError &) {
+        // An Engine row whose rate nobody knows now (#433): read at the
+        // guess the catalog's reader takes, as the page may have read it.
+        try {
+            now = engineReader(ctx, catalogPath)
+                      .storedCues(row.sourceId, infrastructure::engine::FallbackSampleRate);
+            nowAtGuess = true;
+        } catch (const std::exception &) {
+            return SinceStaged::Unreadable;
+        }
     } catch (const infrastructure::engine::DamagedEngineRowError &) {
         // An Engine row whose cue blob is damaged: its writer refuses it
         // before writing anything of it and the save says so, as it always
@@ -296,6 +325,19 @@ SinceStaged rowCuesSinceStaged(SaveContext &ctx, const std::string &catalogPath,
     }
     if (!now) {
         return SinceStaged::Unreadable;
+    }
+    // Cues placed at a guessed sample rate (#433). Read at the guess both
+    // times, they are off by one factor and compared as any others. At the
+    // guess one time and at the file's rate the other (the file came or
+    // went, or a player analysed the track since), a position says
+    // nothing: what needs no rate is compared, the cues' slots, and where
+    // those are the same the change's own check of cues at a guess and its
+    // writer decide what may be written, and say why. A row that carries
+    // no such mark, as a never analysed one whose file gives its rate, is
+    // compared as any other.
+    nowAtGuess = nowAtGuess || domain::anyCueAtAGuess(*now);
+    if (domain::anyCueAtAGuess(row.cues) != nowAtGuess) {
+        return sameCueSlots(asStaged(row), *now) ? SinceStaged::Same : SinceStaged::Changed;
     }
     const bool same = domain::sameCuesAsRead(asStaged(row), *now, AsStagedWithinMs, !row.cueRateUnverified);
     if (row.format == "engine" || (same && !now->empty())) {
@@ -329,6 +371,7 @@ domain::Track rowOf(const domain::Track &track, const domain::CatalogRowRef &ref
     row.cueTimelineShiftMs = ref.cueTimelineShiftMs;
     row.analysisFile = ref.analysisFile;
     row.cuesDamaged = ref.cuesDamaged;
+    row.cueRateUnverified = ref.cueRateUnverified;
     row.rating = ref.annotation.rating;
     row.comment = ref.annotation.comment;
     row.catalogRows = {ref};
