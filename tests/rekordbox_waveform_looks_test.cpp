@@ -43,10 +43,18 @@ class MapSource : public rekordbox::AnlzByteSource
 public:
     std::map<std::string, std::string> files;
     std::vector<std::string> asked;
+    // There, and its bytes cannot be read.
+    std::string unreadable;
 
     std::optional<std::string> read(const std::string &relativePath, bool *damaged = nullptr) override
     {
         asked.push_back(relativePath);
+        if (!unreadable.empty() && relativePath == unreadable) {
+            if (damaged != nullptr) {
+                *damaged = true;
+            }
+            return std::nullopt;
+        }
         auto it = files.find(relativePath);
         if (it == files.end()) {
             return std::nullopt;
@@ -219,6 +227,15 @@ int main()
         source.files[TwoExPath] = twoExFile(2);
         const auto odd = rekordbox::readTrackAnalysis(source, AnalyzePath, true);
         assert(odd.waveform.size() == 400 && odd.waveformLook == WaveformLook::RekordboxBlue);
+
+        // Whether that Blue is all there is: with no .2EX it is; with one
+        // that has no overview, or cannot be read, it is not (#394).
+        assert(noTwoEx.complete && !odd.complete);
+        source.files.erase(TwoExPath);
+        source.unreadable = TwoExPath;
+        const auto unread = rekordbox::readTrackAnalysis(source, AnalyzePath, true);
+        assert(unread.waveform.size() == 400 && unread.waveformLook == WaveformLook::RekordboxBlue);
+        assert(!unread.complete && "a .2EX that cannot be read may hold a 3Band overview");
         std::cout << "case 4 (overview: 3Band from PWV6 where asked and there, Blue from PWAV otherwise) OK\n";
     }
 

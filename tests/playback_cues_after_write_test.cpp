@@ -1072,6 +1072,7 @@ void testGridKept()
         const auto kept = [&](const std::string &what, const std::function<void()> &write) {
             checkShownKept(stick, row, "rekordbox: " + what, write);
             putBytes(dat, datBytes);
+            fs::remove(ex2);  // the folder of one case below
             putBytes(ex2, ex2Bytes);
         };
         kept("a damaged .DAT", [&] { putBytes(dat, "not an analysis file"); });
@@ -1079,6 +1080,11 @@ void testGridKept()
         kept("a .DAT cut short", [&] { putBytes(dat, datBytes.substr(0, sectionOf(datBytes, "PQTZ").first)); });
         kept("no .DAT", [&] { fs::remove(dat); });
         kept("a damaged .2EX", [&] { putBytes(ex2, "not an analysis file"); });
+        // There by its name, and nothing to be read from it.
+        kept("a .2EX that cannot be read", [&] {
+            fs::remove(ex2);
+            fs::create_directory(ex2);
+        });
 
         // Files that are whole and say there is less: that is the news.
         PlaybackController player;
