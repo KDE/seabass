@@ -151,6 +151,7 @@ BeatGridFromColumns beatGridOfColumns(const application::EngineAnalysisColumns &
     if (sampleRate <= 0.0) {
         return out;
     }
+    out.sampleRate = sampleRate;
     std::vector<domain::BeatGridMarker> inMs;
     for (const auto &marker : markers) {
         inMs.push_back({static_cast<int>(marker.beat_number), marker.sample_offset / sampleRate * 1000.0});

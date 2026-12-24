@@ -42,6 +42,8 @@ struct BeatGridFromColumns
 {
     std::vector<domain::Beat> beats;
     bool rateRecorded = false;
+    // The one the beats are placed at.
+    double sampleRate = 0.0;
 };
 BeatGridFromColumns beatGridOfColumns(const application::EngineAnalysisColumns &columns);
 

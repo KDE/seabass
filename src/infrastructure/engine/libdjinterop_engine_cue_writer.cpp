@@ -2791,6 +2791,15 @@ application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const 
             cue.loopEndMs += readShiftMs;
         }
     }
+    // A row that records no rate has its cue points placed at its file's and
+    // its beats at the beat data's: where the two differ they do not compare.
+    auto track = database().track_by_id(std::stoll(trackSourceId));
+    const EngineBlobs damaged =
+        refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
+    const BeatGridFromColumns grid = beatGridOfColumns(readRowNow(track->id(), false).columns);
+    if (grid.rateRecorded && !rowRateOf(*track, damaged) && requiredCueRateOf(*track, damaged) != grid.sampleRate) {
+        throw std::runtime_error("its audio file and its beat data give different sample rates");
+    }
     row.cues = std::move(cues);
     if (const auto mainCue = untouchedMainCueMs(trackSourceId)) {
         row.untouchedMainCueMs = *mainCue + readShiftMs;

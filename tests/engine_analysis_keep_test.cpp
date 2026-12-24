@@ -969,6 +969,14 @@ int main(int argc, char **argv)
         check(leftOut && leftOut->outcome == application::BeatGridWriteResult::Outcome::CuesOffBeat,
               "12g. cue points off the new grid: it is left out");
 
+        // The beat data says 48000. A file that says otherwise would have the
+        // cue points on another timeline than the beats.
+        LibdjinteropEngineCueWriter differing(pathToUtf8(stick.library));
+        differing.setSampleRateSource([](const std::string &) { return std::optional<double>(44100.0); });
+        const auto twoRates = application::gridKeptForCues(differing, "15", {}, same);
+        check(twoRates && twoRates->outcome == application::BeatGridWriteResult::Outcome::CuesNotCompared,
+              "12g. file and beat data at different rates: not compared");
+
         LibdjinteropEngineCueWriter unrated(pathToUtf8(stick.library));
         unrated.setSampleRateSource([](const std::string &) { return std::optional<double>(); });
         std::vector<domain::Beat> beats;
