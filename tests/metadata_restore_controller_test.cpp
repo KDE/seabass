@@ -317,6 +317,27 @@ void padsThroughTheApp(const fs::path &fixture, const fs::path &scratch, gui::Ed
               which + "both have it there: rekordbox " + std::to_string(padAt(3, "rekordbox")) + " s, Engine "
                   + std::to_string(padAt(3, "engine")) + " s");
     }
+
+    // #425: ticked, then the DJ sets another pad on the track. The save leaves
+    // it alone; read again it is marked, not ticked, and Select All leaves it.
+    set({cue(1, 10'000)}, {cue(1, 10'000)});
+    auto *model = restore.proposals();
+    int row = scan();
+    check(row >= 0 && !model->changedSinceChosen(row), "8, changed: the lost pad is offered, unmarked");
+    if (row < 0) {
+        return;
+    }
+    restore.stage(model->rowOfSourceIndex(row));
+    check(model->isMetadataStaged(row), "8, changed: ticked");
+    set({cue(1, 10'000), cue(5, 50'000)}, {cue(1, 10'000)});
+    save();
+    check(padAt(5, "rekordbox") == 50 && padAt(3, "rekordbox") == -1 && padAt(3, "engine") == -1,
+          "8, changed: the save left the track as the DJ made it");
+    row = scan();
+    check(row >= 0 && model->changedSinceChosen(row) && !model->isStaged(row), "8, changed: listed again, marked and not ticked");
+    restore.stageAll();
+    check(row >= 0 && !model->isStaged(row), "8, changed: Select All leaves it");
+    restore.unstageAll();
 }
 
 }  // namespace
