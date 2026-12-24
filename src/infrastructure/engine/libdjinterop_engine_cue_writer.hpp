@@ -71,6 +71,14 @@ public:
     // it writes anything, in any library. Quiet for a row that is not there.
     void requireCueRate(const std::string &trackSourceId);
 
+    // Whether the cues of `row`, as a reader gave them, are where a write
+    // would place them. Not when they were read at the 44.1 kHz guess
+    // (Track::cuesAtGuessedRate) and the file, readable since, says another
+    // rate: what is planned from them is off. Goes by the rate, not by what
+    // the row holds, so an earlier write of the same save does not count.
+    // Throws as requireCueRate() for a row with cues whose rate cannot be told.
+    bool cuesPlacedAsRead(const domain::Track &row);
+
     // The Engine Library folder the rows' relative paths resolve against
     // when the writer reads a file's lead-in or sample rate. The library path by default.
     // A save that writes through FormatWriteSession's scratch copy opens

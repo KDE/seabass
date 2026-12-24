@@ -234,6 +234,12 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     if (anyDamaged) {
         return ChangeOutcome::leaveAlone();
     }
+    // The cues copied are at the source's own sample rate: one nobody knows,
+    // or only guessed at the scan, leaves the group alone (#433), as a copy's
+    // does below.
+    if (engine && !engineCuesAsRead(ctx, *engine, m_op.source, "copy-cues")) {
+        return ChangeOutcome::leaveAlone();
+    }
     std::vector<std::vector<domain::CuePoint>> cuesToWrite(m_op.targets.size());  // by target
     std::vector<int> startCuesReplaced(m_op.targets.size(), 0);
     for (size_t i = 0; i < m_op.targets.size(); ++i) {

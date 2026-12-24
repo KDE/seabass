@@ -16,6 +16,14 @@
 namespace seabass::infrastructure::engine
 {
 
+// 44.1 kHz is by far the most common sample rate for the compressed
+// audio these libraries hold; for a row that records none, falling back
+// to it gives a position that's very likely close to right, instead of
+// treating a raw sample count as if it were milliseconds (which is wrong
+// by roughly a factor of 44). Wrong by 9 percent for a 48 kHz file, which
+// is why the reader asks the file first when it can.
+inline constexpr double FallbackSampleRate = 44100.0;
+
 // Seabass keeps cue positions on rekordbox's timeline (#50): ANLZ,
 // DeviceLibrary and OneLibrary share it, and Engine's are moved onto it
 // here, at the Engine adapters, by domain::engineToRekordboxOffsetMs().

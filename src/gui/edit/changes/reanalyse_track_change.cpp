@@ -2438,6 +2438,8 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                                           Label);
             }
         }
+    } catch (const infrastructure::engine::UnknownEngineRateError &) {
+        throw;  // the save puts back what this change wrote and goes on (#433)
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }

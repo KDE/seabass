@@ -23,9 +23,11 @@
 
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "application/ports/cancellation_token.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -197,6 +199,41 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
                                         "the change again. Library Health looks for other broken files."));
     ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
                      + " alone: its analysis file for cues is damaged or empty");
+}
+
+void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::string &side, bool unreadable,
+                       const std::string &logTag)
+{
+    const QString why = unreadable
+        ? QStringLiteral("its cues on %1 could not be read, or the track is no longer there")
+        : QStringLiteral("its cues on %1 changed after they were read");
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2.")
+                           .arg(QString::fromStdString(track.title.empty() ? track.filename : track.title),
+                                why.arg(formatLabel(side))));
+    ctx.log().record(logTag + ": left track id=" + track.sourceId + " on " + track.format + " alone: the cues on " + side
+                     + (unreadable ? " could not be read" : " changed after they were read"));
+}
+
+bool engineCuesAsRead(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &engine,
+                      const domain::Track &row, const std::string &logTag)
+{
+    if (!row.cueRateUnverified) {
+        return true;
+    }
+    bool unreadable = false;
+    try {
+        if (engine.cuesPlacedAsRead(row)) {
+            return true;
+        }
+    } catch (const infrastructure::engine::DamagedEngineRowError &) {
+        throw;  // the save's own answer (save_loop.cpp)
+    } catch (const application::OperationCancelled &) {
+        throw;
+    } catch (const std::exception &) {
+        unreadable = true;
+    }
+    noteCuesNotAsRead(ctx, row, "engine", unreadable, logTag);
+    return false;
 }
 
 const std::vector<domain::CuePoint> &cuesBeforeSave(SaveContext &ctx, const domain::Track &row,
@@ -753,10 +790,7 @@ struct SaveLeadIns
     std::shared_ptr<infrastructure::engine::LibdjinteropEngineCueWriter::LeadInShiftDrops> drops;
 };
 
-}  // namespace
-
-void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
-                    const std::string &realEngineLibraryPath)
+SaveLeadIns &saveLeadInsOf(SaveContext &ctx, const std::string &realEngineLibraryPath)
 {
     const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(realEngineLibraryPath);
     const std::string key = "engine-lead-ins:" + application::normalizedPathKey(stickRoot);
@@ -788,8 +822,28 @@ void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngine
             }
         });
     }
+    return leadIns;
+}
+
+}  // namespace
+
+void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
+                  const std::string &realEngineLibraryPath)
+{
+    reader.setSampleRateSource([rates = saveLeadInsOf(ctx, realEngineLibraryPath).rates](const std::string &file) {
+        return rates->cache.rateOrStartOf(file);
+    });
+}
+
+void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
+                    const std::string &realEngineLibraryPath)
+{
+    SaveLeadIns &leadIns = saveLeadInsOf(ctx, realEngineLibraryPath);
     writer.countLeadInShiftDropsInto(leadIns.drops);
     writer.setLeadInSource([rates = leadIns.rates](const std::string &file) { return rates->cache.leadInOf(file); });
+    // And the rate of a row that holds none, as the catalog's Cues stage
+    // asked it: read and written at one rate (#433).
+    writer.setSampleRateSource([rates = leadIns.rates](const std::string &file) { return rates->cache.rateOf(file); });
 }
 
 std::optional<std::int64_t> engineId(const std::string &sourceId)

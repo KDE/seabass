@@ -844,14 +844,6 @@ std::unordered_set<int64_t> readRekordboxImportMarks(const std::string &database
     return result;
 }
 
-// 44.1 kHz is by far the most common sample rate for the compressed
-// audio these libraries hold; for a row that records none, falling back
-// to it gives a position that's very likely close to right, instead of
-// treating a raw sample count as if it were milliseconds (which is wrong
-// by roughly a factor of 44). Wrong by 9 percent for a 48 kHz file, which
-// is why the reader asks the file first when it can.
-constexpr double FallbackSampleRate = 44100.0;
-
 // One row's hot cues, hot loops and main cue as times, at `sampleRate`
 // (positive).
 std::vector<domain::CuePoint> cuesOfRow(const std::vector<std::optional<djinterop::hot_cue>> &hotCues,
@@ -1157,6 +1149,7 @@ std::vector<domain::Track *> LibdjinteropEngineReader::fillRatesFromSource(std::
                     continue;
                 }
                 track->cues = cuesOfRow(row->hot_cues(), row->loops(), row->main_cue(), *fileRate);
+                track->cuesAtGuessedRate = false;
                 // Read again as Engine stores them: fillCues() puts the
                 // lead-in shift back on.
                 track->cueTimelineShiftMs = 0.0;
@@ -1313,6 +1306,8 @@ std::optional<domain::Track> LibdjinteropEngineReader::readTrack(const std::stri
     if (!storedRate && !track.cues.empty()) {
         if (const auto fileRate = rateFromSource(track)) {
             track.cues = cuesOfRow(snap.hot_cues, snap.loops, snap.main_cue, *fileRate);
+        } else {
+            track.cuesAtGuessedRate = true;
         }
     }
     if (!track.cues.empty()) {
@@ -1536,6 +1531,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         if (!storedRate && !track.cues.empty()) {
             if (const auto fileRate = rateFromSource(track)) {
                 track.cues = cuesOfRow(snap.hot_cues, snap.loops, snap.main_cue, *fileRate);
+            } else {
+                track.cuesAtGuessedRate = true;
             }
         }
         if (!track.cues.empty()) {

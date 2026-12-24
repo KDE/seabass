@@ -861,6 +861,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
             infrastructure::engine::LibdjinteropEngineReader reader(engineSession->writeRoot());
             reader.setAudioRoot(engineSession->realRoot());
+            useSaveRates(ctx, reader, engineSession->realRoot());
             std::string why;
             for (const std::int64_t row : sharedEngineTrackFiles(ctx, *engineSession).idsForFile(m_audioFile)) {
                 using Outcome = application::EngineAnalysisRestoreResult::Outcome;
@@ -948,6 +949,8 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         const auto engineCuesDamaged = [&](std::int64_t row) {
             try {
                 (void)engineAnalysisWriterFor(ctx, *engineSession, stickRoot).storedCues(std::to_string(row));
+            } catch (const infrastructure::engine::UnknownEngineRateError &) {
+                throw;  // nothing written yet: the save leaves the track alone and says why
             } catch (const infrastructure::engine::DamagedEngineRowError &) {
                 return true;
             } catch (const std::exception &) {
@@ -1558,6 +1561,8 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         } else {
             forgetAnalysisAfterCommit(ctx, stickRoot, id(), key, Label);
         }
+    } catch (const infrastructure::engine::UnknownEngineRateError &) {
+        throw;  // the save puts back what this change wrote and goes on (#433)
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }

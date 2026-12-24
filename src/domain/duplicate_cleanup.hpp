@@ -322,6 +322,10 @@ bool catalogNeedsMergedCues(const DuplicateCleanupPlan &plan, const std::string 
 // catalog the union moves cues that differ between catalogs on purpose.
 std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std::string &format);
 
+// Whether mergedCuesFor() would come out otherwise without the cues of
+// toRemove[removed]: whether that copy gives any cue, or its place.
+bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format);
+
 // How many cues this plan keeps that would otherwise leave with the
 // copies being removed: distinct cues, not writes. A cue coming back
 // into a track with both a rekordbox row and an Engine row is written to

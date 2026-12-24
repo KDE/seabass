@@ -633,6 +633,49 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         });
     };
 
+    const auto cueWriterFor = [&](const std::string &catalogFormat,
+                                  const QString &catalogPath) -> application::CueWriter * {
+        return catalogFormat == primaryFormat
+            ? fc.cueWriter.get()
+            : secondaryContext(catalogFormat, catalogPath, domain::writeTargetsFor(plan, catalogFormat))
+                  .context.cueWriter.get();
+    };
+
+    // The merged cues are the kept row's own and those of the copies that
+    // go, each at its row's sample rate: one nobody knows, or only guessed at
+    // the scan, keeps the whole group (#433), before anything of it is
+    // recorded in any catalog. A copy that gives none, because the survivor
+    // has them already or the two could not be lined up, is not asked.
+    for (const auto &[catalogFormat, catalogPath] : catalogsToWrite) {
+        if (catalogFormat != "engine" || !domain::catalogNeedsMergedCues(plan, catalogFormat)) {
+            continue;
+        }
+        auto *engine =
+            dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(cueWriterFor(catalogFormat, catalogPath));
+        const auto asRead = [&](const domain::Track &track) {
+            if (track.catalogRows.empty()) {
+                return track.format != "engine" || engineCuesAsRead(ctx, *engine, track, "cleanup");
+            }
+            return std::all_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const domain::CatalogRowRef &ref) {
+                domain::Track row = track;
+                row.format = ref.format;
+                row.sourceId = ref.sourceId;
+                row.cues = ref.cues;
+                row.cueTimelineShiftMs = ref.cueTimelineShiftMs;
+                row.cueRateUnverified = ref.cueRateUnverified;
+                row.cuesAtGuessedRate = ref.cuesAtGuessedRate;
+                return ref.format != "engine" || engineCuesAsRead(ctx, *engine, row, "cleanup");
+            });
+        };
+        bool planHolds = engine && asRead(plan.survivor);
+        for (std::size_t i = 0; planHolds && i < plan.toRemove.size(); ++i) {
+            planHolds = !domain::removedCopyGivesCues(plan, i, catalogFormat) || asRead(plan.toRemove[i]);
+        }
+        if (engine && !planHolds) {
+            return ChangeOutcome::leaveAlone();
+        }
+    }
+
     // Where the survivor's cues were first (#192), in every catalog whose
     // row gets the merged cues, recorded before anything of the group is
     // written: all of its lines or none. A record that cannot be written
@@ -654,9 +697,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         row.sourceId = rowId;
         application::CueWriter *writer = nullptr;
         try {
-            writer = primary ? fc.cueWriter.get()
-                             : secondaryContext(catalogFormat, catalogPath, domain::writeTargetsFor(plan, catalogFormat))
-                                   .context.cueWriter.get();
+            writer = cueWriterFor(catalogFormat, catalogPath);
             recordCueWrite(ctx, catalogPath.toStdString(), row, domain::mergedCuesFor(plan, catalogFormat), "cleanup",
                            dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer));
         } catch (const infrastructure::engine::DamagedEngineRowError &) {

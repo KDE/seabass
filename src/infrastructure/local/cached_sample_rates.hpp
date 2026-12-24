@@ -57,6 +57,18 @@ public:
         return static_cast<double>(read->sampleRate);
     }
 
+    // The same, then the start of the file itself, as the Engine cue writer
+    // asks: what a reader whose cues are written back asks with, so both
+    // take one rate (#433).
+    std::optional<double> rateOrStartOf(const std::string &absoluteFilePath)
+    {
+        if (const auto rate = rateOf(absoluteFilePath)) {
+            return rate;
+        }
+        const auto start = audio::sampleRateOfTrack(absoluteFilePath);
+        return start ? std::optional<double>(*start) : std::nullopt;
+    }
+
     // The lead-in of an MP3 (#50), the same way: from the cache when it
     // holds the unchanged file with its lead-in read, otherwise from the
     // probe, which reads it with the rest and has it cached. When the

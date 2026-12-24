@@ -97,6 +97,7 @@ std::vector<LibraryConsistencyIssue> LibraryConsistencyChecker::check(const std:
             if (cuePlan.kind == ConsolidationPlan::Kind::Unambiguous && cuePlan.source &&
                 cuePlan.source->sourceId != survivor.sourceId) {
                 issue.survivorCues = cuePlan.source->cues;
+                issue.survivorCuesFrom = cuePlan.source->sourceId;
             }
         }
         issues.push_back(std::move(issue));

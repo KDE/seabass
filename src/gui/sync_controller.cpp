@@ -260,6 +260,7 @@ AnalysisPreview previewAnalysis(const std::vector<domain::Track> &rekordboxTrack
         return infrastructure::local::analysisFileFactsOf(item, rates);
     };
     writer.setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
+    writer.setSampleRateSource([&rates](const std::string &file) { return rates.rateOf(file); });
     options.previewOnly = true;
     options.overwriteEngineEdits = false;
     options.overwritePlayerWaveforms = false;

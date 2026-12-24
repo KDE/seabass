@@ -520,6 +520,39 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
     return wanted;
 }
 
+bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format)
+{
+    const auto merged = [&](bool withIt) {
+        DuplicateCleanupPlan as = plan;
+        // Uncollapsed copies as rows of `format`, so that one fold serves
+        // both kinds of plan.
+        const auto asRow = [&](Track &track) {
+            if (plan.survivor.catalogRows.empty()) {
+                track.catalogRows = {CatalogRowRef{format, track.sourceId, track.cues}};
+            }
+        };
+        asRow(as.survivor);
+        for (Track &track : as.toRemove) {
+            asRow(track);
+        }
+        if (!withIt) {
+            as.toRemove[removed].cues.clear();
+            for (CatalogRowRef &row : as.toRemove[removed].catalogRows) {
+                row.cues.clear();
+            }
+        }
+        return mergedCuesFor(as, format);
+    };
+    const std::vector<CuePoint> with = merged(true);
+    const std::vector<CuePoint> without = merged(false);
+    return !std::equal(with.begin(), with.end(), without.begin(), without.end(),
+                       [](const CuePoint &a, const CuePoint &b) {
+                           return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.positionMs == b.positionMs
+                               && a.isLoop == b.isLoop && a.loopEndMs == b.loopEndMs && a.color == b.color
+                               && a.comment == b.comment;
+                       });
+}
+
 int cuesPreservedBy(const DuplicateCleanupPlan &plan)
 {
     if (plan.survivor.catalogRows.empty()) {

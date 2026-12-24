@@ -406,6 +406,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // The unit keys of a change skipped over a damaged Engine row: the rest
     // of its unit is skipped too.
     QStringList skippedUnitKeys;
+    // Those of them skipped for a damaged row, not for an unknown sample
+    // rate (#433), whose note says why.
+    QStringList damagedUnitKeys;
     const auto sharesAKey = [](const QStringList &keys, const QStringList &in) {
         return std::any_of(keys.begin(), keys.end(), [&](const QString &key) { return in.contains(key); });
     };
@@ -470,8 +473,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // The rest of a unit whose change met a damaged Engine row (below)
         // is not applied either: a unit lands whole or not at all.
         if (sharesAKey(change->unitKeys(), skippedUnitKeys)) {
+            const bool damaged = sharesAKey(change->unitKeys(), damagedUnitKeys);
             ctx.log().record("save: skipped \"" + change->description().toStdString()
-                             + "\": part of the same change as a damaged Engine row");
+                             + (damaged ? "\": part of the same change as a damaged Engine row"
+                                        : "\": part of the same change as an Engine row without a sample rate"));
             ctx.addSummaryNote(QStringLiteral("Not written either, part of the same change: %1")
                                    .arg(change->description()));
             // Never applied, and still to do: as left alone as the change
@@ -479,7 +484,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.appliedIds << change->id();
             result.skippedIds << change->id();
             result.leftAloneIds << change->id();
-            result.damagedRowIds << change->id();
+            if (damaged) {
+                result.damagedRowIds << change->id();
+            }
             ctx.progress().tick(itemsTick(++done));
             continue;
         }
@@ -550,10 +557,15 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     outcome = ChangeOutcome::leaveAlone();
                     damagedRowSkipped = true;
                     skippedUnitKeys << change->unitKeys();
-                    result.damagedRowIds << change->id();
                     ctx.log().record("save: skipped \"" + change->description().toStdString() + "\": " + e.what());
-                    ctx.addSummaryNote(QStringLiteral("Not written, the Engine row is damaged: %1")
-                                           .arg(QString::fromStdString(e.what())));
+                    if (dynamic_cast<const infrastructure::engine::UnknownEngineRateError *>(&e)) {
+                        ctx.addSummaryNote(QString::fromStdString(e.what()) + QLatin1Char('.'));
+                    } else {
+                        damagedUnitKeys << change->unitKeys();
+                        result.damagedRowIds << change->id();
+                        ctx.addSummaryNote(QStringLiteral("Not written, the Engine row is damaged: %1")
+                                               .arg(QString::fromStdString(e.what())));
+                    }
                 }
             }
         } catch (const std::exception &e) {

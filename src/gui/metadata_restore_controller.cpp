@@ -968,9 +968,9 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
 
     // Before the cues: analysis files that are gone are there again when
     // the cues are written into them.
+    bool engine = false;
     if (withAnalysis) {
         bool pioneer = false;
-        bool engine = false;
         std::vector<RestoreBackedUpAnalysisChange::Analysis> analyses;
         for (const auto &part : proposal.analysis.parts) {
             RestoreBackedUpAnalysisChange::Analysis analysis;
@@ -1013,8 +1013,13 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
     // when rekordbox is present, because the rekordbox change already
     // mirrors into it -- staging both would write the same cues twice
     // and report the track as two restores. A row the cues cannot go to
-    // gets the rating and the comment.
-    for (const auto &row : proposal.stickTrack.catalogRows) {
+    // gets the rating and the comment. Engine's first: it is the one that
+    // can refuse the cues (#433, a damaged row), and a unit is left alone
+    // whole only while nothing of it has landed. After the analysis only
+    // where that gives Engine its sample rate.
+    auto rows = proposal.stickTrack.catalogRows;
+    std::stable_partition(rows.begin(), rows.end(), [](const auto &row) { return row.format == "engine"; });
+    for (const auto &row : rows) {
         MetadataRestoreProposal forRow = proposal;
         if (proposal.cuesOffered && !proposal.cuesGoTo(row, withAnalysis)) {
             forRow.cuesOffered = false;
@@ -1023,9 +1028,10 @@ std::vector<std::unique_ptr<PendingChange>> MetadataRestoreController::changesFo
         if (!proposal.writesRow(row) || !forRow.offersAnything()) {
             continue;
         }
-        changes.push_back(std::make_unique<RestoreMetadataChange>(
-            QString::fromStdString(row.format), catalogQtPathForFormat(m_libraryPath, row.format),
-            QString::fromStdString(row.sourceId), std::move(forRow), itemCountHint));
+        changes.insert(row.format == "engine" && !engine ? changes.begin() : changes.end(),
+                       std::make_unique<RestoreMetadataChange>(
+                           QString::fromStdString(row.format), catalogQtPathForFormat(m_libraryPath, row.format),
+                           QString::fromStdString(row.sourceId), std::move(forRow), itemCountHint));
     }
     return changes;
 }

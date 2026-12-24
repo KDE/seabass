@@ -373,6 +373,7 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
     const auto probe = SyncAnalysisStaging::metadataProbe();
     infrastructure::local::CachedSampleRates rates(stickRoot, *probe);
     writer.setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
+    writer.setSampleRateSource([&rates](const std::string &file) { return rates.rateOf(file); });
 
     // #236: where the track's grids stand against Seabass's own record
     // (seabassGridOnEngine): Replaced is counted on the page; the copy

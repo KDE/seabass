@@ -563,6 +563,7 @@ std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string 
             // Opened for this one read and closed again, as Sync's check
             // does: a connection held across the save would keep m.db open.
             infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
+            useSaveLeadIns(ctx, reader, catalogPath);
             stored = reader.storedCues(row.sourceId);
         }
         if (!stored) {
@@ -652,6 +653,11 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
                     const std::optional<std::vector<domain::CuePoint>> *datAtBackup,
                     const std::string &datAtBackupFile)
 {
+    // Every change records before it writes, in every library it writes: the
+    // place to refuse cues Engine could not place (#433).
+    if (engine && row.format == "engine" && !after.empty()) {
+        engine->requireCueRate(row.sourceId);
+    }
     std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
     // A row handed over without its analysis file (another catalog's row
     // stood for it) is named by the one its catalog gives it: the lines

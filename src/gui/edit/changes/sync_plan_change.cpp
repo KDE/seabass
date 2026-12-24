@@ -119,26 +119,34 @@ struct RowsAsNow
     std::vector<domain::Track> rows;
 };
 
+// What `ask` gets from the save's Engine writer, else from one opened for
+// this and closed again: a connection held across the save would keep m.db
+// open while a batch written through the scratch copy is renamed over it,
+// which Windows refuses, and the whole save would go back.
+template <class Ask>
+auto askEngine(SaveContext &ctx, const std::string &catalogPath, Ask ask)
+{
+    if (auto *writer = ctx.sharedIfPresent<SyncFormatWriter>("sync:engine"); writer && writer->engine) {
+        return ask(*writer->engine);
+    }
+    infrastructure::engine::LibdjinteropEngineCueWriter opened(catalogPath);
+    useSaveLeadIns(ctx, opened, catalogPath);
+    return ask(opened);
+}
+
 // A track's cues as its catalog holds them now: Engine's on its own
 // timeline, through the save's Engine writer when this save has one (its
 // scratch copy included), else read from the library; rekordbox's and
 // OneLibrary's from the analysis files. Nothing when the row cannot be
 // found or read; with `damagedThrows`, an Engine row with a damaged cue
 // blob throws DamagedEngineRowError instead (the save's own answer for it).
+// One whose cues are at a rate nobody knows always throws (#433).
 std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const domain::Track &track,
                                                      const std::string &catalogPath, bool damagedThrows = false)
 {
     try {
         if (track.format == "engine") {
-            if (auto *writer = ctx.sharedIfPresent<SyncFormatWriter>("sync:engine"); writer && writer->engine) {
-                return writer->engine->storedCues(track.sourceId);
-            }
-            // Opened for this one read and closed again: a connection held
-            // across the save would keep m.db open while a batch written
-            // through the scratch copy is renamed over it, which Windows
-            // refuses, and the whole save would go back.
-            infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
-            return reader.storedCues(track.sourceId);
+            return askEngine(ctx, catalogPath, [&](auto &engine) { return engine.storedCues(track.sourceId); });
         }
         const domain::Track &target = track;
         if (target.format == "rekordbox") {
@@ -149,6 +157,8 @@ std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const dom
         using Rows = RowsAsNow<infrastructure::onelibrary::OneLibraryReader>;
         return ctx.shared<Rows>("sync:as-now:onelibrary", [&]() { return std::make_unique<Rows>(catalogPath); })
             .cuesOf(target.sourceId);
+    } catch (const infrastructure::engine::UnknownEngineRateError &) {
+        throw;
     } catch (const infrastructure::engine::DamagedEngineRowError &) {
         if (damagedThrows) {
             throw;
@@ -393,20 +403,31 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         const bool sourceAsRead =
             sourceNow && (copied ? stillHolds(src, *copied, *sourceNow) : sameCuesAsReadFor(src, *sourceNow));
         if (!targetAsRead || !sourceAsRead) {
-            const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
             // Which side, and whether it could not be read at all (a read
             // error, or the row gone) or holds other cues than were read.
             const bool unreadable = !targetNow || !sourceNow;
             const std::string &side = (!targetNow || (targetNow && !targetAsRead)) ? targetFormat : src.format;
-            const QString why = unreadable
-                ? QStringLiteral("its cues on %1 could not be read, or the track is no longer there")
-                : QStringLiteral("its cues on %1 changed after they were read");
-            ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2.").arg(title, why.arg(formatLabel(side))));
-            ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + targetFormat + " alone: "
-                             + (unreadable ? "the cues on " + side + " could not be read"
-                                           : "the cues on " + side + " changed after they were read"));
+            noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
             return ChangeOutcome::skip();
         }
+    }
+
+    // Before anything of the track is recorded or written, in any library:
+    // Engine's cues need a sample rate, on either side, and the one the
+    // plan's positions were read at (#433).
+    for (const domain::Track *side : {&tgt, &source()}) {
+        if (side->format != "engine" || !side->cueRateUnverified || m_plan.cuesToApply.empty()) {
+            continue;
+        }
+        const bool asRead = askEngine(ctx, m_enginePath.toStdString(), [&](auto &engine) {
+            return engineCuesAsRead(ctx, engine, *side, "sync");
+        });
+        if (!asRead) {
+            return ChangeOutcome::leaveAlone();
+        }
+    }
+    if (targetFormat == "engine" && !m_plan.cuesToApply.empty()) {
+        writer.engine->requireCueRate(tgt.sourceId);
     }
 
     // A change that moves the DJ's cues records where they were first

@@ -18,6 +18,7 @@
 
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -110,6 +111,20 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 // given, is a sentence on what else the change left alone with it.
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
                          const std::string &sourceId, const std::string &logTag, const QString &alsoLeft = {});
+
+// The summary note and log line for a `track` left alone because its cues on
+// `side` (a format) are not those its change was planned from, or, with
+// `unreadable`, could not be read.
+void noteCuesNotAsRead(SaveContext &ctx, const domain::Track &track, const std::string &side, bool unreadable,
+                       const std::string &logTag);
+
+// Whether the cues of an Engine row that a change hands on can be written
+// where they were read (LibdjinteropEngineCueWriter::cuesPlacedAsRead(),
+// #433); if not, says so (noteCuesNotAsRead()) and the change leaves its
+// track alone, before it records or writes anything. Throws
+// UnknownEngineRateError when the row's rate cannot be told at all.
+bool engineCuesAsRead(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &engine,
+                      const domain::Track &row, const std::string &logTag);
 
 // The cues `row` had before this save first wrote its cue file, `now` when
 // this is the first change to ask: rekordbox's two libraries name one file,
@@ -344,6 +359,10 @@ infrastructure::onelibrary::OneLibraryCueWriter *existingOneLibraryWriter(SaveCo
 // The cache is written back when the save finishes.
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                     const std::string &realEngineLibraryPath);
+// The same cache as `reader`'s sample rate source, for a change that reads
+// a row's cues itself and writes them back (#433).
+void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
+                  const std::string &realEngineLibraryPath);
 
 // Why a change cannot add or remove rows in the Engine library at
 // `enginePath` (the Engine Library folder), or an empty string when it

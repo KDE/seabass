@@ -335,6 +335,26 @@ void LibdjinteropEngineCueWriter::requireCueRate(const std::string &trackSourceI
     }
 }
 
+bool LibdjinteropEngineCueWriter::cuesPlacedAsRead(const domain::Track &row)
+{
+    if (!row.cueRateUnverified || row.cues.empty()) {
+        return true;
+    }
+    auto track = database().track_by_id(std::stoll(row.sourceId));
+    if (!track) {
+        return !row.cuesAtGuessedRate;
+    }
+    const double rate = requiredCueRateOf(*track, refuseDamagedBlobs(*track, 0, "sample rate not read"));
+    if (!row.cuesAtGuessedRate) {
+        return true;
+    }
+    // A cue at 0:00 is there at any rate.
+    return std::all_of(row.cues.begin(), row.cues.end(), [&](const domain::CuePoint &cue) {
+        const double lastMs = (cue.isLoop ? cue.loopEndMs : cue.positionMs) - row.cueTimelineShiftMs;
+        return std::fabs(lastMs * (1.0 - FallbackSampleRate / rate)) <= 1.0;
+    });
+}
+
 std::optional<double> LibdjinteropEngineCueWriter::knownShiftMsOf(djinterop::track &track)
 {
     const std::string filePath = audioFileOf(track);
