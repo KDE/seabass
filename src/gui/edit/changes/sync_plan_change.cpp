@@ -365,7 +365,12 @@ void SyncPlanChange::beforeSave(SaveContext &ctx)
     const std::string sourcePath = (src.format == "engine" ? m_enginePath : m_rekordboxPath).toStdString();
     AsRead found;
     if (!targetPath.empty()) {
-        const auto targetNow = cuesNow(ctx, tgt, targetPath);
+        std::optional<std::vector<domain::CuePoint>> targetNow;
+        try {
+            targetNow = cuesNow(ctx, tgt, targetPath, true);
+        } catch (const infrastructure::engine::DamagedEngineRowError &e) {
+            found.targetDamaged = e.what();
+        }
         found.targetReadable = targetNow.has_value();
         found.targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
     }
@@ -422,6 +427,11 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // Read in beforeSave(); a change saved without it (none today)
         // finds nothing as read and writes nothing.
         const AsRead found = m_asReadAtStart.value_or(AsRead{});
+        // A damaged Engine row is the save's own case, said as one: not as
+        // a track that changed since it was chosen.
+        if (found.targetDamaged) {
+            throw infrastructure::engine::DamagedEngineRowError(*found.targetDamaged);
+        }
         const domain::Track &src = source();
         const bool targetAsRead = found.targetAsRead;
         const bool sourceAsRead = found.sourceAsRead;

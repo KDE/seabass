@@ -570,6 +570,12 @@ void RestoreMetadataChange::beforeSave(SaveContext &ctx)
     row.sourceId = m_sourceId.toStdString();
     if (m_proposal.cuesOffered) {
         m_sinceStaged = cuesSinceStaged(ctx, m_path.toStdString(), row);
+        // A file gone since is this change's own case: it brings the
+        // analysis files back first where they are chosen, and otherwise
+        // leaves the track out and says the file is not on the stick.
+        if (m_sinceStaged == SinceStaged::FileGone) {
+            m_sinceStaged = SinceStaged::Same;
+        }
     }
     if (m_sinceStaged == SinceStaged::Same) {
         m_annotationSinceStaged = annotationSinceStaged(ctx, m_path.toStdString(), row, annotationWritten(m_proposal));

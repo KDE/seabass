@@ -16,9 +16,13 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
 namespace seabass::gui
@@ -42,7 +46,37 @@ std::optional<std::vector<domain::CuePoint>> cuesNow(SaveContext &ctx, const std
         infrastructure::engine::LibdjinteropEngineCueWriter reader(catalogPath);
         return reader.storedCues(row.sourceId);
     }
-    return cuesOnStickNow(ctx, catalogPath, row, nullptr);
+    // Read as the page that staged the change read them: the catalog's own
+    // reader, from the analysis files as they are now. The save's other
+    // reading (cuesOnStickNow()) says nothing where a row names no
+    // analysis file or its .DAT is gone, which the page read as no cues or
+    // as the .EXT's; compared with that, a track nobody touched would be
+    // said to have changed.
+    return cuesForRecord(ctx, catalogPath, row);
+}
+
+// The analysis file `row` (rekordbox or OneLibrary) names is not on the
+// stick now: no .EXT, or one of 0 bytes as a pulled stick leaves. Not where
+// it is there but damaged, and not where the row names none.
+bool analysisFileGone(const std::string &catalogPath, const domain::Track &row)
+{
+    namespace rb = infrastructure::rekordbox;
+    try {
+        std::string analyzePath = row.analysisFile;
+        if (analyzePath.empty() && row.format == "rekordbox") {
+            analyzePath = rb::findAnlzPathForTrackId(catalogPath, static_cast<std::uint32_t>(std::stoul(row.sourceId)))
+                              .value_or(std::string());
+        }
+        if (analyzePath.empty()) {
+            return false;
+        }
+        bool damaged = false;
+        const auto cues =
+            rb::readAnalysisFileCues(*rb::anlzSourceForPioneerRoot(catalogPath), analyzePath, nullptr, &damaged);
+        return !cues && !damaged;
+    } catch (const std::exception &) {
+        return false;
+    }
 }
 
 // `row.cues` on the timeline cuesNow() gives them on: Engine's were read
@@ -217,14 +251,24 @@ SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, co
     std::optional<std::vector<domain::CuePoint>> now;
     try {
         now = cuesNow(ctx, catalogPath, row);
+    } catch (const infrastructure::engine::DamagedEngineRowError &) {
+        // An Engine row whose cue blob is damaged: its writer refuses it
+        // before writing anything of it and the save says so, as it always
+        // has. Left alone here, it would be said as a track that changed.
+        return SinceStaged::Same;
     } catch (const std::exception &) {
         return SinceStaged::Unreadable;
     }
     if (!now) {
         return SinceStaged::Unreadable;
     }
-    return domain::sameCuesAsRead(asStaged(row), *now, AsStagedWithinMs, !row.cueRateUnverified) ? SinceStaged::Same
-                                                                                                  : SinceStaged::Changed;
+    if (domain::sameCuesAsRead(asStaged(row), *now, AsStagedWithinMs, !row.cueRateUnverified)) {
+        return SinceStaged::Same;
+    }
+    if (row.format != "engine" && now->empty() && analysisFileGone(catalogPath, row)) {
+        return SinceStaged::FileGone;
+    }
+    return SinceStaged::Changed;
 }
 
 QString changedSinceStagedNote(const std::string &title, const QString &what)
@@ -242,6 +286,7 @@ void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceSta
     ctx.log().record(logTag + ": left \"" + title + "\" (" + row.format + ", id=" + row.sourceId + ") alone: its "
                      + what.toStdString()
                      + (since == SinceStaged::Unreadable ? " could not be read again at Save"
+                        : since == SinceStaged::FileGone ? "' analysis file is not on the stick any more"
                                                          : " changed on the stick after it was staged"));
 }
 

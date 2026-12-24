@@ -111,6 +111,9 @@ private:
         bool targetAsRead = false;
         bool sourceReadable = false;
         bool sourceAsRead = false;
+        // The target is an Engine row with a damaged cue blob: what the
+        // writer would have said, said by apply() instead of "changed".
+        std::optional<std::string> targetDamaged;
     };
     std::optional<AsRead> m_asReadAtStart;
 };

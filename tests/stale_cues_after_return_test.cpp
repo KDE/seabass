@@ -21,11 +21,15 @@
 //   rating     Restore Metadata of a rating the player changed (pdb byte)
 //   samesave   two changes on one track in one save: both write
 //   unreadable a track whose analysis file cannot be read again: left alone
+//   looped     its analysis files are links to themselves: the save stops
+//              with an error, writes nothing and does not throw
 //   twin       Clean Up whose doomed twin got a cue: the group is left alone
 //   consistency Library Consistency's repair (RepairIssueChange), rekordbox
 //   exportsync Sync after Rekordbox Export, driven through
 //              RekordboxExportSyncController on the anonymized_library stick
 //              (argv[2] is that fixture folder); the player writes Engine.
+//   exportall  the same stick, every proposed cue change staged and nobody
+//              touching the stick: none is left alone (no false "changed")
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -37,6 +41,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -53,6 +58,7 @@
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
 #include "engine_change_fixture.hpp"
+#include "engine_rates_fixture.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
@@ -461,43 +467,88 @@ void sameSaveCase()
     }
 }
 
-// The track's analysis file cannot be read again at Save (here every file
-// of its ANLZ folder is a symlink to itself): that counts as changed, not as
-// unchanged, and the track is left alone (#424 condition 5).
+// The folder of the track's analysis files, on disk.
+fs::path analysisFolderOf(const Stick &stick, const Track &row)
+{
+    std::string relative = row.analysisFile;
+    while (!relative.empty() && (relative.front() == '/' || relative.front() == '\\')) {
+        relative.erase(relative.begin());
+    }
+    return (stick.root / pathFromUtf8(relative)).parent_path();
+}
+
+domain::MetadataRestoreProposal extraCueProposal(const Track &staged)
+{
+    domain::MetadataRestoreProposal proposal;
+    proposal.stickTrack = staged;
+    proposal.cues = withExtra(staged);
+    proposal.cuesOffered = true;
+    return proposal;
+}
+
+// The track's analysis files no longer read as analysis files at Save
+// (here they hold other bytes): that counts as changed, not as unchanged,
+// and the track is left alone (#424 condition 5).
 void unreadableCase()
 {
     const std::string caseName = "unreadable";
     const Stick stick = freshStick(caseName);
     const auto staged = rekordboxRow(stick);
     assert(staged);
-    domain::MetadataRestoreProposal proposal;
-    proposal.stickTrack = *staged;
-    proposal.cues = withExtra(*staged);
-    proposal.cuesOffered = true;
-    auto change = restoreOf(stick, proposal, 1);
-    std::string relative = staged->analysisFile;
-    while (!relative.empty() && (relative.front() == '/' || relative.front() == '\\')) {
-        relative.erase(relative.begin());
+    auto change = restoreOf(stick, extraCueProposal(*staged), 1);
+    int spoilt = 0;
+    for (const auto &entry : fs::directory_iterator(analysisFolderOf(stick, *staged))) {
+        std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << std::string(4096, 'x');
+        ++spoilt;
     }
-    const fs::path folder = (stick.root / pathFromUtf8(relative)).parent_path();
-    int looped = 0;
-    for (const auto &entry : fs::directory_iterator(folder)) {
-        const fs::path file = entry.path();
-        fs::remove(file);
-        fs::create_symlink(file.filename(), file);
-        ++looped;
-    }
-    if (looped == 0) {
-        fail(caseName, "no analysis file to make unreadable in " + pathToUtf8(folder));
+    if (spoilt == 0) {
+        fail(caseName, "no analysis file to spoil");
         return;
     }
     const SaveLoopResult result = save(stick, {change});
     if (!result.error.isEmpty()) {
-        // A failed save is not "left alone and said so", but it wrote
-        // nothing either; say which it was.
-        std::cout << "case unreadable: save error " << result.error.toStdString() << "\n";
+        fail(caseName, "save error " + result.error.toStdString());
     }
     expectLeftAlone(caseName, result, QStringLiteral("cues"));
+}
+
+// The track's analysis files cannot even be looked at (each is a symlink
+// to itself). The backup taken before anything is written cannot copy
+// them, so the save stops there and says so: it must not throw, and it
+// writes nothing (the files are still the links they were).
+void loopedCase()
+{
+    const std::string caseName = "looped";
+    const Stick stick = freshStick(caseName);
+    const auto staged = rekordboxRow(stick);
+    assert(staged);
+    auto change = restoreOf(stick, extraCueProposal(*staged), 1);
+    std::vector<fs::path> looped;
+    for (const auto &entry : fs::directory_iterator(analysisFolderOf(stick, *staged))) {
+        const fs::path file = entry.path();
+        fs::remove(file);
+        fs::create_symlink(file.filename(), file);
+        looped.push_back(file);
+    }
+    if (looped.empty()) {
+        fail(caseName, "no analysis file to make unreadable");
+        return;
+    }
+    SaveLoopResult result;
+    try {
+        result = save(stick, {change});
+    } catch (const std::exception &e) {
+        fail(caseName, std::string("the save threw: ") + e.what());
+        return;
+    }
+    if (result.error.isEmpty() && !notesSay(result, QStringLiteral(" was left alone: its cues changed"))) {
+        fail(caseName, "neither an error nor a note: the change went ahead");
+    }
+    for (const fs::path &file : looped) {
+        if (!fs::is_symlink(file)) {
+            fail(caseName, pathToUtf8(file) + " was written");
+        }
+    }
 }
 
 // Clean Up: the survivor is as read, but the twin to be removed got a hot
@@ -674,6 +725,87 @@ void exportSyncCase(const fs::path &fixture)
     }
 }
 
+// Nobody touches the stick between staging and saving: every cue change the
+// fixture proposes, onto Engine and back to rekordbox, is written and none is
+// left alone. A false "changed" would come from the save reading a row other
+// than the page did: Engine's timeline shift (an MP3's decoder lead-in), its
+// main cue, its sample rate, junk cues in the first second, order, colours or
+// names. The fixture holds such rows; each one left alone is named.
+void exportAllCase(const fs::path &fixture)
+{
+    const std::string caseName = "exportall";
+    const auto stick = testing::makeEngineChangeStick(fixture, "stale_cues_export_all");
+    // Each Engine row tells its sample rate: a row that does not, with its
+    // audio not on the stick, is refused at Save for that reason (#433),
+    // which is not the "changed" this case looks for.
+    testing::giveRowsASampleRate(stick.engine, true);
+    RekordboxExportSyncController controller;
+    controller.analyze(QStringLiteral("TEST"), stick.pioneerPath(), stick.enginePath());
+    waitUntilIdle(controller);
+    if (!controller.errorMessage().isEmpty()) {
+        fail(caseName, "analyse: " + controller.errorMessage().toStdString());
+        return;
+    }
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    int staged = 0;
+    int shifted = 0;
+    const auto &rows = controller.rows()->rows();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if ((rows[i].section != Section::CuesToEngine && rows[i].section != Section::RestoresToRekordbox)
+            || !rows[i].edit) {
+            continue;
+        }
+        controller.setIncluded(static_cast<int>(i), true);
+        ++staged;
+        if (const auto *edit = std::get_if<domain::CueEdit>(&*rows[i].edit)) {
+            const auto &engine = edit->plan.match.trackA.format == "engine" ? edit->plan.match.trackA
+                                                                             : edit->plan.match.trackB;
+            if (engine.format == "engine" && engine.cueTimelineShiftMs != 0.0) {
+                ++shifted;
+            }
+        }
+    }
+    // None of the fixture's Engine rows is shifted today: the count is
+    // said, not asked for.
+    if (staged < 2) {
+        fail(caseName, "the fixture proposes " + std::to_string(staged) + " cue change(s), "
+                           + std::to_string(shifted) + " onto a shifted Engine row");
+        return;
+    }
+    controller.stageSelected();
+    if (!controller.errorMessage().isEmpty()) {
+        fail(caseName, "stage: " + controller.errorMessage().toStdString());
+        return;
+    }
+    std::cout << "case " << caseName << ": staged " << staged << " cue change(s), " << shifted
+              << " onto a shifted Engine row\n";
+
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.pioneerPath()));
+    if (!session) {
+        fail(caseName, "no edit session for the stick");
+        return;
+    }
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    session->save();
+    for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
+        finished.wait(100);
+    }
+    if (finished.isEmpty()) {
+        fail(caseName, "the save did not finish");
+        return;
+    }
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    waitUntilIdle(controller);
+    const QString notes = summary.value(QStringLiteral("notes")).toString();
+    std::cout << "case " << caseName << ": notes \"" << notes.toStdString() << "\"\n";
+    if (notes.contains(QStringLiteral("was left alone"))) {
+        fail(caseName, "a track nobody touched was left alone as changed");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -687,7 +819,7 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|twin|consistency|exportsync [fixture]\n";
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|exportsync|exportall [fixture]\n";
         return 2;
     }
     const std::string which = argv[1];
@@ -705,12 +837,16 @@ int main(int argc, char **argv)
         sameSaveCase();
     } else if (which == "unreadable") {
         unreadableCase();
+    } else if (which == "looped") {
+        loopedCase();
     } else if (which == "twin") {
         twinCase();
     } else if (which == "consistency") {
         consistencyCase();
     } else if (which == "exportsync" && argc >= 3) {
         exportSyncCase(pathFromUtf8(argv[2]));
+    } else if (which == "exportall" && argc >= 3) {
+        exportAllCase(pathFromUtf8(argv[2]));
     } else {
         std::cerr << "unknown case or missing fixture argument\n";
         return 2;

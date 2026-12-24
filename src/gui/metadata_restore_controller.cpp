@@ -407,6 +407,7 @@ void MetadataRestoreController::scan(const QString &libraryPath)
         return;
     }
     m_analyses.cancel();
+    m_chooseAnalysesAfterScan = false;
     m_libraryPath = libraryPath;
     setErrorMessage({});
     m_catalogsUnreadable.clear();
@@ -422,9 +423,15 @@ void MetadataRestoreController::scan(const QString &libraryPath)
             [this](MetadataRestoreTaskResult &&result) { onScanFinished(std::move(result)); },
             [this](const QString &message) {
                 setCurrentPhase({});
+                m_chooseAnalysesAfterScan = false;
+                noteAnalysisChanged();
                 setErrorMessage(message);
             },
-            [this]() { setCurrentPhase({}); },
+            [this]() {
+                setCurrentPhase({});
+                m_chooseAnalysesAfterScan = false;
+                noteAnalysisChanged();
+            },
         });
 }
 
@@ -437,14 +444,20 @@ void MetadataRestoreController::cancelScan()
 void MetadataRestoreController::onScanFinished(MetadataRestoreTaskResult &&result)
 {
     setCurrentPhase({});
+    const bool choose = std::exchange(m_chooseAnalysesAfterScan, false);
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
+        noteAnalysisChanged();
         return;
     }
     if (result.cancelled) {
+        noteAnalysisChanged();
         return;
     }
     applyScanResult(std::move(result));
+    if (choose && !busy() && !writing()) {
+        compareAnalyses();
+    }
 }
 
 void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result)
@@ -623,9 +636,15 @@ void MetadataRestoreController::setAnalysesChosen(bool chosen)
         return;
     }
     if (!chosen) {
+        m_chooseAnalysesAfterScan = false;
         m_analysesChosen = false;
         m_analyses.cancel();
         clearAnalysisOffers();
+        return;
+    }
+    if (m_scan.busy() && m_hasScanned) {
+        m_chooseAnalysesAfterScan = true;
+        noteAnalysisChanged();
         return;
     }
     if (busy() || !m_hasScanned) {
@@ -891,7 +910,10 @@ void MetadataRestoreController::takeAppliedChanges()
     // the OneLibrary mirror, is not staged later from what it read before.
     if (m_readAgainWhenSaved && m_model.stagedCount() == 0 && !m_libraryPath.isEmpty()) {
         m_readAgainWhenSaved = false;
+        // The beat grids and waveforms chosen stay chosen across it.
+        const bool chosen = m_analysesChosen;
         scan(m_libraryPath);
+        m_chooseAnalysesAfterScan = chosen && m_scan.busy();
     }
 }
 

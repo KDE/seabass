@@ -183,7 +183,7 @@ public:
     int visibleProposalCount() const { return m_model.rowCount(); }
     bool allStaged() const { return stagedCount() > 0 && stagedCount() == m_model.tickableInScope(); }
     QString mergeRuleHelp() const;
-    bool analysesChosen() const { return m_analysesChosen; }
+    bool analysesChosen() const { return m_analysesChosen || m_chooseAnalysesAfterScan; }
     void setAnalysesChosen(bool chosen);
     QStringList analysesRefused() const { return m_analysesRefused; }
     QStringList analysisSticks() const;
@@ -309,6 +309,9 @@ private:
     QSet<QString> m_appliedChanges;
     bool m_takeAppliedQueued = false;
     bool m_readAgainWhenSaved = false;
+    // Beat grids and waveforms chosen while the stick is read: compared once
+    // the read is done, as that read starts a new list without them.
+    bool m_chooseAnalysesAfterScan = false;
 
     RestoreProposalListModel m_model;
     QPointer<LibraryEditSession> m_session;

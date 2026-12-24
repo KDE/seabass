@@ -30,10 +30,15 @@ class SaveContext;
 // is known, colour and name aside (cue colour never takes part).
 // `catalogPath` is the library the row is from, the way the change names
 // it to its writer. A row that cannot be read again counts as changed.
+// FileGone: the analysis file the row names is not on the stick now (no
+// .EXT, or one of 0 bytes), so its cues read as none; a change that leaves
+// such a track out on its own, or brings the file back, may take that as
+// Same, every other one leaves the track alone as for Unreadable.
 enum class SinceStaged {
     Same,
     Changed,
     Unreadable,
+    FileGone,
 };
 SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track);
 
