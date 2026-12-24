@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <utility>
 
 #include "domain/audio_content_probe.hpp"
 #include "domain/matching_policy.hpp"
@@ -218,8 +219,15 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
             }
             if (!picked) {
                 std::vector<std::string> names;
+                std::vector<std::string> there;
                 for (const std::size_t t : at->second) {
                     names.push_back(spelledPlace(target[t].filePath, targetRoot));
+                    if (!(spellings.gone && spellings.gone(target[t]))) {
+                        there.push_back(names.back());
+                    }
+                }
+                if (there.size() >= 2) {
+                    names = std::move(there);
                 }
                 match.kind = StickTrackMatch::Kind::CannotTell;
                 match.reason = "The other stick has " + countOf(names.size())

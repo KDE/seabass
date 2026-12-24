@@ -3637,7 +3637,14 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
-            const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
+            std::vector<std::int64_t> spelledAlike;
+            auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spelledAlike);
+            // #435: several rows of the file's key, one of them spelled as
+            // the file: that one, as rekordbox and OneLibrary take it. A
+            // row whose file is gone is not told from the file's own.
+            if (ids.size() > 1 && spelledAlike.size() == 1) {
+                ids = spelledAlike;
+            }
             const std::optional<std::int64_t> listId = engineListId();
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
@@ -3648,6 +3655,15 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                                                 : "Engine has " + std::to_string(ids.size()) + " rows for the file");
                 if (ids.empty()) {
                     withoutRow << QStringLiteral("engine");
+                } else {
+                    // Never in the log alone: the save's summary says it.
+                    noteLeftAlone(ctx, id(),
+                                  QStringLiteral("\"%1\" was not added to \"%2\" in %3: it has %4 rows for that file, "
+                                                 "so which one the playlist should hold is not known. Clean Up the "
+                                                 "stick, then add the track again.")
+                                      .arg(m_title, QString::fromStdString(m_playlist),
+                                           productName(domain::product_names::kEngineDj))
+                                      .arg(ids.size()));
                 }
             } else if (!infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
                                                                                std::nullopt)) {

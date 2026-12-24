@@ -171,6 +171,12 @@ public:
     // The rows of `filePath` (absolute). Throws when the library cannot
     // be read.
     std::vector<std::int64_t> idsForFile(const std::string &filePath);
+    // The same, and in `spelledAlike` those of them whose path, joined as
+    // the reader joins it, is spelled exactly as `filePath` (separators
+    // aside): where one file's key has several rows, the one a change
+    // that wants a single row takes, as rekordbox's lookup puts it first
+    // (#435).
+    std::vector<std::int64_t> idsForFile(const std::string &filePath, std::vector<std::int64_t> &spelledAlike);
 
 private:
     std::string m_databaseRoot;

@@ -2178,6 +2178,26 @@ int main(int argc, char **argv)
             // (copied into all three libraries), then these are planted
             // on B with rows in export.pdb alone.
             std::vector<std::string> laterOnB;
+            // With laterOnB: Engine rows of no file under these names,
+            // copied from the row of A's first file (#435 review, R1).
+            std::vector<std::string> goneInEngine;
+        };
+        const std::string mDb = pathToUtf8(b.engine / "Database2" / "m.db");
+        // Engine's row of `file` in this run's folder copied as `name`'s,
+        // with no file planted: the stored path ends in `name` alone.
+        const auto copyEngineRow = [&](const std::string &file, const std::string &name, const std::string &path) {
+            const std::string columns =
+                "length, fileBytes, title, artist, albumArtId, rating, fileType, isAnalyzed, dateCreated, dateAdded, "
+                "isAvailable, isMetadataOfPackedTrackChanged, isPerfomanceDataOfPackedTrackChanged, isMetadataImported, "
+                "pdbImportKey, isBeatGridLocked, originDatabaseUuid, streamingFlags, explicitLyrics, lastEditTime, isPlayed";
+            const std::string tail = "/" + folder + "/" + file;
+            require(testing::sqlExec(mDb, "INSERT INTO Track (path, filename, " + columns + ") SELECT " + path + ", '" + name
+                                              + "', " + columns + " FROM Track WHERE substr(path, -length('" + tail
+                                              + "')) = '" + tail + "' AND filename = '" + file + "'")
+                        && testing::sqlScalar(mDb, "SELECT count(*) FROM Track WHERE filename = '" + name + "' AND substr(path, -length('/"
+                                                       + folder + "/" + name + "')) = '/" + folder + "/" + name + "'")
+                               >= 1,
+                    "31: Engine takes the row of \"" + name + "\"");
         };
         const auto exportWith = [&](const Setup &setup) {
             bareAgain();
@@ -2263,6 +2283,10 @@ int main(int argc, char **argv)
                     plantOn(b.root, file);
                 }
                 addRows(b.pioneer, b.root, setup.laterOnB, keys);
+                for (const std::string &gone : setup.goneInEngine) {
+                    copyEngineRow(setup.onA.front(), gone,
+                                  "substr(path, 1, length(path) - length(filename)) || '" + gone + "'");
+                }
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
             }
             PlaylistExportRequest request = requestFor(a, b, name, probe, tags);
@@ -2455,6 +2479,53 @@ int main(int argc, char **argv)
                            && withGone.onB == std::vector<std::string>{composed, plainName},
                        "31h: a gone third row does not hide the exact spelling: " + reasonOf(withGone, composed));
                 std::cout << "case 31h (a third row on B whose file is gone) done\n";
+
+                // h, with Engine (#435 review, R1): B keeps all three
+                //    libraries, and Engine has the third row whose file is
+                //    gone. Engine's lookup at the save takes the row spelled
+                //    like the file, as rekordbox and OneLibrary do, so every
+                //    library's playlist gets it.
+                Setup engineGoneSetup{{composed, plainName}, {}, {}, {}, {}, false, true};
+                engineGoneSetup.laterOnB = {other};
+                engineGoneSetup.goneInEngine = {neither};
+                const Exported engineGone = exportWith(engineGoneSetup);
+                expect(statusOf(engineGone, composed) == PlaylistExportRow::Status::OnTarget,
+                       "31h: found on B with a gone third row in Engine: " + reasonOf(engineGone, composed));
+                expect(engineGone.onB == std::vector<std::string>{composed, plainName}
+                           && engineGone.onBOneLibrary == std::vector<std::string>{composed, plainName}
+                           && engineGone.onBEngine == std::vector<std::string>{composed, plainName},
+                       "31h: rekordbox, OneLibrary and Engine each hold the file spelled like A's");
+
+                //    A second Engine row spelled like the file ("//" in
+                //    it), beside the first and the gone one: which one the
+                //    playlist should hold is not known. Engine is left
+                //    alone, and the save's summary says so, never the log
+                //    alone.
+                copyEngineRow(composed, composed, "replace(path, '/Contents/', '/Contents//')");
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+                const QStringList all{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+                const std::string twice = "Spellings 435 twice";
+                const std::string onB = pathToUtf8(b.root / pathFromUtf8(folder) / pathFromUtf8(composed));
+                const auto severalSaved = testing::saveChanges(
+                    {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), twice, all, 1),
+                     std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), twice, onB,
+                                                           QStringLiteral("Intro 435"), all)},
+                    b.pioneerPath(), b.enginePath());
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+                const QString severalNotes = severalSaved.notes.join(QStringLiteral(" | "));
+                expect(severalSaved.error.isEmpty()
+                           && severalNotes.contains(QStringLiteral("was not added to \"Spellings 435 twice\" in Engine DJ"))
+                           && severalNotes.contains(QStringLiteral("it has 3 rows for that file")),
+                       "31h: Engine left alone over two rows spelled alike and a gone one, said in the summary: "
+                           + severalNotes.toStdString() + severalSaved.error.toStdString());
+                std::vector<std::string> inTwice;
+                for (const auto &catalog : readStick(b)) {
+                    if (catalog.format == "engine") {
+                        inTwice = playlistOf(catalog.tracks, twice, b.root);
+                    }
+                }
+                expect(inTwice.empty(), "31h: Engine's playlist holds neither row");
+                std::cout << "case 31h with Engine (a gone third row; two rows spelled alike said in the summary) done\n";
 
                 // i. A third row on B whose file the stick cannot look at
                 //    (spellingUnsure): which file is which is not told, so

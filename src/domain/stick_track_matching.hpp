@@ -79,6 +79,10 @@ struct PlaceSpellings
     // stick at that place is taken only when spelled alike (`alike`).
     // Pointers into a list that outlives the call.
     std::function<std::vector<const Track *>(const Track &source)> siblings;
+    // Whether the other stick's `target` names a file that is not there:
+    // such a row is neither counted nor named among the files at a place
+    // whose file cannot be told, while two others are (#435).
+    std::function<bool(const Track &target)> gone;
     // Ends a CannotTell reason whose file the other stick may hold: what
     // a person can do about it. Not used where the track's own file is
     // not on the other stick.

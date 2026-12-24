@@ -305,6 +305,14 @@ EngineTrackFileIndex::EngineTrackFileIndex(std::string databaseRoot, std::string
 
 std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath)
 {
+    std::vector<std::int64_t> spelledAlike;
+    return idsForFile(filePath, spelledAlike);
+}
+
+std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &filePath,
+                                                           std::vector<std::int64_t> &spelledAlike)
+{
+    spelledAlike.clear();
     // Live for a save, else from the shared read copy when a read would
     // write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(m_databaseRoot, StickDatabaseRead::IfNoCopy::Make, m_purpose);
@@ -317,6 +325,8 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
             ids.push_back(t.id());
         }
         std::sort(ids.begin(), ids.end());
+        // The exact lookup: every row it finds is spelled as the file.
+        spelledAlike = ids;
         return ids;
     }
 
@@ -352,6 +362,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
     }
 
     std::set<std::int64_t> ids;
+    std::set<std::int64_t> alike;
     const std::string wanted = keyOf(filePath);
     // A row's spelling other than the file's (its separators aside) whose
     // file the stick's folders say is another one, both there.
@@ -371,6 +382,9 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
                         const std::string joined = readersPath(library, columnText(stmt, 0));
                         if (keyOf(joined) == wanted && !twoFiles(joined, filePath)) {
                             ids.insert(id);
+                            if (paths::spelledAlike(joined, filePath)) {
+                                alike.insert(id);
+                            }
                         }
                     });
             }
@@ -400,6 +414,7 @@ std::vector<std::int64_t> EngineTrackFileIndex::idsForFile(const std::string &fi
             byPath(disk);
         }
     }
+    spelledAlike.assign(alike.begin(), alike.end());
     return std::vector<std::int64_t>(ids.begin(), ids.end());
 }
 

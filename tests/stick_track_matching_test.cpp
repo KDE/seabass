@@ -396,6 +396,25 @@ int main()
         assert(saysItCannotTell(m[0]) && m[0].reason.find("Look there.") != std::string::npos
                && m[0].reason.find("by hand") == std::string::npos);
         std::cout << "22 (the caller's advice) OK\n";
+
+        // 23. A third row at the place whose file is gone (#435 review,
+        //     R2): two files are there, and only they are counted and
+        //     named.
+        b = {track(B, "/Contents/X/intro.mp3", 1000), track(B, "/Contents/X/Intro.mp3", 1000),
+             track(B, "/Contents/X/INTRO.mp3", 1000)};
+        PlaceSpellings withGone = tools;
+        withGone.gone = [](const Track &t) { return t.filePath.ends_with("/INTRO.mp3"); };
+        m = spelled({track(A, "/Contents/X/IntrO.mp3", 1000)}, withGone);
+        assert(saysItCannotTell(m[0]));
+        assert(m[0].reason.find("two files") != std::string::npos && m[0].reason.find("three") == std::string::npos);
+        assert(m[0].reason.find("/Contents/X/Intro.mp3") != std::string::npos
+               && m[0].reason.find("/Contents/X/intro.mp3") != std::string::npos
+               && m[0].reason.find("/Contents/X/INTRO.mp3") == std::string::npos);
+        // All three there: all three counted and named, as before.
+        m = spelled({track(A, "/Contents/X/IntrO.mp3", 1000)}, tools);
+        assert(saysItCannotTell(m[0]) && m[0].reason.find("three files") != std::string::npos
+               && m[0].reason.find("/Contents/X/INTRO.mp3") != std::string::npos);
+        std::cout << "23 (a gone row at the place is not counted or named) OK\n";
     }
 
     std::cout << "stick_track_matching_test: all passed\n";

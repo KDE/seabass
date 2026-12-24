@@ -980,6 +980,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         return targetNamed(atPlace, underRoot(targetRootText, place));
     };
+    spellings.gone = [&](const domain::Track &onB) { return gone(onB.filePath); };
     // A's other files of a track's key: where it has any, B's one file
     // there is this track's only when spelled like it.
     spellings.siblings = [&](const domain::Track &onA) {
