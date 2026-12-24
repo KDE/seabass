@@ -1367,9 +1367,11 @@ linux:package:
       cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSEABASS_LIBDJINTEROP_TESTS=OFF -DSEABASS_TESTS=OFF \
         -DSEABASS_RELEASE_CHANNEL="$SEABASS_CHANNEL" -DSEABASS_PUBLISHED_BUILD=ON \
-        -DSEABASS_QML_BYTECODE_ONLY=ON 2>&1 | tee configure.log
+        -DSEABASS_QML_BYTECODE_ONLY=ON -DSEABASS_SDL3=OFF 2>&1 | tee configure.log
     - |
       grep -q "Analysis decoder: FFmpeg's libraries" configure.log || { echo "the build did not find FFmpeg"; exit 1; }
+      # The package does not carry SDL3, so the game's joystick support stays out.
+      grep -q "Game controllers: SDL3 not used" configure.log || { echo "the build would link SDL3, which the package does not ship"; exit 1; }
       grep -q "$PWD/ffmpeg-static/prefix" build-rel/CMakeCache.txt || { echo "the build did not find the FFmpeg built here"; exit 1; }
     - cmake --build build-rel --target seabass seabass-cli
     - name="seabass-${SEABASS_VERSION}_${SEABASS_CHANNEL}_linux"

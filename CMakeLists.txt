@@ -1198,7 +1198,8 @@ find_package(Qt6 6.8 QUIET COMPONENTS Core Gui Widgets Qml Quick QuickControls2 
 #
 # Without SDL3 everything builds and the game is keyboard-only; the KDE
 # CI image has no SDL3 and must keep building. -DSEABASS_SDL3=OFF (or
-# -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON) forces it off.
+# -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON) forces it off. The packages we make
+# (Craft blueprint, linux:package) do not ship SDL3 and set it OFF.
 option(SEABASS_SDL3 "Build joystick and gamepad support (needs SDL3)" ON)
 set(SEABASS_HAVE_SDL3 OFF)
 if(SEABASS_SDL3)

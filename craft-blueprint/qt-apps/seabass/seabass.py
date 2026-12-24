@@ -96,6 +96,10 @@ class Package(CMakePackageBase):
         # that is what makes it check for updates as a test build does,
         # where one from a working tree never checks.
         self.subinfo.options.configure.args += ["-DSEABASS_PUBLISHED_BUILD=ON"]
+        # Joysticks in the game need SDL3, which this blueprint does not
+        # build or ship. Off on purpose, so an SDL3 the build machine happens
+        # to have is never linked into a package that does not carry it.
+        self.subinfo.options.configure.args += ["-DSEABASS_SDL3=OFF"]
         # The channel the app reports and checks for updates on, which
         # CMake defaults to "dev". The rule is tools/release-version.sh's
         # (one place, with a test): a release tag names it,
