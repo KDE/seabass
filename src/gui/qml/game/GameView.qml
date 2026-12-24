@@ -744,7 +744,32 @@ FocusScope {
                 ctx.globalAlpha = 1
             }
 
-            function rects(ctx, list, ox, oy, flipWidth) {
+            // A soft round halo behind a pearl, in half-unit steps of falling alpha.
+    function pearlGlow(ctx, x, y, alpha) {
+        const g = ctx.createRadialGradient(x, y, 1, x, y, 8)
+        g.addColorStop(0, "rgba(255,216,74," + (alpha * 2.2) + ")")
+        g.addColorStop(1, "rgba(255,216,74,0)")
+        ctx.fillStyle = g
+        ctx.fillRect(x - 8, y - 8, 16, 16)
+    }
+
+    // The bubble the fish spits: a clear ring with a bright glint.
+    function bubbleShot(ctx, x, y) {
+        const cx = Math.round(x * 2) / 2
+        const cy = Math.round(y * 2) / 2
+        ctx.fillStyle = "#6fb8d8"
+        ctx.fillRect(cx - 1, cy - 2, 2, 0.5)
+        ctx.fillRect(cx - 1, cy + 1.5, 2, 0.5)
+        ctx.fillRect(cx - 2, cy - 1, 0.5, 2)
+        ctx.fillRect(cx + 1.5, cy - 1, 0.5, 2)
+        ctx.fillStyle = "rgba(191,233,247,0.25)"
+        ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3)
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(cx - 1.5, cy - 1.5, 1, 0.5)
+        ctx.fillRect(cx - 1.5, cy - 1, 0.5, 0.5)
+    }
+
+    function rects(ctx, list, ox, oy, flipWidth) {
                 for (const r of list) {
                     ctx.fillStyle = r[4]
                     const x = flipWidth > 0 ? flipWidth - r[0] - r[2] : r[0]
@@ -1088,8 +1113,7 @@ FocusScope {
                     if (p.got) {
                         continue
                     }
-                    ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
-                    ctx.fillRect(Math.round(p.x) - 5, Math.round(p.y) - 5, 11, 11)
+                    canvas.pearlGlow(ctx, p.x, p.y, 0.14 + 0.12 * Math.sin(t / 6 + p.x))
                     canvas.rects(ctx, Sprites.pearl, p.x - 2.5, p.y - 2.5, 0)
                 }
                 // The chest.
@@ -1298,8 +1322,7 @@ FocusScope {
                     if (sx < -10 || sx > Levels.width + 10) {
                         continue
                     }
-                    ctx.fillStyle = "rgba(255,216,74," + (0.12 + 0.1 * Math.sin(t / 6 + p.x)) + ")"
-                    ctx.fillRect(Math.round(sx) - 5, Math.round(p.y) - 5, 11, 11)
+                    canvas.pearlGlow(ctx, sx, p.y, 0.14 + 0.12 * Math.sin(t / 6 + p.x))
                     canvas.rects(ctx, Sprites.pearl, sx - 2.5, p.y - 2.5, 0)
                 }
                 for (const p of g.powerups) {
@@ -1375,9 +1398,7 @@ FocusScope {
                         canvas.rects(ctx, Sprites.harpoonShot, s.x - cam - 6, s.y - 1, 0)
                         continue
                     }
-                    ctx.fillRect(Math.round(s.x - cam) - 2, Math.round(s.y) - 2, 4, 4)
-                    ctx.fillStyle = "#04121e"
-                    ctx.fillRect(Math.round(s.x - cam), Math.round(s.y) - 1, 1, 1)
+                    canvas.bubbleShot(ctx, s.x - cam, s.y)
                     ctx.fillStyle = "#bfe9f7"
                 }
                 // The fish, blinking while hurt.

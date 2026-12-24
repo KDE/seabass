@@ -545,6 +545,231 @@ function harpoonPickup() {
     return toRects(grid.map(r => r.join("")), { c: c, b: "#0d1822", w: "#ffffff" })
 }
 
+
+// ---- Hi-bit enemies and pickups: half-unit grids, shaded, same footprints.
+
+function hexMix(a, b, t) {
+    const pa = [1, 3, 5].map(i => parseInt(a.substr(i, 2), 16))
+    const pb = [1, 3, 5].map(i => parseInt(b.substr(i, 2), 16))
+    return "#" + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, "0")).join("")
+}
+
+// Rectangles from a grid of colour strings (or null), runs merged, at half units.
+function colourRects(cells) {
+    const rects = []
+    for (let y = 0; y < cells.length; y++) {
+        let x = 0
+        while (x < cells[y].length) {
+            const c = cells[y][x]
+            if (!c) {
+                x++
+                continue
+            }
+            let end = x
+            while (end + 1 < cells[y].length && cells[y][end + 1] === c) {
+                end++
+            }
+            rects.push([x * 0.5, y * 0.5, (end - x + 1) * 0.5, 0.5, c])
+            x = end + 1
+        }
+    }
+    return rects
+}
+
+// A 1x sprite doubled, then lit from above: the top edge catches light, the
+// bottom edge falls dark, and the rows next to them fade between. Letters in
+// `shaded` are shaded; the rest (outline, eyes) stay as they are.
+function hiUpscale(grid, palette, shaded, light, dark) {
+    const h = grid.length * 2
+    const w = grid[0].length * 2
+    const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? "." : grid[y >> 1][x >> 1]
+    const cells = []
+    for (let y = 0; y < h; y++) {
+        const row = []
+        for (let x = 0; x < w; x++) {
+            const c = at(x, y)
+            if (c === "." || c === " " || !palette[c]) {
+                row.push(null)
+                continue
+            }
+            let colour = palette[c]
+            if (shaded.indexOf(c) >= 0) {
+                let up = 0
+                while (up < 3 && at(x, y - 1 - up) === c) {
+                    up++
+                }
+                let down = 0
+                while (down < 2 && at(x, y + 1 + down) === c) {
+                    down++
+                }
+                if (down === 0) {
+                    colour = hexMix(colour, dark, 0.45)
+                } else if (down === 1) {
+                    colour = hexMix(colour, dark, 0.2)
+                } else if (up === 0) {
+                    colour = hexMix(colour, light, 0.5)
+                } else if (up === 1) {
+                    colour = hexMix(colour, light, 0.25)
+                }
+            }
+            row.push(colour)
+        }
+        cells.push(row)
+    }
+    return colourRects(cells)
+}
+
+function hiPearl() {
+    const n = 10
+    const cells = []
+    for (let y = 0; y < n; y++) {
+        const row = []
+        for (let x = 0; x < n; x++) {
+            const d = Math.hypot(x + 0.5 - 5, y + 0.5 - 5)
+            if (d > 5) {
+                row.push(null)
+            } else if (d > 4) {
+                row.push("#7a5a10")
+            } else {
+                const l = Math.hypot(x + 0.5 - 3.4, y + 0.5 - 3.2)
+                row.push(l < 1.1 ? "#ffffff" : l < 2.2 ? "#fffbe0" : l < 3.4 ? "#ffd84a" : l < 4.6 ? "#e8b030" : "#c88a18")
+            }
+        }
+        cells.push(row)
+    }
+    return colourRects(cells)
+}
+
+function hiPuffer(size, swollen) {
+    const n = size * 2
+    const r = size
+    const cells = []
+    for (let y = 0; y < n; y++) {
+        const row = []
+        for (let x = 0; x < n; x++) {
+            const dx = x + 0.5 - r
+            const dy = y + 0.5 - r
+            const d = Math.hypot(dx, dy)
+            const edge = r - (swollen ? 4 : 1)
+            if (d > edge) {
+                row.push(null)
+            } else if (d > edge - 1.2) {
+                row.push("#5a3a10")
+            } else {
+                const l = Math.hypot(dx + r * 0.35, dy + r * 0.4) / r
+                let c = l < 0.3 ? "#fff1c0" : l < 0.6 ? "#f4cc70" : l < 0.95 ? "#e0b050" : l < 1.2 ? "#c89038" : "#a8782a"
+                if (dy > r * 0.35 && l > 0.5) {
+                    c = dy > r * 0.6 ? "#ffe9a8" : "#f8d890"
+                }
+                row.push(c)
+            }
+        }
+        cells.push(row)
+    }
+    if (swollen) {
+        for (let a = 0; a < 20; a++) {
+            const ang = a * Math.PI / 10
+            const at = (rr) => [Math.round(r - 0.5 + Math.cos(ang) * rr), Math.round(r - 0.5 + Math.sin(ang) * rr)]
+            const a0 = at(r - 3.8)
+            const a1 = at(r - 1.2)
+            const am = at(r - 2.5)
+            cells[a0[1]][a0[0]] = "#fff1c0"
+            cells[am[1]][am[0]] = "#6a4a18"
+            cells[a1[1]][a1[0]] = "#3a2408"
+        }
+    }
+    const ex = Math.round(n * 0.3)
+    const ey = Math.round(n * 0.38)
+    for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+            const d = Math.hypot(dx, dy)
+            if (d <= 2.3) {
+                cells[ey + dy][ex + dx] = d > 1.5 ? "#0d1822" : "#ffffff"
+            }
+        }
+    }
+    cells[ey][ex - 1] = "#0d1822"
+    cells[ey][ex] = "#0d1822"
+    cells[ey + 1][ex - 1] = "#0d1822"
+    cells[ey - 1][ex + 1] = "#ffffff"
+    const my = Math.round(n * 0.62)
+    for (let i = 0; i < 3; i++) {
+        cells[my][Math.round(n * 0.12) + i] = "#5a3a10"
+    }
+    const fx = Math.round(n * 0.62)
+    const fy = Math.round(n * 0.56)
+    for (let i = 0; i < 4; i++) {
+        for (let j = 0; j <= i; j++) {
+            cells[fy + j][fx + i] = j === i ? "#a8782a" : "#d49a40"
+        }
+    }
+    return colourRects(cells)
+}
+
+function hiDisc(c) {
+    const n = 22
+    const cells = []
+    for (let y = 0; y < n; y++) {
+        const row = []
+        for (let x = 0; x < n; x++) {
+            const d = Math.hypot(x + 0.5 - 11, y + 0.5 - 11)
+            if (d > 10.8) {
+                row.push(null)
+            } else if (d > 9.4) {
+                row.push(y + 0.5 < 11 ? hexMix(c, "#ffffff", 0.4) : hexMix(c, "#0d1822", 0.2))
+            } else if (d > 8.2) {
+                row.push(y + 0.5 < 11 ? c : hexMix(c, "#0d1822", 0.45))
+            } else {
+                row.push(hexMix("#1c3a50", "#08141e", y / n))
+            }
+        }
+        cells.push(row)
+    }
+    return cells
+}
+
+function hiPowerup(type) {
+    const c = powerupColours[type]
+    const cells = hiDisc(c)
+    const g = powerupGlyphs[type]
+    for (let y = 0; y < 5; y++) {
+        for (let x = 0; x < 5; x++) {
+            if (g[y][x] === "w") {
+                for (let j = 0; j < 2; j++) {
+                    for (let i = 0; i < 2; i++) {
+                        cells[6 + y * 2 + j][6 + x * 2 + i] = j === 0 ? "#ffffff" : hexMix(c, "#ffffff", 0.35)
+                    }
+                }
+            }
+        }
+    }
+    return colourRects(cells)
+}
+
+function hiHarpoonItem() {
+    const cells = hiDisc("#d8e4ee")
+    for (let i = 0; i < 12; i++) {
+        cells[16 - i][5 + i] = "#ffffff"
+        cells[17 - i][5 + i] = "#9fb3c2"
+    }
+    for (const q of [[14, 3], [15, 3], [16, 3], [17, 3], [17, 4], [17, 5], [16, 4], [15, 4], [16, 5], [17, 6]]) {
+        cells[q[1]][q[0]] = "#e8eef2"
+    }
+    return colourRects(cells)
+}
+
+function hiHarpoonShot() {
+    const rows = [
+        "....................hh..",
+        "...................hhh..",
+        "rr.rssssssssssssshhhhhh.",
+        "rr.rbbbbbbbbbbbbbhhhhhh.",
+        "...................hhh..",
+        "....................hh.."
+    ]
+    return toRects(rows, { r: "#c0565f", s: "#e8eef2", b: "#8a9fb0", h: "#ffffff" }, 0.5)
+}
+
 // The finished set, built once.
 const shark = sharkFrames.map(f => toRects(f, sharkColours))
 const angler = anglerFrames.map(f => toRects(f, anglerColours))
@@ -618,7 +843,7 @@ const ship = toRects(shipGrid().map(r => r.join("")), shipColours)
 const uboat = toRects(uboatGrid().map(r => r.join("")), uboatColours)
 const uboatFlash = toRects(uboatGrid().map(r => r.join("")), whiteAll)
 const shipFlash = toRects(shipGrid().map(r => r.join("")), whiteAll)
-const harpoonShot = toRects(harpoonShotGrid, harpoonColours)
+const harpoonShot = hiHarpoonShot()
 
 // The boat of a long operation, crossing the surface: 24 wide, hull below
 // the waterline. And the ring of bubbles that leaves the game, in two frames
@@ -657,7 +882,7 @@ function ringGrid(size, frame) {
 }
 const ringColours = { b: "#6fd3ff", h: "#e8fbff" }
 const ring = [0, 1].map(f => toRects(ringGrid(22, f), ringColours))
-const harpoonItem = harpoonPickup()
+const harpoonItem = hiHarpoonItem()
 
 const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(hiFishFrame(p).map(r => r.join("")), hiFishColours, 0.5))
 
@@ -679,15 +904,15 @@ const fishFlash = toRects(hiFishFrame(0).map(r => r.join("")), hiFlash, 0.5)
 const fishDead = toRects(hiFishFrame(0, true).map(r => r.join("")), hiFishColours, 0.5)
 const fishPale = toRects(hiFishFrame(0, true).map(r => r.join("")), hiPale, 0.5)
 const shades = toRects(hiShadesGrid().map(r => r.join("")), hiShadesColours, 0.5)
-const jelly = jellyFrames.map(f => toRects(f, jellyColours))
-const pearl = toRects(pearlGrid, pearlColours)
-const crab = crabFrames.map(f => toRects(f, crabColours))
-const eel = eelFrames.map(f => toRects(f, eelColours))
-const pufferSmall = toRects(pufferGrid(12, false).map(r => r.join("")), pufferColours)
-const pufferBig = toRects(pufferGrid(18, true).map(r => r.join("")), pufferColours)
+const jelly = jellyFrames.map(f => hiUpscale(f, jellyColours, "p", "#f3dcff", "#5a2a7a"))
+const pearl = hiPearl()
+const crab = crabFrames.map(f => hiUpscale(f, crabColours, "r", "#ffb080", "#7a2a18"))
+const eel = eelFrames.map(f => hiUpscale(f, eelColours, "gdy", "#d8f0a0", "#0d2a1a"))
+const pufferSmall = hiPuffer(12, false)
+const pufferBig = hiPuffer(18, true)
 const powerups = {}
 for (const k of ["shield", "fin", "magnet", "air", "rapid"]) {
-    powerups[k] = powerupRects(k)
+    powerups[k] = hiPowerup(k)
 }
 
 // The trawler: a hull seen from the side, 70 wide, its waterline at y 16, and
