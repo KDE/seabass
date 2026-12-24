@@ -205,7 +205,10 @@ BeatGridTrackListModel::State BeatGridTrackListModel::stateOf(const Row &row)
     } else if (grid.isEmpty() || grid == notChosen) {
         state = {waveform, row.waveformTone, {}};
     } else {
-        state = {QStringLiteral("Beat grid ") + lowerFirst(grid) + QStringLiteral(", waveform ") + lowerFirst(waveform),
+        // "Beat grid left out" already names what it is about.
+        const QString named = grid.startsWith(QLatin1String("Beat grid ")) ? grid
+                                                                           : QStringLiteral("Beat grid ") + lowerFirst(grid);
+        state = {named + QStringLiteral(", waveform ") + lowerFirst(waveform),
                  rank(row.gridTone) >= rank(row.waveformTone) ? row.gridTone : row.waveformTone, {}};
     }
     QStringList tips;

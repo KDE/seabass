@@ -1373,6 +1373,7 @@ TestCase {
         clickPlaylistBox(o.page, "T73 Folder/T73 New");
         waitSettled(o.c);
         compare(o.c.tracksToWrite, 3, "the track's waveform still goes over");
+        compare(row(o.c, n1).state, "Beat grid left out, waveform replaces Engine's");
         compare(findChild(o.page, "leftAloneLabel").text,
                 "Beat grid left out for \"T73 N1 Click 48k 120\": Engine's cue points would be off its beats. "
                 + "Engine keeps its beat grid, and its cue points stay on the beat.");
@@ -1803,18 +1804,19 @@ TestCase {
         console.log("Beat Grids & Waveforms: preview of " + o.c.tracks.count + " tracks took "
                     + (Date.now() - started) + " ms");
         let analysed = 0;
+        let keptForCues = 0;
         for (let i = 0; i < o.c.tracks.count; ++i) {
             const r = o.c.tracks.get(i);
             if (r.matched && r.gridState === "Replaces Engine's") {
                 ++analysed;
                 compare(r.waveformState, "No waveform in rekordbox", r.title);
+            } else if (r.matched && r.gridState === "Beat grid left out") {
+                ++keptForCues;
             }
         }
         // Ten of the 188 analysed have cue points their new grid would strand.
         compare(analysed, 178);
-        const leftAlone = findChild(o.page, "leftAloneLabel").text;
-        verify(leftAlone.indexOf("Beat grids left out for ") >= 0
-               && leftAlone.indexOf("Engine's cue points would be off their beats") > 0, leftAlone);
+        compare(keptForCues, 10);
     }
 
     // While the page works through the tracks, its bar says what it does
