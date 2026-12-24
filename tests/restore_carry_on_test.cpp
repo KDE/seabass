@@ -46,6 +46,7 @@
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
+#include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 #include "wait_until.hpp"
 
@@ -59,12 +60,20 @@ namespace fs = std::filesystem;
 namespace
 {
 
-int failures = 0;
+std::atomic<int> failures = 0;  // a pull fails on the restore's own thread
 
 void expect(bool ok, const std::string &what, const std::string &got = {})
 {
     std::cout << (ok ? "ok: " : "FAILED: ") << what << (ok || got.empty() ? "" : ", got: " + got) << std::endl;
     failures += ok ? 0 : 1;
+}
+
+// For what pulled_stick.hpp says went wrong, if anything.
+void mustHappen(const std::string &why)
+{
+    if (!why.empty()) {
+        expect(false, why);
+    }
 }
 
 void writeFile(const fs::path &path, const std::string &content)
@@ -170,7 +179,7 @@ struct Fixture
 
     explicit Fixture(bool archiveOnAStick, bool withExtra = false)
     {
-        fs::remove_all(root);
+        mustHappen(seabass::testing::removeWithSticks(root));
         if (withExtra) {
             // On the stick, not in the backup: Exact removes it.
             writeFile(target / "Contents" / "old-extra.mp3", std::string(1000, 'x'));
@@ -197,6 +206,11 @@ struct Fixture
         options.stickLabel = "SOURCE";
         options.userName = "SOURCE";
         assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+        // Both can be pulled while a restore has files open on them.
+        mustHappen(seabass::testing::makePullable(target));
+        if (archiveOnAStick) {
+            mustHappen(seabass::testing::makePullable(archiveStick));
+        }
         EditSessionRegistry::setStickIdentityProbeForTesting([this](const QString &stickRoot) {
             const fs::path at = seabass::gui::pathFromQString(stickRoot);
             if (at == target) {
@@ -219,13 +233,12 @@ struct Fixture
         RestoreStickBackupController::setRestoreProgressHookForTesting({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         EditSessionRegistry::setStickRootOfFolderForTesting({});
-        std::error_code ec;
-        fs::remove_all(root, ec);
+        seabass::testing::removeWithSticks(root);
     }
     QString mount() const { return pathToQString(target); }
     void putBack()
     {
-        fs::rename(away, target);
+        mustHappen(seabass::testing::putStickBack(away, target));
         seabass::gui::StickEvents::instance().announceStickBack(mount(), QStringLiteral("hardware"), targetId);
     }
 };
@@ -278,7 +291,7 @@ void aPulledRestoreOffersCarryOn(Case c)
             if (c == Case::StoppedByTheUser) {
                 cancel.cancel();
             }
-            fs::rename(target, away);
+            mustHappen(seabass::testing::pullStick(target, away));
             QMetaObject::invokeMethod(
                 qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
         });
@@ -451,7 +464,7 @@ void aPulledRestoreOffersCarryOn(Case c)
         page.carryOn();
         spinUntil([&] { return !playerChanged.isEmpty(); });
         expect(!playerChanged.isEmpty() && page.canCarryOn(), what + "the question is asked");
-        fs::rename(target, away);
+        mustHappen(seabass::testing::pullStick(target, away));
         seabass::gui::StickEvents::instance().announceStickGone(mount);
         spinABit();
         page.carryOnAnyway();
@@ -492,7 +505,7 @@ void aPulledRestoreOffersCarryOn(Case c)
             if (cutAgain.exchange(true)) {
                 return;
             }
-            fs::rename(target, away);
+            mustHappen(seabass::testing::pullStick(target, away));
             QMetaObject::invokeMethod(
                 qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
                 Qt::QueuedConnection);
@@ -527,7 +540,7 @@ void aPulledRestoreOffersCarryOn(Case c)
                     cancel.cancel();
                     return;
                 }
-                fs::rename(target, away);
+                mustHappen(seabass::testing::pullStick(target, away));
                 QMetaObject::invokeMethod(
                     qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
                     Qt::QueuedConnection);
@@ -638,11 +651,11 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
                 return;
             }
             if (archiveSide) {
-                fs::rename(archiveStick, archiveAway);
+                mustHappen(seabass::testing::pullStick(archiveStick, archiveAway));
                 readsFail = true;
             } else {
                 // The old mount point answers, but nothing can be made on it.
-                fs::rename(target, away);
+                mustHappen(seabass::testing::pullStick(target, away));
                 writeFile(target / "Contents", "");
                 writeFile(target / "PIONEER", "");
             }
@@ -678,7 +691,7 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
 
     readsFail = false;
     if (archiveSide) {
-        fs::rename(archiveAway, archiveStick);
+        mustHappen(seabass::testing::putStickBack(archiveAway, archiveStick));
         seabass::gui::StickEvents::instance().announceStickBack(gone, QStringLiteral("hardware"), QStringLiteral("uuid-R"));
     } else {
         fs::remove_all(f.target);
@@ -724,7 +737,7 @@ void aFirstRunCutBeforeAnyWriteSaysSo()
         if (cut.exchange(true)) {
             return;
         }
-        fs::rename(target, away);
+        mustHappen(seabass::testing::pullStick(target, away));
         QMetaObject::invokeMethod(
             qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
     };
@@ -779,7 +792,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
             const auto at = seabass::gui::UnfinishedRestoreStore(store.path()).find(id);
             notedBeforeWrite = at.lookup == seabass::gui::UnfinishedRestoreStore::Lookup::Found
                                && at.restore.stoppedUtc.isEmpty();
-            fs::rename(target, away);
+            mustHappen(seabass::testing::pullStick(target, away));
             QMetaObject::invokeMethod(
                 qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
         });
