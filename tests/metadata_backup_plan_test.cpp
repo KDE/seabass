@@ -701,7 +701,8 @@ int main()
         // moved meanwhile is offered. The rating goes by the row's own date.
         Track played = stored;
         played.metadataModifiedAt = StickWrittenRecently;
-        played.storedCuesModifiedAt = StoredAt;
+        played.storedDates = seabass::domain::StoredDates::all(StickWrittenRecently);
+        played.storedDates->cues = StoredAt;
         played.rating = 5;
         Track movedSince = engineRow("Geraten", {hotCue(1, 3500.0)});
         movedSince.rating = 2;
@@ -712,7 +713,7 @@ int main()
         movedSince.cues = stored.cues;
         assert(planMetadataBackup({movedSince}, {played}, StickWrittenRecently).proposals.empty());
         movedSince.cues = {hotCue(1, 3500.0)};
-        played.storedCuesModifiedAt.reset();
+        played.storedDates.reset();
         assert(planMetadataBackup({movedSince}, {played}, StickWrittenRecently).proposals.empty());
         // Readable again: offered, whatever an earlier backup said of it.
         stored.cues.clear();

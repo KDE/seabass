@@ -214,6 +214,20 @@ struct CatalogRowRef
     bool cueRateUnverified = false;
 };
 
+// How old each field of a stored track is: the date of the stick it was taken
+// from, or of a newer one that had the same value when a backup changed
+// something of the track. In seconds since the epoch (#441).
+struct StoredDates
+{
+    std::int64_t cues = 0;
+    std::int64_t engineCues = 0;
+    std::int64_t rating = 0;
+    std::int64_t comment = 0;
+    std::int64_t playCount = 0;
+    static StoredDates all(std::int64_t at) { return {at, at, at, at, at}; }
+    bool operator==(const StoredDates &) const = default;
+};
+
 // A track as read from either a rekordbox USB export or an Engine Library,
 // normalized to a common shape. This is the shared intermediate
 // representation the application layer's use cases operate on.
@@ -452,12 +466,10 @@ struct Track
     // comparison, so a source that does not set this cannot overwrite
     // anything on the strength of a date it does not have.
     std::int64_t metadataModifiedAt = 0;
-    // The same for the cues and for engineCues, where the backup kept them
-    // while something else of the track changed and its cues could not be
-    // read (#437): they are as old as before then, not as new as the rest.
-    // Set by the metadata store only; without one, metadataModifiedAt holds.
-    std::optional<std::int64_t> storedCuesModifiedAt;
-    std::optional<std::int64_t> storedEngineCuesModifiedAt;
+    // The same for each field, where they are not all of that age (#441).
+    // Set by the metadata store only.
+    std::optional<StoredDates> storedDates;
+    StoredDates datesOfFields() const { return storedDates.value_or(StoredDates::all(metadataModifiedAt)); }
 };
 
 }  // namespace seabass::domain

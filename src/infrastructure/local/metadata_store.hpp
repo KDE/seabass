@@ -542,14 +542,8 @@ private:
     std::optional<StoredRow> findStoredRow(const domain::Track &track, const std::string &relativePath,
                                            const std::map<std::string, int> &countByMatchKey,
                                            const std::map<std::string, int> &countByFallbackKey);
-    // How old the row's cues and its Engine cues are, where that is not
-    // authored_at (Track::storedCuesModifiedAt).
-    struct CueDates
-    {
-        std::int64_t cues = 0;
-        std::int64_t engineCues = 0;
-    };
-    std::optional<CueDates> cueDatesFor(std::int64_t trackId);
+    // The row's Track::storedDates.
+    std::optional<domain::StoredDates> fieldDatesFor(std::int64_t trackId);
     // The row's whole cue list replaced by `cues`.
     void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, const std::string &table = "cues");
     // Track::datCues with Track::datCuesFile, or none kept (#377).

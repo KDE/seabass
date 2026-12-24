@@ -167,7 +167,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         // one -- the mirror image of planMetadataRestore, which runs the
         // same three functions the other way round. One rule, applied
         // from both ends.
-        const std::int64_t storedAt = stored->metadataModifiedAt;
+        const StoredDates storedAt = stored->datesOfFields();
 
         // ---- cues ----
         //
@@ -185,9 +185,8 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         proposal.cuesOffered =
-            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, stored->storedCuesModifiedAt.value_or(storedAt), toleranceMs);
-        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt,
-                                                           stored->storedEngineCuesModifiedAt.value_or(storedAt), toleranceMs);
+            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs);
+        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt.engineCues, toleranceMs);
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }
@@ -201,16 +200,16 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
 
         // ---- rating ----
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
-        proposal.ratingOffered = takeIncomingRating(stick.rating, stored->rating, stickModifiedAt, storedAt);
+        proposal.ratingOffered = takeIncomingRating(stick.rating, stored->rating, stickModifiedAt, storedAt.rating);
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
-        proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt);
+        proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt.comment);
 
         // ---- play count ----
         proposal.playCountOffered =
-            takeIncomingPlayCount(stick.playCount, stored->playCount, stickModifiedAt, storedAt);
+            takeIncomingPlayCount(stick.playCount, stored->playCount, stickModifiedAt, storedAt.playCount);
 
         // ---- playlist membership ----
         // Compared as a set of names, which is what store() writes and

@@ -784,16 +784,20 @@ void MetadataStore::openAndMigrate()
         );
         CREATE INDEX IF NOT EXISTS dat_cues_track ON dat_cues(track_id);
     )sql");
-    // Track::storedCuesModifiedAt (#437), with no version of its own either.
-    // Holds only while the row still has the authored_at it was written
-    // beside: a build that does not know this table can change the row, and
-    // authored_at speaks for the cues again. Dates in seconds.
+    // Track::storedDates (#441), with no version of its own either. A row is
+    // in it while its fields are not all as old as its authored_at, the newest
+    // of them. Holds only while the row still has the authored_at it was
+    // written beside: a build that does not know this table can change the
+    // row, and authored_at speaks for all of it again. Dates in seconds.
     readOnly |= addTables(m_db, R"sql(
-        CREATE TABLE IF NOT EXISTS kept_cue_dates (
+        CREATE TABLE IF NOT EXISTS field_dates (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
             authored_at TEXT NOT NULL,
             cues_at INTEGER NOT NULL,
-            engine_cues_at INTEGER NOT NULL
+            engine_cues_at INTEGER NOT NULL,
+            rating_at INTEGER NOT NULL,
+            comment_at INTEGER NOT NULL,
+            play_count_at INTEGER NOT NULL
         );
     )sql");
     exec(m_db, R"sql(
@@ -1323,11 +1327,12 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
 
         std::vector<CuePoint> storedCues;
         std::vector<CuePoint> storedEngineCues;
-        CueDates cueDates{storedModifiedAt, storedModifiedAt};
+        // Each field is compared by its own date.
+        domain::StoredDates dates = domain::StoredDates::all(storedModifiedAt);
         if (exists) {
             storedCues = cuesFor(id);
             storedEngineCues = engineCuesFor(id, storedCues, storedBpm);
-            cueDates = cueDatesFor(id).value_or(cueDates);
+            dates = fieldDatesFor(id).value_or(dates);
         }
 
         // A memory cue sitting at 0:00 is a stray press, not authored
@@ -1355,16 +1360,16 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // equals a loop: the same comparison Sync makes.
         const double cueToleranceMs = domain::cueToleranceMsFor(track.bpm, storedBpm);
         const bool writeCues = domain::backupTakesCues(track, incomingCues, storedCues,
-                                                       source.catalogModifiedAt, cueDates.cues, cueToleranceMs);
+                                                       source.catalogModifiedAt, dates.cues, cueToleranceMs);
         const bool writeEngineCues = domain::backupTakesEngineCues(track, split.engine, storedEngineCues,
-                                                                   source.catalogModifiedAt, cueDates.engineCues, cueToleranceMs);
+                                                                   source.catalogModifiedAt, dates.engineCues, cueToleranceMs);
         const bool writeRating =
-            domain::takeIncomingRating(track.rating, storedRating, source.catalogModifiedAt, storedModifiedAt);
+            domain::takeIncomingRating(track.rating, storedRating, source.catalogModifiedAt, dates.rating);
         const bool writeComment =
-            domain::takeIncomingComment(track.comment, storedComment, source.catalogModifiedAt, storedModifiedAt);
+            domain::takeIncomingComment(track.comment, storedComment, source.catalogModifiedAt, dates.comment);
         const bool writePlayCount =
             domain::takeIncomingPlayCount(track.playCount, storedPlayCount, source.catalogModifiedAt,
-                                           storedModifiedAt);
+                                           dates.playCount);
 
         // Cues an earlier build misread on a row Engine's rekordbox import
         // left unplayed (domain::cuesWithMisreadTimingCorrected()): the
@@ -1566,23 +1571,43 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // to today. Neither is anything in the UPDATE above, which
             // is what the software wrote rather than what a person did.
             if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
+                // What was taken is as old as this stick, and what the stick
+                // has as well is at least as new; the rest stays as old as
+                // it was. A stick without a date and cues that could not be
+                // read say nothing of what is stored. The row's own date
+                // never goes back: an older stick can fill a gap in a newer
+                // row.
+                const std::int64_t takenAt = epochFromIsoTimestamp(authoredNow);
+                const auto dateOf = [&](bool taken, bool same, std::int64_t was) {
+                    return taken ? takenAt : same && source.catalogModifiedAt > 0 ? std::max(was, takenAt) : was;
+                };
+                const auto sameCues = [&](const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored) {
+                    return !incoming.empty() && !domain::someCuesUnread(track) && !domain::anyCueAtAGuess(incoming)
+                        && domain::cueSetsEqual(incoming, stored, cueToleranceMs);
+                };
+                dates = {dateOf(writeCues, sameCues(incomingCues, storedCues), dates.cues),
+                         dateOf(writeEngineCues, sameCues(split.engine, storedEngineCues), dates.engineCues),
+                         dateOf(writeRating, track.rating && track.rating == storedRating, dates.rating),
+                         dateOf(writeComment, !track.comment.empty() && track.comment == storedComment, dates.comment),
+                         dateOf(writePlayCount, track.playCount && track.playCount == storedPlayCount, dates.playCount)};
+                const std::int64_t newest = std::max(takenAt, storedModifiedAt);
+                const std::string authored = isoTimestampFromEpoch(newest);
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
-                set.bind(1, authoredNow);
+                set.bind(1, authored);
                 set.bindInt64(2, id);
                 set.run();
-                // Cues kept because the stick's could not be read stay as
-                // old as they are. With the new date they would win over
-                // the stick's own, moved since, once those can be read.
-                Stmt clear(m_db, "DELETE FROM kept_cue_dates WHERE track_id = ?");
+                Stmt clear(m_db, "DELETE FROM field_dates WHERE track_id = ?");
                 clear.bindInt64(1, id);
                 clear.run();
-                if (domain::someCuesUnread(track)) {
-                    const std::int64_t rowAt = epochFromIsoTimestamp(authoredNow);
-                    Stmt keep(m_db, "INSERT INTO kept_cue_dates (track_id, authored_at, cues_at, engine_cues_at) VALUES (?, ?, ?, ?)");
+                if (dates != domain::StoredDates::all(newest)) {
+                    Stmt keep(m_db, "INSERT INTO field_dates (track_id, authored_at, cues_at, engine_cues_at, rating_at, comment_at, "
+                                    "play_count_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
                     keep.bindInt64(1, id);
-                    keep.bind(2, authoredNow);
-                    keep.bindInt64(3, writeCues ? rowAt : cueDates.cues);
-                    keep.bindInt64(4, writeEngineCues ? rowAt : cueDates.engineCues);
+                    keep.bind(2, authored);
+                    int at = 3;
+                    for (const std::int64_t date : {dates.cues, dates.engineCues, dates.rating, dates.comment, dates.playCount}) {
+                        keep.bindInt64(at++, date);
+                    }
                     keep.run();
                 }
             }
@@ -1726,15 +1751,16 @@ void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint
     }
 }
 
-std::optional<MetadataStore::CueDates> MetadataStore::cueDatesFor(std::int64_t trackId)
+std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t trackId)
 {
-    Stmt kept(m_db, "SELECT k.cues_at, k.engine_cues_at FROM kept_cue_dates k JOIN tracks t ON t.id = k.track_id "
+    Stmt kept(m_db, "SELECT k.cues_at, k.engine_cues_at, k.rating_at, k.comment_at, k.play_count_at "
+                    "FROM field_dates k JOIN tracks t ON t.id = k.track_id "
                     "WHERE k.track_id = ? AND k.authored_at = t.authored_at");
     kept.bindInt64(1, trackId);
     if (!kept.step()) {
         return std::nullopt;
     }
-    return CueDates{kept.columnInt64(0), kept.columnInt64(1)};
+    return domain::StoredDates{kept.columnInt64(0), kept.columnInt64(1), kept.columnInt64(2), kept.columnInt64(3), kept.columnInt64(4)};
 }
 
 void MetadataStore::replaceDatCues(std::int64_t trackId, const std::optional<std::vector<CuePoint>> &cues,
@@ -3544,10 +3570,7 @@ std::vector<Track> MetadataStore::readAll()
         track.cues = cuesFor(std::stoll(track.sourceId));
         track.engineCues = engineCuesFor(std::stoll(track.sourceId), track.cues, track.bpm);
         track.datCues = datCuesFor(std::stoll(track.sourceId), &track.datCuesFile);
-        if (const auto dates = cueDatesFor(std::stoll(track.sourceId))) {
-            track.storedCuesModifiedAt = dates->cues;
-            track.storedEngineCuesModifiedAt = dates->engineCues;
-        }
+        track.storedDates = fieldDatesFor(std::stoll(track.sourceId));
     }
 
     // Playlist membership, in one query rather than one per track.

@@ -641,8 +641,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // The store is the incoming side here and the stick the existing
         // one, the mirror image of what MetadataStore::store() does with
         // the same three functions. One rule, applied from both ends.
-        const std::int64_t storedAt = stored->metadataModifiedAt;
-        const std::int64_t cuesStoredAt = stored->storedCuesModifiedAt.value_or(storedAt);
+        const StoredDates storedAt = stored->datesOfFields();
 
         // ---- cues ----
         //
@@ -678,7 +677,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         proposal.engineCues = withoutJunkCues(stored->engineCues);
         proposal.datCues = stored->datCues;
         proposal.datCuesFile = stored->datCuesFile;
-        proposal.storedAt = cuesStoredAt;
+        proposal.storedAt = storedAt.cues;
         proposal.stickModifiedAt = stickModifiedAt;
         // Half a beat when both copies know the tempo, else the fallback;
         // a loop only ever equals a loop (domain::sameCuePlace).
@@ -693,7 +692,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         const bool unread = stick->cuesDamaged
             || std::any_of(stick->catalogRows.begin(), stick->catalogRows.end(),
                            [](const CatalogRowRef &row) { return row.cuesDamaged; });
-        if (!unread && takeIncomingCues(storedCues, stickCues, cuesStoredAt, stickModifiedAt, toleranceMs)) {
+        if (!unread && takeIncomingCues(storedCues, stickCues, storedAt.cues, stickModifiedAt, toleranceMs)) {
             proposal.cuesOffered = true;
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
@@ -759,7 +758,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
 
         // ---- rating ----
         proposal.ratingConflict = stick->rating && stored->rating && *stick->rating != *stored->rating;
-        if (takeIncomingRating(stored->rating, stick->rating, storedAt, stickModifiedAt)) {
+        if (takeIncomingRating(stored->rating, stick->rating, storedAt.rating, stickModifiedAt)) {
             proposal.ratingOffered = true;
             proposal.rating = stored->rating;
         }
@@ -767,7 +766,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // ---- comment ----
         proposal.commentConflict =
             !stick->comment.empty() && !stored->comment.empty() && stick->comment != stored->comment;
-        if (takeIncomingComment(stored->comment, stick->comment, storedAt, stickModifiedAt)) {
+        if (takeIncomingComment(stored->comment, stick->comment, storedAt.comment, stickModifiedAt)) {
             proposal.commentOffered = true;
             proposal.comment = stored->comment;
         }

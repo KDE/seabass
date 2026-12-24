@@ -2391,7 +2391,7 @@ int main()
             track.rating = 2;
             track.playCount = 3;
             store(metadata, {track}, sourceFor(stick, "RV2", Before));
-            assert(!storedOf(title).storedCuesModifiedAt && "an ordinary backup dates the row as a whole");
+            assert(!storedOf(title).storedDates && "an ordinary backup dates the row as a whole");
             assert(!offered(track, Before) && !offered(track, Now) && "and offers nothing again");
 
             Track played = track;
@@ -2410,7 +2410,7 @@ int main()
             Track kept = storedOf(title);
             assert(kept.playCount == 4 && kept.rating == 5 && kept.metadataModifiedAt == Now);
             assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 2500.0);
-            assert(kept.storedCuesModifiedAt == Before);
+            assert(kept.datesOfFields().cues == Before && kept.datesOfFields().rating == Now);
             assert(!offered(rows[0], Now) && "unread still: nothing more to take");
 
             // Another stick from between the two, with an older rating and a
@@ -2423,14 +2423,28 @@ int main()
             Track olderRating = track;
             store(metadata, {olderRating}, sourceFor(stick, "OTHER", Between));
             assert(storedOf(title).rating == 5 && storedOf(title).playCount == 4 && "an older rating never wins");
-            assert(storedOf(title).storedCuesModifiedAt == Before);
+            assert(storedOf(title).datesOfFields().cues == Before);
+            // The one with a cue of its own is newer than the kept one: taken,
+            // and the rating stays as new as it was, on every stick (#441).
+            store(metadata, {other}, sourceFor(stick, "OTHER", Between));
+            kept = storedOf(title);
+            assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 6000.0 && kept.datesOfFields().cues == Between);
+            assert(kept.rating == 5 && kept.metadataModifiedAt == Now && "the row's date does not go back");
+            assert(!offered(other, Between));
+            const auto rated = seabass::domain::planMetadataRestore({other}, metadata.readAll(), Between);
+            assert(rated.size() == 1 && rated[0].ratingOffered && "still offered to that stick");
+            Track third = other;
+            third.rating = 1;
+            assert(!offered(third, Between + 1000));
+            store(metadata, {third}, sourceFor(stick, "THIRD", Between + 1000));
+            assert(storedOf(title).rating == 5);
 
             // Readable again, the catalog as it was.
             assert(offered(played, Now));
             store(metadata, {played}, sourceFor(stick, "RV2", Now));
             kept = storedOf(title);
             assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 3500.0 && "the moved cue is stored");
-            assert(!kept.storedCuesModifiedAt && kept.metadataModifiedAt == Now && !offered(played, Now));
+            assert(kept.datesOfFields().cues == Now && kept.metadataModifiedAt == Now && !offered(played, Now));
         }
 
         // Engine's own cue beside rekordbox's: each list has its age. The
@@ -2451,7 +2465,7 @@ int main()
             store(metadata, {both(more, {}, true)}, sourceFor(stick, "RV2", Now));
             Track kept = storedOf("Beide");
             assert(kept.cues.size() == 2 && kept.engineCues.size() == 1);
-            assert(kept.storedCuesModifiedAt == Now && kept.storedEngineCuesModifiedAt == Before);
+            assert(kept.datesOfFields().cues == Now && kept.datesOfFields().engineCues == Before);
             store(metadata, {both(more, {hotCue(1, 30000.0)}, false)}, sourceFor(stick, "RV2", Now));
             kept = storedOf("Beide");
             assert(kept.engineCues.size() == 1 && kept.engineCues[0].positionMs == 30000.0 && "Engine's moved cue is stored");
@@ -2467,9 +2481,9 @@ int main()
             track.cuesDamaged = true;
             track.rating = 4;
             store(metadata, {track}, sourceFor(stick, "RV2", Now));
-            assert(storedOf("Alt").storedCuesModifiedAt == Before);
+            assert(storedOf("Alt").storedDates && storedOf("Alt").datesOfFields().cues == Before);
             rawExec(agesDb, "UPDATE tracks SET authored_at = '2031-01-01T00:00:00Z' WHERE title = 'Alt'");
-            assert(!storedOf("Alt").storedCuesModifiedAt);
+            assert(!storedOf("Alt").storedDates && storedOf("Alt").datesOfFields().cues == storedOf("Alt").metadataModifiedAt);
         }
         std::cout << "case 40 (cues kept while the stick's are unread keep their age) OK\n";
     }
@@ -2488,7 +2502,7 @@ int main()
             MetadataStore metadata(readDb);
             store(metadata, {track}, sourceFor(stick));
         }
-        rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE kept_cue_dates;"
+        rawExec(readDb, "DROP TABLE engine_cues; DROP TABLE dat_cues; DROP TABLE dat_cue_lists; DROP TABLE field_dates;"
                         "DROP TABLE analysis_parts; DROP TABLE analyses; DROP TABLE cue_origins;"
                         "DROP TABLE cue_origins_newer_named; DROP TABLE beat_grid_tables_version;");
         const auto bytes = [&] {
@@ -2524,7 +2538,7 @@ int main()
         {
             MetadataStore metadata(takenDb);
         }
-        rawExec(takenDb, "DROP TABLE kept_cue_dates; CREATE INDEX kept_cue_dates ON tracks(title);");
+        rawExec(takenDb, "DROP TABLE field_dates; CREATE INDEX field_dates ON tracks(title);");
         bool threw = false;
         try {
             MetadataStore metadata(takenDb);
@@ -2533,6 +2547,101 @@ int main()
         }
         assert(threw);
         std::cout << "case 41 (a read-only store without the newer tables opens to be read) OK\n";
+    }
+
+    // ---- case 42: every field has the date of the stick it came from (#441) -
+    {
+        MetadataStore metadata(root / "field-dates" / "metadata.db");
+        const auto track = [&](const std::string &title, std::optional<int> rating, const std::string &comment, std::vector<CuePoint> cues) {
+            Track one = sampleTrack(stick, "Contents/Kalte Nacht/" + title + ".mp3", title);
+            one.rating = rating;
+            one.comment = comment;
+            one.cues = std::move(cues);
+            return one;
+        };
+        // Backs the track up and returns it as stored. The same backup again
+        // has nothing to offer.
+        const auto backUp = [&](const Track &one, std::int64_t at) {
+            store(metadata, {one}, sourceFor(stick, "RV2", at));
+            const auto rows = metadata.readAll();
+            assert(seabass::domain::planMetadataBackup({one}, rows, at).proposals.empty());
+            const auto found = std::find_if(rows.begin(), rows.end(), [&](const Track &row) { return row.title == one.title; });
+            assert(found != rows.end());
+            return *found;
+        };
+
+        // An older stick fills a blank comment, or brings more cues: the newer
+        // rating keeps its date, and a stick from in between does not win.
+        backUp(track("Luecke", 5, "", {}), CatalogNew);
+        Track row = backUp(track("Luecke", 2, "from the old one", {}), CatalogOld);
+        assert(row.rating == 5 && row.comment == "from the old one");
+        assert(row.metadataModifiedAt == CatalogNew && row.datesOfFields().comment == CatalogOld);
+        row = backUp(track("Luecke", 1, "from between", {}), CatalogMid);
+        assert(row.rating == 5 && "the newer rating stays");
+        assert(row.comment == "from between" && "over a comment that came from an older stick");
+
+        backUp(track("Mehr", 5, "", {hotCue(1, 2500.0)}), CatalogNew);
+        row = backUp(track("Mehr", 2, "", {hotCue(1, 2500.0), hotCue(2, 40000.0)}), CatalogOld);
+        assert(row.cues.size() == 2 && row.rating == 5);
+        row = backUp(track("Mehr", 1, "", {hotCue(1, 2500.0), hotCue(2, 50000.0)}), CatalogMid);
+        assert(row.rating == 5 && row.cues.size() == 2 && row.cues[1].positionMs == 50000.0);
+
+        // A rating filled in from an older stick is not as new as the row.
+        backUp(track("Gefuellt", std::nullopt, "new", {}), CatalogNew);
+        row = backUp(track("Gefuellt", 2, "", {}), CatalogOld);
+        assert(row.rating == 2 && row.datesOfFields().rating == CatalogOld);
+        row = backUp(track("Gefuellt", 4, "", {}), CatalogMid);
+        assert(row.rating == 4 && row.comment == "new");
+
+        // And a newer stick's goes over it, with its own date.
+        row = backUp(track("Gefuellt", 3, "newest", {}), CatalogNewest);
+        assert(row.rating == 3 && row.datesOfFields().rating == CatalogNewest && row.metadataModifiedAt == CatalogNewest);
+
+        // What a newer stick has as well is as new as that stick, whichever
+        // field it changes: nothing from in between goes over it.
+        const auto full = [&](const std::string &title, int rating, const std::string &comment, int played, double cueMs, double engineMs) {
+            Track one = track(title, rating, comment, {hotCue(1, cueMs)});
+            one.playCount = played;
+            one.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "1"}, seabass::domain::CatalogRowRef{"engine", "2"}};
+            one.catalogRows[0].cues = one.cues;
+            one.catalogRows[1].cues = {hotCue(1, engineMs)};
+            return one;
+        };
+        for (const bool played : {true, false}) {
+            const std::string title = played ? "Gespielt" : "Bewertet";
+            row = backUp(full(title, 3, "mine", 1, 2500.0, 20000.0), CatalogOld);
+            assert(row.engineCues.size() == 1);
+            row = backUp(full(title, played ? 3 : 4, "mine", played ? 2 : 1, 2500.0, 20000.0), CatalogNew);
+            assert(row.datesOfFields() == seabass::domain::StoredDates::all(CatalogNew));
+            row = backUp(full(title, 5, "older", 7, 6000.0, 30000.0), CatalogMid);
+            assert(row.rating == (played ? 3 : 4) && row.comment == "mine" && row.playCount == (played ? 2 : 1));
+            assert(row.cues.size() == 1 && row.cues[0].positionMs == 2500.0);
+            assert(row.engineCues.size() == 1 && row.engineCues[0].positionMs == 20000.0);
+        }
+        // Not the cues of a list with some unread, and nothing by a stick
+        // without a date.
+        backUp(full("Teils", 3, "mine", 1, 2500.0, 20000.0), CatalogOld);
+        Track partly = full("Teils", 3, "mine", 2, 2500.0, 20000.0);
+        partly.cuesDamaged = partly.catalogRows[1].cuesDamaged = true;
+        row = backUp(partly, CatalogNew);
+        assert(row.datesOfFields().cues == CatalogOld && row.datesOfFields().engineCues == CatalogOld);
+        assert(row.datesOfFields().rating == CatalogNew);
+        backUp(full("Undatiert", 3, "", 1, 2500.0, 20000.0), CatalogOld);
+        row = backUp(full("Undatiert", 3, "filled", 1, 2500.0, 20000.0), 0);
+        assert(row.comment == "filled" && row.datesOfFields().rating == CatalogOld && row.datesOfFields().cues == CatalogOld);
+
+        // A stick without a date fills gaps and wins nothing, also not over
+        // what another one without a date brought.
+        backUp(track("Ohne", 5, "", {hotCue(1, 2500.0)}), 0);
+        row = backUp(track("Ohne", 2, "filled", {hotCue(1, 9000.0)}), 0);
+        assert(row.rating == 5 && row.comment == "filled" && row.cues[0].positionMs == 2500.0);
+        row = backUp(track("Ohne", 1, "other", {hotCue(1, 7000.0)}), 0);
+        assert(row.rating == 5 && row.comment == "filled" && row.cues[0].positionMs == 2500.0);
+        // Nor where the row's own date is unknown.
+        row.metadataModifiedAt = 0;
+        row.storedDates = seabass::domain::StoredDates{};
+        assert(seabass::domain::planMetadataBackup({track("Ohne", 1, "other", {hotCue(1, 7000.0)})}, {row}, 0).proposals.empty());
+        std::cout << "case 42 (every field has the date of the stick it came from) OK\n";
     }
 
     return 0;
