@@ -781,6 +781,9 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
     } catch (const std::exception &) {
         // Not a failed analysis: the save leaves these ratings alone and
         // says so (RestoreMetadataChange::setOneLibraryRatingAsRead()).
+        // The rows stay ticked with no remark on purpose: nothing is
+        // written over, and such a failure is usually temporary, so the
+        // save's "choose anew" note is the right advice here.
         return;
     }
 
