@@ -589,6 +589,36 @@ OneLibraryCueWriter::OneLibraryCueWriter(std::string pioneerRoot, std::optional<
     m_originalChecksum = computeChecksum();
 }
 
+OneLibraryCueWriter::OneLibraryCueWriter(LookOnly, std::string pioneerRoot)
+    : m_pioneerRoot(std::move(pioneerRoot))
+{
+    m_anlzRoot = m_pioneerRoot;
+    m_stickRoot = pathToUtf8(pathFromUtf8(m_pioneerRoot).parent_path());
+    m_dbPath = dbPathFor(m_pioneerRoot);
+    m_dbFile = pathFromUtf8(m_dbPath);
+    m_lookRead = std::make_unique<StickDatabaseRead>(oneLibraryDatabaseRead(m_pioneerRoot));
+}
+
+std::unique_ptr<OneLibraryCueWriter> OneLibraryCueWriter::lookingAt(const std::string &pioneerRoot)
+{
+    return std::unique_ptr<OneLibraryCueWriter>(new OneLibraryCueWriter(LookOnly{}, pioneerRoot));
+}
+
+SqlCipherDb &OneLibraryCueWriter::askConnection()
+{
+    if (!m_lookRead) {
+        return writeConnection();
+    }
+    if (!m_lib) {
+        m_lib = std::make_unique<SqlCipherLibrary>();
+    }
+    if (!m_lookDb) {
+        m_lookDb = std::make_unique<SqlCipherDb>(*m_lib, m_lookRead->pathUtf8(), /*readOnly=*/true);
+        m_lookDb->exec(oneLibraryKeyPragma(m_lookRead->pathUtf8()));
+    }
+    return *m_lookDb;
+}
+
 std::uint32_t OneLibraryCueWriter::computeChecksum() const
 {
     std::ifstream in(m_dbFile, std::ios::binary);
@@ -656,6 +686,11 @@ SqlCipherDb &OneLibraryCueWriter::writeConnection()
         // staleness error that blames the wrong thing.
         throw std::runtime_error("onelibrary: this writer has finished for the save; a new one is needed to write again");
     }
+    if (m_lookRead) {
+        // Opening the stick's own file would make its -wal and -shm, and
+        // fold a leftover -wal into it (#444).
+        throw std::runtime_error("onelibrary: this writer only looks at a copy of " + m_dbPath);
+    }
     if (!m_lib) {
         m_lib = std::make_unique<SqlCipherLibrary>();
     }
@@ -672,6 +707,9 @@ SqlCipherDb &OneLibraryCueWriter::verifyConnection()
         // Read-only or not, opening a WAL database recreates the -shm and
         // -wal that finishWriting() just removed.
         throw std::runtime_error("onelibrary: this writer has finished for the save; a new one is needed to read back");
+    }
+    if (m_lookRead) {
+        throw std::runtime_error("onelibrary: this writer only looks at a copy of " + m_dbPath);
     }
     if (!m_lib) {
         m_lib = std::make_unique<SqlCipherLibrary>();
@@ -1559,7 +1597,7 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsNamingAnalysisSet(const std:
 
 std::optional<std::string> OneLibraryCueWriter::storedPathOf(int64_t contentId)
 {
-    SqlCipherStatement find(writeConnection(), "SELECT path FROM content WHERE content_id = ?");
+    SqlCipherStatement find(askConnection(), "SELECT path FROM content WHERE content_id = ?");
     find.bindInt64(1, contentId);
     if (!find.step() || find.columnIsNull(0)) {
         return std::nullopt;
@@ -2176,6 +2214,7 @@ void OneLibraryCueWriter::refuseKeptRowOfNoFile(int64_t survivorId, const std::s
         return;
     case KeptRowInPlus::NotListed:
         throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath);
+    case KeptRowInPlus::TwoSpellings:  // not keptRowOf()'s, which has the one row
     case KeptRowInPlus::CannotTell:
         throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath
                                         + "; " + storedPathOf(survivorId).value_or(std::string())
@@ -2187,13 +2226,20 @@ void OneLibraryCueWriter::refuseKeptRowOfNoFile(int64_t survivorId, const std::s
                                     + storedPathOf(survivorId).value_or(std::string()) + " is not its file");
 }
 
+bool OneLibraryCueWriter::hasContentRow(int64_t contentId)
+{
+    SqlCipherStatement count(askConnection(), "SELECT count(*) FROM content WHERE content_id = ?");
+    count.bindInt64(1, contentId);
+    return count.step() && count.columnInt64(0) > 0;
+}
+
 OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowFor(const std::string &removedFilePath,
                                                                    const std::string &keptFilePath)
 {
     try {
         const std::string removedContentPath = toContentPath(m_stickRoot, removedFilePath);
         const std::string keptContentPath = toContentPath(m_stickRoot, keptFilePath);
-        SqlCipherDb &db = writeConnection();
+        SqlCipherDb &db = askConnection();
         std::vector<int64_t> removedIds;
         try {
             removedIds = contentIdsAt(db, removedContentPath);
@@ -2207,7 +2253,7 @@ OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowFor(const std::st
         try {
             keptId = contentIdsAt(db, keptContentPath).front();
         } catch (const OneLibraryRowInTwoSpellings &) {
-            return KeptRowInPlus::CannotTell;
+            return KeptRowInPlus::TwoSpellings;
         } catch (const OneLibraryRowMissing &) {
             return KeptRowInPlus::NotListed;
         }
@@ -2224,16 +2270,18 @@ OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowForId(int64_t rem
                                                                      const std::string &keptFilePath)
 {
     try {
-        const std::optional<std::string> removedStored = storedPathOf(removedContentId);
-        if (!removedStored) {
+        // Asked of the row, not of its path: the writer removes a row with
+        // an empty path too.
+        if (!hasContentRow(removedContentId)) {
             return KeptRowInPlus::NoWork;
         }
+        const std::string removedStored = storedPathOf(removedContentId).value_or(std::string());
         const std::string keptContentPath = toContentPath(m_stickRoot, keptFilePath);
         int64_t keptId = 0;
         try {
-            keptId = contentIdsAt(writeConnection(), keptContentPath).front();
+            keptId = contentIdsAt(askConnection(), keptContentPath).front();
         } catch (const OneLibraryRowInTwoSpellings &) {
-            return KeptRowInPlus::CannotTell;
+            return KeptRowInPlus::TwoSpellings;
         } catch (const OneLibraryRowMissing &) {
             return KeptRowInPlus::NotListed;
         }
@@ -2241,7 +2289,7 @@ OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowForId(int64_t rem
             return KeptRowInPlus::NoWork;
         }
         const std::string removedFile =
-            removedStored->empty() ? std::string() : rekordbox::trackFilePathOnStick(m_stickRoot, *removedStored);
+            removedStored.empty() ? std::string() : rekordbox::trackFilePathOnStick(m_stickRoot, removedStored);
         return keptRowOf(keptId, keptContentPath, keptFilePath, removedFile);
     } catch (const std::exception &) {
         return KeptRowInPlus::CannotTell;

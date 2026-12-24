@@ -465,12 +465,27 @@ public:
     //   is not its file (#439). Not when neither that path nor any copy's
     //   file is on the stick and the two paths fold to one key: with every
     //   file gone there is no other file it could be, so that is Fine.
+    // - TwoSpellings: rows list the kept copy under two spellings, and
+    //   the writer does not pick one.
     // - CannotTell: the catalog or a file could not be read.
-    // Reads only, through the write connection, without the staleness
-    // check, as cueTableOf() does.
+    // Reads only, without the staleness check, as cueTableOf() does:
+    // through the write connection in a save, which sees what the save
+    // wrote before, through a read-only one to a copy of the database in
+    // a writer made by lookingAt().
     using KeptRowInPlus = onelibrary::KeptRowInPlus;
     KeptRowInPlus keptRowFor(const std::string &removedFilePath, const std::string &keptFilePath);
     KeptRowInPlus keptRowForId(int64_t removedContentId, const std::string &keptFilePath);
+    // Whether the content row exists, asked as keptRowFor() asks: for a
+    // removal by row id, which has no path to ask about (#444).
+    bool hasContentRow(int64_t contentId);
+
+    // A writer that only asks keptRowFor() and keptRowForId(), for a scan
+    // (#444): it reads a copy of the stick's exportLibrary.db and its -wal
+    // (oneLibraryDatabaseRead()) through a read-only connection, so the
+    // stick is left byte for byte as it was, also while a backup holds it.
+    // The files the rows name are looked at on the stick itself. Every
+    // method that writes throws. Throws when the copy cannot be made.
+    static std::unique_ptr<OneLibraryCueWriter> lookingAt(const std::string &pioneerRoot);
 
     // True if a content row lists this (absolute) file path. For a caller
     // whose row may already have gone earlier in the same save -- a
@@ -934,6 +949,12 @@ private:
     // own duration.
     SqlCipherDb &writeConnection();
     SqlCipherDb &verifyConnection();
+    // What the kept-row questions read through: the read-only connection
+    // to the copy in a writer made by lookingAt(), the write connection
+    // otherwise.
+    SqlCipherDb &askConnection();
+    struct LookOnly {};
+    OneLibraryCueWriter(LookOnly, std::string pioneerRoot);
     // The verify connection for a read-back after a committed write. Only
     // a SQLite error that means the check could not be made -- BUSY,
     // LOCKED, CANTOPEN, IOERR (and their extended codes) -- becomes a
@@ -994,6 +1015,9 @@ private:
     std::unique_ptr<SqlCipherLibrary> m_lib;
     std::unique_ptr<SqlCipherDb> m_writeDb;
     std::unique_ptr<SqlCipherDb> m_verifyDb;
+    // lookingAt()'s copy and its connection.
+    std::unique_ptr<StickDatabaseRead> m_lookRead;
+    std::unique_ptr<SqlCipherDb> m_lookDb;
 
     // Throws if the file no longer looks like the one this writer was
     // constructed against (or last wrote itself) -- shared by every

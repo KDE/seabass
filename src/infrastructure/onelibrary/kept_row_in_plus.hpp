@@ -10,6 +10,6 @@ namespace seabass::infrastructure::onelibrary
 // OneLibraryCueWriter::keptRowFor()'s answer (#444), apart from the writer so
 // that a header can name it without the writer's SQLCipher declarations,
 // which clash with <sqlite3.h>.
-enum class KeptRowInPlus { NoWork, Fine, NotListed, RowOfAnotherFile, CannotTell };
+enum class KeptRowInPlus { NoWork, Fine, NotListed, RowOfAnotherFile, TwoSpellings, CannotTell };
 
 }  // namespace seabass::infrastructure::onelibrary

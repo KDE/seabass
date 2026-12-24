@@ -46,14 +46,17 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
+#include "wal_left_behind.hpp"
 
 // Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
 #include <sqlite3.h>
@@ -684,6 +687,79 @@ void keptFileNotOffered(const fs::path &scratch, bool unreadable)
 
 // #434: with both files there, or neither, no playing copy is at stake: the
 // group is offered and saved as before.
+// #444: the scan asks OneLibrary about the copy each group would keep on a
+// copy of the database. The stick's files stay as they were, to the byte and
+// the time, with a -wal a player left there too: it is not folded in, and no
+// -shm is made. And while a backup holds the stick, which refuses every open
+// for writing, the group is still offered.
+void scanLeavesTheStickAlone(const fs::path &scratch)
+{
+    const std::string what = "a scan of a stick with a -wal";
+    const fs::path stick = fs::canonical(scratch) / "STICK-wal";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
+    const fs::path pioneer = stick / "PIONEER";
+    namespace ol = seabass::infrastructure::onelibrary;
+    const std::string libraryDb = ol::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+    {
+        const ol::SqlCipherLibrary lib;
+        {
+            ol::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(ol::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA journal_mode=WAL;");
+        }
+        seabass::testing::WalLeftBehind left(pathFromUtf8(libraryDb));
+        {
+            ol::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(ol::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA wal_autocheckpoint=0;");
+            db.exec("UPDATE content SET djComment = 'left by a player' WHERE content_id = (SELECT min(content_id) "
+                    "FROM content);");
+            left.takeLog();
+        }
+        left.leaveAsPulled();
+    }
+    const auto everyFile = [&] {
+        std::map<std::string, std::pair<std::string, fs::file_time_type>> files;
+        for (const auto &entry : fs::recursive_directory_iterator(stick)) {
+            if (entry.is_regular_file()) {
+                std::ifstream in(entry.path(), std::ios::binary);
+                files[pathToUtf8(entry.path().lexically_relative(stick).generic_u8string())] = {
+                    std::string(std::istreambuf_iterator<char>(in), {}), fs::last_write_time(entry.path())};
+            }
+        }
+        return files;
+    };
+    const auto offered = [&](const std::string &when) {
+        CleanupController controller;
+        controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+        waitIdle(controller);
+        if (controller.plansModel()->plans().size() != 1 || controller.groupsLeftOut() != 0) {
+            fail(what + " " + when + ": " + std::to_string(controller.plansModel()->plans().size())
+                 + " groups offered, " + std::to_string(controller.groupsLeftOut()) + " left out");
+        }
+    };
+    const auto before = everyFile();
+    offered("");
+    const auto after = everyFile();
+    for (const auto &[file, was] : before) {
+        const auto now = after.find(file);
+        if (now == after.end() || now->second != was) {
+            fail(what + ": the scan changed " + file);
+        }
+    }
+    for (const auto &[file, now] : after) {
+        if (before.count(file) == 0) {
+            fail(what + ": the scan made " + file);
+        }
+    }
+    {
+        const auto backup = seabass::infrastructure::holdStickForJob(stick, "backup");
+        offered("while a backup holds it");
+    }
+    std::cout << what << " leaves it as it was, and offers the group while a backup holds it OK" << std::endl;
+}
+
 void stillOffered(const fs::path &scratch, bool filesThere)
 {
     const std::string what = filesThere ? "a group with every file there" : "a group with every file missing";
@@ -1442,6 +1518,7 @@ int main(int argc, char **argv)
     thirdSpellingOffered(scratch);
     keptFileNotOffered(scratch, false);
     keptFileNotOffered(scratch, true);
+    scanLeavesTheStickAlone(scratch);
     stillOffered(scratch, true);
     stillOffered(scratch, false);
     keptFileGoneBeforeSave(scratch, false);

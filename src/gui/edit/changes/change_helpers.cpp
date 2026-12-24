@@ -213,7 +213,8 @@ QString damagedCueFilesNote(const std::string &title, const QString &libraries, 
 bool keptRowInPlusHolds(infrastructure::onelibrary::KeptRowInPlus answer)
 {
     using Kept = infrastructure::onelibrary::KeptRowInPlus;
-    return answer == Kept::NotListed || answer == Kept::RowOfAnotherFile || answer == Kept::CannotTell;
+    return answer == Kept::NotListed || answer == Kept::RowOfAnotherFile || answer == Kept::TwoSpellings
+           || answer == Kept::CannotTell;
 }
 
 QString keptRowInPlusProblem(infrastructure::onelibrary::KeptRowInPlus answer)
@@ -222,10 +223,12 @@ QString keptRowInPlusProblem(infrastructure::onelibrary::KeptRowInPlus answer)
     switch (answer) {
     case Kept::RowOfAnotherFile:
         return QStringLiteral("OneLibrary lists the copy to keep only under the name of another file");
+    case Kept::TwoSpellings:
+        return QStringLiteral("OneLibrary lists the copy to keep twice, spelled differently");
     case Kept::CannotTell:
         return QStringLiteral("OneLibrary's entry for the copy to keep could not be read");
     default:
-        return QStringLiteral("OneLibrary no longer lists the copy to keep");
+        return QStringLiteral("OneLibrary does not list the copy to keep");
     }
 }
 
@@ -234,6 +237,7 @@ QString keptRowInPlusRemedy(infrastructure::onelibrary::KeptRowInPlus answer, bo
     using Kept = infrastructure::onelibrary::KeptRowInPlus;
     switch (answer) {
     case Kept::RowOfAnotherFile:
+    case Kept::TwoSpellings:
         // The entry stays as it is until rekordbox writes the library
         // again: a scan would only find it again.
         return QStringLiteral("Scanning again would find the same, as OneLibrary keeps that entry until rekordbox "
@@ -251,12 +255,13 @@ void noteKeptRowInPlusHeld(SaveContext &ctx, const std::string &title,
                            const QString &others, const std::string &logTag)
 {
     ctx.addSummaryNote(QStringLiteral("Left \"%1\" as it is: %2, so removing %3 could lose the track there. "
-                                      "Everything else was saved. %4")
+                                      "The rest of the save goes on. %4")
                            .arg(QString::fromStdString(title), keptRowInPlusProblem(answer), others,
                                 keptRowInPlusRemedy(answer, false)));
     using Kept = infrastructure::onelibrary::KeptRowInPlus;
     ctx.log().record(logTag + ": left \"" + title + "\" alone, OneLibrary's row of the copy to keep "
                      + (answer == Kept::RowOfAnotherFile ? "belongs to another file"
+                        : answer == Kept::TwoSpellings   ? "is listed in two spellings"
                         : answer == Kept::CannotTell     ? "could not be read"
                                                          : "is not there"));
 }

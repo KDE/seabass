@@ -375,24 +375,52 @@ KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
 }
 
 infrastructure::onelibrary::KeptRowInPlus
-keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pioneerRoot,
-                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> &plus)
+keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pagePath,
+                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &(const std::string &)> &plus)
 {
     using Kept = infrastructure::onelibrary::KeptRowInPlus;
-    // The condition apply() takes a removed copy's row out of OneLibrary by
-    // path under: a rekordbox page, a plan that writes a catalog, a kept copy
-    // with a path, and OneLibrary not written as a catalog of its own (that
-    // removal goes by row id, with no kept row to ask about).
-    if (format != "rekordbox" || plan.survivor.filePath.empty() || !writesToCatalog(plan)) {
+    if (plan.survivor.filePath.empty() || !writesToCatalog(plan)) {
         return Kept::NoWork;
     }
-    for (const auto &catalog : domain::catalogsWrittenBy(plan)) {
-        if (catalog == "onelibrary" && !domain::hasNoWork(domain::writeTargetsFor(plan, catalog))) {
-            return Kept::NoWork;
+    // OneLibrary written as a catalog, on its own page or beside another:
+    // the removal goes by row id onto the kept copy's row, which an earlier
+    // change of the same save may have taken out.
+    std::string keptId;
+    bool byId = format == "onelibrary";
+    if (byId) {
+        keptId = domain::rowIdIn(plan.survivor, format);
+    } else {
+        for (const auto &catalog : domain::catalogsWrittenBy(plan)) {
+            const auto targets = domain::writeTargetsFor(plan, catalog);
+            if (catalog == "onelibrary" && !domain::hasNoWork(targets)) {
+                byId = true;
+                keptId = targets.survivorSourceId;
+            }
         }
     }
-    if (!infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+    // A kept copy with no row there at all is apply()'s own refusal, which
+    // says that a library would lose the song.
+    if (byId && keptId.empty()) {
         return Kept::NoWork;
+    }
+    // Where apply() takes a removed copy's row out of OneLibrary by path: a
+    // rekordbox page, a plan that writes a catalog, a kept copy with a path,
+    // and OneLibrary not written as a catalog of its own.
+    if (!byId && format != "rekordbox") {
+        return Kept::NoWork;
+    }
+    const std::string pioneerRoot = format == "onelibrary" || format == "rekordbox"
+        ? pagePath
+        : infrastructure::catalogPathFor("onelibrary", pagePath);
+    if (pioneerRoot.empty() || !infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+        return Kept::NoWork;
+    }
+    if (!keptId.empty()) {
+        try {
+            return plus(pioneerRoot).hasContentRow(std::stoll(keptId)) ? Kept::Fine : Kept::NotListed;
+        } catch (const std::exception &) {
+            return Kept::CannotTell;  // the database did not open, or the id is no number
+        }
     }
     for (const auto &removed : plan.toRemove) {
         if (removed.isUnreferenced || removed.filePath.empty() || domain::rowIdsIn(removed, format).empty()) {
@@ -400,7 +428,7 @@ keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &fo
         }
         Kept answer = Kept::CannotTell;
         try {
-            answer = plus().keptRowFor(removed.filePath, plan.survivor.filePath);
+            answer = plus(pioneerRoot).keptRowFor(removed.filePath, plan.survivor.filePath);
         } catch (const std::exception &) {
             // The database did not open.
         }
@@ -720,8 +748,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     // entries onto that row. The writer refuses it too, but by then this
     // group has written and the whole save goes back.
     if (const auto plus = keptRowInPlusFor(plan, primaryFormat, m_path.toStdString(),
-                                           [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
-                                               return sharedOneLibraryWriter(ctx, m_path.toStdString());
+                                           [&](const std::string &root) -> infrastructure::onelibrary::OneLibraryCueWriter & {
+                                               return sharedOneLibraryWriter(ctx, root);
                                            });
         keptRowInPlusHolds(plus)) {
         noteKeptRowInPlusHeld(ctx, plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title, plus,

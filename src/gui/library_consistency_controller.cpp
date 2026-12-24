@@ -576,7 +576,9 @@ void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &
     }
     const std::string root = path.toStdString();
     std::optional<bool> there;
-    std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+    // On a copy of the database, read-only: the scan leaves the stick as it
+    // was, also while a backup holds it.
+    std::unique_ptr<infrastructure::onelibrary::OneLibraryCueWriter> plus;
     for (auto &issue : issues) {
         if (issue.kind != domain::LibraryConsistencyIssue::Kind::Repairable || !issue.survivor
             || issue.survivor->filePath.empty()) {
@@ -591,7 +593,7 @@ void holdRepairsOneLibraryRefuses(std::vector<domain::LibraryConsistencyIssue> &
         Kept answer = Kept::Fine;
         try {
             if (!plus) {
-                plus.emplace(root);
+                plus = infrastructure::onelibrary::OneLibraryCueWriter::lookingAt(root);
             }
             for (const auto &broken : issue.brokenGroup) {
                 if (format == QLatin1String("rekordbox")) {

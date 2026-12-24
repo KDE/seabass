@@ -50,6 +50,7 @@
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
 #include "domain/duplicate_cleanup.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/merge_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
@@ -58,6 +59,8 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -507,6 +510,49 @@ int main()
         std::cout << "  cleanup-unlisted-survivor: the kept copy missing from the mirror leaves the group alone\n";
     }
 
+    // #444: OneLibrary's own page, where a clean-up removes rows by id. Two
+    // groups in one save, the first removing the copy the second keeps: by
+    // the second, the kept copy's row is gone. That group is left alone with
+    // a note, and the rest of the save goes on.
+    {
+        const fs::path root = freshCopy("seabass_cleanup_444_kept_row_gone");
+        std::vector<Track> picked;
+        for (const Track &track : seabass::infrastructure::onelibrary::OneLibraryReader(seabass::pathToUtf8(root))
+                                      .readAll()) {
+            if (!track.filePath.empty() && track.cues.empty()) {
+                picked.push_back(track);
+            }
+            if (picked.size() == 3) {
+                break;
+            }
+        }
+        assert(picked.size() == 3);
+        const auto plusChange = [&](const Track &survivor, const Track &doomed) {
+            return std::make_shared<CleanupGroupChange>(QStringLiteral("onelibrary"), seabass::gui::pathToQString(root),
+                                                        cleanupPlan(survivor, {doomed}, false), 2);
+        };
+        const auto first = plusChange(picked[0], picked[1]);
+        const auto second = plusChange(picked[1], picked[2]);
+        const SaveLoopResult result = runMany(root, {first, second});
+
+        const std::string notes = result.notes.join(QStringLiteral(" | ")).toStdString();
+        if (!result.error.isEmpty() || result.leftAloneIds != QStringList{second->id()}) {
+            std::cerr << "cleanup-444-kept-row-gone: " << result.error.toStdString() << " notes: " << notes << "\n";
+        }
+        assert(result.error.isEmpty() && "a kept row an earlier group removed does not stop the save");
+        assert(result.leftAloneIds == QStringList{second->id()} && result.appliedIds.contains(first->id())
+               && "the group that keeps it is left alone, the other saved");
+        const std::string title = picked[1].title.empty() ? picked[1].filename : picked[1].title;
+        assert(notes.find("Left \"" + title + "\" as it is: OneLibrary does not list the copy to keep") != std::string::npos
+               && "with a note that says why");
+        seabass::infrastructure::onelibrary::OneLibraryCueWriter plus(seabass::pathToUtf8(root));
+        assert(!plus.hasContentRow(std::stoll(picked[1].sourceId)) && "the first group's copy is gone");
+        assert(plus.hasContentRow(std::stoll(picked[2].sourceId)) && "the second group's copy stays");
+        std::error_code ec;
+        fs::remove_all(root.parent_path(), ec);
+        std::cout << "  cleanup-444-kept-row-gone: a group whose kept row went earlier in the save is left alone\n";
+    }
+
     // #444: the question Clean Up's scan and its save both ask of a plan.
     {
         using Kept = seabass::infrastructure::onelibrary::OneLibraryCueWriter::KeptRowInPlus;
@@ -514,10 +560,10 @@ int main()
         const std::vector<Track> three = mirroredTracks(root, 3, false);
         assert(three.size() == 3);
         std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> plus;
-        const std::function<seabass::infrastructure::onelibrary::OneLibraryCueWriter &()> open =
-            [&]() -> seabass::infrastructure::onelibrary::OneLibraryCueWriter & {
+        const std::function<seabass::infrastructure::onelibrary::OneLibraryCueWriter &(const std::string &)> open =
+            [&](const std::string &pioneer) -> seabass::infrastructure::onelibrary::OneLibraryCueWriter & {
             if (!plus) {
-                plus.emplace(seabass::pathToUtf8(root));
+                plus.emplace(pioneer);
             }
             return *plus;
         };
@@ -532,6 +578,60 @@ int main()
         assert(ask(cleanupPlan(three[0], {withAPathTheMirrorDoesNotKnow(three[1], "unlisted")}, false), "rekordbox")
                    == Kept::Fine
                && "a copy OneLibrary does not list holds nothing back");
+
+        // Listed twice, in two spellings, neither of them the kept copy's:
+        // the writer picks neither, and the answer says so in its own words.
+        // The writer adds no row a second spelling of a listed one, so the
+        // second row is renamed into it.
+        Track keptTwice = three[2];
+        keptTwice.filePath = seabass::pathToUtf8(root.parent_path() / "Contents" / "TWICE" / "kept-444.mp3");
+        {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(seabass::pathToUtf8(root));
+            std::vector<int64_t> added;
+            for (const char *name : {"KEPT-444.mp3", "other-444.mp3"}) {
+                // There while its row is added, gone after.
+                const fs::path file = root.parent_path() / "Contents" / "TWICE" / name;
+                fs::create_directories(file.parent_path());
+                std::ofstream(file, std::ios::binary) << "not audio";
+                seabass::infrastructure::onelibrary::OneLibraryCueWriter::NewTrack row;
+                row.filePath = seabass::pathToUtf8(file);
+                row.title = "Twice";
+                row.date = "2026-12-24";
+                added.push_back(writer.addTrack(row));
+                fs::remove(file);
+            }
+            const std::string db = writer.dbPath();
+            const seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+            seabass::infrastructure::onelibrary::SqlCipherDb raw(lib, db, /*readOnly=*/false);
+            raw.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(db));
+            raw.exec("UPDATE content SET path = '/Contents/TWICE/Kept-444.mp3' WHERE content_id = "
+                     + std::to_string(added.back()) + ";");
+        }
+        plus.reset();
+        assert(ask(cleanupPlan(keptTwice, {three[1]}, false), "rekordbox") == Kept::TwoSpellings
+               && "a kept copy listed in two spellings");
+        assert(keptRowInPlusProblem(Kept::TwoSpellings)
+                   == QStringLiteral("OneLibrary lists the copy to keep twice, spelled differently")
+               && keptRowInPlusRemedy(Kept::TwoSpellings, true).contains(QStringLiteral("Export it from rekordbox"))
+               && "is said in words of its own, not as a read that failed");
+
+        // A removed row that is there with an empty path is still a row the
+        // writer removes, so the kept copy is asked about.
+        {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(seabass::pathToUtf8(root));
+            const auto ids = writer.contentIdsForFile(three[1].filePath);
+            assert(!ids.empty());
+            const std::string db = writer.dbPath();
+            {
+                const seabass::infrastructure::onelibrary::SqlCipherLibrary lib;
+                seabass::infrastructure::onelibrary::SqlCipherDb raw(lib, db, /*readOnly=*/false);
+                raw.exec(seabass::infrastructure::onelibrary::oneLibraryKeyPragma(db));
+                raw.exec("UPDATE content SET path = '' WHERE content_id = " + std::to_string(ids.front()) + ";");
+            }
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter after(seabass::pathToUtf8(root));
+            assert(after.keptRowForId(ids.front(), seabass::pathToUtf8(root.parent_path() / "Contents" / "UNLISTED" / "kept-444.mp3")) == Kept::NotListed
+                   && "a removed row with an empty path asks about the kept copy");
+        }
         std::error_code ec;
         fs::remove_all(root.parent_path(), ec);
         std::cout << "  cleanup-444-question: OneLibrary's answer for a plan\n";
@@ -562,8 +662,8 @@ int main()
         assert(result.appliedIds.contains(ordinary->id()) && !result.skippedIds.contains(ordinary->id())
                && "and the other is cleaned up");
         const std::string title = keptButUnlisted.title.empty() ? keptButUnlisted.filename : keptButUnlisted.title;
-        assert(notes.find("Left \"" + title + "\" as it is: OneLibrary no longer lists the copy to keep, so removing "
-                          "the others could lose the track there. Everything else was saved. Scan again to see how "
+        assert(notes.find("Left \"" + title + "\" as it is: OneLibrary does not list the copy to keep, so removing "
+                          "the others could lose the track there. The rest of the save goes on. Scan again to see how "
                           "the stick lists it now.")
                    != std::string::npos
                && "the note names it and says why");
@@ -751,8 +851,8 @@ int main()
                && "and the summary points at its note, not at cue points");
         assert(result.appliedIds.contains(ordinary->id()) && !result.skippedIds.contains(ordinary->id())
                && "and the ordinary one is done");
-        assert(notes.find("Left \"" + keptButUnlisted.title + "\" as it is: OneLibrary no longer lists the copy to "
-                          "keep, so removing the broken rows could lose the track there. Everything else was saved.")
+        assert(notes.find("Left \"" + keptButUnlisted.title + "\" as it is: OneLibrary does not list the copy to "
+                          "keep, so removing the broken rows could lose the track there. The rest of the save goes on.")
                    != std::string::npos
                && "the note names it and says why");
         assert(notes.find("onelibrary:") == std::string::npos && notes.find("content row") == std::string::npos

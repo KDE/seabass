@@ -15,8 +15,11 @@
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
+#include "wal_left_behind.hpp"
 
 #include <QAbstractItemModel>
 #include <QGuiApplication>
@@ -26,7 +29,10 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -49,6 +55,20 @@ void check(bool ok, const std::string &what)
         std::cerr << "FAIL: " << what << std::endl;
         ++failed;
     }
+}
+
+// Every file on the stick, by its path, with its bytes and its time.
+std::map<std::string, std::pair<std::string, fs::file_time_type>> everyFile(const fs::path &root)
+{
+    std::map<std::string, std::pair<std::string, fs::file_time_type>> files;
+    for (const auto &entry : fs::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file()) {
+            std::ifstream in(entry.path(), std::ios::binary);
+            files[seabass::pathToGenericUtf8(fs::relative(entry.path(), root))] = {
+                std::string(std::istreambuf_iterator<char>(in), {}), fs::last_write_time(entry.path())};
+        }
+    }
+    return files;
 }
 
 void require(bool ok, const std::string &what)
@@ -130,11 +150,56 @@ int main(int argc, char **argv)
                                           stick.pioneerPath(), stick.enginePath());
     require(session != nullptr, "the stick's edit session");
 
+    // OneLibrary as a player leaves it when it is pulled without ejecting:
+    // in WAL mode, its last commit in the -wal alone.
+    const std::string libraryDb = ol::OneLibraryCueWriter::dbPathFor(pioneer);
+    {
+        const ol::SqlCipherLibrary lib;
+        {
+            ol::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(ol::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA journal_mode=WAL;");
+        }
+        seabass::testing::WalLeftBehind left(seabass::pathFromUtf8(libraryDb));
+        {
+            ol::SqlCipherDb db(lib, libraryDb, /*readOnly=*/false);
+            db.exec(ol::oneLibraryKeyPragma(libraryDb));
+            db.exec("PRAGMA wal_autocheckpoint=0;");
+            db.exec("UPDATE content SET djComment = 'left by a player' WHERE content_id = (SELECT min(content_id) "
+                    "FROM content);");
+            left.takeLog();
+        }
+        left.leaveAsPulled();
+    }
+
     LibraryConsistencyController health;
-    health.scan(stick.pioneerPath(), stick.enginePath(), {});
-    require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the scan ends");
-    QCoreApplication::processEvents();
-    require(health.errorMessage().isEmpty(), "the scan reads: " + health.errorMessage().toStdString());
+    const auto scan = [&](const std::string &when) {
+        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+        require(QTest::qWaitFor([&] { return !health.busy(); }, seabass::tests::HangLimitMs), "the scan ends " + when);
+        QCoreApplication::processEvents();
+        require(health.errorMessage().isEmpty(), "the scan reads " + when + ": " + health.errorMessage().toStdString());
+    };
+
+    // The scan asks OneLibrary about the copies to keep on a copy of the
+    // database: the stick's files stay as they were, to the byte and the
+    // time, the -wal is not folded in and no -shm is made.
+    const auto stickBefore = everyFile(stick.root);
+    scan("with a -wal on the stick");
+    const auto stickAfter = everyFile(stick.root);
+    for (const auto &[file, was] : stickBefore) {
+        const auto now = stickAfter.find(file);
+        check(now != stickAfter.end() && now->second == was, "the scan leaves " + file + " as it was");
+    }
+    for (const auto &[file, now] : stickAfter) {
+        check(stickBefore.count(file) == 1, "the scan makes no " + file);
+    }
+
+    // And while a backup holds the stick, which refuses every open for
+    // writing, the scan still offers the good repair.
+    {
+        const auto backup = seabass::infrastructure::holdStickForJob(stick.root, "backup");
+        scan("while a backup holds the stick");
+    }
 
     const auto *model =
         qobject_cast<LibraryConsistencyIssueListModel *>(health.property("issues").value<QAbstractItemModel *>());
@@ -161,7 +226,7 @@ int main(int argc, char **argv)
     const QString kind = data(heldRow, LibraryConsistencyIssueListModel::KindRole).toString();
     const QString why = data(heldRow, LibraryConsistencyIssueListModel::HeldBackRole).toString();
     check(kind == QStringLiteral("held"), "the repair OneLibrary would refuse is held: " + kind.toStdString());
-    check(why == QStringLiteral("OneLibrary no longer lists the copy to keep, so removing the broken rows could lose "
+    check(why == QStringLiteral("OneLibrary does not list the copy to keep, so removing the broken rows could lose "
                                 "the track there. Export the library from rekordbox to the stick again, then scan "
                                 "again."),
           "its row says why: " + why.toStdString());

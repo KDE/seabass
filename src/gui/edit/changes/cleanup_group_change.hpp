@@ -38,15 +38,18 @@ bool unfoldedWithOneLibraryUnsure(const domain::DuplicateCleanupPlan &plan, cons
                                   const QString &path);
 
 // What OneLibrary says of carrying a plan out on the page `format` at
-// `pioneerRoot` (#444), when the change takes the removed copies' rows out of
-// it by path (a rekordbox Clean Up on a stick with OneLibrary that does not
-// write it as a catalog of its own): the first answer of
+// `pagePath` (#444). Where the change takes the removed copies' rows out of
+// OneLibrary by path (a rekordbox Clean Up on a stick with OneLibrary that
+// does not write it as a catalog of its own): the first answer of
 // OneLibraryCueWriter::keptRowFor() for a removed copy that holds the plan
-// back (keptRowInPlusHolds()), else Fine. NoWork when the plan takes nothing
-// out of OneLibrary by path. `plus` is opened only when it is asked.
+// back (keptRowInPlusHolds()), else Fine. Where it writes OneLibrary as a
+// catalog, by row id: NotListed when the kept copy's row is not there (an
+// earlier change of the same save took it out), else Fine. NoWork when the
+// plan takes nothing out of OneLibrary. `plus` is opened, on OneLibrary's
+// PIONEER folder, only when it is asked.
 infrastructure::onelibrary::KeptRowInPlus
-keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pioneerRoot,
-                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> &plus);
+keptRowInPlusFor(const domain::DuplicateCleanupPlan &plan, const std::string &format, const std::string &pagePath,
+                 const std::function<infrastructure::onelibrary::OneLibraryCueWriter &(const std::string &)> &plus);
 
 // One duplicate group cleaned up: the doomed copies' cues merged onto the
 // survivor, its missing bpm/key/artwork filled in from whichever copy has

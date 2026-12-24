@@ -973,12 +973,13 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             alignment->save();
         }
 
-        // Opened once, and only when a plan asks it (#444).
-        std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
-        const std::function<infrastructure::onelibrary::OneLibraryCueWriter &()> openPlus =
-            [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
+        // Opened once, and only when a plan asks it (#444): on a copy of the
+        // database, read-only, so the scan leaves the stick as it was.
+        std::unique_ptr<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+        const std::function<infrastructure::onelibrary::OneLibraryCueWriter &(const std::string &)> openPlus =
+            [&](const std::string &root) -> infrastructure::onelibrary::OneLibraryCueWriter & {
             if (!plus) {
-                plus.emplace(path.toStdString());
+                plus = infrastructure::onelibrary::OneLibraryCueWriter::lookingAt(root);
             }
             return *plus;
         };
@@ -1251,14 +1252,15 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
                                  "they are. Check the stick, then try again.");
             return result;
         }
-        std::optional<infrastructure::onelibrary::OneLibraryCueWriter> plus;
-        if (const auto answer = keptRowInPlusFor(plan, format.toStdString(), path.toStdString(),
-                                                 [&]() -> infrastructure::onelibrary::OneLibraryCueWriter & {
-                                                     if (!plus) {
-                                                         plus.emplace(path.toStdString());
-                                                     }
-                                                     return *plus;
-                                                 });
+        std::unique_ptr<infrastructure::onelibrary::OneLibraryCueWriter> plus;
+        if (const auto answer = keptRowInPlusFor(
+                plan, format.toStdString(), path.toStdString(),
+                [&](const std::string &root) -> infrastructure::onelibrary::OneLibraryCueWriter & {
+                    if (!plus) {
+                        plus = infrastructure::onelibrary::OneLibraryCueWriter::lookingAt(root);
+                    }
+                    return *plus;
+                });
             keptRowInPlusHolds(answer)) {
             result.errorMessage = QStringLiteral("Both were left as they are: %1, so removing the other could lose "
                                                  "the track there. %2")
