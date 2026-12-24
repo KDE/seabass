@@ -202,7 +202,7 @@ int main(int argc, char **argv)
         unread.cues = first.cues;
         unread.stickTrack.catalogRows[0].cuesDamaged = true;
         unread.cuesOnlyTo.insert(MetadataRestoreProposal::rowKey(unread.stickTrack.catalogRows[0]));
-        // Libraries that differ.
+        // Libraries that differ, and OneLibrary's name for a cue.
         MetadataRestoreProposal differ = proposal("15", "Differ.mp3", {"rekordbox", "onelibrary", "engine"});
         differ.ratingOffered = differ.commentOffered = true;
         differ.rating = 5;
@@ -211,9 +211,21 @@ int main(int argc, char **argv)
         differRows[0].annotation = {3, "DeviceLibrary's"};
         differRows[1].annotation = {3, "warm"};
         differRows[2].annotation = {2, "late"};
+        MetadataRestoreProposal named = proposal("16", "Named.mp3", {"rekordbox", "onelibrary"});
+        named.cuesOffered = named.cuesConflict = true;
+        named.cues = {first.cues[0], first.cues[1]};
+        named.cues[1].positionMs = 90000.0;
+        named.cuesToleranceMs = 10.0;
+        named.storedAt = 2000;
+        named.stickModifiedAt = 1000;
+        named.stickTrack.cues = {named.cues[0]};
+        for (auto &row : named.stickTrack.catalogRows) {
+            row.cues = {named.cues[0]};
+            row.cues[0].comment = row.format == "rekordbox" ? "Drop" : "Break";
+        }
 
         RestoreProposalListModel model;
-        model.setProposals({all, rating, copy, unread, differ});
+        model.setProposals({all, rating, copy, unread, differ, named});
         assert(summaryAtRow(model, 0).startsWith(
             QStringLiteral("Restoring puts 3 cues, a 4-star rating and a comment from the backup on this track, in DeviceLibrary "
                            "and OneLibrary. Replaced on the stick: its 2 cues, its 1 star and its comment “100%1 mine”.")));
@@ -235,6 +247,11 @@ int main(int argc, char **argv)
         assert(at(model, 4, RestoreProposalListModel::ReplacesNoteRole).toString()
                == QStringLiteral("Restoring replaces what the stick has: its ratings of 2 and 3 stars and its comments “warm” "
                                  "and “late”. Select All leaves this track for you to tick."));
+        assert(at(model, 5, RestoreProposalListModel::ReplacesTextRole).toString() == QStringLiteral("replaces 1 cue name"));
+        assert(at(model, 5, RestoreProposalListModel::ReplacesNoteRole).toString()
+               == QStringLiteral("Restoring replaces what the stick has: the name of 1 cue. Select All leaves this track for you "
+                                 "to tick."));
+        assert(at(model, 5, RestoreProposalListModel::LeftBySelectAllRole).toBool());
         std::cout << "case 4b (a row says what of the stick goes, and whether Select All leaves it) OK\n";
     }
 

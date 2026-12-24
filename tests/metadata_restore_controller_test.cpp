@@ -731,8 +731,8 @@ int main(int argc, char **argv)
         };
 
         says(selectAll({offered(0, Rated), offered(1, Fills)}),
-             "1 track was left as it is: restoring it would replace cues, a rating or a comment the stick has now. "
-             "Tick it by hand to restore it.",
+             "1 track was left as it is: restoring it would replace cues, their names, a rating or a comment the stick "
+             "has now. Tick it by hand to restore it.",
              "one left");
         check(!isStaged("463-0") && isStaged("463-1"), "10: a gap is filled, the stick's own rating stays");
         for (int i = 0; i < model->totalCount(); ++i) {
@@ -750,13 +750,13 @@ int main(int argc, char **argv)
         controller.unstageAll();
 
         says(selectAll({offered(0, Rated), offered(1, Rated)}),
-             "2 tracks were left as they are: restoring them would replace cues, ratings or comments the stick has now. "
-             "Tick them by hand to restore them.",
+             "2 tracks were left as they are: restoring them would replace cues, their names, ratings or comments the "
+             "stick has now. Tick them by hand to restore them.",
              "two left");
         check(session->pendingCount() == pendingBefore, "10: and nothing is staged");
         says(selectAll({offered(0, Rated), offered(1, GridToo), offered(3, Unread)}),
-             "3 tracks were left as they are: 2 because restoring would replace cues, a rating or a comment the stick has "
-             "now, and 1 because the backup's cues would replace a cue list that could not be read. Tick them by hand to "
+             "3 tracks were left as they are: 2 because restoring would replace cues, their names, a rating or a comment "
+             "the stick has now, and 1 because the backup's cues would replace a cue list that could not be read. Tick them by hand to "
              "restore them. Still for you to choose: the beat grid of 1 track.",
              "every reason in one message");
         says(selectAll({offered(1, Fills), offered(2, Fills)}), "", "nothing left, nothing said");

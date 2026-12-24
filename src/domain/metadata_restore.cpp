@@ -573,6 +573,21 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesReplaced() const
     return most;
 }
 
+int MetadataRestoreProposal::namesReplacedOn(const CatalogRowRef &row) const
+{
+    // As they are written: the names a library has stay with its cues. Only
+    // OneLibrary beside DeviceLibrary gets that one's list, names and all.
+    const auto &rows = stickTrack.catalogRows;
+    const CatalogRowRef *names = &row;
+    if (!writesRow(row)) {
+        names = &*std::find_if(rows.begin(), rows.end(), [](const CatalogRowRef &other) { return other.format == "rekordbox"; });
+    }
+    const std::vector<CuePoint> written =
+        withNamesAndColoursNow(cuesFor(names->format, names->sourceId), cuesNow(*names), cuesToleranceMs);
+    const std::vector<PadDifference> open = padsOpen() ? padsThatDiffer() : std::vector<PadDifference>{};
+    return static_cast<int>(withoutPads(cuesLosingTheirName(cuesNow(row), written, cuesToleranceMs), open).size());
+}
+
 ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
 {
     ReplacedValues gone;
@@ -588,7 +603,9 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
                 continue;
             }
             const std::vector<CuePoint> lost = cuesTaken(cuesNow(row), cuesFor(row.format, row.sourceId), cuesToleranceMs);
-            gone.conflict = gone.conflict || !withoutPads(lost, asked).empty();
+            const int names = namesReplacedOn(row);
+            gone.cueNames = std::max(gone.cueNames, names);
+            gone.conflict = gone.conflict || names > 0 || !withoutPads(lost, asked).empty();
         }
     }
     // Each library by what it has itself: the track's own values are the

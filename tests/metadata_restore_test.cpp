@@ -1575,6 +1575,31 @@ int main()
         assert(fewer.padsThatDiffer().size() == 2);
         assert(fewer.replaced(false).cues == 2 && fewer.replaced(false).conflict && "OneLibrary's pad 3 was not");
         std::cout << "case replaced, per library (a cue nobody was asked about holds the row back) OK\n";
+
+        // The stick's names stay with their cues. OneLibrary beside
+        // DeviceLibrary gets that one's list, and its own names go.
+        const auto named = [](const std::string &name, const std::string &color = "#FF0000") {
+            CuePoint cue = hotCue(1, 30'000.0);
+            cue.comment = name;
+            cue.color = color;
+            return cue;
+        };
+        stored.cues[0].comment = "Backup";
+        const auto differing = [&](CuePoint device, CuePoint one) {
+            Track track = onStick({device});
+            track.catalogRows[1].cues = {std::move(one)};
+            return planned(track);
+        };
+        gone = differing(named("Drop"), named("Break"));
+        assert(gone.cueNames == 1 && gone.cues == 0 && gone.conflict);
+        gone = differing(named(""), named("Break"));
+        assert(gone.cueNames == 1 && gone.conflict && "lost for none");
+        assert(!differing(named("Drop"), named("Drop")).any());
+        assert(!differing(named("Drop"), named("")).any() && "only added");
+        assert(!differing(named("Drop"), named("Drop", "#00FF00")).any() && "a colour alone");
+        gone = planned(onStick({named("Drop")}, {"onelibrary"}));
+        assert(!gone.any() && !gone.conflict && "its own name stays, not the backup's");
+        std::cout << "case replaced, names (one that goes is told and holds the row back) OK\n";
     }
 
     return 0;

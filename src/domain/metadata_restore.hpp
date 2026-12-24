@@ -212,6 +212,8 @@ struct MetadataRestoreProposal
     // The rating and the comment are each library's own, but for
     // DeviceLibrary's comment, which stays.
     ReplacedValues replaced(bool withAnalysis) const;
+    // How many cues that stay in `row` get another name, or lose theirs.
+    int namesReplacedOn(const CatalogRowRef &row) const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere
     // than the backup's `cues`, or than rekordbox now where rekordbox's is

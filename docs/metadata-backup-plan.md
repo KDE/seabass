@@ -239,12 +239,19 @@ Restore Metadata asks the same of the stick (#463): the row names the cues
 go, in the warning colour, and Select All leaves the track to be ticked by hand
 and says how many it left. Every library is asked for what it has itself, so a
 comment only OneLibrary holds counts, and so does an Engine rating that differs
-from DeviceLibrary's; DeviceLibrary's comment does not, as a restore leaves it.
-A cue in the first second, one within the tolerance
-of the backup's and one on a pad the DJ just chose a side for hold nothing
-back, and a play count is never restored. Neither dates nor stick ids excuse a
-value: a stick a full backup was put back on is held back too, because its
-older values look the same as newer ones from a player whose clock is behind.
+from DeviceLibrary's. DeviceLibrary's own comment does not count, because a
+restore leaves it.
+
+The names on the stick stay with their cues. A cue name that would still go is
+named, and holds the track back too. That happens to OneLibrary beside
+DeviceLibrary, which gets DeviceLibrary's cue list with its names. A colour
+that changes alone is not mentioned.
+
+A cue in the first second, one within the tolerance of the backup's and one on
+a pad the DJ just chose a side for hold nothing back, and a play count is never
+restored. Neither dates nor stick ids excuse a value: a stick a full backup was
+put back on is held back too, because its older values look the same as newer
+ones from a player whose clock is behind.
 
 `authored_at` is the date of the newest stick any of a row's values was taken
 from, and never goes back when an older stick fills a blank. No field is

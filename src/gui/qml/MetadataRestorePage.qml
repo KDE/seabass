@@ -332,8 +332,8 @@ Page {
                     + "it catches is a radio edit and an extended mix filed under one name.\n\n"
                     + controller.mergeRuleHelp
                     + "\n\n## What Select All leaves to you\n\n"
-                    + "A track where cues, a rating or a comment the stick has now would be replaced is not ticked by "
-                    + "Select All. Its row says what would go. Tick it by hand to restore it."
+                    + "A track where cues, their names, a rating or a comment the stick has now would be replaced is "
+                    + "not ticked by Select All. Its row says what would go. Tick it by hand to restore it."
                     + "\n\n## Nothing is written until you press Restore\n\n"
                     + "Staged tracks are held until then, and the save backs up every file it is about "
                     + "to change before it changes it."
@@ -539,8 +539,8 @@ Page {
             // is for. The search does not narrow it (see stageAll()).
             selectAllTooltip: "Stage every track the stick and playlist pickers include, "
                 + "including any the search is hiding"
-                + ". Tracks are left as they are where cues, a rating or a comment the stick has now would be replaced, "
-                + "or a cue list Seabass could not read"
+                + ". Tracks are left as they are where cues, their names, a rating or a comment the stick has now "
+                + "would be replaced, or a cue list Seabass could not read"
                 + (controller.analysesChosen ? ". Beat grids that would replace another are left as they are" : "")
             // Counted over the pickers' selection, which is what a
             // restore covers: "3 of 1,200 staged" on a page narrowed to a

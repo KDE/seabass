@@ -349,15 +349,15 @@ QString leftOutText(int replacing, int unread, int padTracks, int gridTracks)
     const int left = replacing + unread;
     QString text;
     if (replacing > 0 && unread > 0) {
-        text = QStringLiteral("%1 tracks were left as they are: %2 because restoring would replace cues, a rating or a "
-                              "comment the stick has now, and %3 because the backup's cues would replace a cue list "
+        text = QStringLiteral("%1 tracks were left as they are: %2 because restoring would replace cues, their names, a "
+                              "rating or a comment the stick has now, and %3 because the backup's cues would replace a cue list "
                               "that could not be read. Tick them by hand to restore them.")
                    .arg(left).arg(replacing).arg(unread);
     } else if (replacing > 0) {
-        text = left == 1 ? QStringLiteral("1 track was left as it is: restoring it would replace cues, a rating or a "
-                                          "comment the stick has now. Tick it by hand to restore it.")
-                         : QStringLiteral("%1 tracks were left as they are: restoring them would replace cues, ratings "
-                                          "or comments the stick has now. Tick them by hand to restore them.")
+        text = left == 1 ? QStringLiteral("1 track was left as it is: restoring it would replace cues, their names, a "
+                                          "rating or a comment the stick has now. Tick it by hand to restore it.")
+                         : QStringLiteral("%1 tracks were left as they are: restoring them would replace cues, their names, "
+                                          "ratings or comments the stick has now. Tick them by hand to restore them.")
                                .arg(left);
     } else {
         text = left == 1 ? QStringLiteral("1 track was left as it is: it has a cue list on the stick that "
