@@ -169,6 +169,7 @@
 
 #include <sqlite3.h>
 #include <iterator>
+#include "../engine_rates_fixture.hpp"
 #include "infrastructure/long_paths.hpp"
 // Last: on Windows it brings in windows.h's macros, which the headers
 // above need not meet.
@@ -1496,7 +1497,26 @@ public:
         }
         std::error_code ec;
         std::filesystem::remove_all(seabass::gui::pathFromQString(stick) / "Engine Library", ec);
+        // A file for every track: Create places no cues without its sample
+        // rate (#433).
+        const std::string pioneer = (stick + QStringLiteral("/PIONEER")).toStdString();
+        for (const auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+            if (!track.filePath.empty()) {
+                seabass::testing::writeFileAtRate(seabass::pathFromUtf8(track.filePath), 44100);
+            }
+        }
         return ec ? QString() : stick;
+    }
+
+    // stickCopy() for a test that puts cues into Engine: the fixture holds
+    // no audio, and a row without a sample rate takes none (#433).
+    Q_INVOKABLE QString stickCopyWithSampleRates(const QString &fixtureRoot)
+    {
+        const QString stick = stickCopy(fixtureRoot);
+        if (!stick.isEmpty()) {
+            seabass::testing::giveRowsASampleRate(seabass::gui::pathFromQString(stick) / "Engine Library", true);
+        }
+        return stick;
     }
 
     // An empty directory of the test's own, removed with the fixture, for
@@ -5922,6 +5942,7 @@ public:
         if (ec) {
             return -1;
         }
+        testing::giveRowsASampleRate(stick / "Engine Library", true);  // as stickCopyWithSampleRates()
         const std::string pioneer = pathToUtf8(stick / "PIONEER");
         const auto read = gui::readAllStickCatalogs(pioneer, application::NullProgressReporter::instance(),
                                                      application::CancellationToken::none());

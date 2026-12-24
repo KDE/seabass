@@ -341,7 +341,7 @@ TestCase {
     // written row is gone, what is left to sync stays, and no summary
     // dialog opens. On a copy of the fixture stick, through a real save.
     function test_aSaveIsSaidOverTheListAndTheListIsReadAgain() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -431,7 +431,7 @@ TestCase {
     }
 
     function test_theSavedToastStaysClearOfTheRefreshBar(row) {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -517,7 +517,7 @@ TestCase {
     // synced no cues: the toast says what the undo did, not this page's
     // "Marked as already imported", and no summary dialog opens.
     function test_anUndoIsSaidInItsOwnWords() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -593,7 +593,7 @@ TestCase {
     // A page on a copy of the fixture stick with one row staged, as a DJ
     // leaves it after the last answer (#371).
     function stagedOnAStick() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -646,7 +646,7 @@ TestCase {
     // the save goes on, and an edit of the stick elsewhere is refused with
     // what runs, until it is done.
     function test_leaveDuringSave() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         const view = createTemporaryObject(stackComponent, testCase);
         const page = view.push(pageComponent, {width: 1100, height: 720,
                                                rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
@@ -667,7 +667,7 @@ TestCase {
     // A real Sync save outlives its page (#371 review): Save, Back at once,
     // and the save still ends, said on the bar.
     function test_leaveDuringARealSave() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         const view = createTemporaryObject(stackComponent, testCase);
         const page = view.push(pageComponent, {width: 1100, height: 720,
                                                rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"},
@@ -722,7 +722,7 @@ TestCase {
     // Staging more on the Sync page while its Sync saves: refused, saying
     // what runs and what to do next.
     function test_stageRefusedWhileSyncing() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         const controller = findChild(page, "syncController");
@@ -756,7 +756,7 @@ TestCase {
     // Sync of the stick saves in the background: refused, in the words of
     // what runs and where to cancel it (#371 review).
     function test_browseEditRefusedWhileSyncing() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         const addCue = createTemporaryObject(addCueComponent, testCase);
         try {
             verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
@@ -775,7 +775,7 @@ TestCase {
     // A batch another page staged keeps the modal save on the Sync page
     // (#371 review): not tagged "sync", not on the bar under Sync's name.
     function test_anotherPagesBatchStaysModal() {
-        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const stick = stickFixture.stickCopyWithSampleRates(testCase.fixtureRoot);
         const addCue = createTemporaryObject(addCueComponent, testCase);
         addCue.addCue("rekordbox", stick + "/PIONEER", "1", 1000, "hot", 2, "", "", false, 0, "A track");
         compare(addCue.errorMessage, "", "precondition: a cue staged as Browse stages it");
