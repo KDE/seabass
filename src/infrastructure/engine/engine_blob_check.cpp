@@ -365,6 +365,7 @@ UnknownEngineRateError::UnknownEngineRateError(const std::string &title, Why why
     : DamagedEngineRowError("\"" + title + "\" was left alone, nothing of it was changed: " + unknownRateText(why).reason
                             + ". " + unknownRateText(why).next)
     , m_reason("\"" + title + "\": " + unknownRateText(why).reason)
+    , m_explanation(unknownRateText(why).reason + ". " + unknownRateText(why).next + ".")
 {
 }
 

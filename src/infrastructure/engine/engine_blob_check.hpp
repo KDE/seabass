@@ -179,9 +179,12 @@ public:
     UnknownEngineRateError(const std::string &title, Why why);
     // Only why, for a save that fails over it: nothing was left alone then.
     const std::string &reason() const { return m_reason; }
+    // Why and what to do, to read on from a caller's own "... was left alone: ".
+    const std::string &explanation() const { return m_explanation; }
 
 private:
     std::string m_reason;
+    std::string m_explanation;
 };
 
 }  // namespace seabass::infrastructure::engine

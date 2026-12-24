@@ -7,21 +7,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
-#include "application/path_key.hpp"
 #include "domain/engine_pad_colours.hpp"
+#include "domain/local_restore.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/stick_full.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
-#include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -71,7 +70,90 @@ std::string enginePadColour(int pad)
 
 QString redo()
 {
-    return QStringLiteral("Look at the track again, then make the change anew.");
+    return QStringLiteral("Scan the stick again, look at the track, then make the change again.");
+}
+
+QString changedSince(int pad, const QString &library)
+{
+    return QStringLiteral("hot cue %1 in %2 is not what it was when you made this change. ").arg(pad).arg(library) + redo();
+}
+
+// Leaving a track once in a library that lists it several times.
+QString onceIn(const std::string &format)
+{
+    return format == "engine"
+        ? QStringLiteral("Remove all but one of them in Engine DJ, scan the stick again, then make the change again.")
+        : QStringLiteral("In rekordbox, remove the track from the stick and export it again. Scan the stick again, then "
+                         "make the change again.");
+}
+
+QString engine1xRefusal()
+{
+    return QStringLiteral("the stick has an Engine 1.x library, which Seabass does not write, and the libraries would "
+                          "disagree. Let Engine DJ update the library, scan the stick again, then make the change again.");
+}
+
+// Why the libraries' rows cannot be edited, with a next step of its own for
+// each: looking again changes none of these.
+QString rowsRefusal(const TrackRows &rows)
+{
+    using State = CatalogRows::State;
+    for (const auto &[format, row] : {std::pair<const char *, const CatalogRows *>{"rekordbox", &rows.rekordbox},
+                                      std::pair<const char *, const CatalogRows *>{"onelibrary", &rows.oneLibrary},
+                                      std::pair<const char *, const CatalogRows *>{"engine", &rows.engine}}) {
+        if (row->state == State::Unwritable) {
+            return engine1xRefusal();
+        }
+        if (row->state == State::Ambiguous) {
+            return QStringLiteral("%1 lists its file more than once, with its path spelled in different ways, and Seabass "
+                                  "cannot tell which of them the player uses. ")
+                    .arg(formatLabel(format))
+                + onceIn(format);
+        }
+    }
+    if (!rows.listedAnywhere()) {
+        return QStringLiteral("no library on the stick lists its file. Add it to the stick with rekordbox or Engine DJ and "
+                              "scan the stick again, then make the change again.");
+    }
+    return {};
+}
+
+// "a hot cue at 1:02.5".
+QString cueWords(const CuePoint &cue)
+{
+    const long long tenths = std::llround(cue.positionMs / 100.0);
+    return QStringLiteral("%1 at %2:%3").arg(cue.isLoop ? QStringLiteral("a loop") : QStringLiteral("a hot cue"))
+        .arg(tenths / 600)
+        .arg(static_cast<double>(tenths % 600) / 10.0, 4, 'f', 1, QLatin1Char('0'));
+}
+
+// Why the pad of a rekordbox library cannot be edited, by what its two lists
+// have there.
+QString listsRefusal(int pad, const QString &library, const rb::PadInLists &held)
+{
+    if (held.twice) {
+        return QStringLiteral("%1 has more than one hot cue %2 for it, and Seabass cannot tell which one a player shows. "
+                              "Export the track again from rekordbox, then make the change again.")
+            .arg(library)
+            .arg(pad);
+    }
+    // As far apart as the reader takes for one cue: rekordbox itself keeps
+    // one some 50 ms apart in the two.
+    if (held.newer && held.older
+        && (held.newer->isLoop != held.older->isLoop
+            || std::abs(held.newer->positionMs - held.older->positionMs)
+                > domain::LocalRestorePlanner::PositionToleranceMs)) {
+        return QStringLiteral("%1 has two different cue points on pad %2: newer players show %3, older ones %4. Seabass "
+                              "cannot tell which one you mean. Export the track again from rekordbox, then make the "
+                              "change again.")
+            .arg(library, QString::number(pad), cueWords(*held.newer), cueWords(*held.older));
+    }
+    if ((held.newer && held.newer->isLoop) || (held.older && held.older->isLoop)) {
+        return QStringLiteral("pad %1 holds a loop in %2, and Seabass does not change loops here yet. Choose another pad.")
+            .arg(pad)
+            .arg(library);
+    }
+    return {};
 }
 
 // Why the files a library keeps the track's cues in cannot be written.
@@ -85,7 +167,7 @@ QString cueFilesRefusal(const std::string &format, const std::vector<std::string
     }
     const rb::CueFileState state = rb::cueFilesState(files);
     if (state == rb::CueFileState::Unreadable) {
-        throw std::runtime_error("its analysis files could not be opened. Check the stick is still there, then try again.");
+        throw std::runtime_error("its analysis files could not be opened");
     }
     if (state == rb::CueFileState::Damaged) {
         return QStringLiteral("the analysis file %1 keeps its cue points in is damaged or empty. Analyse again repairs "
@@ -110,8 +192,8 @@ std::optional<CuePoint> cueOnPad(const std::vector<CuePoint> &cues, int pad, con
 QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows &rows)
 {
     using State = CatalogRows::State;
-    if (const std::string why = rows.refusal(); !why.empty()) {
-        return QString::fromStdString(why) + QStringLiteral(". ") + redo();
+    if (const QString why = rowsRefusal(rows); !why.isEmpty()) {
+        return why;
     }
     if (edit.pad < 1 || edit.pad > Pads) {
         return QStringLiteral("a player has hot cues 1 to %1, and this is %2. Choose one of them.").arg(Pads).arg(edit.pad);
@@ -121,10 +203,10 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
                                       std::pair<const char *, const CatalogRows *>{"engine", &rows.engine}}) {
         // OneLibrary's are written together, if they name one analysis file.
         if (row->state == State::Listed && row->ids.size() != 1 && row != &rows.oneLibrary) {
-            return QStringLiteral("%1 lists its file %2 times, and Seabass cannot tell which of them the player uses. "
-                                  "Leave it in that library once, then make the change again.")
-                .arg(formatLabel(format))
-                .arg(row->ids.size());
+            return QStringLiteral("%1 lists its file %2 times, and Seabass cannot tell which of them the player uses. ")
+                    .arg(formatLabel(format))
+                    .arg(row->ids.size())
+                + onceIn(format);
         }
     }
     if (edit.kind != PadEdit::Kind::Clear) {
@@ -136,16 +218,13 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
             return QStringLiteral("the place chosen is not on the track. Choose another place.");
         }
     }
-    for (const auto &[format, on] : {std::pair<const char *, const std::optional<CuePoint> *>{"rekordbox", &held.rekordbox},
-                                     std::pair<const char *, const std::optional<CuePoint> *>{"onelibrary", &held.oneLibrary}}) {
-        if (*on && (*on)->isLoop) {
-            return QStringLiteral("pad %1 holds a loop in %2, and Seabass does not change loops here yet. "
-                                  "Choose another pad.")
-                .arg(edit.pad)
-                .arg(formatLabel(format));
+    for (const auto &[format, lists] : {std::pair<const char *, const rb::PadInLists *>{"rekordbox", &held.rekordbox},
+                                        std::pair<const char *, const rb::PadInLists *>{"onelibrary", &held.oneLibrary}}) {
+        if (const QString why = listsRefusal(edit.pad, formatLabel(format), *lists); !why.isEmpty()) {
+            return why;
         }
     }
-    if (edit.kind != PadEdit::Kind::Set && !held.rekordbox && !held.oneLibrary && !held.engine) {
+    if (edit.kind != PadEdit::Kind::Set && !held.rekordbox.any() && !held.oneLibrary.any() && !held.engine) {
         return QStringLiteral("no library holds a cue point on pad %1. Choose a pad that has one.").arg(edit.pad);
     }
     return {};
@@ -164,8 +243,6 @@ struct CuePadChange::Library
     std::vector<std::string> files{};
     // Its pad is not what the edit asks for yet.
     bool changes = false;
-    // OneLibrary naming DeviceLibrary's analysis files: one cue list.
-    bool sharesDeviceLibrarys = false;
 };
 
 struct CuePadChange::Plan
@@ -298,30 +375,9 @@ std::vector<RekordboxWrite> CuePadChange::rekordboxWrites() const
     return {std::move(write)};
 }
 
-// The edit made in the list `library.now`, or why it cannot be.
-QString CuePadChange::planCues(Library &library, const std::optional<CuePoint> &held) const
+void CuePadChange::edit(Library &library) const
 {
-    const QString name = formatLabel(library.row.format);
     const bool engine = library.row.format == "engine";
-    std::set<int> pads;
-    int hot = 0;
-    for (const CuePoint &cue : library.now) {
-        if (cue.kind == CuePoint::Kind::Hot && !(engine && cue.isLoop)) {
-            ++hot;
-            pads.insert(cue.hotCueNumber);
-        }
-    }
-    if (static_cast<int>(pads.size()) != hot || (!pads.empty() && (*pads.begin() < 1 || *pads.rbegin() > Pads))) {
-        return QStringLiteral("%1 holds hot cues for it that do not fit on pads 1 to %2, and writing the list would lose "
-                              "one. Put its hot cues in order in rekordbox, export it again, then make the change again.")
-            .arg(name)
-            .arg(Pads);
-    }
-    const std::optional<CuePoint> on = cueOnPad(library.now, m_edit.pad, library.row.format);
-    if (!padSinceStaged(held, on)) {
-        return QStringLiteral("hot cue %1 in %2 is not what it was when you made this change. ").arg(m_edit.pad).arg(name)
-            + redo();
-    }
     library.after = library.now;
     const auto at = std::find_if(library.after.begin(), library.after.end(), [&](const CuePoint &cue) {
         return isHotOn(cue, m_edit.pad) && !(engine && cue.isLoop);
@@ -329,8 +385,7 @@ QString CuePadChange::planCues(Library &library, const std::optional<CuePoint> &
     const bool taken = at != library.after.end();
     // A place inside an MP3's lead-in is before Engine's 0 and goes to 0 there,
     // as every Engine write has it: the cue is then up to some 50 ms later
-    // than in rekordbox's libraries, and nothing says so. Done here, so that
-    // the record of where cues were first has the place written.
+    // than in rekordbox's libraries, and nothing says so.
     const double positionMs = engine ? std::max(m_edit.positionMs, library.shiftMs) : m_edit.positionMs;
     switch (m_edit.kind) {
     case PadEdit::Kind::Clear:
@@ -342,7 +397,7 @@ QString CuePadChange::planCues(Library &library, const std::optional<CuePoint> &
     case PadEdit::Kind::Move:
         if (taken) {
             // Chosen, not read: a guess the old place was read at ends with
-            // it. recordCueWrite() asks for the rate this one is written at.
+            // it.
             at->positionMs = positionMs;
             at->guessedRateOf.reset();
         }
@@ -364,7 +419,6 @@ QString CuePadChange::planCues(Library &library, const std::optional<CuePoint> &
         break;
     }
     }
-    return {};
 }
 
 QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
@@ -373,8 +427,7 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
     const std::string pioneer = m_pioneerRoot.toStdString();
     const std::string engine = m_enginePath.toStdString();
     if (hasEngine1x(pioneer, engine)) {
-        return QStringLiteral("the stick has an Engine 1.x library, which Seabass does not write, and the libraries would "
-                              "disagree. Let Engine DJ update the library, then make the change again.");
+        return engine1xRefusal();
     }
     if (const QString why = padEditRefusal(m_edit, m_held, m_rows); !why.isEmpty()) {
         return why;
@@ -407,8 +460,9 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         const bool wasListed = then->state == State::Listed;
         if (row->state == State::Ambiguous || wasListed != (row->state == State::Listed)
             || (wasListed && (row->spelling != then->spelling || row->ids.size() != then->ids.size()))) {
-            return QStringLiteral("%1 does not list it the way it did when you made this change. ").arg(formatLabel(format))
-                + redo();
+            return QStringLiteral("%1 does not list it the way it did when you made this change. Scan the stick again, then "
+                                  "make the change again.")
+                .arg(formatLabel(format));
         }
         if (row->state == State::NotListed) {
             plan.without << formatLabel(format);
@@ -438,9 +492,6 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         library.files = plan.oneLibraryWriter->cueFilesForContent(now.oneLibrary.ids.front());
         library.row.analysisFile =
             plan.oneLibraryWriter->analysisPathOf(now.oneLibrary.ids.front()).value_or(std::string());
-        library.sharesDeviceLibrarys = plan.rekordbox && !library.files.empty() && !plan.rekordbox->files.empty()
-            && application::normalizedPathKey(library.files.front())
-                == application::normalizedPathKey(plan.rekordbox->files.front());
         plan.oneLibrary = std::move(library);
     }
     for (std::optional<Library> *part : {&plan.rekordbox, &plan.oneLibrary}) {
@@ -458,17 +509,21 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
                                   "again from rekordbox, then make the change again.")
                 .arg(rowOfAnotherFileWords(*other));
         }
-        const auto cues = cuesOnStickNow(ctx, pioneer, library.row, nullptr);
+        // Any list of the two files that is damaged: the pad may be in it.
+        const auto lists = rb::hotCuePadOf(pioneer, library.row.analysisFile, m_edit.pad);
+        const std::optional<std::vector<CuePoint>> cues =
+            lists ? cuesOnStickNow(ctx, pioneer, library.row, nullptr) : std::nullopt;
         if (!cues) {
             return QStringLiteral("its cue points in %1 cannot all be read. Analyse again repairs the file; then make the "
                                   "change again.")
                 .arg(formatLabel(library.row.format));
         }
-        library.now = *cues;
-        const bool own = library.row.format == "rekordbox";
-        if (const QString why = planCues(library, own ? m_held.rekordbox : m_held.oneLibrary); !why.isEmpty()) {
-            return why;
+        const rb::PadInLists &held = library.row.format == "rekordbox" ? m_held.rekordbox : m_held.oneLibrary;
+        if (lists->twice || !padSinceStaged(held.newer, lists->newer) || !padSinceStaged(held.older, lists->older)) {
+            return changedSince(m_edit.pad, formatLabel(library.row.format));
         }
+        library.now = *cues;
+        edit(library);
     }
     if (now.engine.state == State::Listed) {
         Library library{rowOf("engine", now.engine), engine};
@@ -478,37 +533,53 @@ QString CuePadChange::plan(SaveContext &ctx, Plan &plan) const
         plan.engineWriter->setAudioRoot(plan.engineSession->realRoot());
         useSaveLeadIns(ctx, *plan.engineWriter, plan.engineSession->realRoot());
         // Throws for a pad the page read at a guessed sample rate, as reading
-        // the row's cues and recordCueWrite() do when nothing says its rate.
-        // The save then leaves the track alone and says why (#433).
+        // the row's cues and requireCueRate() do when nothing says its rate:
+        // the track is then left alone (#433).
         if (m_held.engine) {
             requirePlacedCues(ctx, engine, library.row, {*m_held.engine});
         }
         library.now = cuesOnStickNow(ctx, engine, library.row, plan.engineWriter.get()).value();
         library.shiftMs = plan.engineWriter->storedCuesShiftMs(library.row.sourceId);
-        if (const QString why = planCues(library, m_held.engine); !why.isEmpty()) {
-            return why;
+        if (!padSinceStaged(m_held.engine, cueOnPad(library.now, m_edit.pad, "engine"))) {
+            return changedSince(m_edit.pad, formatLabel("engine"));
+        }
+        // The write gives Engine's list eight pads: one above would go.
+        if (std::any_of(library.now.begin(), library.now.end(), [](const CuePoint &cue) {
+                return cue.kind == CuePoint::Kind::Hot && !cue.isLoop && (cue.hotCueNumber < 1 || cue.hotCueNumber > Pads);
+            })) {
+            return QStringLiteral("%1 has a hot cue for it beyond pad %2, which this change would lose. Remove that one in "
+                                  "Engine DJ, scan the stick again, then make the change again.")
+                .arg(formatLabel("engine"))
+                .arg(Pads);
+        }
+        edit(library);
+        if (library.changes && m_edit.kind != PadEdit::Kind::Clear) {
+            plan.engineWriter->requireCueRate(library.row.sourceId);
         }
         plan.engine = std::move(library);
+    }
+    // Here, not in write(): a record that cannot be backed up leaves the
+    // track alone.
+    for (const std::optional<Library> *part : {&plan.rekordbox, &plan.oneLibrary, &plan.engine}) {
+        if (*part) {
+            endCueOrigins(ctx, (*part)->root, (*part)->row, m_edit.pad);
+        }
     }
     return {};
 }
 
 void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
 {
-    const std::optional<int> fresh = m_edit.kind == PadEdit::Kind::Set ? std::optional<int>(m_edit.pad) : std::nullopt;
     // A cue that moves is the entry it was, at another place.
-    const auto moved = [&](const Library &library) {
-        return m_edit.kind == PadEdit::Kind::Move ? rb::movedCues(library.now, library.after) : std::vector<rb::MovedCue>{};
-    };
+    const bool moves = m_edit.kind == PadEdit::Kind::Move;
+    const auto padOf = [&](const Library &library) { return cueOnPad(library.after, m_edit.pad, library.row.format); };
     if (plan.rekordbox && plan.rekordbox->changes) {
         const Library &library = *plan.rekordbox;
         at = formatLabel("rekordbox");
         for (const std::string &file : library.files) {
             ctx.backupOnce(file, Label);
         }
-        rb::RekordboxCueWriter writer(library.root, sharedAnlzPathIndex(ctx, m_pioneerRoot));
-        writer.setFreshPad(fresh);
-        writer.writeHotCuesMoved(library.row.sourceId, library.after, moved(library));
+        rb::RekordboxCueWriter(library.root).writeHotCuePad(library.row.analysisFile, m_edit.pad, padOf(library), moves);
         m_rekordboxCues = library.after;
     }
     if (plan.oneLibrary && plan.oneLibrary->changes) {
@@ -518,8 +589,9 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         for (const std::string &file : library.files) {
             ctx.backupOnce(file, Label);
         }
-        const infrastructure::onelibrary::FreshPad freshPad(*plan.oneLibraryWriter, fresh);
-        writeOneLibraryRow(*plan.oneLibraryWriter, std::stoll(library.row.sourceId), library.after, moved(library));
+        infrastructure::onelibrary::OneLibraryCueWriter &writer = *plan.oneLibraryWriter;
+        writer.writeHotCuePadForContents(writer.contentIdsWithAnalysisOf(std::stoll(library.row.sourceId)), m_edit.pad,
+                                         padOf(library), moves);
         if (!plan.rekordbox) {
             m_rekordboxCues = library.after;
         }
@@ -527,7 +599,7 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
     if (plan.engine && plan.engine->changes) {
         const Library &library = *plan.engine;
         at = formatLabel("engine");
-        std::optional<CuePoint> cue = cueOnPad(library.after, m_edit.pad, "engine");
+        std::optional<CuePoint> cue = padOf(library);
         if (cue) {
             cue->positionMs -= library.shiftMs;
         }
@@ -540,62 +612,57 @@ ChangeOutcome CuePadChange::apply(SaveContext &ctx)
 {
     m_rekordboxCues.reset();
     const QString title = subject();
-    const auto failed = [&](const QString &where, const QString &why) {
-        return ChangeOutcome::failure(QStringLiteral("Could not write hot cue %1 of \"%2\"%3: %4")
-                                          .arg(QString::number(m_edit.pad), title,
-                                               where.isEmpty() ? QString() : QStringLiteral(" in ") + where, why));
+    // The raw text goes to the log, for whoever is asked about it.
+    const auto logged = [&](const std::exception &e) {
+        ctx.log().record(std::string(Label) + ": \"" + title.toStdString() + "\": " + e.what());
     };
     Plan plan;
+    QString why;
     try {
-        if (const QString why = this->plan(ctx, plan); !why.isEmpty()) {
-            ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone in every library: %2").arg(title, why));
-            ctx.log().record(std::string(Label) + ": left \"" + title.toStdString() + "\" alone: " + why.toStdString());
-            return ChangeOutcome::leaveAlone();
-        }
-    } catch (const infrastructure::engine::DamagedEngineRowError &) {
-        throw;  // the save says it and goes on
+        why = this->plan(ctx, plan);
+    } catch (const infrastructure::engine::UnknownEngineRateError &e) {
+        why = QString::fromStdString(e.explanation());
+    } catch (const infrastructure::engine::DamagedEngineRowError &e) {
+        logged(e);
+        why = QStringLiteral("its cue points in Engine are damaged and cannot be read. Check them in Engine DJ, then make "
+                             "the change again.");
     } catch (const std::exception &e) {
         if (isStickFull(e)) {
             throw;  // the save has the words for it
         }
-        return failed({}, QString::fromUtf8(e.what()));
+        logged(e);
+        const auto there = [](const QString &library) {
+            std::error_code ec;
+            return !library.isEmpty() && std::filesystem::exists(pathFromUtf8(library.toStdString()), ec);
+        };
+        if (!there(m_pioneerRoot) && !there(m_enginePath)) {
+            return ChangeOutcome::failure(QStringLiteral("Hot cue %1 of \"%2\" was not written: the stick is not there any "
+                                                         "more. Put it back in, then save again.")
+                                              .arg(QString::number(m_edit.pad), title));
+        }
+        why = QStringLiteral("Seabass could not read all it has to know about the track first. Take the stick out and put it "
+                             "back in, then make the change again. The stick's log has the details.");
     }
-
-    // Where each cue was first, in every library, before a cue moves in any.
-    // One that cannot be recorded leaves no lines of the others either: the
-    // save keeps a change's records only once the change is done.
-    for (std::optional<Library> *part : {&plan.rekordbox, &plan.oneLibrary, &plan.engine}) {
-        if (!*part || !(*part)->changes || (*part)->sharesDeviceLibrarys) {
-            continue;
-        }
-        const Library &library = **part;
-        try {
-            std::vector<CuePoint> after = library.after;
-            infrastructure::engine::shiftCuePositions(after, -library.shiftMs);
-            recordCueWrite(ctx, library.root, library.row, std::move(after), Label, plan.engineWriter.get(),
-                           CueListTimeline::AsStored);
-        } catch (const infrastructure::engine::DamagedEngineRowError &) {
-            throw;
-        } catch (const std::exception &e) {
-            sayOriginsNotRecorded(ctx, Label, library.row, e);
-            return ChangeOutcome::leaveAlone();
-        }
+    if (!why.isEmpty()) {
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone in every library: %2").arg(title, why));
+        ctx.log().record(std::string(Label) + ": left \"" + title.toStdString() + "\" alone: " + why.toStdString());
+        return ChangeOutcome::leaveAlone();
     }
 
     QString at;
     try {
         write(ctx, plan, at);
-    } catch (const infrastructure::engine::DamagedEngineRowError &) {
-        m_rekordboxCues.reset();
-        throw;
     } catch (const std::exception &e) {
         m_rekordboxCues.reset();
         if (isStickFull(e)) {
             throw;
         }
-        return failed(at, QString::fromUtf8(e.what())
-                              + QStringLiteral(". The save stops here and puts back what it wrote, so the libraries stay "
-                                               "in agreement."));
+        logged(e);
+        return ChangeOutcome::failure(QStringLiteral("Hot cue %1 of \"%2\" could not be written in %3. The save stops here "
+                                                     "and puts back what it wrote, so the libraries stay in agreement. Check "
+                                                     "that the stick is in and not write protected, then save again. The "
+                                                     "stick's log has the details.")
+                                          .arg(QString::number(m_edit.pad), title, at));
     }
 
     // A pad that was free where the cue of another library moved or went.

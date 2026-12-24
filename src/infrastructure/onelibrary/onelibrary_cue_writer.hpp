@@ -283,6 +283,13 @@ public:
     // nothing.
     void writeCuesForContents(const std::vector<int64_t> &contentIds, const std::vector<domain::CuePoint> &cues,
                               const std::vector<rekordbox::MovedCue> &moved = {});
+    // Hot cue pad `pad` alone for those rows, as RekordboxCueWriter::
+    // writeHotCuePad() has it (#102): the analysis file's entries, and in the
+    // cue table the pad's own row, which keeps its cue_id and so its place
+    // in a hot cue bank list. A pad without a row gets one; a cleared pad
+    // loses its row and that row's links. No other row is touched.
+    void writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                   const std::optional<domain::CuePoint> &cue, bool moves);
 
     // The rows a DeviceLibrary row's cue write to the audio file
     // `filePath` is mirrored into: those whose own analysis files on the
@@ -406,9 +413,6 @@ public:
     void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
     // As RekordboxCueWriter::setNamesNewCues().
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
-    // As RekordboxCueWriter::setFreshPad(); the cue table's row for the pad
-    // loses the old cue's colour too.
-    void setFreshPad(std::optional<int> pad) { m_freshPad = pad; }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -999,9 +1003,20 @@ private:
     void noteUnmadeReadBack(const std::string &detail);
     void noteBankLinkDropped(const std::string &detail);
 
-    // writeCuesForPath() and writeCuesForContents(): the analysis files
-    // the rows name, then the cue table. `what` names the rows in a
-    // warning.
+    // `contentIds` once each, for a write of one cue list over them: throws
+    // unless they are there and name one analysis file. `what` names them
+    // in a warning.
+    std::vector<int64_t> rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds, std::string &what);
+    // The analysis files the rows name, each through `writeFile`, then the
+    // cue table: whole or not at all.
+    using WriteCueFile = std::function<void(rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
+                                            const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite)>;
+    void writeFilesThenTable(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
+                             const WriteCueFile &writeFile, const std::function<void()> &writeTable);
+    // One pad of the cue table (writeHotCuePadForContents()).
+    void writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                      const std::optional<domain::CuePoint> &cue, bool moves);
+    // writeCuesForPath() and writeCuesForContents(): a whole list.
     void writeCuesForRows(SqlCipherDb &db, const std::string &what, const std::vector<int64_t> &contentIds,
                           const std::vector<domain::CuePoint> &requested, const std::vector<rekordbox::MovedCue> &moved);
     // The analysis files (.EXT and .DAT, absolute) on the stick that the
@@ -1075,7 +1090,6 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
-    std::optional<int> m_freshPad;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;
@@ -1133,19 +1147,6 @@ public:
 
 private:
     OneLibraryCueWriter *m_writer;
-};
-
-// setFreshPad() while it lives: a save shares its writer.
-class FreshPad
-{
-public:
-    FreshPad(OneLibraryCueWriter &writer, std::optional<int> pad) : m_writer(writer) { m_writer.setFreshPad(pad); }
-    ~FreshPad() { m_writer.setFreshPad(std::nullopt); }
-    FreshPad(const FreshPad &) = delete;
-    FreshPad &operator=(const FreshPad &) = delete;
-
-private:
-    OneLibraryCueWriter &m_writer;
 };
 
 }  // namespace seabass::infrastructure::onelibrary

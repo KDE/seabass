@@ -14,6 +14,7 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 namespace seabass::gui
 {
@@ -39,10 +40,12 @@ struct PadEdit
 
 // What the pad held in each library when the edit was made, on
 // rekordbox's timeline; nothing for a free pad or a library without the track.
+// DeviceLibrary and OneLibrary have it twice, for newer players and for older
+// ones (hotCuePadOf()), and an export can have the two at different places.
 struct PadHeld
 {
-    std::optional<domain::CuePoint> rekordbox;
-    std::optional<domain::CuePoint> oneLibrary;
+    infrastructure::rekordbox::PadInLists rekordbox;
+    infrastructure::rekordbox::PadInLists oneLibrary;
     std::optional<domain::CuePoint> engine;
 };
 
@@ -59,14 +62,17 @@ QString padEditRefusal(const PadEdit &edit, const PadHeld &held, const TrackRows
 // stick that lists the track (#102): the analysis files DeviceLibrary keeps
 // cues in, OneLibrary and Engine.
 //
-// The change holds the edit, never a cue list. Each library's own list is
-// read during the save, the one pad changed in it, and written back, so all
-// other cues, loops and memory cues are those of that moment, whatever a
-// page had shown.
+// The change holds the edit, never a cue list, and writes the one pad: every
+// other cue, loop and memory cue of every list stays as the stick has it,
+// whatever a page had shown.
 //
 // All libraries or none: every library is read and every reason to leave
-// the track alone looked for before the first is written. A write that fails
-// fails the save, which puts the libraries before it back.
+// the track alone looked for before the first is written, trouble reading
+// one included. A write that fails fails the save, which puts the libraries
+// before it back.
+//
+// Where a cue set by hand is, the user chose: the record of where cues were
+// first gets no line of it, and loses the pad's older ones (endCueOrigins()).
 //
 // Two edits of a track on two pads are two changes and both land. Two of one
 // pad are one: the later takes the earlier's place (id()), so it has to be
@@ -80,9 +86,11 @@ public:
     static QString idFor(int pad, const std::string &filePath);
 
     QString id() const override;
-    // With the rating and the comment, which write other parts of a track.
-    // Align, Sync and the other pages that write whole cue lists are other
-    // editors, and a session does not take two at a time.
+    // With the rating and the comment, which write other parts of a track,
+    // and with Analyse again and Restore original analysis, which read the
+    // cues during the save as this does. Align, Sync and Put Back write a
+    // list a page read before it: other editors, and a session does not take
+    // two at a time.
     QString owner() const override;
     QString description() const override;
     QString subject() const override;
@@ -101,7 +109,8 @@ private:
     // Reads every library and looks for a reason to leave the track alone:
     // two sentences, why and what to do. Writes nothing.
     QString plan(SaveContext &ctx, Plan &plan) const;
-    QString planCues(Library &library, const std::optional<domain::CuePoint> &held) const;
+    // The edit made in the library's cues.
+    void edit(Library &library) const;
     void write(SaveContext &ctx, Plan &plan, QString &at);
     domain::Track rowOf(const std::string &format, const CatalogRows &rows) const;
 

@@ -285,4 +285,6 @@ under 60 ms apart. New rows go in before old ones are deleted, so none
 takes a cue_id going away. A kept row whose start, end or loop flag
 changes gets the place columns this table has besides `inUsec`/`outUsec`
 (the frame and block columns, `beatLoopNumerator`/`beatLoopDenominator`)
-reset to NULL, as a new row has them.
+reset to NULL, as a new row has them. `writeHotCuePadForContents()`,
+one hot cue pad edited by hand (#102), writes that pad's row alone: the row
+keeps its `cue_id`, and with it its bank link, until the pad is cleared.

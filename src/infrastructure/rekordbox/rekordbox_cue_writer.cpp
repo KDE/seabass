@@ -660,6 +660,242 @@ std::string withLegacyCues(const std::string &dat, const std::vector<domain::Cue
     return file.toBytes();
 }
 
+namespace
+{
+
+// The fields of an entry every one has, in either generation.
+constexpr std::size_t ShortestEntry = 44;
+
+// One entry of a cue list section of either generation.
+struct EntryAt
+{
+    std::size_t at = 0;
+    std::size_t length = 0;
+    uint32_t pad = 0;
+};
+
+std::size_t entriesStart(const AnlzRawSection &section)
+{
+    return section.fourcc == PcobFourcc ? 24 : 20;
+}
+std::size_t countAt(const AnlzRawSection &section)
+{
+    return section.fourcc == PcobFourcc ? 18 : 16;
+}
+
+// A section's entries as they lie in it. Throws where the list is damaged.
+std::vector<EntryAt> entriesAt(const AnlzRawSection &section)
+{
+    const std::string &bytes = section.rawBytes;
+    if (section.fourcc == PcobFourcc) {
+        AnlzLegacyCueCodec::checkSection(bytes);
+    } else if (bytes.size() < entriesStart(section)) {
+        throw std::runtime_error("a cue list is cut short");
+    } else {
+        (void)AnlzCueCodec::decodeHotCues(bytes, readU32BE(bytes, 12));
+    }
+    std::vector<EntryAt> out;
+    std::size_t at = entriesStart(section);
+    for (uint16_t left = readU16BE(bytes, countAt(section)); left > 0; --left) {
+        if (bytes.size() - at < ShortestEntry) {
+            throw std::runtime_error("a cue list ends before its last entry");
+        }
+        // Length and pad are at one place in both generations.
+        const EntryAt entry{at, readU32BE(bytes, at + 8), readU32BE(bytes, at + 12)};
+        if (entry.length < ShortestEntry || entry.length > bytes.size() - at) {
+            throw std::runtime_error("a cue entry runs past its list");
+        }
+        out.push_back(entry);
+        at += entry.length;
+    }
+    return out;
+}
+
+// `length` bytes of the list at `at`, an entry or none, become `entry`,
+// which can be empty. The header's length and count follow; every other
+// byte stays.
+void putEntry(AnlzRawSection &section, std::size_t at, std::size_t length, const std::string &entry)
+{
+    std::string &bytes = section.rawBytes;
+    const int entries = readU16BE(bytes, countAt(section)) + (entry.empty() ? 0 : 1) - (length == 0 ? 0 : 1);
+    bytes.replace(at, length, entry);
+    writeU32BE(bytes, 8, static_cast<uint32_t>(bytes.size()));
+    std::string count;
+    appendU16BE(count, static_cast<uint16_t>(entries));
+    bytes.replace(countAt(section), count.size(), count);
+}
+
+// `cue` as the entry number `index` of a hot list: the bytes of `stored` at
+// its place, or a new entry when there are none.
+std::string padEntry(uint32_t fourcc, const domain::CuePoint &cue, const std::string &stored, std::size_t index)
+{
+    const uint32_t ms = storedMs(cue.positionMs);
+    const bool legacy = fourcc == PcobFourcc;
+    if (!stored.empty() && stored.at(legacy ? 28 : 16) == 2) {
+        throw std::runtime_error("the pad holds a loop, which this does not move");
+    }
+    if (legacy) {
+        LegacyCueEntry entry;
+        entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
+        entry.timeMs = stored.empty() ? ms : readU32BE(stored, 32);
+        entry.rawBytes = stored;
+        return AnlzLegacyCueCodec::encodeCues({movedTo(entry, ms, 0)}, CueListTypeHot).substr(24);
+    }
+    RawHotCueEntry entry;
+    entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
+    if (!stored.empty()) {
+        entry.timeMs = readU32BE(stored, 20);
+        entry.rawBytes = stored;
+        return movedTo(entry, ms, 0).rawBytes;
+    }
+    entry.timeMs = ms;
+    entry.color = parseColor(cue.color);
+    entry.comment = cue.comment;
+    std::string bytes = AnlzCueCodec::encodeHotCues({withColour(entry, cue.color)}, CueListTypeHot).substr(20);
+    std::string order;  // the entry's number in its list, as encodeHotCues() counts
+    appendU16BE(order, static_cast<uint16_t>(index + 1));
+    return bytes.replace(30, order.size(), order);
+}
+
+// The pad's entries in the hot lists of `file` of one generation, counted;
+// the first becomes `cue`'s, or goes.
+std::size_t editPad(AnlzFile &file, uint32_t fourcc, int pad, const std::optional<domain::CuePoint> &cue, bool moves)
+{
+    std::size_t found = 0;
+    for (AnlzRawSection &section : file.sections) {
+        if (section.fourcc != fourcc) {
+            continue;
+        }
+        // Read when it is another list too: a damaged one stops the write.
+        const std::vector<EntryAt> entries = entriesAt(section);
+        if (readU32BE(section.rawBytes, 12) != CueListTypeHot) {
+            continue;
+        }
+        const auto on = [&](const EntryAt &entry) { return entry.pad == static_cast<uint32_t>(pad); };
+        const auto entry = std::find_if(entries.begin(), entries.end(), on);
+        if (entry != entries.end() && found == 0) {
+            const std::string stored = moves ? section.rawBytes.substr(entry->at, entry->length) : std::string();
+            putEntry(section, entry->at, entry->length,
+                     cue ? padEntry(fourcc, *cue, stored, static_cast<std::size_t>(entry - entries.begin())) : std::string());
+        }
+        found += static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), on));
+    }
+    return found;
+}
+
+// A new entry for `cue` in the hot list of `file` of one generation.
+void addPad(AnlzFile &file, uint32_t fourcc, const domain::CuePoint &cue)
+{
+    auto list = std::find_if(file.sections.begin(), file.sections.end(), [&](const AnlzRawSection &section) {
+        return section.fourcc == fourcc && readU32BE(section.rawBytes, 12) == CueListTypeHot;
+    });
+    if (list == file.sections.end()) {
+        file.sections.push_back({fourcc, fourcc == PcobFourcc ? AnlzLegacyCueCodec::encodeCues({}, CueListTypeHot)
+                                                              : AnlzCueCodec::encodeHotCues({}, CueListTypeHot)});
+        list = std::prev(file.sections.end());
+    }
+    const std::vector<EntryAt> entries = entriesAt(*list);
+    auto before = entries.end();
+    if (fourcc == PcobFourcc) {
+        // Real lists descend by pad, an older rekordbox's ascend.
+        const auto byPad = [](const EntryAt &a, const EntryAt &b) { return a.pad < b.pad; };
+        const bool ascends = entries.size() > 1 && std::is_sorted(entries.begin(), entries.end(), byPad);
+        const auto pad = static_cast<uint32_t>(cue.hotCueNumber);
+        before = std::find_if(entries.begin(), entries.end(),
+                              [&](const EntryAt &entry) { return ascends ? entry.pad > pad : entry.pad < pad; });
+    }
+    const std::size_t at = before != entries.end() ? before->at
+        : entries.empty()                          ? entriesStart(*list)
+                                                   : entries.back().at + entries.back().length;
+    putEntry(*list, at, 0, padEntry(fourcc, cue, {}, static_cast<std::size_t>(before - entries.begin())));
+}
+
+bool writeCueFiles(const std::string &extPath, const AnlzFile &file, const std::string &extBefore,
+                   RekordboxCueWriter::Rewrite rewrite, const std::string &datPath, const std::optional<AnlzFile> &datFile,
+                   const std::string &datBefore, const RekordboxCueWriter::BeforeWrite &beforeWrite);
+
+}  // namespace
+
+std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std::string &analyzePath, int pad)
+{
+    const AnlzFile ext = AnlzFile::readRaw(extAnlzPath(pioneerRoot, analyzePath));
+    const AnlzFile dat = AnlzFile::readRaw(datAnlzPath(pioneerRoot, analyzePath));
+    PadInLists lists;
+    const auto note = [&](std::optional<domain::CuePoint> &list, const auto &entry) {
+        lists.twice = lists.twice || list;
+        domain::CuePoint &cue = list.emplace();
+        cue.kind = domain::CuePoint::Kind::Hot;
+        cue.hotCueNumber = pad;
+        cue.positionMs = entry.timeMs;
+        cue.isLoop = entry.isLoop;
+        cue.loopEndMs = entry.loopEndMs;
+    };
+    try {
+        for (const AnlzFile *file : {&ext, &dat}) {
+            for (const AnlzRawSection &section : file->sections) {
+                if (section.fourcc != PcobFourcc && (section.fourcc != Pco2Fourcc || file != &ext)) {
+                    continue;
+                }
+                (void)entriesAt(section);
+                if (readU32BE(section.rawBytes, 12) != CueListTypeHot) {
+                    continue;
+                }
+                if (section.fourcc == PcobFourcc) {
+                    for (const LegacyCueEntry &entry : AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
+                        if (entry.hotCueNumber == static_cast<uint32_t>(pad)) {
+                            note(lists.older, entry);
+                        }
+                    }
+                    continue;
+                }
+                for (const RawHotCueEntry &entry : AnlzCueCodec::decodeHotCues(section.rawBytes, CueListTypeHot)) {
+                    if (entry.hotCueNumber == static_cast<uint32_t>(pad)) {
+                        note(lists.newer, entry);
+                        lists.newer->comment = commentOf(entry);
+                        lists.newer->color = colourOf(entry);
+                    }
+                }
+            }
+        }
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    return lists;
+}
+
+bool RekordboxCueWriter::writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue,
+                                        bool moves, const BeforeWrite &beforeWrite)
+{
+    if (pad < 1 || pad > 8
+        || (cue ? cue->isLoop || cue->kind != domain::CuePoint::Kind::Hot || cue->hotCueNumber != pad || noPlaceFor(*cue)
+                : moves)) {
+        throw std::invalid_argument("writeHotCuePad: not a hot cue on pads 1 to 8");
+    }
+    const std::string extPath = extAnlzPath(m_pioneerRoot, analyzePath);
+    const std::string datPath = datAnlzPath(m_pioneerRoot, analyzePath);
+    AnlzFile ext = AnlzFile::readRaw(extPath);
+    std::optional<AnlzFile> dat = AnlzFile::readRaw(datPath);
+    const std::string extBefore = ext.toBytes();
+    const std::string datBefore = dat->toBytes();
+    const std::size_t inNewer = editPad(ext, Pco2Fourcc, pad, cue, moves);
+    const std::size_t inOlder =
+        editPad(ext, PcobFourcc, pad, cue, moves) + editPad(*dat, PcobFourcc, pad, cue, moves);
+    if (inNewer > 1 || inOlder > 1) {
+        throw std::runtime_error("hot cue " + std::to_string(pad) + " is in a cue list of " + extPath + " or " + datPath
+                                 + " more than once");
+    }
+    if (cue && inNewer == 0) {
+        addPad(ext, Pco2Fourcc, *cue);
+    }
+    if (cue && inOlder == 0) {
+        addPad(pad <= 3 ? *dat : ext, PcobFourcc, *cue);
+    }
+    if (dat->toBytes() == datBefore) {
+        dat.reset();
+    }
+    return writeCueFiles(extPath, ext, extBefore, Rewrite::OnlyIfChanged, datPath, dat, datBefore, beforeWrite);
+}
+
 bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                                                  const std::vector<domain::CuePoint> &requested, Rewrite rewrite,
                                                  const BeforeWrite &beforeWrite, const std::vector<MovedCue> &moved)
@@ -689,11 +925,6 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         return entries;
     };
     std::vector<RawHotCueEntry> existingHot = existing(CueListTypeHot);
-    if (m_freshPad) {
-        std::erase_if(existingHot, [&](const RawHotCueEntry &entry) {
-            return entry.hotCueNumber == static_cast<uint32_t>(*m_freshPad);
-        });
-    }
     std::vector<RawHotCueEntry> existingMemory = existing(CueListTypeMemory);
     std::vector<RawHotCueEntry> hotEntries;
     std::vector<RawHotCueEntry> memoryEntries;
@@ -736,8 +967,7 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                     }
                 }
             }
-            const bool freshPad = hot && m_freshPad == cue.hotCueNumber;
-            if (m_writesCueNames || freshPad || (m_namesNewCues && !kept[k])) {
+            if (m_writesCueNames || (m_namesNewCues && !kept[k])) {
                 if (!hasComment(entry, cue.comment)) {
                     entry = withComment(std::move(entry), cue.comment);
                 }
@@ -798,8 +1028,18 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
             datFile.reset();
         }
     }
+    return writeCueFiles(extPath, file, extBefore, rewrite, datPath, datFile, datBefore, beforeWrite);
+}
 
-    // Then each file is written and read back. The read-back is the
+namespace
+{
+
+// The .EXT, and the .DAT when `datFile` is set, written: true when any was.
+bool writeCueFiles(const std::string &extPath, const AnlzFile &file, const std::string &extBefore,
+                   RekordboxCueWriter::Rewrite rewrite, const std::string &datPath, const std::optional<AnlzFile> &datFile,
+                   const std::string &datBefore, const RekordboxCueWriter::BeforeWrite &beforeWrite)
+{
+    // Each file is written and read back. The read-back is the
     // discipline the OneLibrary writer keeps with its m_verifyDb: what
     // is on disk now must be byte for byte what was meant, and every
     // legacy list in it must pass the codec's strict check. A file that
@@ -824,7 +1064,7 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     const std::string extAfter = file.toBytes();
     // OnlyIfChanged: each file is written only when its bytes change, so
     // a .DAT-only change leaves the 167 KB .EXT alone too.
-    const bool writeExt = rewrite == Rewrite::Always || extAfter != extBefore;
+    const bool writeExt = rewrite == RekordboxCueWriter::Rewrite::Always || extAfter != extBefore;
     if (!writeExt && !datFile) {
         return false;
     }
@@ -878,6 +1118,8 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     }
     return true;
 }
+
+}  // namespace
 
 void RekordboxCueWriter::setAfterWriteForTesting(std::function<void(const std::string &path)> hook)
 {

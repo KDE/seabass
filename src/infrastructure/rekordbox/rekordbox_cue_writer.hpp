@@ -192,10 +192,21 @@ public:
     // DJ's own cues from elsewhere: a backup, another copy (#281).
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
 
-    // The hot cue on this pad is a new one, whatever the pad held: nothing
-    // of the old entry stays, and it gets the list's name and exact colour,
-    // none included. Every other entry as without it (#102).
-    void setFreshPad(std::optional<int> pad) { m_freshPad = pad; }
+    // Hot cue pad `pad` (1 to 8) alone, in the list newer players read and
+    // in the one older players do (#102): `cue`'s entry in both, nothing for
+    // a pad to be free. Every other entry and byte of the lists stays,
+    // where the two disagree as well: no list is built from the other.
+    //
+    // With `moves` each list's entry keeps its bytes but the place;
+    // otherwise, and in a list without one, the entry is new, with the cue's
+    // name and exact colour. A new one of the older list goes where
+    // rekordbox has it: pads 1 to 3 in the .DAT, 4 to 8 in the .EXT, in the
+    // order the list runs. Only a file whose bytes change is written, with
+    // the read-back and the put-back of writeCuesToAnalysisFile(); false
+    // when neither does. Throws, writing nothing, without both files, on a
+    // damaged list, and on a pad a list has twice (hotCuePadOf()).
+    bool writeHotCuePad(const std::string &analyzePath, int pad, const std::optional<domain::CuePoint> &cue, bool moves,
+                        const BeforeWrite &beforeWrite = {});
 
 private:
     std::optional<std::string> analyzePathFor(uint32_t trackId) const;
@@ -205,8 +216,20 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
-    std::optional<int> m_freshPad;
 };
+
+// What a track's two analysis files have on one hot cue pad.
+struct PadInLists
+{
+    std::optional<domain::CuePoint> newer;  // PCO2: what newer players show
+    std::optional<domain::CuePoint> older;  // PCOB, of either file: older ones
+    bool twice = false;                     // a list has more than one there
+
+    bool any() const { return newer || older; }
+};
+// Nothing when a cue list of either file is damaged, any of them: what it
+// holds cannot be told. Throws when a file cannot be read.
+std::optional<PadInLists> hotCuePadOf(const std::string &pioneerRoot, const std::string &analyzePath, int pad);
 
 // The bytes of a .DAT with `cues`, its .EXT's, in its legacy lists: hot cues
 // 1 to 3 and the memory cues, and no other cue the lists had. One that is

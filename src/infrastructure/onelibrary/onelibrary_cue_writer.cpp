@@ -895,8 +895,37 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
     // The staleness guard of writeCuesForPath().
     checkNotStale();
     SqlCipherDb &db = writeConnection();
+    std::string what;
+    const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
+    if (!rows.empty()) {
+        writeCuesForRows(db, what, rows, requested, moved);
+    }
+}
+
+void OneLibraryCueWriter::writeHotCuePadForContents(const std::vector<int64_t> &contentIds, int pad,
+                                                    const std::optional<CuePoint> &cue, bool moves)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    std::string what;
+    const std::vector<int64_t> rows = rowsOfOneAnalysis(db, contentIds, what);
+    if (rows.empty()) {
+        return;
+    }
+    writeFilesThenTable(
+        db, what, rows,
+        [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
+            const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
+            writer.writeHotCuePad(analysisFile, pad, cue, moves, beforeWrite);
+        },
+        [&] { writePadRows(db, rows, pad, cue, moves); });
+}
+
+std::vector<int64_t> OneLibraryCueWriter::rowsOfOneAnalysis(SqlCipherDb &db, const std::vector<int64_t> &contentIds,
+                                                            std::string &what)
+{
     std::vector<int64_t> rows;
-    std::string what = "content_id";
+    what = "content_id";
     const bool hasColumn = hasAnalysisPathColumn(db);
     std::optional<std::string> analysisKey;
     for (const int64_t contentId : contentIds) {
@@ -918,10 +947,7 @@ void OneLibraryCueWriter::writeCuesForContents(const std::vector<int64_t> &conte
             what += " " + std::to_string(contentId);
         }
     }
-    if (rows.empty()) {
-        return;
-    }
-    writeCuesForRows(db, what, rows, requested, moved);
+    return rows;
 }
 
 std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::string &filePath,
@@ -1089,7 +1115,23 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
     // none. This call has no result to say so in: the caller's save log
     // does (rekordbox::cuesWithNoPlace(), recordCuesLeftOut()).
     const std::vector<CuePoint> cues = rekordbox::writableCues(requested);
+    writeFilesThenTable(
+        db, what, contentIds,
+        [&](rekordbox::RekordboxCueWriter &writer, const std::string &analysisFile,
+            const rekordbox::RekordboxCueWriter::BeforeWrite &beforeWrite) {
+            writer.setWritesCueNames(m_writesCueNames);
+            writer.setGivesLostNamesBack(m_givesLostNamesBack);
+            writer.setNamesNewCues(m_namesNewCues);
+            writer.writeCuesToAnalysisFile(analysisFile, cues, rekordbox::RekordboxCueWriter::Rewrite::OnlyIfChanged,
+                                           beforeWrite, moved);
+        },
+        [&] { writeCueRows(db, contentIds, cues, moved); });
+}
 
+void OneLibraryCueWriter::writeFilesThenTable(SqlCipherDb &db, const std::string &what,
+                                              const std::vector<int64_t> &contentIds, const WriteCueFile &writeFile,
+                                              const std::function<void()> &writeTable)
+{
     // The cues a player shows first: the analysis file each row names,
     // through the writer DeviceLibrary's cues go through, with its
     // read-back and its put-back on failure. Before the table, and put
@@ -1112,10 +1154,6 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
     };
     try {
         rekordbox::RekordboxCueWriter fileWriter(m_anlzRoot);
-        fileWriter.setWritesCueNames(m_writesCueNames);
-        fileWriter.setGivesLostNamesBack(m_givesLostNamesBack);
-        fileWriter.setNamesNewCues(m_namesNewCues);
-        fileWriter.setFreshPad(m_freshPad);
         for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
             const std::string ext = rekordbox::extAnlzPath(m_anlzRoot, analysisFile);
             const Looked looked = lookAt(pathFromUtf8(ext));
@@ -1132,8 +1170,8 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
                           << ", which is not on the stick; its cues went into the cue table only\n";
                 continue;
             }
-            fileWriter.writeCuesToAnalysisFile(
-                analysisFile, cues, rekordbox::RekordboxCueWriter::Rewrite::OnlyIfChanged,
+            writeFile(
+                fileWriter, analysisFile,
                 [this, &written](const std::vector<std::string> &files) {
                     for (const std::string &file : files) {
                         if (m_beforeCueFileWrite) {
@@ -1150,12 +1188,11 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
                         }
                         written.push_back({file, std::move(*before)});
                     }
-                },
-                moved);
+                });
         }
-        writeCueRows(db, contentIds, cues, moved);
+        writeTable();
         // A read-back that cannot be made does not reach here as an
-        // exception: writeCueRows() records it and returns normally, and
+        // exception: the table's write records it and returns normally, and
         // putting the analysis files back beside a committed table write
         // would leave the two disagreeing (#161).
     } catch (...) {
@@ -1243,9 +1280,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
         for (size_t i = 0; i < kept.size(); ++i) {
             const auto &row = kept[i];
             plan.keptCueId.push_back(row ? std::optional<int64_t>(rows[*row].cueId) : std::nullopt);
-            // A new cue on a pad does not take the old one's colour.
-            const bool fresh = m_freshPad && writtenRows[i].kind == *m_freshPad;
-            coloursByContentId[contentId].push_back(row && !fresh ? rows[*row].colour : 0);
+            coloursByContentId[contentId].push_back(row ? rows[*row].colour : 0);
             // The end counts for a loop only: a cue point's out is its in,
             // or nothing in a row rekordbox wrote.
             plan.placeChanged.push_back(row
@@ -1483,6 +1518,122 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     // writeCuesForPath() calls (one write per track) would have every
     // call after the first refuse itself, since the file legitimately
     // changed size/mtime due to this writer's *own* prior write.
+    refreshStalenessBaseline();
+}
+
+void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_t> &contentIds, int pad,
+                                       const std::optional<CuePoint> &cue, bool moves)
+{
+    // rekordbox's other ways of saying the place, which writeCueRows()
+    // leaves NULL too: of a cue that goes elsewhere they are not true.
+    std::string places;
+    {
+        SqlCipherStatement columns(db, "PRAGMA table_info(cue)");
+        while (columns.step()) {
+            const std::string name = columns.columnText(1);
+            for (const char *way : {"150FramePerSec", "MpegFrameNumber", "MpegAbs", "DecodingStartFramePosition",
+                                    "FileOffsetInBlock", "NumberOfSampleInBlock"}) {
+                if (name == std::string("in") + way || name == std::string("out") + way) {
+                    places += ", " + name + " = NULL";
+                }
+            }
+        }
+    }
+    const int64_t usec = cue ? static_cast<int64_t>(cue->positionMs * 1000.0) : 0;
+    const std::string comment = cue ? domain::withoutTrailingNuls(cue->comment) : std::string();
+    const auto bindComment = [&](SqlCipherStatement &statement, int index) {
+        if (comment.empty()) {
+            statement.bindNull(index);
+        } else {
+            statement.bindText(index, comment);
+        }
+    };
+    struct Table
+    {
+        std::vector<int64_t> onPad;  // cue_ids
+        int64_t others = 0;
+    };
+    std::map<int64_t, Table> before;
+    for (const int64_t contentId : contentIds) {
+        Table &table = before[contentId];
+        SqlCipherStatement rows(db, "SELECT cue_id, kind FROM cue WHERE content_id = ? ORDER BY cue_id");
+        rows.bindInt64(1, contentId);
+        while (rows.step()) {
+            if (rows.columnInt64(1) == pad) {
+                table.onPad.push_back(rows.columnInt64(0));
+            } else {
+                ++table.others;
+            }
+        }
+    }
+
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        for (const auto &[contentId, table] : before) {
+            // The pad's row stays the row it is, and with it its place in a
+            // hot cue bank list; a second one of the pad goes.
+            for (std::size_t i = cue ? 1 : 0; i < table.onPad.size(); ++i) {
+                for (const char *sql : {"DELETE FROM hotCueBankList_cue WHERE cue_id = ?", "DELETE FROM cue WHERE cue_id = ?"}) {
+                    SqlCipherStatement del(db, sql);
+                    del.bindInt64(1, table.onPad[i]);
+                    del.run();
+                }
+            }
+            if (!cue) {
+                continue;
+            }
+            if (table.onPad.empty()) {
+                SqlCipherStatement insert(db, "INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, isActiveLoop, "
+                                              "inUsec, outUsec) VALUES (?, ?, 0, ?, 0, ?, ?)");
+                insert.bindInt64(1, contentId);
+                insert.bindInt64(2, pad);
+                bindComment(insert, 3);
+                insert.bindInt64(4, usec);
+                insert.bindInt64(5, usec);
+                insert.run();
+                continue;
+            }
+            SqlCipherStatement update(db, "UPDATE cue SET isActiveLoop = 0, inUsec = ?, outUsec = ?" + places
+                                              + (moves ? "" : ", colorTableIndex = 0, cueComment = ?") + " WHERE cue_id = ?");
+            update.bindInt64(1, usec);
+            update.bindInt64(2, usec);
+            if (!moves) {
+                bindComment(update, 3);
+            }
+            update.bindInt64(moves ? 3 : 4, table.onPad.front());
+            update.run();
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+
+    // Read back as writeCueRows() does: the pad as meant, and as many other
+    // cues as there were.
+    (void)runReadBack([&] {
+        SqlCipherDb &verifyDb = readBackConnection();
+        for (const auto &[contentId, table] : before) {
+            ReadBackStatement rows(verifyDb, "SELECT kind, inUsec FROM cue WHERE content_id = ?");
+            rows.bindInt64(1, contentId);
+            int64_t onPad = 0;
+            int64_t others = 0;
+            bool asMeant = true;
+            while (rows.step()) {
+                const bool here = rows.columnInt64(0) == pad;
+                ++(here ? onPad : others);
+                asMeant = asMeant && (!here || rows.columnInt64(1) == usec);
+            }
+            if (!asMeant || onPad != (cue ? 1 : 0) || others != table.others) {
+                throw std::runtime_error("onelibrary: post-write verification failed, content row " + std::to_string(contentId)
+                                         + " does not hold hot cue " + std::to_string(pad) + " as written beside its "
+                                         + std::to_string(table.others) + " other cue(s)");
+            }
+        }
+    });
     refreshStalenessBaseline();
 }
 
