@@ -3649,7 +3649,7 @@ int main(int argc, char **argv)
                 pioneerQ, engineQ, "Nowhere", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
             assert(result.appliedIds.isEmpty()
                    && result.error == QStringLiteral("rekordbox has no playlist \"Nowhere\" any more, so nothing was changed. "
-                                                 "Scan the stick again, then run Align once more."));
+                                                 "Open Library Health again, then choose the library to follow once more."));
         }
         std::cout << "case 7c (a rekordbox playlist gone since the scan) OK\n";
 
@@ -4044,7 +4044,7 @@ int main(int argc, char **argv)
                                            std::vector<domain::PlaylistAlignment>{more}, 1, std::map<std::string, int>{},
                                            Titles{"Tw", "Pl"}, flat)},
                                        ctx);
-            assert(!r.error.isEmpty() && r.error.contains(QStringLiteral("scan the stick again"), Qt::CaseInsensitive));
+            assert(!r.error.isEmpty() && r.error.contains(QStringLiteral("open Library Health again"), Qt::CaseInsensitive));
             assert(bytesOfDb() == before && "m.db unchanged");
             assert((listed(nested) == std::vector<std::int64_t>{engineId[A03]}));
             // The same plan against the playlist it was built from goes through.
@@ -4078,7 +4078,7 @@ int main(int argc, char **argv)
             const std::int64_t chained = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Ch", "Pl"});
             for (const Titles &titles : {Titles{"Ch/Pl"}, Titles{}}) {
                 const auto r = follow(titles);
-                assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("Scan the stick again")));
+                assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("Library Health again")));
                 assert(listed(chained).empty() && "the chain's playlist is not touched");
             }
             const auto r = follow(Titles{"Ch", "Pl"});

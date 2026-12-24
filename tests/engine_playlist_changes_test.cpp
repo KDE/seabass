@@ -211,10 +211,12 @@ int main(int argc, char **argv)
         };
         refusedWith(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Twice/Child", 1),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\", so it is not clear which one is meant "
-                                   "and no other was created. Rename one of them in Engine DJ, scan the stick again"));
+                                   "and no other was created. Rename one of them in Engine DJ, then open Sync after rekordbox "
+                                   "Export again."));
         refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Twice/Child", "Once", 1),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\", so it is not clear which one to rename "
-                                   "and none was renamed. Rename one of them in Engine DJ, scan the stick again"));
+                                   "and none was renamed. Rename one of them in Engine DJ, then open Sync after rekordbox "
+                                   "Export again."));
         refusedWith(std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Twice/Child", 1)),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
         // A name another playlist has, and a path with an empty title, are
@@ -286,7 +288,7 @@ int main(int argc, char **argv)
         };
         const QString gone = messageOf(QStringLiteral("Gone Playlist"), QStringLiteral("Gone Playlist 2"));
         assert(gone.contains(QStringLiteral("Engine has no playlist \"Gone Playlist\" any more")));
-        assert(gone.contains(QStringLiteral("so it was not renamed; scan the stick again")));
+        assert(gone.contains(QStringLiteral("so it was not renamed. Open Sync after rekordbox Export again")));
         assert(!gone.contains(QStringLiteral("engine: no playlist")));
         assert(gone.contains(QStringLiteral("probably")));
         // The parent folder is missing at apply time.

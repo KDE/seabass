@@ -1659,7 +1659,7 @@ int main(int argc, char **argv)
             }
             assert(refused.appliedIds.isEmpty());
             assert(refused.error.contains(QStringLiteral("holds the tracks of Engine's playlist \"Out\"")));
-            assert(refused.error.contains(QStringLiteral("Scan the stick again")) && "says what to do next");
+            assert(refused.error.contains(QStringLiteral("Open Library Health again")) && "says what to do next");
             assert(infrastructure::engine::enginePlaylistIdsAtPath(pathToUtf8(library), "Out/Out tracks").empty()
                    && "no twin made in Engine");
         }
@@ -1845,7 +1845,7 @@ int main(int argc, char **argv)
             std::cerr << "twin add: \"" << refused.error.toStdString() << "\"\n";
         }
         assert(refused.error.contains(QStringLiteral("Engine has 2 playlists named \"Twice/Child\"")));
-        assert(refused.error.contains(QStringLiteral("scan the stick again")) && "says what to do next");
+        assert(refused.error.contains(QStringLiteral("then open this page again")) && "says what to do next");
         assert(refused.appliedIds.isEmpty());
         assert(bytesOfMdb() == planted && "nothing written");
     }
@@ -2838,7 +2838,7 @@ int main(int argc, char **argv)
         const SaveLoopResult r = runSaveLoop({std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, spelled, pioneerOnes)}, ctx);
         assert(r.appliedIds.isEmpty() && "refused, not guessed");
         assert(r.error.contains(QStringLiteral("\"F1/Newer\" is not created")) && r.error.contains(QStringLiteral("titles")));
-        assert(r.error.contains(QStringLiteral("Scan the stick again and stage it once more.")) && "says what to do");
+        assert(r.error.contains(QStringLiteral("Open this page again and stage it once more.")) && "says what to do");
         assert(createRefusalFor(spelled, {}) == r.error.toStdString() && "the same refusal a page asks when staging");
         assert(createRefusalFor(spelled, {"F1", "Newer"}).empty() && createRefusalFor("Newer", {}).empty());
         assert(playlistWhereabouts(pioneerQ, libraryQ, spelled).having.isEmpty() && "made in no library");

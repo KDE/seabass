@@ -416,7 +416,7 @@ PlaylistFolderTestCase {
         compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 2]), JSON.stringify(refusals));
         const replayed = refusals.join(" ");
         verify(replayed.indexOf("\"Top/Inner\" is not renamed: without its titles") >= 0, replayed);
-        verify(replayed.indexOf("Scan the stick again and rename it once more.") > 0, replayed);
+        verify(replayed.indexOf("Open Browse Library again and rename it once more.") > 0, replayed);
         compare(session.pendingCount, 1);
         edits.discardLeftOverEdits(pioneer, engine);
         EditSessionRegistry.discardAll();

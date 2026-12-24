@@ -106,7 +106,7 @@ TestCase {
 
         verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, "Slash/001", "Plain")), "no titles");
         verify(browse.errorMessage.indexOf("titles") >= 0, browse.errorMessage);
-        verify(browse.errorMessage.indexOf("Scan the stick again and rename it once more") >= 0, browse.errorMessage);
+        verify(browse.errorMessage.indexOf("Open Browse Library again and rename it once more") >= 0, browse.errorMessage);
         compare(t.session.pendingCount, 0);
         compare(JSON.stringify(browse.pendingRenames), "{}");
 
@@ -742,8 +742,8 @@ TestCase {
         const t = stickWithTwoPlaylistsOfOneSpelling();
         const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: t.browse});
         const refused = "\"Crate/Own\" is not deleted: rekordbox, OneLibrary and Engine DJ have different playlists that "
-            + "read the same, and Seabass cannot tell which one you mean. Scan the stick again, then delete it "
-            + "from its row in Browse.";
+            + "read the same, and Seabass cannot tell which one you mean. Open Browse Library again, then "
+            + "delete it from its row.";
         verify(!edited(t.browse, t.browse.deletePlaylist(t.pioneer, t.engine, "Crate/Own")));
         compare(t.browse.errorMessage, refused);
         verify(!edited(t.browse, t.browse.planDeleteWithTracks(t.pioneer, t.engine, "Crate/Own")));

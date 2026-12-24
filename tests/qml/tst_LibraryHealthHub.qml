@@ -1578,7 +1578,7 @@ TestCase {
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
         verify(session === null || session.pendingCount === 0, "nothing staged");
         verify(controller.errorMessage.indexOf("without its titles") >= 0, "says why: " + controller.errorMessage);
-        verify(controller.errorMessage.indexOf("Scan the stick again") >= 0, "and what to do: " + controller.errorMessage);
+        verify(controller.errorMessage.indexOf("Open this page again") >= 0, "and what to do: " + controller.errorMessage);
     }
 
     // A playlist only some libraries have, on a real scan of a fixture
