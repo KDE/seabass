@@ -65,7 +65,20 @@ namespace fs = std::filesystem;
 namespace
 {
 
-enum class Behavior { Ok, Skip, LeaveAlone, LeaveAloneAndCancel, DamagedRow, DamagedRowAndCancel, Fail, Throw, CancelDuringApply };
+enum class Behavior
+{
+    Ok,
+    Skip,
+    LeaveAlone,
+    LeaveAloneAndCancel,
+    SkipChanged,
+    LeaveAloneChanged,
+    DamagedRow,
+    DamagedRowAndCancel,
+    Fail,
+    Throw,
+    CancelDuringApply
+};
 
 struct Log
 {
@@ -109,6 +122,10 @@ public:
         case Behavior::DamagedRowAndCancel:
             const_cast<CancellationToken &>(ctx.cancel()).cancel();
             throw seabass::infrastructure::engine::DamagedEngineRowError("row 7: quickCues is damaged");
+        case Behavior::SkipChanged:
+            return ChangeOutcome::skip(LeftAloneReason::ChangedSinceStaged);
+        case Behavior::LeaveAloneChanged:
+            return ChangeOutcome::leaveAlone(LeftAloneReason::ChangedSinceStaged);
         case Behavior::DamagedRow:
             throw seabass::infrastructure::engine::DamagedEngineRowError("row 7: quickCues is damaged");
         case Behavior::Ok:
@@ -1757,6 +1774,39 @@ int main()
         }();
         assert(dbAfter == dbBefore && "the damaged database file was restored from the backup");
         std::cout << "case 21 (#161: a database damaged right after the write fails the save and is rolled back) OK\n";
+    }
+
+    // 22. (#425) A change not written because the stick held something else
+    //     than it was chosen on is named apart: only those can be offered
+    //     again. Not one left alone for another reason, nor a damaged row.
+    //     A save that failed has everything still pending, so names none.
+    {
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, nullptr, rb, {});
+        const auto result = runSaveLoop({std::make_shared<FakeChange>("written", Behavior::Ok, log),
+                                         std::make_shared<FakeChange>("skipped", Behavior::Skip, log),
+                                         std::make_shared<FakeChange>("left", Behavior::LeaveAlone, log),
+                                         std::make_shared<FakeChange>("damaged", Behavior::DamagedRow, log),
+                                         std::make_shared<FakeChange>("changed-skipped", Behavior::SkipChanged, log),
+                                         std::make_shared<FakeChange>("changed-left", Behavior::LeaveAloneChanged, log)},
+                                        ctx);
+        assert(result.error.isEmpty());
+        assert(result.changedSinceStagedIds == (QStringList{"changed-skipped", "changed-left"}));
+        assert(result.skippedIds.contains("changed-skipped") && result.skippedIds.contains("changed-left")
+               && "and they are still skips");
+
+        SaveContext refusing(token, noProgress, nullptr, rb, {});
+        const auto failed = runSaveLoop({std::make_shared<FakeChange>("changed", Behavior::LeaveAloneChanged, log),
+                                         std::make_shared<FakeChange>("fails", Behavior::Fail, log)},
+                                        refusing);
+        assert(!failed.error.isEmpty() && failed.changedSinceStagedIds.isEmpty());
+
+        SaveContext failing(token, noProgress, nullptr, rb, {});
+        failing.onFinish([](bool) { throw std::runtime_error("commit failed"); });
+        const auto lost = runSaveLoop({std::make_shared<FakeChange>("changed", Behavior::LeaveAloneChanged, log)}, failing);
+        assert(!lost.error.isEmpty() && lost.changedSinceStagedIds.isEmpty());
+        std::cout << "case 22 (#425: what changed on the stick since it was chosen is named apart) OK\n";
     }
 
     fs::remove_all(root);
