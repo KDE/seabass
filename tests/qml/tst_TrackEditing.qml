@@ -1108,6 +1108,106 @@ TestCase {
         compare(findChild(t.panel, "trackEditError").visible, false, "the pane of the other track says nothing");
     }
 
+    // An edit staged again after a save left it alone (#425): the panel
+    // says what the stick holds beside it, and only then. When the
+    // controller stages again is tests/track_edit_controller_test.cpp's.
+    Component {
+        id: stagedAgainController
+        QtObject {
+            property int pendingRevision: 0
+            property string ratingNow: ""
+            property string commentNow: ""
+            property string errorMessage: ""
+            property bool indexReading: false
+            property var commentLimit: ({filePath: "", known: true, reading: false, failed: false, editable: true,
+                                         refusal: "", limited: false, units: 0, asciiOnly: false, reason: ""})
+            function hasStagedRating() { return true; }
+            function hasStagedComment() { return true; }
+            function stagedRating() { return 4; }
+            function stagedComment() { return "mine"; }
+            function stickRatingNow() { return ratingNow; }
+            function stickCommentNow() { return commentNow; }
+            function lookUpTrack() {}
+            function readIndex() {}
+            function clearError() {}
+            function noteDroppedComment() {}
+            function invalidate() {}
+        }
+    }
+
+    function test_18c_anEditStagedAgainShowsWhatTheStickHolds() {
+        const env = setUp();
+        const stub = createTemporaryObject(stagedAgainController, testCase);
+        env.panel.trackEditController = stub;
+        env.panel.showFor(tracks(env).find(t => t.filePath));
+        const rating = findChild(env.panel, "ratingOnStick");
+        const comment = findChild(env.panel, "commentOnStick");
+        verify(rating !== null && comment !== null);
+        compare(rating.visible, false, "an edit the user just made has nothing beside it");
+        compare(comment.visible, false);
+        stub.ratingNow = "On the stick now: 2 stars";
+        stub.commentNow = "On the stick now: theirs";
+        stub.pendingRevision++;
+        tryCompare(rating, "visible", true);
+        compare(rating.text, "On the stick now: 2 stars");
+        tryCompare(comment, "visible", true);
+        compare(comment.text, "On the stick now: theirs");
+        waitForPolish(testCase.Window.window);
+        verify(rating.width > 0 && rating.contentWidth <= rating.width, "it fits the panel");
+        compare(env.panel.shownRating, 4, "the stars show the user's own");
+        shot(env.panel, "rating-comment-staged-again");
+    }
+
+    // The page says what was staged again: in the save's summary while it
+    // is open, line for line, else over the list, all of it at once.
+    function test_18d_thePageSaysWhatWasStagedAgain() {
+        const t = starsPage();
+        const host = findChild(t.page, "editHost");
+        const summary = findChild(host, "summaryDialog");
+        const toast = findChild(t.page, "savedToast");
+        verify(host !== null && summary !== null && toast !== null);
+        summary.show({written: 1, total: 3, skipped: 2, leftAlone: 2, leftAloneNoted: 2, unit: "tracks", verb: "written",
+                      cancelled: false, error: "", notes: "A was left alone.\nB was left alone."});
+        tryCompare(summary, "opened", true);
+        t.controller.stagedAgain(["A was left alone.", "B was left alone."], ["A is staged again.", "B is staged again."]);
+        compare(summary.notes, "A is staged again.\nB is staged again.");
+        compare(toast.showing, false, "not said twice");
+        summary.close();
+        tryCompare(summary, "visible", false);
+
+        t.controller.stagedAgain(["A was left alone.", ""], ["A is <b>staged</b> again.", "B is staged again."]);
+        compare(toast.showing, true);
+        compare(toast.text, "A is <b>staged</b> again.\nB is staged again.", "both in one, neither replaced");
+        const label = findChild(toast, "confirmationToastLabel");
+        compare(label.textFormat, Text.PlainText, "what the stick's comment holds is only text");
+        compare(label.lineCount, 2);
+        t.controller.stagedAgain(["", "", "", "", ""], ["A.", "B.", "C.", "D.", "E."]);
+        compare(toast.text, "A.\nB.\nC.\n2 more are staged again. Their track details show what the stick has now.");
+        t.controller.stagedAgain([""], ["Long ".repeat(50)]);
+        compare(toast.duration, 15000, "a long text stays longer");
+        toast.dismiss();
+    }
+
+    // Leaving with the save that runs reaches the controller, which then
+    // stages nothing again.
+    function test_18e_leavingWithTheSaveIsToldToTheController() {
+        const t = starsPage();
+        const pioneer = t.env.stick + "/PIONEER";
+        const engine = t.env.stick + "/Engine Library";
+        const track = tracks(t.env).find(x => x.filePath && x.rating !== 4);
+        t.controller.readIndex(pioneer, engine);
+        tryVerify(() => t.controller.rateTrack(pioneer, engine, track.filePath, "T", track.rating, 4) === "", 30000,
+                  "the rating is staged");
+        compare(t.controller.leavingAfterSave, false);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        let left = 0;
+        session.save();
+        findChild(t.page, "editHost").requestLeave(() => { left++; });
+        compare(left, 0, "the save runs first");
+        compare(t.controller.leavingAfterSave, true);
+        tryVerify(() => left === 1, 120000, "left once it is done");
+    }
+
     // The real controller's side of it: rateTrack leaves errorMessage
     // alone, whatever it refuses.
     function test_18b_rateTrackKeepsTheControllersErrorText() {

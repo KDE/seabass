@@ -247,6 +247,42 @@ TestCase {
         dialog.close();
     }
 
+    // An edit the save left alone is staged again once the stick is read
+    // (#425), with the summary open: its line says so from then on, the
+    // others stay. Closed, the page says it instead.
+    function test_aSummaryNoteIsReplacedWhileTheSummaryIsOpen() {
+        const t = makeHost();
+        const summary = findByObjectName(t.host, "summaryDialog");
+        verify(!t.host.replaceSummaryNote("B was left alone.", "B is staged again."), "no summary open");
+        t.session.saveFinished({written: 1, total: 3, skipped: 2, leftAlone: 2, unit: "tracks", verb: "written",
+                                cancelled: false, error: "", notes: "A was left alone.\nB was left alone."});
+        tryCompare(summary, "opened", true);
+        verify(t.host.replaceSummaryNote("B was left alone.", "B is staged again."));
+        compare(summary.notes, "A was left alone.\nB is staged again.");
+        compare(summary.summary.written, 1, "the rest of the summary stays");
+        verify(t.host.replaceSummaryNote("C was left alone.", "C is staged again."));
+        verify(t.host.replaceSummaryNote("", "D is staged again."));
+        compare(summary.notes, "A was left alone.\nB is staged again.\nC is staged again.\nD is staged again.",
+                "without a line of its own it goes after the others, not behind the dialog");
+        findByObjectName(summary, "okButton").clicked();
+        tryCompare(summary, "visible", false);
+        verify(!t.host.replaceSummaryNote("A was left alone.", "A is staged again."), "closed");
+    }
+
+    // The page is told that it is left once the save is done.
+    function test_leavingAfterSaveIsSaidWhileTheSaveRuns() {
+        const t = makeHost();
+        t.session.dirty = true;
+        t.session.state = "editing";
+        t.session.pendingCount = 1;
+        compare(t.host.leavingAfterSave, false);
+        t.host.requestLeave(function() {});
+        const dialog = findByObjectName(t.host, "unsavedDialog");
+        tryCompare(dialog, "opened", true);
+        findByObjectName(dialog, "saveButton").clicked();
+        compare(t.host.leavingAfterSave, true);
+    }
+
     function test_plainSaveToastsACleanResultAndStays() {
         var t = makeHost();
         t.session.dirty = true;
