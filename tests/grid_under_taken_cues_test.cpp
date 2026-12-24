@@ -11,8 +11,8 @@
 //    beat; 4 ms: goes in; a cue 21 ms off rekordbox's beat: goes in.
 // 4. The shift (#50): an MP3 whose Engine grid sits a lead-in earlier than
 //    rekordbox's, both signs. With the file's shift the grids agree and
-//    Engine's goes in; without it, off the beat. The row's mark of Engine's
-//    rekordbox import plays no part: the shift is the file's.
+//    Engine's goes in; without it, off the beat. (The row's mark of
+//    Engine's rekordbox import plays no part: import_track_change_test 20f.)
 // 5. The count: each cue point for itself.
 
 #include <cmath>
@@ -142,16 +142,6 @@ int main()
                      "4: grids that agree once on one timeline keep Engine's, " + at);
         expectAnswer(application::engineGridUnderTakenCues(cues, rekordbox, onEngine, 0.0), GridOverCues::OffTheBeat,
                      "4: without the shift they would not, " + at);
-        // The row's mark of Engine's rekordbox import puts its cue points
-        // on rekordbox's timeline, not its beats: the shift is the file's
-        // either way, and the grids agree with it.
-        for (const bool marked : {false, true}) {
-            const double shift = application::engineBeatsShiftMs(leadIn, marked);
-            const std::string mark = marked ? "with" : "without";
-            check(shift == leadIn, "4: " + mark + " the mark, Engine's beats move by the file's shift, " + at);
-            expectAnswer(application::engineGridUnderTakenCues(cues, rekordbox, onEngine, shift), GridOverCues::GoesIn,
-                         "4: " + mark + " the mark, Engine's grid goes in, " + at);
-        }
     }
 
     // 5.

@@ -1565,9 +1565,11 @@ int main(int argc, char **argv)
             assert(done == SQLITE_OK);
         };
         // The other stick: the fixture's Engine library, `sql` run on it,
-        // `audio` as row 1332's file, and an analysis file with `anlzBeats`.
+        // `audio` as row 1332's file, and an analysis file with `anlzBeats`
+        // (only its DAT, with neither preview waveform, for `datOnly`).
         const auto otherStick = [&](const std::string &name, const std::string &sql,
-                                    const std::optional<std::vector<domain::Beat>> &anlzBeats, const fs::path &audio) {
+                                    const std::optional<std::vector<domain::Beat>> &anlzBeats, const fs::path &audio,
+                                    bool datOnly = false) {
             const fs::path other = computer / name;
             fs::remove_all(other);
             const fs::path otherEngine = other / "Engine Library";
@@ -1587,8 +1589,10 @@ int main(int argc, char **argv)
                 const fs::path folder = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
                 fs::create_directories(folder);
                 std::ofstream(folder / "ANLZ0000.DAT", std::ios::binary) << files.dat;
-                std::ofstream(folder / "ANLZ0000.EXT", std::ios::binary) << files.ext;
-                std::ofstream(folder / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+                if (!datOnly) {
+                    std::ofstream(folder / "ANLZ0000.EXT", std::ios::binary) << files.ext;
+                    std::ofstream(folder / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+                }
             }
             return other;
         };
@@ -1683,9 +1687,11 @@ int main(int argc, char **argv)
         expect(saidOf(a, QString::fromUtf8("\"Imported S\xc3\xb6ng, Hand Built\" ") + rekordboxGridNote)
                    && saidOf(a, QStringLiteral("would have put 3 of them off the beat")),
                "a: the save says so, with the number: " + said(a));
-        expect(a.log.find("Engine's grid on the other stick would put 3 of them off the beat, rekordbox's analysis goes in")
+        expect(a.log.find("Engine's grid on the other stick would put 3 of them off the beat, rekordbox's analysis went in")
                    != std::string::npos,
                "a: the log has the answer");
+        expect(a.log.find("and its Engine analysis, left out") != std::string::npos,
+               "a: the log does not say Engine's analysis came along");
         std::cout << "case 20a (rekordbox's cue points, Engine's grid 30 ms apart: rekordbox's grid) done\n";
 
         // b.
@@ -1699,27 +1705,46 @@ int main(int argc, char **argv)
             rekordboxBeats, source);
         const Exported c = exportFrom(undecodable, "import_track_454c", "rekordbox", cues);
         expect(c.analysed && beatsAt(c.grid, rekordboxBeats), "c: beat data that does not decode: rekordbox's grid");
-        expect(saidOf(c, rekordboxGridNote) && saidOf(c, QStringLiteral("could not be told to fit them")),
-               "c: the save says it could not be told: " + said(c));
+        expect(saidOf(c, rekordboxGridNote) && saidOf(c, QStringLiteral("could not be compared with them")),
+               "c: the save says they could not be compared: " + said(c));
         std::cout << "case 20c (Engine's beat data does not decode: rekordbox's grid) done\n";
 
-        // d.
+        // d. Cue points set against no grid of rekordbox's: Engine's
+        //    analysis goes in, nothing said.
+        const std::string noGridLog =
+            "which has no beat grid of the track; Engine's analysis on the other stick goes in";
         const fs::path noAnlz = otherStick("OTHERSTICK454d", {}, std::nullopt, source);
         const Exported d = exportFrom(noAnlz, "import_track_454d", "rekordbox", cues);
-        expect(!d.analysed && d.grid.empty() && d.noAnalysis, "d: no rekordbox analysis there: no Engine analysis");
-        expect(saidOf(d, noGridNote) && saidOf(d, QStringLiteral("would have put 3 of them off the beat")) == false
-                   && saidOf(d, QStringLiteral("could not be told to fit them")),
-               "d: the save says the track plays without a grid: " + said(d));
+        expect(d.analysed && beatsAt(d.grid, engineBeats) && !anyNote(d),
+               "d: no rekordbox analysis there: Engine's analysis, nothing said: " + said(d));
+        expect(d.log.find(noGridLog) != std::string::npos && d.log.find("left out") == std::string::npos,
+               "d: the log says why Engine's goes in, and that it came along");
         const fs::path oneBeat =
             otherStick("OTHERSTICK454d1", {}, std::vector<domain::Beat>{rekordboxBeats.front()}, source);
         const Exported d1 = exportFrom(oneBeat, "import_track_454d1", "rekordbox", cues);
-        expect(!d1.analysed && d1.grid.empty() && d1.noAnalysis && saidOf(d1, noGridNote),
-               "d: an analysis file of one beat is none: " + said(d1));
+        expect(d1.analysed && beatsAt(d1.grid, engineBeats) && !anyNote(d1) && d1.log.find(noGridLog) != std::string::npos,
+               "d: an analysis file of one beat is no grid: Engine's analysis: " + said(d1));
         const fs::path noBeats = otherStick("OTHERSTICK454d0", {}, std::vector<domain::Beat>{}, source);
         const Exported d0 = exportFrom(noBeats, "import_track_454d0", "rekordbox", cues);
-        expect(!d0.analysed && d0.grid.empty() && d0.noAnalysis && saidOf(d0, noGridNote),
-               "d: an analysis file without a grid is none, its waveform not taken either: " + said(d0));
-        std::cout << "case 20d (no rekordbox grid there: no Engine analysis) done\n";
+        expect(d0.analysed && beatsAt(d0.grid, engineBeats) && !anyNote(d0) && d0.log.find(noGridLog) != std::string::npos,
+               "d: an analysis file without a grid: Engine's analysis: " + said(d0));
+        std::cout << "case 20d (no rekordbox grid there: Engine's analysis) done\n";
+
+        // h. rekordbox's grid, Engine's 30 ms apart, and neither preview
+        //    waveform: rekordbox's analysis cannot go in, and nothing says
+        //    it did.
+        const fs::path noPreview = otherStick("OTHERSTICK454h", {}, rekordboxBeats, source, true);
+        const Exported h = exportFrom(noPreview, "import_track_454h", "rekordbox", cues);
+        expect(!h.analysed && h.noAnalysis && h.grid.empty(), "h: no preview waveform: no Engine analysis");
+        expect(!saidOf(h, rekordboxGridNote) && saidOf(h, noGridNote)
+                   && saidOf(h, QStringLiteral("would have put 3 of them off the beat"))
+                   && saidOf(h, QStringLiteral("could not go in instead: it has no overview waveform")),
+               "h: the save says it has no grid, and why: " + said(h));
+        expect(h.log.find("rekordbox's analysis went in") == std::string::npos
+                   && h.log.find("and rekordbox's analysis did not go in either (it has no overview waveform)")
+                          != std::string::npos,
+               "h: the log says what was written");
+        std::cout << "case 20h (no preview waveform: no Engine analysis, said as it is) done\n";
 
         // e.
         const Exported e = exportFrom(apart, "import_track_454e", "rekordbox", cues, true);

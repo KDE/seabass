@@ -41,15 +41,6 @@ struct EngineGridToCheck
 std::vector<double> engineBeatsOnRekordboxTimeline(const std::vector<domain::Beat> &engineBeats,
                                                    double leadInShiftMs);
 
-// The shift to put Engine's beats of the other stick's row on rekordbox's
-// timeline: `fileShiftMs`, the reader's for the track's file (an MP3's
-// lead-in, 0 for anything else, 0 with the correction off). The row's mark
-// of Engine's rekordbox import (`rowHasRekordboxImportMark`) says its cue
-// points are on rekordbox's timeline already; its grid is Engine's own and
-// on Engine's timeline either way, so the mark does not change the shift.
-// One place for that choice, so that it can be tested.
-double engineBeatsShiftMs(double fileShiftMs, bool rowHasRekordboxImportMark);
-
 // Whether Engine's grid may go in under `cues` (on rekordbox's timeline)
 // that were set on `cuesGridBeats` (rekordbox's beats). GoesIn where the
 // row has no grid; CannotTell where it has one that gives fewer than two

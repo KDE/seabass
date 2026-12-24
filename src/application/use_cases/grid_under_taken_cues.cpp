@@ -19,12 +19,6 @@ std::vector<double> engineBeatsOnRekordboxTimeline(const std::vector<domain::Bea
     return beats;
 }
 
-double engineBeatsShiftMs(double fileShiftMs, bool rowHasRekordboxImportMark)
-{
-    (void)rowHasRekordboxImportMark;
-    return fileShiftMs;
-}
-
 GridOverCues engineGridUnderTakenCues(const std::vector<domain::CuePoint> &cues,
                                       const std::vector<double> &cuesGridBeats, const EngineGridToCheck &engine,
                                       double leadInShiftMs)
