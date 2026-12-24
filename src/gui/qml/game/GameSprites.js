@@ -12,7 +12,8 @@ const fishColours = { k: "#0d1822", d: "#3c5367", m: "#7f97ab", l: "#c3d3de", w:
                       f: "#5d7790", e: "#ffffff", p: "#0d1822", r: "#c0565f",
                       g: "#0a0d12", s: "#1e2a36", h: "#9fd4f0", x: "#0d1822" }
 
-function toRects(grid, palette) {
+function toRects(grid, palette, unit) {
+    const u = unit || 1
     const rects = []
     for (let y = 0; y < grid.length; y++) {
         const row = grid[y]
@@ -27,7 +28,7 @@ function toRects(grid, palette) {
             while (end + 1 < row.length && row[end + 1] === c) {
                 end++
             }
-            rects.push([x, y, end - x + 1, 1, palette[c]])
+            rects.push(u === 1 ? [x, y, end - x + 1, 1, palette[c]] : [x * u, y * u, (end - x + 1) * u, u, palette[c]])
             x = end + 1
         }
     }
@@ -123,6 +124,135 @@ function fishFrame(phase, dead) {
         px[p[1]][p[0]] = "g"
     }
     px[6][25] = "h"
+    outline(px, "k")
+    return px
+}
+
+// The hi-bit fish: the same 30 x 16 units, drawn on a grid of half units
+// (60 x 32) so it has room for shading, scales, a gill and a bigger pair
+// of sunglasses. Digits 0..9 are the ramp from the dark back to the belly.
+const hiRamp = ["#1c2c3b", "#2b4054", "#3c5367", "#4f6a82", "#6a849b", "#869fb3", "#a6bccb", "#c3d3de", "#dde8ef", "#f3f8fb"]
+const hiFishColours = { k: "#0a1119", r: "#c0565f", R: "#e08088", e: "#ffffff", p: "#0d1822", x: "#0d1822",
+                        g: "#0c1220", G: "#27406a", F: "#e9eff4", h: "#ffffff", m: "#2a3a4c", t: "#1c2c3b" }
+hiRamp.forEach((c, i) => { hiFishColours[String(i)] = c })
+const hiShadesColours = { g: "#0c1220", G: "#27406a", F: "#e9eff4", h: "#ffffff", k: "#0a1119" }
+
+// The sunglasses, painted into a grid at (ox, oy): a white frame ring,
+// a dark lens with a lighter lower half, a bright glint and a bridge.
+function hiShadesInto(px, ox, oy) {
+    const cx = ox + 6
+    const cy = oy + 4.5
+    for (let y = oy; y < oy + 10; y++) {
+        for (let x = ox; x < ox + 13; x++) {
+            const dx = (x + 0.5 - cx - 0.5) / 6.5
+            const dy = (y + 0.5 - cy) / 5
+            const d = dx * dx + dy * dy
+            if (d <= 1) {
+                px[y][x] = d > 0.62 ? "F" : (y - oy >= 6 ? "G" : "g")
+            }
+        }
+    }
+    // the glint, a diagonal streak on the upper left of the lens
+    for (const p of [[3, 2], [4, 2], [4, 3], [5, 3], [3, 3]]) {
+        px[oy + p[1]][ox + p[0]] = "h"
+    }
+    px[oy + 6][ox + 8] = "h"
+}
+
+function hiFishFrame(phase, dead) {
+    const W = 60
+    const H = 32
+    const px = blank(W, H)
+    const cx = 34
+    const cy = 16
+    const bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const rx = 21.5
+            const ry = x > cx + 10 ? 8.4 * 0.84 : 8.8
+            const dx = (x + 0.5 - cx) / rx
+            const dy = (y + 0.5 - cy) / ry
+            if (dx * dx + dy * dy > 1) {
+                continue
+            }
+            // tone 0 at the back, 1 at the belly, a little lighter toward the head
+            const tone = (dy + 1) / 2
+            let v = tone * 9.4 + (dx > 0 ? 0 : dx * 0.5) - 0.35
+            v += (bayer[y & 3][x & 3] / 16 - 0.5) * 0.9
+            let i = Math.max(0, Math.min(9, Math.round(v)))
+            // scales on the flank: a lattice one step darker
+            if (tone > 0.3 && tone < 0.68 && x >= 22 && x <= 50 && (x + (y >> 1) * 2) % 4 === 0 && (y & 1) === 0) {
+                i = Math.max(0, i - 1)
+            }
+            // the lateral line
+            if (Math.abs(tone - 0.46) < 0.03 && x >= 22 && x <= 46) {
+                i = 2
+            }
+            px[y][x] = String(i)
+        }
+    }
+    const sw = Math.round(Math.sin(phase) * 3)
+    // the forked tail with fin rays
+    for (let x = 1; x <= 16; x++) {
+        const spread = (17 - x) * 0.78 + 1.2
+        for (let y = 0; y < H; y++) {
+            const o = y - cy - sw * (17 - x) / 16
+            if (Math.abs(o) <= spread && !(Math.abs(o) < (14 - x) * 0.7 && x < 10)) {
+                const ray = ((y + x) & 3) === 0
+                px[y][x] = ray ? "1" : "3"
+            }
+        }
+    }
+    // dorsal fin: two spikes, pelvic, anal and pectoral fins
+    for (const sp of [[24, 6], [30, 5], [36, 7]]) {
+        for (let k = 0; k < sp[1]; k++) {
+            const x = sp[0] + (k >> 2)
+            const y = 8 - (k >> 0) * 0.5 | 0
+            if (y >= 0 && px[y][x] === ".") {
+                px[y][x] = k & 1 ? "1" : "2"
+            }
+        }
+    }
+    for (const p of [[40, 24], [41, 25], [42, 25], [30, 25], [31, 26], [32, 26], [33, 26], [29, 24], [30, 24]]) {
+        px[p[1]][p[0]] = "2"
+    }
+    for (let k = 0; k < 6; k++) {
+        px[17 + k][33 - (k >> 1)] = k % 3 === 0 ? "3" : "4"    // the pectoral fin
+    }
+    // gill: a red curve behind the head
+    for (const p of [[44, 12], [43, 13], [43, 14], [43, 15], [43, 16], [44, 17], [45, 18]]) {
+        px[p[1]][p[0]] = "r"
+    }
+    for (const p of [[45, 13], [44, 14], [44, 15], [44, 16]]) {
+        px[p[1]][p[0]] = "R"
+    }
+    // the mouth
+    for (const p of [[53, 17], [54, 17], [55, 17]]) {
+        px[p[1]][p[0]] = "t"
+    }
+    if (dead) {
+        // The shades have come off: a crossed out eye.
+        for (const p of [[47, 9], [51, 9], [48, 10], [50, 10], [49, 11], [48, 12], [50, 12], [47, 13], [51, 13]]) {
+            px[p[1]][p[0]] = "x"
+        }
+        outline(px, "k")
+        return px
+    }
+    // the temple runs back from the lens toward the gill
+    for (let x = 40; x < 45; x++) {
+        px[10][x] = "F"
+    }
+    hiShadesInto(px, 45, 6)
+    outline(px, "k")
+    return px
+}
+
+function hiShadesGrid() {
+    const px = blank(15, 12)
+    for (let x = 0; x < 3; x++) {
+        px[5][x] = "F"
+    }
+    hiShadesInto(px, 2, 1)
     outline(px, "k")
     return px
 }
@@ -529,7 +659,7 @@ const ringColours = { b: "#6fd3ff", h: "#e8fbff" }
 const ring = [0, 1].map(f => toRects(ringGrid(22, f), ringColours))
 const harpoonItem = harpoonPickup()
 
-const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(fishFrame(p).map(r => r.join("")), fishColours))
+const fish = [0, 1.6, 3.2, 4.8].map(p => toRects(hiFishFrame(p).map(r => r.join("")), hiFishColours, 0.5))
 
 // Dying: a white flash at the hit, then the fish blanches to grey with its
 // shades gone, and the shades sink on their own.
@@ -537,10 +667,18 @@ const fishFlashColours = { k: "#ffffff", d: "#ffffff", m: "#ffffff", l: "#ffffff
                            r: "#ffffff", g: "#ffffff", s: "#ffffff", h: "#ffffff" }
 const fishPaleColours = { k: "#2a3036", d: "#8a9097", m: "#aab0b5", l: "#ccd0d3", w: "#e4e6e8", f: "#9da3a8",
                           r: "#c9a5a8", x: "#2a3036" }
-const fishFlash = toRects(fishFrame(0).map(r => r.join("")), fishFlashColours)
-const fishDead = toRects(fishFrame(0, true).map(r => r.join("")), fishColours)
-const fishPale = toRects(fishFrame(0, true).map(r => r.join("")), fishPaleColours)
-const shades = toRects(["sssgggg", "...gghg", "....gg."], fishColours)
+const hiFlash = {}
+const hiPale = {}
+for (const k of Object.keys(hiFishColours)) {
+    hiFlash[k] = "#ffffff"
+    hiPale[k] = hiFishColours[k]
+}
+const hiPaleRamp = ["#2a3036", "#5a6068", "#8a9097", "#9da3a8", "#aab0b5", "#bbc0c4", "#ccd0d3", "#d8dbdd", "#e4e6e8", "#f0f1f2"]
+hiPaleRamp.forEach((c, i) => { hiPale[String(i)] = c })
+const fishFlash = toRects(hiFishFrame(0).map(r => r.join("")), hiFlash, 0.5)
+const fishDead = toRects(hiFishFrame(0, true).map(r => r.join("")), hiFishColours, 0.5)
+const fishPale = toRects(hiFishFrame(0, true).map(r => r.join("")), hiPale, 0.5)
+const shades = toRects(hiShadesGrid().map(r => r.join("")), hiShadesColours, 0.5)
 const jelly = jellyFrames.map(f => toRects(f, jellyColours))
 const pearl = toRects(pearlGrid, pearlColours)
 const crab = crabFrames.map(f => toRects(f, crabColours))

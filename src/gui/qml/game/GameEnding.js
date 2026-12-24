@@ -171,6 +171,12 @@ function displayScore(e) {
 
 // ---------------------------------------------------------------- drawing
 
+// Like box, but on the half unit grid of the 2x canvas (the hi-bit details).
+function hbox(ctx, x, y, w, h, c) {
+    ctx.fillStyle = c
+    ctx.fillRect(Math.round(x * 2) / 2, Math.round(y * 2) / 2, w, h)
+}
+
 function box(ctx, x, y, w, h, c) {
     ctx.fillStyle = c
     ctx.fillRect(Math.round(x), Math.round(y), w, h)
@@ -227,9 +233,12 @@ function drawFish(ctx, x, y, t, shades) {
     box(ctx, x, y + 10 - wag, 4, 3, dark)
     box(ctx, x + 26, y + 6, 4, 4, dark)
     if (shades) {
-        box(ctx, x + 19, y + 4, 7, 3, "#0a0a12")
-        box(ctx, x + 18, y + 5, 1, 1, "#0a0a12")
-        box(ctx, x + 20, y + 4, 2, 1, "#3a4a6a")
+        hbox(ctx, x + 14, y + 5, 5, 1, "#e9eff4")
+        hbox(ctx, x + 18, y + 3, 8, 6, "#0a1119")
+        hbox(ctx, x + 19, y + 3.5, 6, 5, "#e9eff4")
+        hbox(ctx, x + 19.5, y + 4, 5, 4, "#0c1220")
+        hbox(ctx, x + 19.5, y + 6, 5, 2, "#27406a")
+        hbox(ctx, x + 20, y + 4.5, 2, 1, "#ffffff")
     } else {
         box(ctx, x + 21, y + 5, 3, 3, "#ffffff")
         box(ctx, x + 22, y + 6, 2, 2, "#10131a")

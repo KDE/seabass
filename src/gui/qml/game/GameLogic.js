@@ -706,7 +706,7 @@ function stepDeath(state, events) {
     state.popups = state.popups.filter(q => q.age < q.life)
 
     if (elapsed === shadesFallAt) {
-        state.shades = { x: fish.x + 21, y: fish.y + 5, vx: 0.5, vy: -1.4 }
+        state.shades = { x: fish.x + 21.5, y: fish.y + 2.5, vx: 0.5, vy: -1.4 }
     }
     if (state.shades) {
         const sh = state.shades
