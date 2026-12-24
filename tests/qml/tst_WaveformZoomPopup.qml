@@ -1778,17 +1778,22 @@ TestCase {
         player.stop();
     }
 
-    // A write may replace what was delivered: dropped when it ends and
-    // read again while it is wanted; once released, not read for nobody.
+    // A write may replace what was delivered: read again when it ends while
+    // it is wanted, and shown until then; once released, dropped and not
+    // read for nobody.
     function test_aDeliveredDetailIsReadAgainAfterAWrite() {
         const stick = plantedStick([300]);
         const player = createTemporaryObject(realPlayer, testCase);
-        player.load("rekordbox", stick.pioneer, stick.ids[0], testCase.clickFile, "A", "", "", [], "", false);
+        // Where the row has its file: another file's row is not read again.
+        const file = stickFixture.audioWhereTheRowHasIt(stick.pioneer, stick.ids[0], testCase.clickFile);
+        verify(file.length > 0);
+        player.load("rekordbox", stick.pioneer, stick.ids[0], file, "A", "", "", [], "", false);
         player.requestDetailWaveform();
         tryVerify(() => detailColumns(player) === 300, 5000);
         verify(stickFixture.plantScrollWaveform(stick.pioneer, stick.ids[0], 500), "the write");
         player.libraryBusy = true;
         player.libraryBusy = false;
+        compare(detailColumns(player), 300, "still shown");
         tryVerify(() => detailColumns(player) === 500, 5000, "the new one");
         player.releaseDetailWaveform();
         player.libraryBusy = true;

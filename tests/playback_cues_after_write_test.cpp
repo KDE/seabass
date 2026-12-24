@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// A track loaded in the player shows its cues where the stick has them once
-// a write on its library is over (#394), whichever page wrote them. On a
+// A track loaded in the player shows its cues, beat grid, waveforms, tempo
+// and key as the stick has them once a write on its library is over (#394),
+// whichever page wrote them. On a
 // copy of tests/fixtures/cue-offsets, whose beats-B-lavc-44100.mp3 is
 // DeviceLibrary's 102 and Engine's 107, with a lead-in shift between them.
 //
@@ -17,6 +18,14 @@
 //   save       a save and Undo Last Save, the track open in each library
 //   failed     a save that failed: the cues of the stick, as they were
 //   another    a save that ends with another track loaded than it began
+//   grid       a new analysis written behind it: all of it as the row loaded
+//              afresh, told once, and a write that changes nothing not at all
+//   grid-writes  a new write stops the read under way; a track loaded during
+//              a write
+//   grid-kept  a damaged or doubtful analysis leaves the one there is; one
+//              that is really gone goes
+//   analysed   Analyse Again and its undo, Restore Original Analysis and its
+//              undo, the track open in each library
 //
 // usage: playback_cues_after_write_test FIXTURE_DIR CASE
 
@@ -28,6 +37,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +45,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMetaProperty>
 #include <QSignalSpy>
 #include <QUrl>
 #include <QVariantList>
@@ -48,12 +59,16 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/original_analysis_controller.hpp"
 #include "gui/playback_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_events.hpp"
+#include "gui/track_import_controller.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "player_heard.hpp"
@@ -70,8 +85,11 @@ using seabass::gui::CueAlignmentController;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryCatalogCache;
 using seabass::gui::LibraryEditSession;
+using seabass::gui::OriginalAnalysisController;
 using seabass::gui::PlaybackController;
+using seabass::gui::TrackImportController;
 using seabass::infrastructure::engine::LibdjinteropEngineCueWriter;
+using seabass::infrastructure::rekordbox::PdbRowWriter;
 using seabass::infrastructure::rekordbox::RekordboxCueWriter;
 using seabass::tests::waitUntil;
 
@@ -214,6 +232,137 @@ void checkBecomes(PlaybackController &player, const QVariantList &expected, cons
     checkComes([&] { return sameCues(player.cues(), expected); }, what);
 }
 
+// Everything of the row but its cues, as the player shows it.
+struct Shown
+{
+    QList<qreal> beats;
+    QList<int> numbers;
+    QVariantList ticks;
+    QVariantList waveform;
+    QString look;
+    double bpm = 0.0;
+    QString key;
+    QVariantMap detail;
+};
+
+Shown shownBy(const PlaybackController &player)
+{
+    return {player.beatTimesMs(), player.beatNumbers(), player.beatTicksAt(60000, 1200), player.waveform(),
+            player.waveformLook(), player.bpm(), player.musicKey(), player.detailWaveform()};
+}
+
+// An overview kept on the computer has its levels in 255 steps, one read
+// from the stick has not.
+bool sameOverview(const Shown &a, const Shown &b)
+{
+    bool same = a.look == b.look && a.waveform.size() == b.waveform.size();
+    for (qsizetype i = 0; same && i < a.waveform.size(); ++i) {
+        const QVariantMap x = a.waveform[i].toMap();
+        const QVariantMap y = b.waveform[i].toMap();
+        same = x.size() == y.size() && !x.isEmpty();
+        for (auto band = x.cbegin(); same && band != x.cend(); ++band) {
+            same = std::abs(band.value().toDouble() - y.value(band.key()).toDouble()) < 0.003;
+        }
+    }
+    return same;
+}
+
+bool sameGrid(const Shown &a, const Shown &b)
+{
+    return a.beats == b.beats && a.numbers == b.numbers && a.ticks == b.ticks;
+}
+
+bool sameShown(const Shown &a, const Shown &b)
+{
+    return sameGrid(a, b) && sameOverview(a, b) && a.bpm == b.bpm && a.key == b.key && a.detail == b.detail;
+}
+
+std::string partsThatDiffer(const Shown &a, const Shown &b)
+{
+    std::string parts;
+    for (const auto &[same, part] : {std::pair{a.beats == b.beats, " beats"}, std::pair{a.numbers == b.numbers, " numbers"},
+                                     std::pair{a.ticks == b.ticks, " ticks"}, std::pair{sameOverview(a, b), " overview"},
+                                     std::pair{a.bpm == b.bpm, " bpm"}, std::pair{a.key == b.key, " key"},
+                                     std::pair{a.detail == b.detail, " detail"}}) {
+        parts += same ? "" : part;
+    }
+    return parts;
+}
+
+// Each beat drawn is one kept time by.
+void checkOneGrid(const PlaybackController &player, const std::string &what)
+{
+    const QList<qreal> beats = player.beatTimesMs();
+    const QVariantList ticks = player.beatTicksAt(60000, 1200);
+    const bool one = std::all_of(ticks.begin(), ticks.end(), [&beats](const QVariant &tick) {
+        return beats.contains(tick.toMap().value(QStringLiteral("timeMs")).toDouble());
+    });
+    check(!beats.isEmpty() && !ticks.isEmpty() && one, what + ": the grid drawn is the one kept time by");
+}
+
+// Loaded as Browse loads it, tempo and key as well.
+void loadListed(PlaybackController &player, const Stick &stick, const Row &row, bool plays = false)
+{
+    for (const Track &track : browse(stick, row.format)) {
+        if (track.sourceId == row.id.toStdString()) {
+            player.load(row.format, stick.library(row.format), row.id, row.file, QStringLiteral("title"),
+                        QStringLiteral("artist"), QString(), seabass::gui::cuesToVariant(track.cues), QString(), plays,
+                        track.bpm, QString::fromStdString(track.key));
+            return;
+        }
+    }
+    check(false, "the row is listed");
+}
+
+void askForDetail(PlaybackController &player)
+{
+    int told = 0;
+    QObject context;
+    QObject::connect(&player, &PlaybackController::detailWaveformChanged, &context, [&told] { ++told; });
+    player.requestDetailWaveform();
+    checkComes([&told] { return told > 0; }, "the popup's detail");
+}
+
+Shown freshShown(const Stick &stick, const Row &row)
+{
+    PlaybackController fresh;
+    loadListed(fresh, stick, row);
+    checkComes([&fresh] { return !fresh.analysisPending(); }, "the row's analysis");
+    askForDetail(fresh);
+    return shownBy(fresh);
+}
+
+void checkShows(PlaybackController &player, const Shown &expected, const std::string &what)
+{
+    if (!waitUntil([&] { return sameShown(shownBy(player), expected); }, testing::AnswerLimitMs)) {
+        check(false, what + ", but for:" + partsThatDiffer(shownBy(player), expected));
+    }
+    check(true, what);
+}
+
+// What the player says of the analysis from here on, and that it loads
+// nothing meanwhile.
+struct Told
+{
+    explicit Told(PlaybackController &player)
+        : tempoAndKey(&player, player.metaObject()->property(player.metaObject()->indexOfProperty("bpm")).notifySignal())
+    {
+        QObject::connect(&player, &PlaybackController::loadedAnalysisChanged, &context, [this] { ++analysis; });
+        QObject::connect(&player, &PlaybackController::detailWaveformChanged, &context, [this, &player] {
+            ++detail;
+            emptied += player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty() ? 1 : 0;
+        });
+        QObject::connect(&player, &PlaybackController::trackAboutToChange, &context, [this] { ++loads; });
+        QObject::connect(&player, &PlaybackController::trackChanged, &context, [this] { ++loads; });
+    }
+    QSignalSpy tempoAndKey;
+    int analysis = 0;
+    int detail = 0;
+    int emptied = 0;
+    int loads = 0;
+    QObject context;
+};
+
 // Whatever was being read has been, and its answer is in.
 void settle()
 {
@@ -255,6 +404,110 @@ void writeCues(const Stick &stick, const Row &row, double atMs)
     writer.setWritesCueNames(true);
     const std::string file = pathToUtf8(pathFromUtf8(row.file.toStdString()).filename());
     writer.writeHotCues(rowOf(stick, Rekordbox, file).id.toStdString(), dressed(atMs));
+}
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+void putBytes(const fs::path &file, const std::string &bytes)
+{
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+    seabass::infrastructure::noteAnalysisFileWritten(pathToUtf8(file));
+}
+
+std::uint32_t u32At(const std::string &bytes, std::size_t at)
+{
+    std::uint32_t value = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        value = value << 8 | static_cast<unsigned char>(bytes.at(at + i));
+    }
+    return value;
+}
+
+void putU32(std::string &bytes, std::size_t at, std::uint32_t value)
+{
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes.at(at + i) = static_cast<char>(value >> (24 - 8 * i) & 0xff);
+    }
+}
+
+// Where the section begins, and where the next one does.
+std::pair<std::size_t, std::size_t> sectionOf(const std::string &file, const std::string &tag)
+{
+    for (std::size_t at = u32At(file, 4); at + 12 <= file.size(); at += u32At(file, at + 8)) {
+        if (file.compare(at, 4, tag) == 0) {
+            return {at, at + u32At(file, at + 8)};
+        }
+    }
+    check(false, "the analysis file has a " + tag);
+    return {};
+}
+
+// The levels of an overview or a detail, each a little other than it was.
+void changeLevels(std::string &file, const std::string &tag)
+{
+    const auto [begin, end] = sectionOf(file, tag);
+    for (std::size_t at = begin + u32At(file, begin + 4); at < end; ++at) {
+        file[at] = static_cast<char>(file[at] ^ 0x0c);
+    }
+}
+
+fs::path analysisFileOf(const Stick &stick, const Row &row, const std::string &extension)
+{
+    for (const Track &track : browse(stick, Rekordbox)) {
+        if (track.sourceId == row.id.toStdString()) {
+            return stick.root / pathFromUtf8(track.analysisFile.substr(1, track.analysisFile.size() - 4) + extension);
+        }
+    }
+    check(false, "the row names its analysis file");
+    return {};
+}
+
+void execute(const Stick &stick, const std::string &sql)
+{
+    sqlite3 *db = nullptr;
+    check(sqlite3_open(pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db").c_str(), &db) == SQLITE_OK,
+          "the Engine library opens");
+    const int done = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr);
+    check(done == SQLITE_OK && sqlite3_changes(db) == 1, sql);
+    sqlite3_close(db);
+}
+
+// Another grid, overview, tempo and key straight to the stick, and in
+// rekordbox's files another detail: Engine's is made from the audio.
+void writeAnalysis(const Stick &stick, const Row &row, std::uint32_t laterMs)
+{
+    if (row.format == Engine) {
+        // beats-B-noencoder-44100.mp3's: the same length, its beats elsewhere.
+        const std::string where = " WHERE trackId = " + row.id.toStdString();
+        execute(stick, "UPDATE PerformanceData SET beatData = (SELECT beatData FROM PerformanceData WHERE trackId = 92), "
+                       "overviewWaveFormData = (SELECT overviewWaveFormData FROM PerformanceData WHERE trackId = 92)" + where);
+        execute(stick, "UPDATE Track SET bpm = 124, bpmAnalyzed = 124.5, key = 7 WHERE id = " + row.id.toStdString());
+        return;
+    }
+    const fs::path dat = analysisFileOf(stick, row, "DAT");
+    std::string file = bytesOf(dat);
+    const auto [begin, end] = sectionOf(file, "PQTZ");
+    for (std::size_t at = begin + u32At(file, begin + 4); at + 8 <= end; at += 8) {
+        file[at + 1] = static_cast<char>(file[at + 1] % 4 + 1);
+        putU32(file, at + 4, u32At(file, at + 4) + laterMs);
+    }
+    changeLevels(file, "PWAV");
+    putBytes(dat, file);
+    const fs::path ex2 = analysisFileOf(stick, row, "2EX");
+    file = bytesOf(ex2);
+    changeLevels(file, "PWV6");
+    changeLevels(file, "PWV7");
+    putBytes(ex2, file);
+    PdbRowWriter rows(pathToUtf8(stick.root / "PIONEER" / "rekordbox" / "export.pdb"));
+    PdbRowWriter::TrackTempoAndKeyPutBack values;
+    values.tempo = 12450;
+    values.key = PdbRowWriter::TrackTempoAndKeyPutBack::Key::Named;
+    values.keyName = "Bbm";
+    check(rows.putBackTrackTempoAndKey(row.id.toUInt(), values) && rows.commit(), "another tempo and key");
 }
 
 // One write on the stick, as the registry tells the player of it.
@@ -368,8 +621,9 @@ void testLate()
         player.setWritePlaces({});
         change(player);
         const QVariantList has = player.cues();
+        const Shown shown = shownBy(player);
         settle();
-        check(player.cues() == has, what + ": the late answer is dropped");
+        check(player.cues() == has && sameShown(shownBy(player), shown), what + ": the late answer is dropped");
     }
 }
 
@@ -431,16 +685,6 @@ void testWrites()
         player.setWritePlaces({});
         checkBecomes(player, freshCues(stick, row), name + ": and it is read after that one");
     }
-}
-
-void execute(const Stick &stick, const std::string &sql)
-{
-    sqlite3 *db = nullptr;
-    check(sqlite3_open(pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db").c_str(), &db) == SQLITE_OK,
-          "the Engine library opens");
-    const int done = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr);
-    check(done == SQLITE_OK && sqlite3_changes(db) == 1, sql);
-    sqlite3_close(db);
 }
 
 // Loaded with cues no library has, then a write: they stay.
@@ -699,6 +943,293 @@ void testAnother()
     check(!sameCues(player.cues(), freshCues(stick, row)), "never the saved track's");
 }
 
+void testGrid()
+{
+    const Stick stick = copyStick("cues_after_write_grid");
+    for (const QString &format : {Rekordbox, Engine}) {
+        const Row row = rowOf(stick, format, Lavc);
+        const Shown before = freshShown(stick, row);
+        PlaybackController player;
+        loadListed(player, stick, row, true);
+        askForDetail(player);
+        const std::string name = format.toStdString();
+        check(sameShown(shownBy(player), before), name + ": loaded as listed");
+        checkOneGrid(player, name);
+        testing::settleAt(player, 5000, true);
+        {
+            const testing::Heard heard(player);
+            const Told told(player);
+            const int serial = player.trackSerial();
+            writeUnder(player, stick, [&] { writeAnalysis(stick, row, 37); });
+            check(sameShown(shownBy(player), before) && told.analysis + told.detail == 0 && told.tempoAndKey.isEmpty(),
+                  name + ": all there until the new one is in");
+            const Shown after = freshShown(stick, row);
+            check(!sameGrid(before, after) && !sameOverview(before, after) && after.bpm == 124.5 && after.key != before.key,
+                  name + ": the stick has another analysis");
+            check((after.detail != before.detail) == (format == Rekordbox), name + ": the detail with it, but for Engine's");
+            checkShows(player, after, name + ": as the row loaded afresh");
+            checkOneGrid(player, name + ", written");
+            settle();
+            const int details = format == Rekordbox ? 1 : 0;
+            check(told.analysis == 1 && told.tempoAndKey.count() == 1 && told.detail == details && told.emptied == 0,
+                  name + ": told once");
+            // As a rating saved: the row is read, and is as it was.
+            writeUnder(player, stick, [] {});
+            settle();
+            check(told.analysis == 1 && told.tempoAndKey.count() == 1 && told.detail == details, name + ": the same is no news");
+            check(sameShown(shownBy(player), after), name + ": and it stays");
+            check(told.loads == 0 && player.trackSerial() == serial, name + ": nothing was loaded");
+            check(player.playing() && heard.nothing(), name + ": the audio heard nothing");
+        }
+    }
+    // The player draws no grid for a OneLibrary track. Its tempo and key
+    // are its row's, not what a page said once.
+    const Row row = rowOf(stick, OneLibrary, Lavc);
+    const Shown listed = [&] {
+        PlaybackController fresh;
+        loadListed(fresh, stick, row);
+        return shownBy(fresh);
+    }();
+    PlaybackController player;
+    player.load(row.format, stick.library(row.format), row.id, row.file, QString(), QString(), QString(),
+                listedCues(stick, row), QString(), false, 99.0, QStringLiteral("stale"));
+    const Told told(player);
+    writeUnder(player, stick, [] {});
+    checkShows(player, listed, "onelibrary: the row's tempo and key");
+    settle();
+    check(player.beatTimesMs().isEmpty() && player.waveform().isEmpty() && told.analysis == 0 && told.tempoAndKey.count() == 1,
+          "onelibrary: and still no grid");
+}
+
+void testGridWrites()
+{
+    for (const QString &format : {Rekordbox, Engine}) {
+        const Stick stick = copyStick("cues_after_write_grid_writes");
+        const std::string name = format.toStdString();
+        const Row row = rowOf(stick, format, Lavc);
+        const QStringList here{stick.rootPath()};
+        PlaybackController player;
+        loadListed(player, stick, row);
+        askForDetail(player);
+        const Shown before = shownBy(player);
+        player.setWritePlaces(here);
+        writeAnalysis(stick, row, 37);
+        player.setWritePlaces({});
+        player.setWritePlaces(here);
+        settle();
+        check(sameShown(shownBy(player), before), name + ": a new write stops the read under way");
+
+        // One loaded while it goes on has no analysis until it ends.
+        PlaybackController during;
+        during.setWritePlaces(here);
+        loadListed(during, stick, row);
+        check(during.analysisPending() && during.beatTimesMs().isEmpty(), name + ": loaded during a write");
+        during.requestDetailWaveform();
+        during.setWritePlaces({});
+        player.setWritePlaces({});
+        const Shown after = freshShown(stick, row);
+        check(!sameGrid(before, after), name + ": the stick has another grid");
+        checkShows(player, after, name + ": read after that one");
+        checkShows(during, after, name + ": and so is the one loaded meanwhile");
+        settle();
+        check(sameShown(shownBy(player), after) && sameShown(shownBy(during), after) && !during.analysisPending(),
+              name + ": and it stays");
+
+        // With the popup closed the detail waits for it to open again.
+        player.releaseDetailWaveform();
+        writeUnder(player, stick, [] {});
+        settle();
+        check(player.detailWaveform().value(QStringLiteral("columns")).toByteArray().isEmpty(),
+              name + ": no detail read for a closed popup");
+        askForDetail(player);
+        check(sameShown(shownBy(player), after), name + ": and read when it opens");
+    }
+}
+
+// What the player has with the popup open, then the write: it stays.
+void checkShownKept(const Stick &stick, const Row &row, const std::string &what, const std::function<void()> &write)
+{
+    PlaybackController player;
+    loadListed(player, stick, row);
+    askForDetail(player);
+    const Shown before = shownBy(player);
+    check(!before.beats.isEmpty() && !before.waveform.isEmpty(), what + ": an analysis to keep");
+    writeUnder(player, stick, write);
+    settle();
+    const Shown now = shownBy(player);
+    check(sameShown(now, before), what + (sameShown(now, before) ? "" : ", lost:" + partsThatDiffer(now, before)));
+}
+
+void testGridKept()
+{
+    {
+        const Stick stick = copyStick("cues_after_write_grid_kept");
+        const Row row = rowOf(stick, Rekordbox, Lavc);
+        const fs::path dat = analysisFileOf(stick, row, "DAT");
+        const fs::path ex2 = analysisFileOf(stick, row, "2EX");
+        const std::string datBytes = bytesOf(dat);
+        const std::string ex2Bytes = bytesOf(ex2);
+        const auto kept = [&](const std::string &what, const std::function<void()> &write) {
+            checkShownKept(stick, row, "rekordbox: " + what, write);
+            putBytes(dat, datBytes);
+            putBytes(ex2, ex2Bytes);
+        };
+        kept("a damaged .DAT", [&] { putBytes(dat, "not an analysis file"); });
+        // Cut between two sections: what is left parses.
+        kept("a .DAT cut short", [&] { putBytes(dat, datBytes.substr(0, sectionOf(datBytes, "PQTZ").first)); });
+        kept("no .DAT", [&] { fs::remove(dat); });
+        kept("a damaged .2EX", [&] { putBytes(ex2, "not an analysis file"); });
+
+        // Files that are whole and say there is less: that is the news.
+        PlaybackController player;
+        loadListed(player, stick, row);
+        askForDetail(player);
+        writeUnder(player, stick, [&] {
+            const auto [begin, end] = sectionOf(datBytes, "PQTZ");
+            std::string without = datBytes.substr(0, begin) + datBytes.substr(end);
+            putU32(without, 8, static_cast<std::uint32_t>(without.size()));
+            putBytes(dat, without);
+            fs::remove(ex2);
+        });
+        const Shown less = freshShown(stick, row);
+        check(less.beats.isEmpty() && !less.waveform.isEmpty() && less.look == QLatin1String("rekordbox-blue"),
+              "rekordbox: the row has no grid and no 3Band waveform now");
+        checkShows(player, less, "rekordbox: nor has the player");
+        putBytes(dat, datBytes);
+        putBytes(ex2, ex2Bytes);
+
+        // The row is another track's by then, or nobody's.
+        const Row other = rowOf(stick, Rekordbox, Lame);
+        for (const QString &id : {other.id, QStringLiteral("99999")}) {
+            PlaybackController wrong;
+            loadListed(wrong, stick, row);
+            wrong.load(Rekordbox, stick.pioneer(), id, row.file, QString(), QString(), QString(), {}, QString(), false,
+                       99.0, QStringLiteral("stale"));
+            const Shown has = shownBy(wrong);
+            writeUnder(wrong, stick, [&] {
+                putBytes(analysisFileOf(stick, other, "DAT"), datBytes);
+            });
+            settle();
+            check(sameShown(shownBy(wrong), has), "rekordbox: not that of row " + id.toStdString());
+        }
+    }
+    {
+        const Stick stick = copyStick("cues_after_write_grid_kept");
+        const Row row = rowOf(stick, Rekordbox, Lavc);
+        PlaybackController player;
+        loadListed(player, stick, row);
+        askForDetail(player);
+        const Shown before = shownBy(player);
+        writeAnalysis(stick, row, 37);
+        check(seabass::infrastructure::local::writeBrowsedBackupMarker(stick.root, stick.root / "backup.zip", stick.root),
+              "marked as a browsed backup");
+        writeUnder(player, stick, [] {});
+        settle();
+        check(sameShown(shownBy(player), before), "rekordbox: a browsed backup");
+    }
+    for (const std::string column : {"beatData", "overviewWaveFormData", "trackData"}) {
+        const Stick stick = copyStick("cues_after_write_grid_kept");
+        const Row row = rowOf(stick, Engine, Lavc);
+        checkShownKept(stick, row, "engine: a damaged " + column, [&] {
+            execute(stick, "UPDATE PerformanceData SET " + column + " = x'0102' WHERE trackId = " + row.id.toStdString());
+        });
+    }
+    // As an undo leaves a row the player never analysed.
+    const Stick stick = copyStick("cues_after_write_grid_kept");
+    const Row row = rowOf(stick, Engine, Lavc);
+    PlaybackController player;
+    loadListed(player, stick, row);
+    askForDetail(player);
+    writeUnder(player, stick, [&] {
+        execute(stick, "UPDATE PerformanceData SET beatData = NULL, overviewWaveFormData = NULL, trackData = NULL "
+                       "WHERE trackId = " + row.id.toStdString());
+    });
+    const Shown none = freshShown(stick, row);
+    check(none.beats.isEmpty() && none.waveform.isEmpty(), "engine: the row has no analysis now");
+    checkShows(player, none, "engine: nor has the player");
+}
+
+void testAnalysed()
+{
+    const Stick stick = copyStick("cues_after_write_analysed");
+    // The audio is another encode than rekordbox and Engine analysed, padded
+    // to the size the rows record, so a new analysis differs from theirs.
+    const std::string name = "beats-B-noencoder-44100.mp3";
+    const Row audio = rowOf(stick, Rekordbox, name);
+    const fs::path file = pathFromUtf8(audio.file.toStdString());
+    const auto recorded = fs::file_size(file);
+    fs::copy_file(file.parent_path() / "beats-A-notag-44100.mp3", file, fs::copy_options::overwrite_existing);
+    fs::resize_file(file, recorded);
+
+    struct Open
+    {
+        Row row;
+        Shown original;
+        std::unique_ptr<PlaybackController> player = std::make_unique<PlaybackController>();
+        std::unique_ptr<Told> told;
+    };
+    std::vector<Open> open;
+    for (const QString &format : {Rekordbox, OneLibrary, Engine}) {
+        Open &one = open.emplace_back();
+        one.row = rowOf(stick, format, name);
+        one.original = freshShown(stick, one.row);
+        loadListed(*one.player, stick, one.row);
+        askForDetail(*one.player);
+        followSaves(*one.player);
+        one.told = std::make_unique<Told>(*one.player);
+    }
+    TrackImportController importer;
+    OriginalAnalysisController restorer;
+    importer.setExperimentalEnabled(true);
+    LibraryEditSession *session = sessionOf(stick);
+    const auto wentWell = [](const QVariantMap &summary, const std::string &what) {
+        check(summary.value("error").toString().isEmpty(), what + ": " + summary.value("error").toString().toStdString());
+    };
+    const auto analyse = [&] {
+        check(importer.analyseTrackAgain(stick.pioneer(), stick.engine(), audio.file), "Analyse Again starts");
+        checkComes([&] { return !importer.busy(); }, "it is analysed");
+        check(importer.errorMessage().isEmpty() && importer.lastReanalysis().value("analysed").toInt() == 1,
+              "one track: " + importer.errorMessage().toStdString());
+        importer.setMoveCuesForAll(true);
+        wentWell(run(session, [&] { session->save(); }), "Analyse Again saved");
+    };
+    const auto undo = [&] {
+        QVariantMap undone = run(session, [&] { session->undoLastSave(); });
+        if (!undone.value("undoQuestion").toString().isEmpty()) {
+            undone = run(session, [&] { session->undoLastSaveOverAsked(); });
+        }
+        wentWell(undone, "undone");
+    };
+    // The players as the stick is now: the first analysis or another.
+    const auto follow = [&](const std::string &what, bool original) {
+        for (Open &one : open) {
+            const std::string where = what + ", open in " + one.row.format.toStdString();
+            const Shown now = freshShown(stick, one.row);
+            // The player draws no grid for a OneLibrary track.
+            if (one.row.format != OneLibrary) {
+                check(sameGrid(now, one.original) == original, where + (original ? ": the first grid" : ": another grid"));
+            }
+            checkShows(*one.player, now, where + ": as the stick has it");
+            check(one.told->loads == 0, where + ": without a load");
+        }
+    };
+    analyse();
+    follow("analysed again", false);
+    undo();
+    follow("Analyse Again undone", true);
+    analyse();
+    follow("analysed again once more", false);
+    check(restorer.restoreOriginalAnalysisOfTrack(stick.pioneer(), stick.engine(), audio.file), "the restore starts");
+    checkComes([&] { return !restorer.busy(); }, "it is looked up");
+    check(restorer.errorMessage().isEmpty() && restorer.lastRestore().value("staged").toInt() == 1,
+          "staged: " + restorer.errorMessage().toStdString());
+    restorer.setMoveCuesBackForAll(true);
+    wentWell(run(session, [&] { session->save(); }), "Restore Original Analysis saved");
+    follow("the original restored", true);
+    undo();
+    follow("the restore undone", false);
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -707,7 +1238,9 @@ int main(int argc, char **argv)
     const std::vector<std::pair<std::string, void (*)()>> cases{
         {"formats", testFormats}, {"untouched", testUntouched}, {"late", testLate},
         {"writes", testWrites}, {"kept", testKept}, {"gone", testGone},
-        {"save", testSave}, {"failed", testFailed}, {"another", testAnother}};
+        {"save", testSave}, {"failed", testFailed}, {"another", testAnother},
+        {"grid", testGrid}, {"grid-writes", testGridWrites}, {"grid-kept", testGridKept},
+        {"analysed", testAnalysed}};
     if (argc < 3) {
         std::cerr << "usage: playback_cues_after_write_test FIXTURE_DIR CASE\n";
         return 2;

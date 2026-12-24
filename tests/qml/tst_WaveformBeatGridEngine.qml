@@ -215,7 +215,10 @@ TestCase {
         verify(engineGridFixture.setRow(lib.path, 44100, 120));
         verify(engineGridFixture.setWaveform(lib.path, 1024, 128));
         const player = createTemporaryObject(playerComponent, testCase);
-        player.load("engine", lib.path, lib.id, testCase.undecodableFile, "Grid", "An Artist", "", [], "", false);
+        // Where the row has its file: another file's row is not read again.
+        const file = lib.path.slice(0, lib.path.lastIndexOf("/")) + "/Contents/grid.mp3";
+        verify(stickFixture.copyFile(testCase.undecodableFile, file));
+        player.load("engine", lib.path, lib.id, file, "Grid", "An Artist", "", [], "", false);
         askForDetail(player);
         compare(player.detailWaveform.columns.byteLength, 1024 * 3, "the first opening's detail");
         compare(new Uint8Array(player.detailWaveform.columns)[0], 128, "at the level it was written at");

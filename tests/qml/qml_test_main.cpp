@@ -1732,6 +1732,26 @@ public:
         return ids;
     }
 
+    // `audio` copied to where the rekordbox row has its file. Its path, or
+    // empty on failure.
+    Q_INVOKABLE QString audioWhereTheRowHasIt(const QString &pioneerRoot, const QString &trackId, const QString &audio)
+    {
+        try {
+            const auto files = seabass::infrastructure::rekordbox::findTrackFiles(
+                pioneerRoot.toStdString(), static_cast<uint32_t>(trackId.toUInt()));
+            if (!files || files->filePath.empty()) {
+                return {};
+            }
+            const std::filesystem::path target = seabass::pathFromUtf8(files->filePath);
+            std::filesystem::create_directories(target.parent_path());
+            std::filesystem::copy_file(seabass::gui::pathFromQString(audio), target,
+                                       std::filesystem::copy_options::overwrite_existing);
+            return QString::fromStdString(files->filePath);
+        } catch (const std::exception &) {
+            return {};
+        }
+    }
+
     // A check of analysis files waits at the first one it reads.
     Q_INVOKABLE void holdAnalysisReads(bool held) { seabass::tests::AnalysisReadHold::instance().set(held); }
 

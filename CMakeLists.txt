@@ -9153,8 +9153,9 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     set_tests_properties(playback_switch_side_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 
-    # The loaded track's cues read again after a write (#394), by hand and
-    # through the edit session: a save, a failed one, and Undo Last Save.
+    # The loaded track's row read again after a write (#394), by hand and
+    # through the edit session: a save, a failed one, Undo Last Save, Analyse
+    # Again and Restore Original Analysis.
     if(TARGET seabass_gui_edit_session_testing)
         set(SEABASS_CUES_AFTER_WRITE_TEST_SOURCES
             tests/playback_cues_after_write_test.cpp
@@ -9163,6 +9164,20 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
             src/gui/beat_grid_display.cpp
             src/gui/cue_alignment_controller.hpp
             src/gui/cue_alignment_controller.cpp
+            src/gui/track_import_controller.hpp
+            src/gui/track_import_controller.cpp
+            src/gui/track_import_analysis.cpp
+            src/gui/analysis_resources.cpp
+            src/gui/track_import_cover.cpp
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/edit/track_reanalysis_prepare.cpp
+            src/gui/edit/analysis_restore_prepare.cpp
+            src/gui/original_analysis_controller.hpp
+            src/gui/original_analysis_controller.cpp
+            src/gui/edit/changes/free_up_space_changes.cpp
+            src/gui/stick_catalogs.cpp
+            src/gui/damaged_audio_view.hpp
+            src/gui/damaged_audio_view.cpp
         )
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             list(APPEND SEABASS_CUES_AFTER_WRITE_TEST_SOURCES src/gui/mpris_service.cpp)
@@ -9171,12 +9186,13 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         target_include_directories(playback_cues_after_write_test PRIVATE src tests)
         target_compile_options(playback_cues_after_write_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
         target_link_libraries(playback_cues_after_write_test PRIVATE
-            seabass_gui_edit_session_testing seabass_edit seabass_audio_qt SQLite::SQLite3
-            Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent Qt6::Test)
+            seabass_gui_edit_session_testing seabass_edit seabass_taglib seabass_audio_qt DjInterop
+            SQLite::SQLite3 Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent Qt6::Test)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             target_link_libraries(playback_cues_after_write_test PRIVATE Qt6::DBus)
         endif()
-        foreach(_cues_after_write_case formats untouched late writes kept gone save failed another)
+        foreach(_cues_after_write_case formats untouched late writes kept gone save failed another
+                grid grid-writes grid-kept analysed)
             add_test(NAME playback_cues_after_write_${_cues_after_write_case}_test
                 COMMAND playback_cues_after_write_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_cues_after_write_case})

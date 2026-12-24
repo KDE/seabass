@@ -322,9 +322,9 @@ TestCase {
         return detail && detail.columns ? detail.columns.byteLength : 0;
     }
 
-    // The loaded track's popup detail is dropped and read again only when
-    // a write on its own stick ends (#342): a restore onto another stick
-    // ending leaves it as delivered, with no read and no flicker.
+    // The loaded track's popup detail is read again only when a write on
+    // its own stick ends (#342): a restore onto another stick ending leaves
+    // it as delivered, with no read and no flicker.
     function test_c3_aWriteEndingElsewhereKeepsTheLoadedDetail() {
         const player = createTemporaryObject(boundPlayerComponent, testCase);
         // The TESTSHARK stick: its analysis files carry the detail the
@@ -335,7 +335,10 @@ TestCase {
         verify(stickB.length > 0, "the TESTSHARK stick must assemble");
         const pioneerB = stickB + "/PIONEER";
         const id = "12";   // B04, analysed
-        player.load("rekordbox", pioneerB, id, aFile, "Track", "Artist", "", []);
+        // Where the row has its file: another file's row is not read again.
+        const file = stickFixture.audioWhereTheRowHasIt(pioneerB, id, aFile);
+        verify(file.length > 0, "the row has a file");
+        player.load("rekordbox", pioneerB, id, file, "Track", "Artist", "", []);
         const spy = createTemporaryObject(detailSpyComponent, testCase, {target: player});
         player.requestDetailWaveform();
         tryVerify(() => detailColumns(player) > 0, 30000, "the loaded track's detail is delivered");
@@ -348,11 +351,13 @@ TestCase {
         compare(spy.count, 0, "a write on another stick ending leaves the detail alone");
         verify(detailColumns(player) > 0, "still delivered");
 
-        // A write on B itself ending: dropped and read again.
+        // A write on B itself ending: read again, and shown until then.
+        const before = detailColumns(player);
         verify(holdJob(stickB, "restore"), "a restore onto B has its hold");
+        verify(stickFixture.plantScrollWaveform(pioneerB, id, 500), "the restore brings another analysis");
         controllerFixture.releaseStickJob(stickB);
-        verify(spy.count > 0, "the detail of B's track is dropped once B's write ends");
-        tryVerify(() => detailColumns(player) > 0, 30000, "and read again");
+        compare(detailColumns(player), before, "what there is stays until the new one is in");
+        tryVerify(() => spy.count > 0 && detailColumns(player) !== before, 30000, "the detail of B's track is read again");
         player.stop();
     }
 
