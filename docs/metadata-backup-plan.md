@@ -220,10 +220,19 @@ second stick has as well stays the first one's, so when it is changed on the
 second it is asked about once, and is the second's after that.
 
 The table is filled once, when a store that lacks it is opened to be written.
-If every row names one and the same stick, and no analysis or cue record is
-from another, all values are that stick's. Otherwise only the values of rows
-that were stored a single time are known. A store that can only be read has no
-table, and none of its values is known.
+If every row, analysis and cue record names one and the same stick, all values
+are that stick's, however often it was backed up. One that names no stick
+counts as another's. Otherwise only the values of rows that were stored a
+single time are known. A store that can only be read has no table, and none of
+its values is known.
+
+Known limit: a second stick that stored every row again before the table was
+made, with nothing left of the first, looks like the only one there ever was,
+and values the first brought count as its own. Nothing in such a store tells
+this apart from one stick backed up several times, which is what most DJs
+have. Taking those values as unknown would hold back every track of theirs
+once. The second stick's values were weighed against the first's when it was
+backed up.
 
 Restore Metadata asks the same of the stick (#463): the row names the cues
 (Engine's and loops among them), the rating and the comment on the stick that

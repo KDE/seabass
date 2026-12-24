@@ -38,6 +38,8 @@
 // 14. The store changed by another window since the list was read (#460): a
 //    Save that waited for a save of the stick unticks the track and stops, and
 //    any other Save leaves it; both say so.
+// 15. A store that has only ever seen this one stick, backed up several times
+//    by an older Seabass (#460): Select All takes every track.
 //
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
@@ -242,7 +244,7 @@ public:
 
 // A save of the stick that changes one Engine track's comment as it
 // starts, then waits until let go (#371, S1).
-bool setEngineComment(const fs::path &db, const std::string &comment)
+bool setEngineComment(const fs::path &db, const std::string &comment, bool everyTrack = false)
 {
     sqlite3 *handle = nullptr;
     if (sqlite3_open(pathToUtf8(db).c_str(), &handle) != SQLITE_OK) {
@@ -251,8 +253,9 @@ bool setEngineComment(const fs::path &db, const std::string &comment)
     }
     sqlite3_busy_timeout(handle, 10000);
     sqlite3_stmt *statement = nullptr;
-    bool ok = sqlite3_prepare_v2(handle, "UPDATE Track SET comment = ?1 WHERE id = (SELECT min(id) FROM Track)", -1,
-                                 &statement, nullptr)
+    bool ok = sqlite3_prepare_v2(handle, everyTrack ? "UPDATE Track SET comment = ?1"
+                                                    : "UPDATE Track SET comment = ?1 WHERE id = (SELECT min(id) FROM Track)",
+                                 -1, &statement, nullptr)
         == SQLITE_OK;
     ok = ok && sqlite3_bind_text(statement, 1, comment.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK
         && sqlite3_step(statement) == SQLITE_DONE;
@@ -293,13 +296,14 @@ struct Run
 {
     MetadataBackupController &controller;
     QString libraryPath;
+    QString libraryId = QStringLiteral("library-149");
 
     // Reads the stick (again), and says how long it took.
     qint64 scan()
     {
         QElapsedTimer timer;
         timer.start();
-        controller.discardStagingAndSelectStick(libraryPath, QStringLiteral("library-149"), QStringLiteral("FIX149"));
+        controller.discardStagingAndSelectStick(libraryPath, libraryId, QStringLiteral("FIX149"));
         waitFor([&] { return controller.hasScanned() || controller.scanCancelled(); }, 900, "the scan");
         check(controller.hasScanned(), "the stick is read: " + controller.errorMessage().toStdString());
         return timer.elapsed();
@@ -319,9 +323,17 @@ struct Run
         bool completed = false;
         const auto connection =
             QObject::connect(&controller, &MetadataBackupController::saveCompleted, [&] { completed = true; });
+        // A save that failed or left tracks alone says so and never comes
+        // to saveCompleted.
+        bool leftWork = false;
+        const auto left = QObject::connect(&controller, &MetadataBackupController::saveLeftWork, [&] { leftWork = true; });
         controller.save();
-        waitFor([&] { return completed && !controller.busy(); }, 900, "the save and the read after it");
+        waitFor([&] { return (completed || leftWork || !controller.errorMessage().isEmpty()) && !controller.busy(); }, 900,
+                "the save and the read after it");
+        check(completed, "the save did all it was asked: " + controller.errorMessage().toStdString() + " left alone: "
+                             + controller.lastRun().value(QStringLiteral("tracksLeftAlone")).toStringList().join(", ").toStdString());
         QObject::disconnect(connection);
+        QObject::disconnect(left);
         return timer.elapsed();
     }
 };
@@ -1530,6 +1542,55 @@ int main(int argc, char **argv)
         check(kept("Sechs"), "14b: ticked again, it is taken");
         QObject::disconnect(done);
         QObject::disconnect(left);
+
+        // 15. A new store, by the id the page has for the stick, which is
+        // not of the shape that is only a name and a size.
+        {
+            testing::detail::setPathEnv("SEABASS_HOME", scratch / "home-15");
+            const fs::path storePath = local::MetadataStore::defaultDatabasePath();
+            check(!fs::exists(storePath), "15: no store yet");
+            standsIn("library-fx149");
+            run.libraryId = QStringLiteral("library-fx149");
+            const auto everyComment = [&](const char *comment) {
+                check(setEngineComment(db, comment, true), "15: the comments on the stick");
+                at += std::chrono::minutes(1);
+                std::error_code timeEc;
+                fs::last_write_time(db, at, timeEc);
+                check(!timeEc, "15: and their date");
+                run.scan();
+            };
+            QStringList said;
+            const auto feedback = QObject::connect(&controller, &MetadataBackupController::actionFeedback,
+                                                   [&](const QString &message, bool) { said << message; });
+            for (const char *comment : {"Mai", "Juni", "Juli"}) {
+                everyComment(comment);
+                controller.stageAllForAdd();
+                run.save();
+            }
+            // As an older Seabass leaves it: no table, each row stored again.
+            sqlite3 *handle = nullptr;
+            const bool older = sqlite3_open(pathToUtf8(storePath).c_str(), &handle) == SQLITE_OK
+                && sqlite3_exec(handle, "DROP TABLE field_sources; UPDATE tracks SET first_seen = '2025-01-01T00:00:00Z';",
+                                nullptr, nullptr, nullptr)
+                    == SQLITE_OK;
+            sqlite3_close(handle);
+            check(older, "15: the store is an older Seabass's");
+
+            said.clear();
+            everyComment("August");
+            const auto &offered = controller.proposals()->proposals();
+            const auto replacing = std::count_if(offered.begin(), offered.end(), [](const auto &p) {
+                return p.replaced.comment == "Juli";
+            });
+            check(replacing > 1, "15: comments in the backup are replaced: " + std::to_string(replacing));
+            controller.stageAllForAdd();
+            check(controller.stagedAddCount() == controller.proposalCount() && said.isEmpty(),
+                  "15: Select All takes every one: " + std::to_string(controller.stagedAddCount()) + " of "
+                      + std::to_string(controller.proposalCount()) + ", " + said.join(QStringLiteral(" | ")).toStdString());
+            run.save();
+            check(kept("August") && !kept("Juli"), "15: and they are backed up");
+            QObject::disconnect(feedback);
+        }
         gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

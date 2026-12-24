@@ -2855,12 +2855,24 @@ int main()
         rawExec(two, "DELETE FROM tracks WHERE title = 'x'");
         assert(conflicts(two, "Zweimal", StickA));
 
-        // A second one told only by what was kept beside the rows, or by a row
-        // that names none.
-        const fs::path beside = older("second-beside", StickA,
-                                      "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) "
-                                      "SELECT id, '" + StickB + "', 'x', 1, '', 1 FROM tracks WHERE title = 'Zweimal';");
-        assert(!conflicts(beside, "Einmal", StickA) && conflicts(beside, "Zweimal", StickA));
+        // A second one told only by what was kept beside the rows, or by
+        // anything that names none: it may be another's.
+        const auto beside = [&](const std::string &name, const std::string &table, const std::string &stick) {
+            const std::string cueRecord = "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) "
+                                          "SELECT id, '" + stick + "', 'x', 1, '', 1";
+            const std::string analysis = "INSERT INTO analyses (track_id, library, content_sha, first_seen, last_seen, "
+                                         "seen_order, stick) SELECT id, 'rekordbox', 'x', '2025-01-01', '2025-01-01', 1, '"
+                + stick + "'";
+            return older(name, StickA, (table == "analyses" ? analysis : cueRecord) + " FROM tracks WHERE title = 'Zweimal';");
+        };
+        for (const std::string table : {"analyses", "cue_origins"}) {
+            const fs::path own = beside("own-" + table, table, StickA);
+            assert(!conflicts(own, "Zweimal", StickA) && "its own, no second stick");
+            const fs::path second = beside("second-" + table, table, StickB);
+            assert(!conflicts(second, "Einmal", StickA) && conflicts(second, "Zweimal", StickA));
+            const fs::path none = beside("none-" + table, table, "");
+            assert(!conflicts(none, "Einmal", StickA) && conflicts(none, "Zweimal", StickA));
+        }
         const fs::path unnamed = older("second-unnamed", StickA, third + "', '2025-01-01', '2025-01-01');");
         assert(!conflicts(unnamed, "Einmal", StickA) && conflicts(unnamed, "Zweimal", StickA));
 

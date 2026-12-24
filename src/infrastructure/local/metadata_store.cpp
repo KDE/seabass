@@ -214,11 +214,12 @@ constexpr const char *FieldSourcesTable = R"sql(
 // prove. Once, as it is made: later a second stick's rows look the same as
 // those of one the store has always had.
 //
-// - A store that has only ever seen one stick has every value from it. Its
-//   rows all name that stick, and so do the analyses and cue records kept by
-//   stick. A stick before it leaves no trace where this one has since stored
-//   every row again. That is let pass: this one is then its successor, and
-//   its value was weighed against each of the other's.
+// - A store that has only ever seen one stick has every value from it, however
+//   often it was backed up. Its rows all name that stick, and so do the
+//   analyses and cue records kept by stick. A stick before it leaves no trace
+//   where this one has since stored every row again. That is let pass: this
+//   one is then its successor, and its value was weighed against each of the
+//   other's.
 // - Otherwise a row stored once has every value from the stick it names; one
 //   stored again names the last stick, whichever its values came from.
 //
@@ -232,12 +233,12 @@ void fillFieldSources(sqlite3 *db)
             sticks.insert(named.columnText(0));
         }
     };
-    // With '' for a row that names none; an analysis without one is only
-    // from before they were kept by stick.
+    // With '' for whatever names none, which may be another stick's. No
+    // released Seabass left an analysis so, only development builds.
     collect("SELECT DISTINCT coalesce(library_id, '') FROM tracks");
     for (const char *table : {"analyses", "cue_origins"}) {
         if (hasColumn(db, table, "stick")) {
-            collect(("SELECT DISTINCT stick FROM " + std::string(table) + " WHERE stick <> ''").c_str());
+            collect(("SELECT DISTINCT stick FROM " + std::string(table)).c_str());
         }
     }
     const bool onlyOne = sticks.size() == 1;
