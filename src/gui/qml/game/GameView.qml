@@ -54,7 +54,9 @@ FocusScope {
 
     readonly property bool shown: visible && (!Window.window
                                               || (Window.window.visible && Window.window.visibility !== Window.Minimized))
-    readonly property int pixelScale: Math.max(1, Math.floor(Math.min(width / Levels.width, height / Levels.height)))
+    // The picture fills the window as far as the shape allows, so a maximised
+    // window has no black frame. The scale need not be a whole number.
+    readonly property real pixelScale: Math.max(1, Math.min(width / Levels.width, height / Levels.height))
 
     property var held: ({})
     property real pointerX: 0
@@ -505,12 +507,39 @@ FocusScope {
         color: "#04121e"
     }
 
+    // What the picture does not reach is filled in the level's own colours:
+    // the water bands run out sideways and upwards, the floor downwards.
+    readonly property var paintTheme: inWorld && game.level ? game.level.theme : Levels.defaultTheme
+    Item {
+        id: surround
+        anchors.fill: parent
+        Repeater {
+            model: root.paintTheme.bands
+            delegate: Rectangle {
+                required property int index
+                required property string modelData
+                x: 0
+                width: root.width
+                y: index === 0 ? 0 : viewport.y + index * 30 * root.pixelScale
+                height: (index === root.paintTheme.bands.length - 1 ? root.height : viewport.y + (index + 1) * 30 * root.pixelScale) - y
+                color: modelData
+            }
+        }
+        Rectangle {
+            x: 0
+            width: root.width
+            y: viewport.y + Levels.floorTop * root.pixelScale
+            height: root.height - y
+            color: root.paintTheme.floor
+        }
+    }
+
     Item {
         id: viewport
-        width: Levels.width * root.pixelScale
-        height: Levels.height * root.pixelScale
-        x: Math.round((root.width - Levels.width * root.pixelScale) / 2)
-        y: Math.round((root.height - Levels.height * root.pixelScale) / 2)
+        width: Math.round(Levels.width * root.pixelScale)
+        height: Math.round(Levels.height * root.pixelScale)
+        x: Math.round((root.width - width) / 2)
+        y: Math.round((root.height - height) / 2)
         clip: true
 
         Canvas {
