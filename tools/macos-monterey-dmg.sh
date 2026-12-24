@@ -285,6 +285,7 @@ build_sdl3() {  # <arch> <prefix>
     [ -f "$p/lib/libSDL3.a" ] || { echo "SDL3 ($a) made no libSDL3.a" >&2; return 1; }
 }
 
+mkdir -p "$prefix/lib" "$prefix/include" || exit 1
 sdl3_stamp="$prefix/lib/sdl3-$sdl3_version.built"
 if [ ! -f "$sdl3_stamp" ]; then
     for a in "${arches[@]}"; do
@@ -308,7 +309,6 @@ if [ ! -f "$sdl3_stamp" ]; then
     touch "$sdl3_stamp" || exit 1
 fi
 
-mkdir -p "$prefix/lib" "$prefix/include" || exit 1
 # Named for its version: a pin that moved builds again, and a run cut
 # short before the end leaves no stamp.
 ffmpeg_stamp="$prefix/lib/ffmpeg-$ffmpeg_version.built"

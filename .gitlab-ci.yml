@@ -1512,7 +1512,8 @@ windows:build:
   script:
     - $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
     # Published: windows:package makes the installer from this build.
-    - cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSEABASS_PUBLISHED_BUILD=ON
+    # Without SDL3, which MSYS2's image lacks: Windows packages come from Craft.
+    - cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DSEABASS_PUBLISHED_BUILD=ON -DSEABASS_SDL3=OFF
     - cmake --build build-win --target seabass-cli
     - cmake --build build-win --target seabass
   artifacts:
