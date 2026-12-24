@@ -1140,6 +1140,26 @@ void exportSyncCase(const fs::path &fixture)
     if (!notes.contains(QStringLiteral(" was left alone: its cues changed on the stick after you chose this."))) {
         fail(caseName, "no note says the track was left alone because its cues changed");
     }
+    // The page has read the stick again: the track is listed with what the
+    // stick holds now, marked and not ticked (#425); no other row is marked.
+    int listedAgain = 0;
+    for (const auto &row : controller.rows()->rows()) {
+        const auto *edit = row.edit ? std::get_if<domain::CueEdit>(&*row.edit) : nullptr;
+        const bool about = edit && (edit->plan.match.trackA.format == "engine" ? edit->plan.match.trackA
+                                                                             : edit->plan.match.trackB).sourceId == engineId;
+        if (about || (row.section == Section::Conflicts && row.changedSinceChosen)) {
+            ++listedAgain;
+            if (!row.changedSinceChosen || row.included) {
+                fail(caseName, "listed again as " + row.header.key + (row.included ? ", ticked" : ", not ticked")
+                                   + (row.changedSinceChosen ? ", marked" : ", not marked"));
+            }
+        } else if (row.changedSinceChosen) {
+            fail(caseName, row.header.key + " is marked, and nobody touched it");
+        }
+    }
+    if (listedAgain == 0) {
+        fail(caseName, "the track left alone is not listed again, marked");
+    }
 }
 
 // A conflict over a track's cues answered on Sync after Rekordbox Export:

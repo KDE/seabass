@@ -71,6 +71,12 @@
 //     remembered (testOneLibraryRatingSinceRead; argv[2] "rating" runs
 //     them alone, argv[3] one of them).
 //
+// 19. #425: a row the last save left alone because it changed on the stick
+//     comes back marked and not ticked; its section's tick and one answer
+//     for all leave it out (testChangedSinceChosen).
+// 20. And the next save does not record it as declined
+//     (testMarkedIsNotDeclined; argv[2] "marked" runs both alone).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -2148,6 +2154,139 @@ void testWaitingAnswers()
                  "DJ unticked out) OK\n";
 }
 
+// 19. #425: a row the last save left alone, changed on the stick since it was
+//     chosen, comes back marked and not ticked, and takes what depends on it
+//     along. A section's tick and "all" answers leave it out; ticked on its
+//     own, or through a row that needs it, it is chosen again.
+void testChangedSinceChosen()
+{
+    namespace d = seabass::domain;
+    const auto header = [](const std::string &key, std::vector<std::string> dependsOn, bool conflict) {
+        d::EngineUpdateItemHeader h;
+        h.key = key;
+        h.checkedByDefault = !conflict;
+        h.conflict = conflict;
+        h.reasonText = "test";
+        h.dependsOn = std::move(dependsOn);
+        return h;
+    };
+    const auto create = [&](const std::string &key, std::uint32_t id, const std::string &path,
+                            std::vector<std::string> dependsOn) {
+        d::PlaylistCreate c;
+        c.header = header(key, std::move(dependsOn), false);
+        c.pdbId = id;
+        c.path = path;
+        return c;
+    };
+    d::EngineUpdateProposal proposal;
+    proposal.playlistsToCreate.push_back(create("playlist:1", 1, "F", {}));
+    proposal.playlistsToCreate.push_back(create("playlist:3", 3, "F/H", {"playlist:1"}));
+    proposal.playlistsToCreate.push_back(create("playlist:4", 4, "G", {}));
+    for (const std::uint32_t id : {5u, 6u}) {
+        const std::string key = "playlist:" + std::to_string(id);
+        d::EngineUpdateConflict c;
+        c.header = header(key, {}, true);
+        c.rekordboxSide = "Create";
+        c.engineSide = "Leave";
+        c.rekordboxChoice.emplace_back(create(key, id, "P" + std::to_string(id), {}));
+        proposal.conflicts.push_back(c);
+    }
+
+    RekordboxExportSyncListModel model;
+    model.setProposal(proposal, "/stick");
+    const auto at = [&](const std::string &key, bool conflictRow) {
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            if (model.rows()[i].header.key == key && (model.rows()[i].section == Section::Conflicts) == conflictRow) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto row = [&](const std::string &key, bool conflictRow = false) -> const Row & {
+        const int i = at(key, conflictRow);
+        assert(i >= 0);
+        return model.rows()[static_cast<std::size_t>(i)];
+    };
+    const auto leftOut = [&] { return model.sectionLeftOutCounts().value(QStringLiteral("playlists")).toInt(); };
+    assert(row("playlist:1").included && row("playlist:3").included && row("playlist:4").included && leftOut() == 0);
+
+    model.markChangedSinceChosen({QStringLiteral("playlist:1"), QStringLiteral("playlist:5")});
+    for (int read = 0; read < 2; ++read) {
+        assert(row("playlist:1").changedSinceChosen && !row("playlist:1").included && "marked, not ticked");
+        assert(!row("playlist:3").changedSinceChosen && !row("playlist:3").included && "nor what needs it");
+        assert(row("playlist:1").untickedByMark && row("playlist:3").untickedByMark && !row("playlist:1").touched
+               && !row("playlist:3").touched && "which is no answer of the DJ's");
+        assert(row("playlist:4").included && !row("playlist:4").changedSinceChosen);
+        assert(row("playlist:5", true).changedSinceChosen && !row("playlist:6", true).changedSinceChosen);
+        assert(model.index(at("playlist:1", false)).data(RekordboxExportSyncListModel::ChangedSinceChosenRole).toBool());
+        assert(leftOut() == 2);
+        model.setProposal(proposal, "/stick");  // the stick read again
+    }
+
+    model.setSectionIncluded(Section::Playlists, false);
+    model.setSectionIncluded(Section::Playlists, true);
+    assert(row("playlist:4").included && !row("playlist:1").included && !row("playlist:3").included
+           && "the section's tick leaves out the marked one and what would bring it");
+    model.resolveAllConflicts(true);
+    assert(at("playlist:6", false) >= 0 && row("playlist:6").included && at("playlist:5", false) < 0
+           && "one answer for all leaves the marked conflict open");
+
+    assert(model.setIncluded(at("playlist:3", false), true));
+    assert(row("playlist:1").included && !row("playlist:1").changedSinceChosen && leftOut() == 0
+           && "ticked on its own, it is chosen again");
+    assert(model.resolveConflict(at("playlist:5", true), true));
+    assert(!row("playlist:5", true).changedSinceChosen && row("playlist:5").included);
+    model.setProposal(proposal, "/stick");
+    assert(row("playlist:1").included && row("playlist:3").included && !row("playlist:5", true).changedSinceChosen);
+    std::cout << "case 19 (a row changed since it was chosen is marked, not ticked, and left out by its section) OK\n";
+}
+
+// 20. #425: such a row is unticked by the page, not by the DJ: the record of
+//     the next save must not hold it as declined, or it would never be
+//     offered again. One the DJ unticks is still recorded.
+void testMarkedIsNotDeclined(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_marked_not_declined");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    const int create = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
+    assert(create >= 0 && included(controller, create));
+    const std::string createKey = rowsOf(controller)[static_cast<std::size_t>(create)].header.key;
+    std::vector<std::string> members;
+    for (int m : rowsDependingOn(controller, createKey)) {
+        members.push_back(rowsOf(controller)[static_cast<std::size_t>(m)].header.key);
+    }
+    controller.rows()->markChangedSinceChosen({QString::fromStdString(createKey)});
+    assert(!included(controller, firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"))));
+    // The DJ says no to the rest.
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    assert(controller.checkedCount() == 0);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    assert(session->pendingCount() == 1 && "only the record");
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+
+    const auto baseline = testing::readBaseline(stick);
+    assert(baseline);
+    std::cout << "  declined: " << baseline->declined.size() << "\n";
+    assert(!baseline->declined.empty() && "what the DJ unticked is recorded");
+    assert(baseline->declined.count(createKey) == 0 && "the marked row is not");
+    for (const auto &key : members) {
+        assert(baseline->declined.count(key) == 0 && "nor what went with it");
+    }
+    analyze(controller, stick);
+    const int again = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
+    assert(again >= 0 && rowsOf(controller)[static_cast<std::size_t>(again)].header.key == createKey);
+    assert(!included(controller, again) && rowsOf(controller)[static_cast<std::size_t>(again)].changedSinceChosen
+           && "offered again, still marked");
+    std::cout << "case 20 (a marked row is not recorded as declined) OK\n";
+}
+
 // 10. See the top of the file.
 void testMetadataWords()
 {
@@ -3749,6 +3888,11 @@ int main(int argc, char **argv)
             testWaitingAnswers();
             return 0;
         }
+        if (which == "marked") {
+            testChangedSinceChosen();
+            testMarkedIsNotDeclined(fixture);
+            return 0;
+        }
         if (which == "analysisoff") {
             testAnalysisOffSaid(fixture);
             return 0;
@@ -3792,11 +3936,13 @@ int main(int argc, char **argv)
 
     testOrderAndDetails();
     testWaitingAnswers();
+    testChangedSinceChosen();
     testMetadataWords();
     testProposalTicksAndAnswers(fixture);
     testSmallSave(fixture);
     testOrderOnFirstRun(fixture);
     testDeclinedByDependency(fixture);
+    testMarkedIsNotDeclined(fixture);
     testCancelUnits(fixture);
     testEmptyAnswerWithARecord(fixture);
     testReusedPlaylistId(fixture, ReusedSave::Members);
