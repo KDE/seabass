@@ -54,6 +54,9 @@ struct EngineLibraryCreationTaskResult
     // calm sentence each (describePlaylistEntryNotAdded, #339): said, not
     // dropped quietly.
     QStringList playlistEntriesNotAdded;
+    // The tracks created without their cues, in one sentence
+    // (describeCuesLeftWithoutRate(), #433); empty when there are none.
+    QString cuesLeftWithoutRate;
     // Cover images left out because they did not read whole, by their
     // paths (#296): said, not dropped quietly.
     QStringList coversNotReadWhole;

@@ -111,6 +111,10 @@ std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry);
 // says what to do next. Empty for an empty list. The caller logs every path.
 std::string describeCoversNotReadWhole(const std::vector<std::string> &covers);
 
+// The same for the tracks created without their cues, by title, because
+// nothing gave their file's sample rate (#433). Empty for an empty list.
+std::string describeCuesLeftWithoutRate(const std::vector<std::string> &titles);
+
 // One file or folder the copy of a new library made on its target, as
 // the copy recorded it (#232). A stick pulled in the copy keeps whatever
 // of it reached the stick: a file may come back shorter than what was
@@ -170,6 +174,8 @@ struct EngineLibraryCreationResult
     int tracksCreated = 0;
     int tracksSkipped = 0;  // e.g. no resolved local file to reference
     int cuesCopied = 0;
+    // Tracks created without their cues (describeCuesLeftWithoutRate()).
+    std::vector<std::string> cuesLeftWithoutRate;
     // Cues not copied because the MP3 lead-in shift (#50) left nothing
     // Engine can hold: a memory cue at or before Engine's 0, a loop that
     // ends there. The same rule, and the same counts, as
@@ -330,8 +336,9 @@ public:
     // sampleRateSource: the rate each cue is converted at, for a file
     // whose rate the creator cannot read itself. Engine stores a cue as a
     // sample offset at the file's own rate; an MP3's comes from its frame
-    // header, any other file's from here, and 44.1 kHz when neither can
-    // say.
+    // header, any other file's from here or its own start. When none can
+    // say, the track is created without its cues and named
+    // (EngineLibraryCreationResult::cuesLeftWithoutRate).
     static EngineLibraryCreationResult create(const std::string &directory,
                                                const std::vector<domain::Track> &tracks,
                                                EngineSchemaGeneration schemaGeneration,

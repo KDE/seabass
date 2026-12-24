@@ -7,6 +7,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_cue_label.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
@@ -66,9 +67,8 @@ djinterop::engine::engine_schema schemaFor(EngineSchemaGeneration generation)
     return djinterop::engine::latest_v2_schema;
 }
 
-// A default assumed when a track's own sample rate isn't known -- same
-// fallback convention (and same reasoning) as
-// LibdjinteropEngineCueWriter's own sample-rate handling.
+// The rate of the stand-in grid of a track without cues, which is
+// self-consistent at any. Never a cue's (#433).
 constexpr double DefaultSampleRate = 44100.0;
 
 // Same conversion LibdjinteropEngineCueWriter::writeHotCues() uses,
@@ -950,10 +950,11 @@ std::string verifyInformationRowAtIdOne(const std::filesystem::path &databaseDir
 
 // The rate a track's cues and stand-in grid are counted in: an MP3's
 // own frame header when its lead-in was read, else what `source` says
-// for the file, else 44.1 kHz. Every cue written at 44.1 kHz on a
-// 48 kHz file landed 8 % early on a Prime 4. A source that throws (other
-// than a cancel) or answers zero or worse cannot say, as for the reader.
-double resolveSampleRate(const std::string &filePath, const std::optional<domain::Mp3LeadIn> &leadIn,
+// for the file, else the start of the file, else none. Every cue written
+// at 44.1 kHz on a 48 kHz file landed 8 % early on a Prime 4. A source
+// that throws (other than a cancel) or answers zero or worse cannot say,
+// as for the reader.
+std::optional<double> resolveSampleRate(const std::string &filePath, const std::optional<domain::Mp3LeadIn> &leadIn,
                          const EngineLibraryCreator::SampleRateSource &source)
 {
     if (leadIn && leadIn->sampleRate > 0) {
@@ -972,7 +973,8 @@ double resolveSampleRate(const std::string &filePath, const std::optional<domain
             return *rate;
         }
     }
-    return DefaultSampleRate;
+    const std::optional<int> rate = audio::sampleRateOfTrack(filePath);
+    return rate && *rate > 0 ? std::optional<double>(*rate) : std::nullopt;
 }
 
 // The scratch library onto `destination`, the database files last: every
@@ -1408,6 +1410,28 @@ std::string describeCoversNotReadWhole(const std::vector<std::string> &covers)
     return text;
 }
 
+std::string describeCuesLeftWithoutRate(const std::vector<std::string> &titles)
+{
+    if (titles.empty()) {
+        return {};
+    }
+    constexpr std::size_t kNamed = 5;
+    const bool one = titles.size() == 1;
+    std::string text = one ? std::string("One track is in the new library without its cue points: ")
+                           : std::to_string(titles.size()) + " tracks are in the new library without their cue points: ";
+    for (std::size_t i = 0; i < std::min(titles.size(), kNamed); ++i) {
+        text += (i > 0 ? ", \"" : "\"") + titles[i] + "\"";
+    }
+    if (titles.size() > kNamed) {
+        text += " and " + std::to_string(titles.size() - kNamed) + " more";
+    }
+    return text + (one ? ". Its audio file" : ". Their audio files")
+        + " could not be read, so Seabass cannot tell where the cue points belong in Engine. rekordbox still has them: "
+          "check that the "
+        + (one ? "file is on the stick, load the track" : "files are on the stick, load the tracks")
+        + " once on a player, then run Sync to copy them.";
+}
+
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry)
 {
     if (entry.playlistNotCreated) {
@@ -1616,9 +1640,10 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                 const bool cuedMp3 = !track.cues.empty() && domain::hasMp3Extension(track.filePath);
                 const std::optional<domain::Mp3LeadIn> leadIn =
                     cuedMp3 ? audio::readMp3LeadIn(track.filePath) : std::nullopt;
-                const double sampleRate = !track.cues.empty()
+                const std::optional<double> cueRate = !track.cues.empty()
                     ? resolveSampleRate(track.filePath, leadIn, sampleRateSource)
-                    : DefaultSampleRate;
+                    : std::nullopt;
+                const double sampleRate = cueRate.value_or(DefaultSampleRate);
 
                 // Simple, approximate two-point beatgrid: assumes the track
                 // starts exactly on a downbeat at sample 0, then a second
@@ -1645,7 +1670,12 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                 const double shiftMs = !track.cues.empty() && shiftsCueTimeline(track.filePath, track.streamingSource)
                     ? engineCueShiftMs(leadIn)
                     : 0.0;
-                result.cuesCopied += applyCuesToSnapshot(snapshot, track.cues, shiftMs, sampleRate, result);
+                if (cueRate) {
+                    result.cuesCopied += applyCuesToSnapshot(snapshot, track.cues, shiftMs, *cueRate, result);
+                } else if (!track.cues.empty()) {
+                    result.cuesLeftWithoutRate.push_back(
+                        track.title.empty() ? pathToUtf8(pathFromUtf8(track.filePath).filename()) : track.title);
+                }
 
                 djinterop::track created = db.create_track(snapshot);
                 result.tracksCreated++;

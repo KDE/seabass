@@ -366,7 +366,7 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (!leftOut.empty()) {
             said += QStringLiteral(" ") + QString::fromStdString(leftOut) + QStringLiteral(".");
         }
-        for (const QString &part : {result.analysisWarning, result.analysisNote}) {
+        for (const QString &part : {result.cuesLeftWithoutRate, result.analysisWarning, result.analysisNote}) {
             if (!part.isEmpty()) {
                 said += QLatin1Char(' ') + part;
             }
@@ -387,6 +387,9 @@ void EngineLibraryCreatorController::onCreateFinished()
             result.memoryCuesDroppedByLeadInShift, result.loopsDroppedByLeadInShift);
         if (!leftOut.empty()) {
             detailLines << QString::fromStdString(leftOut) + QStringLiteral(".");
+        }
+        if (!result.cuesLeftWithoutRate.isEmpty()) {
+            detailLines << result.cuesLeftWithoutRate;
         }
         for (const QString &renamed : result.playlistsRenamed) {
             // Named, not done quietly (#326): Engine cannot hold every name
