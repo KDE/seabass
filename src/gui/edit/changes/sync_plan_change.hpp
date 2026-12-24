@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <exception>
 #include <memory>
 #include <optional>
 #include <string>
@@ -120,9 +121,12 @@ private:
         bool targetAsRead = false;
         bool sourceReadable = false;
         bool sourceAsRead = false;
-        // The target is an Engine row with a damaged cue blob: what the
-        // writer would have said, said by apply() instead of "changed".
-        std::optional<std::string> targetDamaged;
+        // What the read of a side threw for the save to answer per change
+        // (save_loop.cpp): an Engine row with a damaged cue blob as the
+        // target, or one at a rate nobody knows as either side (#433).
+        // Thrown again by apply(), as it was thrown, never from
+        // beforeSave(), where it would stop the whole save over one track.
+        std::exception_ptr unreadableRow;
     };
     std::optional<AsRead> m_asReadAtStart;
 };

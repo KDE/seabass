@@ -368,14 +368,23 @@ void SyncPlanChange::beforeSave(SaveContext &ctx)
         std::optional<std::vector<domain::CuePoint>> targetNow;
         try {
             targetNow = cuesNow(ctx, tgt, targetPath, true);
-        } catch (const infrastructure::engine::DamagedEngineRowError &e) {
-            found.targetDamaged = e.what();
+        } catch (const infrastructure::engine::DamagedEngineRowError &) {
+            // An unknown rate (UnknownEngineRateError) among them, kept as
+            // what it is.
+            found.unreadableRow = std::current_exception();
         }
         found.targetReadable = targetNow.has_value();
         found.targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
     }
-    if (!sourcePath.empty()) {
-        const auto sourceNow = cuesNow(ctx, src, sourcePath);
+    if (!sourcePath.empty() && !found.unreadableRow) {
+        // A damaged source blob reads as unreadable (cuesNow()); a rate
+        // nobody knows throws, kept for apply() as the target's is.
+        std::optional<std::vector<domain::CuePoint>> sourceNow;
+        try {
+            sourceNow = cuesNow(ctx, src, sourcePath);
+        } catch (const infrastructure::engine::UnknownEngineRateError &) {
+            found.unreadableRow = std::current_exception();
+        }
         const std::optional<std::vector<domain::CuePoint>> copied = sourceCuesCopied();
         found.sourceReadable = sourceNow.has_value();
         found.sourceAsRead =
@@ -449,10 +458,12 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // nothing. Any other has the second look below, which reads both
         // sides itself.
         const AsRead found = m_asReadAtStart.value_or(AsRead{});
-        // A damaged Engine row is the save's own case, said as one: not as
-        // a track that changed since it was chosen.
-        if (found.targetDamaged) {
-            throw infrastructure::engine::DamagedEngineRowError(*found.targetDamaged);
+        // A damaged Engine row, or one at a rate nobody knows, is the
+        // save's own case, said as one: not as a track that changed since it
+        // was chosen. Thrown as it was thrown, so an unknown rate is not
+        // called damaged.
+        if (found.unreadableRow) {
+            std::rethrow_exception(found.unreadableRow);
         }
         const domain::Track &src = source();
         const bool targetAsRead = found.targetAsRead;

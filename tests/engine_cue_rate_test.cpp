@@ -567,6 +567,57 @@ void twoSyncsOfOneTrack()
     check(result.leftAloneIds.size() == 2, "nothing else is left alone: " + notesOf(result));
 }
 
+// Sync Cue Points' look at both sides before Save (setCheckTargetAsRead) meets
+// an Engine row whose rate nobody knows, beside a healthy track. Each plan
+// copies one Engine row's cues onto another, so that both sides are read from
+// this library as the look reads them; an Engine row is read the same way as
+// the source of a sync onto rekordbox or OneLibrary. As the target, the
+// summary says why in the rate's own words, never that the row is damaged. As
+// the source, the one track is left alone and the save goes on: thrown from
+// the look before Save, it failed the whole save, at every retry.
+void lookBeforeSaveAtAnUnknownRate()
+{
+    const auto engineOnto = [](const Library &lib, const std::string &from, const std::string &to) {
+        domain::SyncPlan plan;
+        plan.kind = domain::SyncPlan::Kind::AOnly;
+        plan.direction = domain::SyncPlan::Direction::ToB;
+        plan.match.trackA = asRead(lib, from);
+        plan.match.trackB = asRead(lib, to);
+        plan.cuesToApply = plan.match.trackA.cues;
+        auto change = std::make_shared<gui::SyncPlanChange>(QString(), lib.path(), plan, 1);
+        change->setCheckTargetAsRead(true);
+        return change;
+    };
+    const std::vector<Row> healthy = {{"Source", File::At48k, 48000.0, {{3, 96000.0}}},
+                                      {"Healthy", File::At48k, 48000.0, {}}};
+    {
+        std::vector<Row> rows = healthy;
+        rows.push_back({"Unknown", File::Missing, {}, {{1, 48000.0}}});
+        const Library lib = makeLibrary("look_target", rows);
+        const auto unknown = stored(lib, "Unknown");
+        const auto change = engineOnto(lib, "Source", "Unknown");
+        const auto result = save(lib, {change, engineOnto(lib, "Source", "Healthy")}, "a target at a rate nobody knows");
+        checkPad(lib, "Healthy", 3, 96000.0, "the healthy track lands beside a target at a rate nobody knows");
+        check(stored(lib, "Unknown") == unknown, "nothing of the target is written");
+        check(result.leftAloneIds == QStringList{change->id()}, "the target is the one left alone: " + notesOf(result));
+        check(notesSay(result, leftAlone("Unknown")), "the summary says why, in the rate's words: " + notesOf(result));
+        check(!notesSay(result, {"damaged"}), "and does not call the row damaged: " + notesOf(result));
+    }
+    {
+        std::vector<Row> rows = healthy;
+        rows.push_back({"Unknown", File::Missing, {}, {{1, 48000.0}}});
+        rows.push_back({"Onto", File::At48k, 48000.0, {}});
+        const Library lib = makeLibrary("look_source", rows);
+        const auto onto = stored(lib, "Onto");
+        const auto change = engineOnto(lib, "Unknown", "Onto");
+        const auto result = save(lib, {change, engineOnto(lib, "Source", "Healthy")}, "a source at a rate nobody knows");
+        checkPad(lib, "Healthy", 3, 96000.0, "the healthy track lands beside a source at a rate nobody knows");
+        check(stored(lib, "Onto") == onto, "nothing is written from a source at a rate nobody knows");
+        check(result.leftAloneIds == QStringList{change->id()}, "the track is the one left alone: " + notesOf(result));
+        check(notesSay(result, leftAlone("Unknown")), "the summary says why, in the rate's words: " + notesOf(result));
+    }
+}
+
 gui::AddCueChange *addCue(const Library &lib, const std::string &title, int pad, double ms)
 {
     return new gui::AddCueChange(QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), ms,
@@ -1233,6 +1284,7 @@ int main(int argc, char **argv)
         {"a cancel while asking", cancelWhileAsking},
         {"Sync and its undo", syncAndUndo},
         {"two syncs of one track", twoSyncsOfOneTrack},
+        {"the look before Save at a rate nobody knows", lookBeforeSaveAtAnUnknownRate},
         {"Add Cue on a scratch copy", addCuesOnAScratchCopy},
         {"Add Cue after a guess", addCueAfterTheFileCameBack},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
