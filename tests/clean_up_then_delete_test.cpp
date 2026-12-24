@@ -685,8 +685,6 @@ void keptFileNotOffered(const fs::path &scratch, bool unreadable)
     std::cout << what << " is not planned by hand either OK\n";
 }
 
-// #434: with both files there, or neither, no playing copy is at stake: the
-// group is offered and saved as before.
 // #444: the scan asks OneLibrary about the copy each group would keep on a
 // copy of the database. The stick's files stay as they were, to the byte and
 // the time, with a -wal a player left there too: it is not folded in, and no
@@ -760,6 +758,8 @@ void scanLeavesTheStickAlone(const fs::path &scratch)
     std::cout << what << " leaves it as it was, and offers the group while a backup holds it OK" << std::endl;
 }
 
+// #434: with both files there, or neither, no playing copy is at stake: the
+// group is offered and saved as before.
 void stillOffered(const fs::path &scratch, bool filesThere)
 {
     const std::string what = filesThere ? "a group with every file there" : "a group with every file missing";

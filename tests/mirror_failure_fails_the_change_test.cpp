@@ -510,6 +510,79 @@ int main()
         std::cout << "  cleanup-unlisted-survivor: the kept copy missing from the mirror leaves the group alone\n";
     }
 
+    // #444: a group held for OneLibrary's kept row leaves every file it
+    // would write as it was, compared file by file: the analysis files
+    // (.DAT, .EXT) it would merge a cue into, export.pdb, exportLibrary.db
+    // and its -wal (OneLibrary's rows and cue table), and the list of files
+    // waiting to be deleted. Leaving a change alone puts nothing back, so
+    // the question has to come before the first of these writes.
+    {
+        // The copy removed gives the kept one cues: a plan read from the
+        // stick merges each library's row's cues (mergedCuesFor()), so the
+        // kept copy has none of its own and the removed copy has some. The
+        // extra cue of cleanupPlan() reaches only an unfolded plan.
+        const fs::path root = freshCopy("seabass_cleanup_444_held_writes_nothing");
+        std::optional<Track> keptCopy;
+        std::optional<Track> removedCopy;
+        {
+            seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(seabass::pathToUtf8(root));
+            for (const Track &track :
+                 seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(root)).readAll()) {
+                if (track.filePath.empty() || !mirror.hasTrackAtPath(track.filePath)) {
+                    continue;
+                }
+                if (!keptCopy && track.cues.empty()) {
+                    keptCopy = track;
+                } else if (!removedCopy && !track.cues.empty()) {
+                    removedCopy = track;
+                }
+            }
+        }
+        assert(keptCopy && removedCopy);
+        const Track keptButUnlisted = withAPathTheMirrorDoesNotKnow(*keptCopy, "kept-444");
+        const DuplicateCleanupPlan plan = cleanupPlan(keptButUnlisted, {*removedCopy}, false);
+        assert(catalogNeedsMergedCues(plan, "rekordbox") && "the group would write cues onto the copy it keeps");
+        const auto before = snapshot(root);
+        const std::string pendingBefore = pendingDeletionBytes(root);
+        const auto held = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"),
+                                                               seabass::gui::pathToQString(root), plan, 1);
+        const SaveLoopResult result = runOne(root, held);
+
+        if (!result.error.isEmpty() || result.leftAloneIds != QStringList{held->id()}) {
+            std::cerr << "cleanup-444-held-writes-nothing: not left alone: " << result.error.toStdString() << "\n";
+        }
+        assert(result.error.isEmpty() && result.leftAloneIds == QStringList{held->id()} && "the group is left alone");
+        const auto after = snapshot(root);
+        std::vector<std::string> changed;
+        for (const auto &[file, bytes] : after) {
+            const auto was = before.find(file);
+            if (was == before.end() || was->second != bytes) {
+                changed.push_back(file);
+            }
+        }
+        for (const auto &[file, bytes] : before) {
+            if (after.count(file) == 0) {
+                changed.push_back(file);
+            }
+        }
+        for (const std::string &file : changed) {
+            std::cerr << "cleanup-444-held-writes-nothing: written: " << file << "\n";
+        }
+        const auto changedLike = [&](const std::string &suffix) {
+            return std::any_of(changed.begin(), changed.end(), [&](const std::string &file) {
+                return file.size() >= suffix.size() && file.compare(file.size() - suffix.size(), suffix.size(), suffix) == 0;
+            });
+        };
+        assert(!changedLike(".DAT") && !changedLike(".EXT") && "no analysis file is written");
+        assert(!changedLike("export.pdb") && "nor export.pdb");
+        assert(!changedLike("exportLibrary.db") && !changedLike("exportLibrary.db-wal") && "nor OneLibrary");
+        assert(changed.empty() && "nor any other file");
+        assert(pendingDeletionBytes(root) == pendingBefore && "nor the list of files waiting to be deleted");
+        std::error_code ec;
+        fs::remove_all(root.parent_path(), ec);
+        std::cout << "  cleanup-444-held-writes-nothing: the held group writes nothing, file by file\n";
+    }
+
     // #444: OneLibrary's own page, where a clean-up removes rows by id. Two
     // groups in one save, the first removing the copy the second keeps: by
     // the second, the kept copy's row is gone. That group is left alone with
@@ -640,8 +713,9 @@ int main()
     // #444: two groups in one save, and Device Library Plus does not list
     // the copy one of them keeps. That group is left alone, before any of
     // it is written, with a note in words; the other is cleaned up. The
-    // held group merges a cue onto the copy it keeps, so a check that came
-    // after that write would leave the cue behind.
+    // extra cue of the held group reaches no file: its plan is folded, so
+    // its cues are its rows' (cleanup-444-held-writes-nothing asks about the
+    // writes).
     {
         const fs::path root = freshCopy("seabass_cleanup_444_two_groups");
         const std::vector<Track> four = mirroredTracks(root, 4, true);
