@@ -388,4 +388,46 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::function<std::string(const std::string &)> &pathKeyOf,
                                BaselineGaps *gaps = nullptr);
 
+// Engine's side as a save left it, for adoptSaveChanges: the pathKeys of
+// its tracks, and its playlists and folders by path with their members in
+// order.
+struct EngineAfterSave
+{
+    struct Node
+    {
+        bool folder = false;
+        int count = 1;  // more than one node at the path: which is meant is not known
+        std::vector<std::string> members;
+    };
+    std::set<std::string> tracks;
+    std::map<std::string, Node> playlists;
+};
+
+struct AdoptedChanges
+{
+    int taken = 0;                  // items the record now has as the save left them
+    std::vector<std::string> left;  // item keys the save changed that the record keeps as it had them
+};
+
+// Takes the changes one save of Seabass's own made to the rekordbox side
+// into the record, item by item (#457): without them the next sync takes a
+// playlist Seabass deleted for one rekordbox deleted, and undoes what the
+// player did with it since.
+//
+// `before` and `after` are baselineFrom over export.pdb right before and
+// right after the save: what differs between them is the save's, and only
+// that is taken. What rekordbox changed earlier is in both, so the record
+// keeps its older value of it and the next sync still offers it, in the
+// same playlist too: its path, each member and the order are items of their
+// own. An item is taken only where Engine has it the same way after the
+// save, at the path the record has it at; one that reached rekordbox alone
+// is still to be synced, and goes into `left`.
+//
+// Tracks: presence, and the row's id and analysis file. Their ratings,
+// comments and cues are recordSeabassWrites'; a row that comes new is taken
+// as `after` has it, so the caller fills in its cues first. The sequence is
+// the caller's.
+AdoptedChanges adoptSaveChanges(RekordboxBaseline &record, const RekordboxBaseline &before,
+                                const RekordboxBaseline &after, const EngineAfterSave &engine);
+
 }  // namespace seabass::domain

@@ -3617,6 +3617,12 @@ target_link_libraries(rekordbox_baseline_test PRIVATE seabass_core_testing)
 target_include_directories(rekordbox_baseline_test PRIVATE src)
 add_test(NAME rekordbox_baseline_test COMMAND rekordbox_baseline_test)
 
+# #457: what a save of Seabass's own takes into the record.
+add_executable(adopt_save_changes_test tests/adopt_save_changes_test.cpp)
+target_link_libraries(adopt_save_changes_test PRIVATE seabass_core_testing)
+target_include_directories(adopt_save_changes_test PRIVATE src)
+add_test(NAME adopt_save_changes_test COMMAND adopt_save_changes_test)
+
 # The baseline's file on the stick: gzip around BackupManifest-style TSV
 # with a #sha256 line. Round trip of every field, and every way the file
 # can be wrong refused with an error naming it.

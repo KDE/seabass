@@ -785,4 +785,325 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
     return next;
 }
 
+namespace
+{
+
+// A node's own title: its path below its parent's. Not cut at the last
+// "/", since a title may hold one (#327).
+std::string titleOf(const RekordboxBaseline &tree, const BaselinePlaylist &playlist)
+{
+    const BaselinePlaylist *parent = playlist.parentId ? tree.findPlaylist(playlist.parentId) : nullptr;
+    if (!parent || playlist.path.rfind(parent->path + "/", 0) != 0) {  // path-ok: below its own parent, by id
+        return playlist.path;
+    }
+    return playlist.path.substr(parent->path.size() + 1);
+}
+
+bool isBelow(const RekordboxBaseline &tree, const BaselinePlaylist &playlist, std::uint32_t folderId)
+{
+    std::set<std::uint32_t> seen;
+    for (std::uint32_t at = playlist.parentId; at != 0 && seen.insert(at).second;) {
+        if (at == folderId) {
+            return true;
+        }
+        const BaselinePlaylist *parent = tree.findPlaylist(at);
+        at = parent ? parent->parentId : 0;
+    }
+    return false;
+}
+
+std::vector<std::string> onlyThose(const std::vector<std::string> &keys, const std::set<std::string> &wanted)
+{
+    std::vector<std::string> out;
+    for (const auto &key : firstOccurrences(keys)) {
+        if (wanted.contains(key)) {
+            out.push_back(key);
+        }
+    }
+    return out;
+}
+
+class SaveAdoption
+{
+public:
+    SaveAdoption(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
+                 const EngineAfterSave &engine)
+        : m_record(record)
+        , m_before(before)
+        , m_after(after)
+        , m_engine(engine)
+    {
+    }
+
+    AdoptedChanges run()
+    {
+        newTracks();
+        playlistsMadeOrRenamed();
+        playlistsGone();
+        for (const auto &playlist : m_after.playlists) {
+            if (!playlist.folder) {
+                members(playlist);
+            }
+        }
+        tracksGone();
+        return std::move(m_result);
+    }
+
+private:
+    void note(bool taken, const std::string &key)
+    {
+        if (taken) {
+            ++m_result.taken;
+        } else {
+            m_result.left.push_back(key);
+        }
+    }
+
+    BaselinePlaylist *recorded(std::uint32_t id)
+    {
+        const auto it = std::find_if(m_record.playlists.begin(), m_record.playlists.end(),
+                                     [&](const BaselinePlaylist &p) { return p.id == id; });
+        return it == m_record.playlists.end() ? nullptr : &*it;
+    }
+
+    // Engine's one node at `path`; nullptr for none, or for several.
+    const EngineAfterSave::Node *engineAt(const std::string &path) const
+    {
+        const auto it = m_engine.playlists.find(path);
+        return it == m_engine.playlists.end() || it->second.count != 1 ? nullptr : &it->second;
+    }
+
+    bool engineHasItAs(const std::string &path, bool folder) const
+    {
+        const auto *node = engineAt(path);
+        // An empty folder reads as an empty playlist in Engine (#360).
+        return node && (node->folder == folder || (folder && node->members.empty()));
+    }
+
+    void newTracks()
+    {
+        std::vector<const BaselineTrack *> made;  // added at the end: each add has the index built again
+        for (const auto &row : m_after.tracks) {
+            const BaselineTrack *was = m_before.findTrack(row.pathKey);
+            if (!was) {
+                if (m_record.findTrack(row.pathKey)) {
+                    continue;
+                }
+                const bool there = m_engine.tracks.contains(row.pathKey);
+                if (there) {
+                    made.push_back(&row);
+                }
+                note(there, trackItemKey(row.pathKey));
+                continue;
+            }
+            for (const std::size_t i : m_record.trackRowsOf(row.pathKey)) {
+                BaselineTrack &mine = m_record.tracks[i];
+                if (row.pdbId != was->pdbId && mine.pdbId == was->pdbId) {
+                    mine.pdbId = row.pdbId;
+                }
+                if (row.analysisFile != was->analysisFile && mine.analysisFile == was->analysisFile) {
+                    mine.analysisFile = row.analysisFile;
+                }
+            }
+        }
+        for (const BaselineTrack *row : made) {
+            m_record.tracks.push_back(*row);
+        }
+        m_record.trackIndex.invalidate();
+    }
+
+    void tracksGone()
+    {
+        std::set<std::string> done;
+        for (const auto &row : m_before.tracks) {
+            if (m_after.findTrack(row.pathKey) || !m_record.findTrack(row.pathKey) || !done.insert(row.pathKey).second) {
+                continue;
+            }
+            const bool gone = !m_engine.tracks.contains(row.pathKey);
+            if (gone) {
+                std::erase_if(m_record.tracks, [&](const BaselineTrack &t) { return t.pathKey == row.pathKey; });
+                m_record.trackIndex.invalidate();
+            }
+            note(gone, trackItemKey(row.pathKey));
+        }
+    }
+
+    // Where the record puts a node with this parent and title.
+    std::optional<std::string> recordPath(std::uint32_t parentId, const std::string &title)
+    {
+        if (parentId == 0) {
+            return title;
+        }
+        const BaselinePlaylist *parent = recorded(parentId);
+        return parent ? std::optional<std::string>(parent->path + "/" + title) : std::nullopt;
+    }
+
+    void playlistsMadeOrRenamed()
+    {
+        // Folders before what is in them.
+        std::vector<std::pair<std::size_t, const BaselinePlaylist *>> order;
+        for (const auto &playlist : m_after.playlists) {
+            std::size_t depth = 0;
+            std::set<std::uint32_t> seen;
+            for (const BaselinePlaylist *at = &playlist; at && at->parentId != 0 && seen.insert(at->id).second;) {
+                at = m_after.findPlaylist(at->parentId);
+                ++depth;
+            }
+            order.emplace_back(depth, &playlist);
+        }
+        std::stable_sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (const auto &[depth, playlist] : order) {
+            const BaselinePlaylist *was = m_before.findPlaylist(playlist->id);
+            const std::string key = playlistItemKey(playlist->id);
+            const std::string title = titleOf(m_after, *playlist);
+            if (!was) {
+                const auto path = recordPath(playlist->parentId, title);
+                // An id the record has is an item rekordbox deleted, still
+                // to be synced.
+                const bool take = path && !recorded(playlist->id) && engineHasItAs(*path, playlist->folder);
+                if (take) {
+                    BaselinePlaylist made;
+                    made.id = playlist->id;
+                    made.parentId = playlist->parentId;
+                    made.folder = playlist->folder;
+                    made.path = *path;
+                    m_record.playlists.push_back(std::move(made));
+                }
+                note(take, key);
+                continue;
+            }
+            const std::string oldTitle = titleOf(m_before, *was);
+            if (oldTitle == title && was->parentId == playlist->parentId && was->folder == playlist->folder) {
+                continue;  // at most moved along with a folder
+            }
+            BaselinePlaylist *mine = recorded(playlist->id);
+            const auto path = recordPath(playlist->parentId, title);
+            const bool asBefore = mine && mine->folder == was->folder && playlist->folder == was->folder
+                && mine->parentId == was->parentId && titleOf(m_record, *mine) == oldTitle;
+            // Engine's old node still there and not another playlist's now:
+            // the rename did not reach Engine, or the id is another item's.
+            const bool oldGone = mine && (!m_engine.playlists.contains(mine->path) || m_after.findPlaylistByPath(mine->path));
+            const bool take = asBefore && path && oldGone && engineHasItAs(*path, playlist->folder);
+            if (take) {
+                const std::string from = mine->path + "/";
+                mine->path = *path;
+                mine->parentId = playlist->parentId;
+                for (auto &inside : m_record.playlists) {
+                    if (inside.path.rfind(from, 0) == 0 && isBelow(m_record, inside, playlist->id)) {
+                        inside.path = *path + "/" + inside.path.substr(from.size());
+                    }
+                }
+            }
+            note(take, key);
+        }
+    }
+
+    void playlistsGone()
+    {
+        for (const auto &was : m_before.playlists) {
+            const BaselinePlaylist *mine = m_after.findPlaylist(was.id) ? nullptr : recorded(was.id);
+            if (!mine) {
+                continue;
+            }
+            // Another playlist of the save's may have the path now.
+            const bool gone = !m_engine.playlists.contains(mine->path) || m_after.findPlaylistByPath(mine->path);
+            if (gone) {
+                std::erase_if(m_record.playlists, [&](const BaselinePlaylist &p) { return p.id == was.id; });
+            }
+            note(gone, playlistItemKey(was.id));
+        }
+    }
+
+    void members(const BaselinePlaylist &playlist)
+    {
+        const BaselinePlaylist *was = m_before.findPlaylist(playlist.id);
+        if (was && was->members == playlist.members) {
+            return;
+        }
+        BaselinePlaylist *mine = recorded(playlist.id);
+        if (!mine || mine->folder) {
+            return;  // its own item said so
+        }
+        const std::vector<std::string> now = firstOccurrences(playlist.members);
+        const std::set<std::string> nowSet(now.begin(), now.end());
+        const std::set<std::string> wasSet =
+            was ? std::set<std::string>(was->members.begin(), was->members.end()) : std::set<std::string>();
+        const auto *node = engineAt(mine->path);
+        const std::vector<std::string> theirs = node ? node->members : std::vector<std::string>();
+        const std::set<std::string> theirSet(theirs.begin(), theirs.end());
+
+        for (const auto &key : wasSet) {
+            if (nowSet.contains(key) || std::find(mine->members.begin(), mine->members.end(), key) == mine->members.end()) {
+                continue;
+            }
+            const bool gone = node && !theirSet.contains(key);
+            if (gone) {
+                std::erase(mine->members, key);
+            }
+            note(gone, memberItemKey(playlist.id, key));
+        }
+
+        // The order of those there before and after: taken where the record
+        // had it as it was before the save and Engine has it as it is now.
+        if (was) {
+            std::set<std::string> shared;
+            for (const auto &key : mine->members) {
+                if (nowSet.contains(key) && wasSet.contains(key)) {
+                    shared.insert(key);
+                }
+            }
+            const std::vector<std::string> wanted = onlyThose(now, shared);
+            const std::vector<std::string> old = onlyThose(was->members, shared);
+            if (wanted != old) {
+                const bool take = onlyThose(mine->members, shared) == old && onlyThose(theirs, shared) == wanted;
+                if (take) {
+                    std::set<std::string> seen;
+                    std::size_t at = 0;
+                    for (auto &key : mine->members) {
+                        if (shared.contains(key) && seen.insert(key).second) {
+                            key = wanted[at++];
+                        }
+                    }
+                }
+                note(take, orderItemKey(playlist.id));
+            }
+        }
+
+        // Each new one after the nearest one before it that the record has.
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            const std::string &key = now[i];
+            if (wasSet.contains(key) || std::find(mine->members.begin(), mine->members.end(), key) != mine->members.end()) {
+                continue;
+            }
+            const bool take = theirSet.contains(key) && m_record.findTrack(key);
+            if (take) {
+                auto at = mine->members.begin();
+                for (std::size_t j = i; j-- > 0;) {
+                    const auto found = std::find(mine->members.begin(), mine->members.end(), now[j]);
+                    if (found != mine->members.end()) {
+                        at = found + 1;
+                        break;
+                    }
+                }
+                mine->members.insert(at, key);
+            }
+            note(take, memberItemKey(playlist.id, key));
+        }
+    }
+
+    RekordboxBaseline &m_record;
+    const RekordboxBaseline &m_before;
+    const RekordboxBaseline &m_after;
+    const EngineAfterSave &m_engine;
+    AdoptedChanges m_result;
+};
+
+}  // namespace
+
+AdoptedChanges adoptSaveChanges(RekordboxBaseline &record, const RekordboxBaseline &before,
+                                const RekordboxBaseline &after, const EngineAfterSave &engine)
+{
+    return SaveAdoption(record, before, after, engine).run();
+}
+
 }  // namespace seabass::domain
