@@ -423,9 +423,31 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
                                                                              : nullptr);
     });
 
-    if (m_checkTargetAsRead) {
-        // Read in beforeSave(); a change saved without it (none today)
-        // finds nothing as read and writes nothing.
+    // Two looks at both sides, for setCheckTargetAsRead(). The first was
+    // taken in beforeSave(), before anything of the save was written: what
+    // it found says what changed on the stick since the read, in its own
+    // words (a damaged Engine row, a track changed since it was chosen).
+    // The second is taken here, just before the write, for a change that
+    // does not setLeftAloneAsChosen(): it finds what an earlier change of
+    // this same save wrote onto either side. A sync and a cue offset repair
+    // of one track, each read before the other wrote, would otherwise put
+    // the cues the first read back over what the first wrote, and say
+    // nothing (the first look, taken before either wrote, finds both as
+    // read). A change of Sync after Rekordbox Export, which does set
+    // setLeftAloneAsChosen(), takes only the first look. That page stages
+    // two cue writes of one track in one save on purpose: the track's
+    // other cue write, then the person's answer to a conflict over its
+    // cues, under an id of its own (":answer:", cueChanges in
+    // RekordboxExportSyncController::stageSelected()), last, so that the
+    // complete set it chose is written over the first. A second look here
+    // would take the page's own first write for a change on the stick and
+    // leave the person's answer alone (stale_cues_after_return_exportanswer).
+    const bool looksAgainBeforeWrite = m_checkTargetAsRead && !m_leftAloneAsChosen;
+    if (m_checkTargetAsRead && (m_asReadAtStart || m_leftAloneAsChosen)) {
+        // Read in beforeSave(); a change of Sync after Rekordbox Export
+        // saved without it (none today) finds nothing as read and writes
+        // nothing. Any other has the second look below, which reads both
+        // sides itself.
         const AsRead found = m_asReadAtStart.value_or(AsRead{});
         // A damaged Engine row is the save's own case, said as one: not as
         // a track that changed since it was chosen.
@@ -448,6 +470,25 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
                 m_leftAloneSinceChosen = true;
                 return ChangeOutcome::leaveAlone();
             }
+            noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
+            return ChangeOutcome::skip();
+        }
+    }
+    if (looksAgainBeforeWrite) {
+        // Through the save's writers where it has them (the scratch copy
+        // included), so it sees what the save has written so far; else on
+        // a connection of its own, closed again (askEngine()).
+        const domain::Track &src = source();
+        const std::string sourcePath = (src.format == "engine" ? m_enginePath : m_rekordboxPath).toStdString();
+        const auto targetNow = cuesNow(ctx, tgt, catalogPath, true);
+        const auto sourceNow = cuesNow(ctx, src, sourcePath);
+        const bool targetAsRead = targetNow && sameCuesAsReadFor(tgt, *targetNow);
+        const std::optional<std::vector<domain::CuePoint>> copied = sourceCuesCopied();
+        const bool sourceAsRead =
+            sourceNow && (copied ? stillHolds(src, *copied, *sourceNow) : sameCuesAsReadFor(src, *sourceNow));
+        if (!targetAsRead || !sourceAsRead) {
+            const bool unreadable = !targetNow || !sourceNow;
+            const std::string &side = (!targetNow || !targetAsRead) ? targetFormat : src.format;
             noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
             return ChangeOutcome::skip();
         }

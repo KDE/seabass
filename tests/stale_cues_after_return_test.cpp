@@ -69,9 +69,11 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1127,6 +1129,107 @@ void exportSyncCase(const fs::path &fixture)
     }
 }
 
+// A conflict over a track's cues answered on Sync after Rekordbox Export:
+// the page stages the track's other cue write and, after it in the same
+// save, the person's answer, both onto the one Engine row and both read
+// before either wrote (RekordboxExportSyncController::stageSelected(),
+// cueChanges). The fixture has no record for a conflict to come from, so
+// the pair is made here as stageSelected() makes it: a SyncPlanChange
+// each, setCheckTargetAsRead() and setLeftAloneAsChosen(), the other write
+// owned by the page and the answer under an id of its own. The first
+// writes a hot cue the row did not have; the answer writes the complete
+// set it chose, that pad elsewhere. The answer is what ends up on the
+// stick and nothing is left alone: the first write is the page's own, not
+// a change on the stick since the person chose (#424).
+void exportAnswerCase()
+{
+    const std::string caseName = "exportanswer";
+    const Stick stick = freshStick("export_answer");
+    const auto rekordbox = rekordboxRow(stick);
+    std::optional<Track> engine;
+    {
+        // As the page reads it: on rekordbox's timeline.
+        infrastructure::engine::LibdjinteropEngineReader reader(pathToUtf8(stick.root / "Engine Library"));
+        reader.setCorrectMp3CueTiming(true);
+        for (auto &row : reader.readAll()) {
+            if (pathFromUtf8(row.filePath).filename() == pathFromUtf8(File)) {
+                engine = row;
+            }
+        }
+    }
+    if (!rekordbox || !engine || rekordbox->cues.empty()) {
+        fail(caseName, "the fixture's rekordbox and Engine rows of the track");
+        return;
+    }
+    const int pad = freePad(engine->cues);
+    const double durationMs = engine->durationSeconds * 1000.0;
+    const double answerMs = clearPosition(engine->cues, durationMs);
+    const double otherMs = answerMs > durationMs / 2.0 ? answerMs - 5000.0 : answerMs + 5000.0;
+    if (pad == 0 || hasPad(rekordbox->cues, pad)) {
+        fail(caseName, "the track has no pad free on both sides");
+        return;
+    }
+    const auto planOf = [&](double ms) {
+        domain::SyncPlan plan;
+        plan.kind = domain::SyncPlan::Kind::Conflict;
+        plan.match.trackA = *rekordbox;
+        plan.match.trackB = *engine;
+        plan.direction = domain::SyncPlan::Direction::ToB;
+        plan.cuesToApply = rekordbox->cues;
+        plan.cuesToApply.push_back(hot(pad, ms));
+        return plan;
+    };
+    const auto changeOf = [&](double ms) {
+        auto change = std::make_unique<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), planOf(ms), 2);
+        change->setCheckTargetAsRead(true);
+        change->setLeftAloneAsChosen(true);
+        return change;
+    };
+    const std::shared_ptr<PendingChange> other = ownedByRekordboxExportSync(changeOf(otherMs));
+    // The page's own id for it: "<owner>:answer:<the change's id>".
+    struct Answer : OwnedChange
+    {
+        using OwnedChange::OwnedChange;
+        QString id() const override
+        {
+            return rekordboxExportSyncOwner() + QStringLiteral(":answer:") + inner().id();
+        }
+    };
+    const std::shared_ptr<PendingChange> answer = std::make_shared<Answer>(rekordboxExportSyncOwner(), changeOf(answerMs));
+    if (other->id() == answer->id()) {
+        fail(caseName, "the answer has an id of its own");
+    }
+    const SaveLoopResult result = save(stick, {other, answer});
+    std::optional<Track> after;
+    {
+        infrastructure::engine::LibdjinteropEngineReader reader(pathToUtf8(stick.root / "Engine Library"));
+        reader.setCorrectMp3CueTiming(true);
+        for (auto &row : reader.readAll()) {
+            if (row.sourceId == engine->sourceId) {
+                after = row;
+            }
+        }
+    }
+    if (!result.error.isEmpty() || !after) {
+        fail(caseName, "the save failed or the Engine row is gone: " + result.error.toStdString());
+        return;
+    }
+    std::cout << "case " << caseName << ": after save " << describe(after->cues) << ", notes \""
+              << result.notes.join(QLatin1Char(' ')).toStdString() << "\"\n";
+    if (!result.leftAloneIds.isEmpty() || !result.skippedIds.isEmpty()) {
+        fail(caseName, "the page's own first write made its answer look changed: left alone "
+                           + result.leftAloneIds.join(QLatin1Char(' ')).toStdString() + ", skipped "
+                           + result.skippedIds.join(QLatin1Char(' ')).toStdString());
+    }
+    const auto onPad = std::find_if(after->cues.begin(), after->cues.end(), [&](const CuePoint &cue) {
+        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
+    });
+    if (onPad == after->cues.end() || std::abs(onPad->positionMs - answerMs) > 1.0) {
+        fail(caseName, "pad " + std::to_string(pad) + " is not where the answer put it ("
+                           + std::to_string(static_cast<long long>(answerMs)) + " ms)");
+    }
+}
+
 // Nobody touches the stick between staging and saving: every cue change the
 // fixture proposes, onto Engine and back to rekordbox, is written and none is
 // left alone. A false "changed" would come from the save reading a row other
@@ -1303,7 +1406,7 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|untouched|exportsync|exportall|timing [fixture]\n";
+        std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|untouched|exportanswer|exportsync|exportall|timing [fixture]\n";
         return 2;
     }
     const std::string which = argv[1];
@@ -1337,6 +1440,8 @@ int main(int argc, char **argv)
         copiesCase(false);
         cleanupCase(false);
         consistencyCase(false);
+    } else if (which == "exportanswer") {
+        exportAnswerCase();
     } else if (which == "exportsync" && argc >= 3) {
         exportSyncCase(pathFromUtf8(argv[2]));
     } else if (which == "exportall" && argc >= 3) {
