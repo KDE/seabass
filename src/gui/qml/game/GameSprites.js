@@ -776,8 +776,17 @@ const angler = anglerFrames.map(f => toRects(f, anglerColours))
 const squid = squidFrames.map(f => toRects(f, squidColours))
 const nautilus = nautilusFrames.map(f => toRects(f, nautilusColours))
 const nautilusShell = toRects(nautilusShellGrid, nautilusColours)
-const kraken = toRects(krakenGrid().map(r => r.join("")), krakenColours)
-const krakenFlash = toRects(krakenGrid().map(r => r.join("")), krakenFlashColours)
+// The hi-bit bosses: the old grids doubled, lit on top and shaded below, with
+// a few half-unit details on top (glints, rivets, teeth). Same footprints as
+// before, so the hit boxes do not move. Flashes are flat white.
+const bossRows = g => g.map(r => r.join(""))
+const krakenRows = bossRows(krakenGrid())
+const kraken = hiUpscale(krakenRows, krakenColours, ["d", "m", "l"], "#e0b8f0", "#2a1040").concat([
+    // Glints in the eyes, a lit crown, suckers on the beak.
+    [18.5, 24, 1, 1, "#ffffff"], [37.5, 24, 1, 1, "#ffffff"],
+    [20, 12, 6, 1, "#c890e0"], [30, 10, 5, 1, "#c890e0"],
+    [25, 33, 1, 1, "#f08090"], [29, 35, 1, 1, "#f08090"]])
+const krakenFlash = hiUpscale(krakenRows, krakenFlashColours, [], "#ffffff", "#ffffff")
 
 // The U-boat, 72 x 32, facing left: a long grey hull, a conning tower with a
 // periscope and a hatch on top (the weak spot), a propeller at the back. No
@@ -832,17 +841,34 @@ function uboatGrid() {
     outline(px, "k")
     return px
 }
+function uboatRows() { return bossRows(uboatGrid()) }
 const uboatColours = { l: "#8d9ba8", m: "#66758a", d: "#445066", h: "#e0b030", w: "#bfe9f7", k: "#10161e" }
 const orcaColours = { d: "#14161c", m: "#262a36", w: "#f4f6f8", k: "#05060a" }
 const shipColours = { d: "#2c3d38", m: "#46605a", l: "#6a8a80", s: "#1e2a27", w: "#b8d0c8", p: "#8fa8a0",
                       g: "#f0e060", k: "#0a1210" }
 const whiteAll = { d: "#ffffff", m: "#ffffff", l: "#ffffff", s: "#e8e8e8", w: "#ffffff", p: "#ffffff", g: "#ffffff", k: "#ffffff" }
-const orca = toRects(orcaGrid().map(r => r.join("")), orcaColours)
-const orcaFlash = toRects(orcaGrid().map(r => r.join("")), whiteAll)
-const ship = toRects(shipGrid().map(r => r.join("")), shipColours)
-const uboat = toRects(uboatGrid().map(r => r.join("")), uboatColours)
-const uboatFlash = toRects(uboatGrid().map(r => r.join("")), whiteAll)
-const shipFlash = toRects(shipGrid().map(r => r.join("")), whiteAll)
+const orcaRows = bossRows(orcaGrid())
+const orca = hiUpscale(orcaRows, orcaColours, ["d", "m", "w"], "#6a7488", "#7c8a9c").concat([
+    // A glint in the eye, a pale sheen along the back, a row of teeth.
+    [15, 10, 1, 1, "#ffffff"],
+    [18, 7, 14, 0.5, "#4a5468"], [34, 5, 4, 0.5, "#4a5468"],
+    [4, 19, 0.5, 1, "#ffffff"], [6, 19, 0.5, 1, "#ffffff"], [8, 19, 0.5, 1, "#ffffff"], [10, 19, 0.5, 1, "#ffffff"]])
+const orcaFlash = hiUpscale(orcaRows, whiteAll, [], "#ffffff", "#ffffff")
+const shipRows = bossRows(shipGrid())
+const ship = hiUpscale(shipRows, shipColours, ["l", "m", "d", "w", "p"], "#a8c4bc", "#101c19").concat([
+    // Planks, and a warm glow round each porthole.
+    [4, 34.5, 56, 0.5, "#1e2a27"], [6, 37, 52, 0.5, "#1e2a27"],
+    [13.5, 31.5, 3, 0.5, "#fff8b0"], [25.5, 31.5, 3, 0.5, "#fff8b0"],
+    [37.5, 31.5, 3, 0.5, "#fff8b0"], [49.5, 31.5, 3, 0.5, "#fff8b0"],
+    [21.5, 8, 1, 17, "#46605a"], [41.5, 8, 1, 17, "#46605a"]])
+const uboat = hiUpscale(uboatRows(), uboatColours, ["l", "m", "d"], "#d0dbe4", "#202a3a").concat([
+    // Rivets along the hull, lit portholes in the tower, a glint on the hatch.
+    [8, 19, 0.5, 0.5, "#c0ccd8"], [14, 19, 0.5, 0.5, "#c0ccd8"], [20, 19, 0.5, 0.5, "#c0ccd8"],
+    [26, 19, 0.5, 0.5, "#c0ccd8"], [46, 19, 0.5, 0.5, "#c0ccd8"], [52, 19, 0.5, 0.5, "#c0ccd8"],
+    [58, 19, 0.5, 0.5, "#c0ccd8"], [62, 19, 0.5, 0.5, "#c0ccd8"],
+    [41, 6, 3, 0.5, "#fff0a0"]])
+const uboatFlash = hiUpscale(uboatRows(), whiteAll, [], "#ffffff", "#ffffff")
+const shipFlash = hiUpscale(shipRows, whiteAll, [], "#ffffff", "#ffffff")
 const harpoonShot = hiHarpoonShot()
 
 // The boat of a long operation, crossing the surface: 24 wide, hull below
