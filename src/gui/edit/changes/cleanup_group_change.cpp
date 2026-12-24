@@ -568,6 +568,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     const KeptCopyFile kept = keptCopyFile(plan);
     m_keptFileHeld = kept != KeptCopyFile::Fine;
     m_keptRowHeld = false;
+    m_keptFilesDamaged = false;
     if (m_keptFileHeld) {
         const QString title = QString::fromStdString(
             plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title);
@@ -737,6 +738,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             noteDamagedCueFiles(ctx, plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title,
                                 catalogFormat, rowId, "cleanup",
                                 QStringLiteral("Its group was left as it was, so none of its copies was removed."));
+            m_keptFilesDamaged = true;
             return ChangeOutcome::leaveAlone();
         }
     }

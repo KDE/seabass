@@ -6687,7 +6687,7 @@ endif()
     target_compile_definitions(damage_wording_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(damage_wording_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
     foreach(_case copy-cues-onelibrary copy-cues-onelibrary-ext-gone copy-cues-engine-row-gone restore-metadata-onelibrary repair-onelibrary
-        cleanup-onelibrary)
+        cleanup-onelibrary cleanup-onelibrary-damaged-at-scan)
         add_test(NAME damage_wording_${_case} COMMAND damage_wording_test ${_case})
     endforeach()
 

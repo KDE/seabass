@@ -21,6 +21,8 @@
 //   repair-onelibrary             a consistency repair onto that row
 //   cleanup-onelibrary            Clean Up whose kept copy's OneLibrary row,
 //                                 which gets the merged cues, has that .DAT
+//   cleanup-onelibrary-damaged-at-scan  the same, the .DAT damaged already
+//                                 when the page read the row
 //
 // One ctest per case: the case is the first argument.
 
@@ -241,6 +243,17 @@ void damage(const Scene &s, bool extGone)
     }
 }
 
+// The .DAT and the .EXT cut after their first 20 bytes: shorter than their
+// header says, as a pulled stick leaves them.
+void truncateAnalysisFiles(const Scene &s)
+{
+    for (const auto &path : {s.dat, s.ext}) {
+        const std::string bytes = readAll(path);
+        std::ofstream cut(path, std::ios::binary | std::ios::trunc);
+        cut.write(bytes.data(), std::min<std::size_t>(20, bytes.size()));
+    }
+}
+
 // The change was left alone and said once, as damaged, on `library`, with
 // `alsoLeft`; nothing says it changed, is gone or could not be read again;
 // its analysis files are as damaged as they were.
@@ -248,6 +261,7 @@ void saidDamaged(const std::string &name, const Scene &s, const SaveLoopResult &
                  const QString &library, const QString &alsoLeft)
 {
     const std::string extBefore = fs::exists(s.ext) ? readAll(s.ext) : "gone";
+    const std::string datBefore = readAll(s.dat);
     const QString notes = result.notes.join(QLatin1Char(' '));
     std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
     check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
@@ -265,7 +279,7 @@ void saidDamaged(const std::string &name, const Scene &s, const SaveLoopResult &
     check(!notes.contains(QStringLiteral("changed on the stick")), name + ": nothing says it changed");
     check(!notes.contains(QStringLiteral("not on the stick any more")), name + ": nothing says the file is gone");
     check(!notes.contains(QStringLiteral("could not be read again")), name + ": nothing says it could not be read");
-    check(fs::file_size(s.dat) == 0 && (fs::exists(s.ext) ? readAll(s.ext) : "gone") == extBefore,
+    check(readAll(s.dat) == datBefore && (fs::exists(s.ext) ? readAll(s.ext) : "gone") == extBefore,
           name + ": the analysis files are as the stick left them");
 }
 
@@ -411,12 +425,27 @@ void repairOneLibrary()
                 QStringLiteral("Its repair was left alone, the broken rows with it."));
 }
 
-void cleanupOneLibrary()
+// atScan: the file was damaged already when the page read the row, so its
+// cues read back as staged and only the look at Save finds the damage.
+void cleanupOneLibrary(const std::string &name, bool atScan)
 {
-    const std::string name = "cleanup-onelibrary";
-    const std::optional<Scene> s = scene(name);
+    std::optional<Scene> s = scene(name);
     if (!s) {
         return;
+    }
+    if (atScan) {
+        // Both files cut short, as a pulled stick leaves them with bytes in
+        // them: the reader marks the row damaged and finds no cues in
+        // either (an empty .DAT it takes for no file and marks nothing).
+        // The row's cues are then as the Save reads them, none, and only
+        // the look at the files finds the damage.
+        truncateAnalysisFiles(*s);
+        std::optional<Track> asRead = testing::oneLibraryRowWithCues(s->stick.str(), s->row.sourceId);
+        if (!asRead || !asRead->cuesDamaged) {
+            return check(false, name + ": the page reads the row as damaged");
+        }
+        asRead->format = "onelibrary";
+        s->row = *asRead;
     }
     std::optional<Track> doomed = deviceLibraryCopyOf(s->stick, s->device);
     if (!doomed) {
@@ -429,6 +458,7 @@ void cleanupOneLibrary()
         r.sourceId = row.sourceId;
         r.cues = row.cues;
         r.analysisFile = row.analysisFile;
+        r.cuesDamaged = row.cuesDamaged;
         r.annotation = domain::TrackAnnotation{row.rating, row.comment};
         return r;
     };
@@ -450,9 +480,14 @@ void cleanupOneLibrary()
     plan.mergedCuesForSurvivor.push_back(memory(7000.0));
     check(domain::catalogNeedsMergedCues(plan, "onelibrary"), name + ": OneLibrary gets the merged cues");
     const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), s->stick.pioneerQ(), plan, 2);
-    damage(*s, false);
+    if (!atScan) {
+        damage(*s, false);
+    }
     saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
                 QStringLiteral("Its group was left as it was, so none of its copies was removed."));
+    // The note says why, so the summary points at it and gives no second
+    // reason of its own.
+    check(change->notesWhyLeftAlone(), name + ": the summary points at the note");
 }
 
 }  // namespace
@@ -476,7 +511,9 @@ int main(int argc, char **argv)
     } else if (which == "repair-onelibrary") {
         repairOneLibrary();
     } else if (which == "cleanup-onelibrary") {
-        cleanupOneLibrary();
+        cleanupOneLibrary(which, false);
+    } else if (which == "cleanup-onelibrary-damaged-at-scan") {
+        cleanupOneLibrary(which, true);
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

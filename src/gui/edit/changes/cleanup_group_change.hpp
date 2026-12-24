@@ -78,11 +78,12 @@ public:
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
-    // Either reason holds the whole group: the kept copy's file (#434), or a
-    // copy that changed on the stick since it was chosen (#424).
+    // Any of these holds the whole group: the kept copy's file (#434), its
+    // OneLibrary row (#444), its analysis file damaged at Save, or a copy
+    // that changed on the stick since it was chosen (#424).
     bool notesWhyLeftAlone() const override
     {
-        return m_keptFileHeld || m_keptRowHeld || !m_changedSinceStaged.empty();
+        return m_keptFileHeld || m_keptRowHeld || m_keptFilesDamaged || !m_changedSinceStaged.empty();
     }
     // The libraries the scan could not read, by format: an unfolded group
     // left alone names them, not OneLibrary by default.
@@ -97,6 +98,9 @@ private:
     // The last apply() left the group alone for OneLibrary's row of the
     // kept copy, and said why (#444).
     bool m_keptRowHeld = false;
+    // The last apply() left the group alone for the kept copy's analysis
+    // file, damaged at Save though its cues read as staged, and said why.
+    bool m_keptFilesDamaged = false;
     // The copies beforeSave() found changed on the stick since staging, or
     // could not read again (#424), with what it found.
     std::vector<RowSinceStaged> m_changedSinceStaged;
