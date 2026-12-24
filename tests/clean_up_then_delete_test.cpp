@@ -52,6 +52,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
+#include "leaves_alone_change.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
@@ -1236,6 +1237,64 @@ void keptFileGoneBeforeSave(const fs::path &scratch, bool byHand)
     std::cout << what << " is left alone and the save says so OK\n";
 }
 
+// #425: a group changes on the stick after it was staged, and the save leaves
+// it alone. Read again it is listed with what the stick holds now, marked and
+// not ticked, and Select All leaves it out until it is ticked on its own.
+void changedGroupMarked(const fs::path &scratch)
+{
+    const std::string what = "a group changed on the stick since it was chosen";
+    const fs::path stick = fs::canonical(scratch) / "STICK-marked";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    auto *model = controller.plansModel();
+    if (model->plans().size() != 1 || model->changedSinceChosen(0)) {
+        fail(what + ": expected one group, not marked: " + controller.errorMessage().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    if (!seabass::tests::leaveAllStagedAlone(*session)) {
+        fail(what + ": nothing was staged, or the stand-in was refused");
+    }
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty() || model->plans().size() != 1) {
+        fail(what + ": not listed again after the save: " + controller.errorMessage().toStdString()
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    if (!model->changedSinceChosen(0) || model->included(0) || controller.changedSinceChosenCount() != 1) {
+        fail(what + ": " + (model->changedSinceChosen(0) ? "marked" : "not marked") + ", "
+             + (model->included(0) ? "ticked" : "not ticked"));
+    }
+    controller.setAllIncluded(true);
+    if (model->included(0)) {
+        fail(what + ": Select All ticked it");
+    }
+    controller.setIncluded(0, true);
+    if (!model->included(0) || model->changedSinceChosen(0) || controller.changedSinceChosenCount() != 0) {
+        fail(what + ": ticked on its own, it is not chosen again");
+    }
+    // Discarded, nothing is left of what was chosen, the marks included.
+    controller.apply();
+    if (session->pendingCount() == 0) {
+        fail(what + ": it could not be staged again: " + controller.errorMessage().toStdString());
+    }
+    model->markChangedSinceChosen(model->markKeysAt(0));
+    session->discard();
+    if (model->changedSinceChosen(0)) {
+        fail(what + ": still marked after a discard");
+    }
+    std::cout << what << " is listed again, marked and not ticked OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1533,5 +1592,6 @@ int main(int argc, char **argv)
     }
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
+    changedGroupMarked(scratch);
     return EXIT_SUCCESS;
 }

@@ -5586,6 +5586,19 @@ if(TARGET seabass_edit)
         set_tests_properties(health_unreadable_entry_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Clean Up's and Match Duplicate Cues' lists on a group a save left
+        # alone because it changed on the stick: not ticked, marked, and
+        # left out by the buttons for all (#425).
+        add_executable(changed_groups_test ${health_controller_sources} src/gui/duplicates_controller.hpp
+            src/gui/duplicates_controller.cpp tests/changed_groups_test.cpp)
+        target_include_directories(changed_groups_test PRIVATE src tests)
+        target_link_libraries(changed_groups_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME changed_groups_test COMMAND changed_groups_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(changed_groups_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # A row with no path at all is removed by its id, and only reported
         # as removed when it was (#417).
         add_executable(health_pathless_entry_test ${health_controller_sources} tests/health_pathless_entry_test.cpp)
@@ -9511,7 +9524,7 @@ else()
     set(_seabass_progress_wait_timeout 1500)
 endif()
 foreach(_seabass_test IN ITEMS
-        export_sync_seabass_analysis_again_test export_sync_seabass_analysis_test
+        changed_groups_test export_sync_seabass_analysis_again_test export_sync_seabass_analysis_test
         original_analysis_restore_test original_analysis_track_restore_test
         playlist_refresh_after_save_test track_edit_controller_test)
     if(TEST ${_seabass_test})
