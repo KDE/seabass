@@ -2356,5 +2356,123 @@ int main()
         std::cout << "case 39 (cues at a guessed sample rate are not stored) OK\n";
     }
 
+    // ---- case 40: cues kept while the stick's are unread keep their age -----
+    //
+    // A cue moved and the track played, then a backup while the cues cannot be
+    // read. The new play count and rating carry the stick's date, the kept
+    // cues their own: the moved one is taken once it can be read, though the
+    // stick's date is still the same.
+    {
+        const fs::path agesDb = root / "ages" / "metadata.db";
+        MetadataStore metadata(agesDb);
+        // Dates: the first backup, another stick between, the DJ's stick.
+        constexpr std::int64_t Before = CatalogOld;
+        constexpr std::int64_t Between = CatalogMid;
+        constexpr std::int64_t Now = CatalogNew;
+        enum class Unread { Guess, Damaged, FileMissing };
+        const auto storedOf = [&](const std::string &title) {
+            for (const Track &one : metadata.readAll()) {
+                if (one.title == title) {
+                    return one;
+                }
+            }
+            assert(false && "the track is stored");
+            return Track{};
+        };
+        const auto offered = [&](const Track &track, std::int64_t at) {
+            const auto plan = seabass::domain::planMetadataBackup({track}, metadata.readAll(), at);
+            return !plan.proposals.empty();
+        };
+        for (const auto &[how, title] : {std::pair{Unread::Guess, std::string("Geraten")}, std::pair{Unread::Damaged, std::string("Kaputt")},
+                                         std::pair{Unread::FileMissing, std::string("Fehlt")}}) {
+            Track track = sampleTrack(stick, "Contents/Kalte Nacht/" + title + ".mp3", title);
+            track.format = how == Unread::Guess ? "engine" : "rekordbox";
+            track.cues = {hotCue(1, 2500.0)};
+            track.rating = 2;
+            track.playCount = 3;
+            store(metadata, {track}, sourceFor(stick, "RV2", Before));
+            assert(!storedOf(title).storedCuesModifiedAt && "an ordinary backup dates the row as a whole");
+            assert(!offered(track, Before) && !offered(track, Now) && "and offers nothing again");
+
+            Track played = track;
+            played.cues = {hotCue(1, 3500.0)};
+            played.rating = 5;
+            played.playCount = 4;
+            std::vector<Track> rows = {played};
+            if (how == Unread::Guess) {
+                rows[0].cues[0].guessedRateOf = rows[0].filePath;
+                assert(seabass::domain::takeGuessedCuesAsUnread(rows).size() == 1);
+            } else {
+                rows[0].cues.clear();
+                (how == Unread::Damaged ? rows[0].cuesDamaged : rows[0].cueFileMissing) = true;
+            }
+            store(metadata, rows, sourceFor(stick, "RV2", Now));
+            Track kept = storedOf(title);
+            assert(kept.playCount == 4 && kept.rating == 5 && kept.metadataModifiedAt == Now);
+            assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 2500.0);
+            assert(kept.storedCuesModifiedAt == Before);
+            assert(!offered(rows[0], Now) && "unread still: nothing more to take");
+
+            // Another stick from between the two, with an older rating and a
+            // cue of its own: the rating stays, there and here.
+            Track other = track;
+            other.cues = {hotCue(1, 6000.0)};
+            const auto restore = seabass::domain::planMetadataRestore({other}, metadata.readAll(), Between);
+            assert(restore.size() == 1 && restore[0].ratingOffered && !restore[0].cuesOffered
+                   && "the old cues do not go over that stick's newer ones");
+            Track olderRating = track;
+            store(metadata, {olderRating}, sourceFor(stick, "OTHER", Between));
+            assert(storedOf(title).rating == 5 && storedOf(title).playCount == 4 && "an older rating never wins");
+            assert(storedOf(title).storedCuesModifiedAt == Before);
+
+            // Readable again, the catalog as it was.
+            assert(offered(played, Now));
+            store(metadata, {played}, sourceFor(stick, "RV2", Now));
+            kept = storedOf(title);
+            assert(kept.cues.size() == 1 && kept.cues[0].positionMs == 3500.0 && "the moved cue is stored");
+            assert(!kept.storedCuesModifiedAt && kept.metadataModifiedAt == Now && !offered(played, Now));
+        }
+
+        // Engine's own cue beside rekordbox's: each list has its age. The
+        // rekordbox cue set while Engine's cannot be read is new, Engine's old.
+        {
+            const auto both = [&](std::vector<CuePoint> rekordbox, std::vector<CuePoint> engine, bool unread) {
+                Track track = sampleTrack(stick, "Contents/Kalte Nacht/Beide.mp3", "Beide");
+                track.cues = rekordbox;
+                track.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "1"}, seabass::domain::CatalogRowRef{"engine", "2"}};
+                track.catalogRows[0].cues = rekordbox;
+                track.catalogRows[1].cues = unread ? std::vector<CuePoint>{} : engine;
+                track.cuesDamaged = track.catalogRows[1].cuesDamaged = unread;
+                return track;
+            };
+            store(metadata, {both({hotCue(1, 2500.0)}, {hotCue(1, 20000.0)}, false)}, sourceFor(stick, "RV2", Before));
+            assert(storedOf("Beide").engineCues.size() == 1 && storedOf("Beide").engineCues[0].positionMs == 20000.0);
+            const std::vector<CuePoint> more = {hotCue(1, 2500.0), hotCue(2, 40000.0)};
+            store(metadata, {both(more, {}, true)}, sourceFor(stick, "RV2", Now));
+            Track kept = storedOf("Beide");
+            assert(kept.cues.size() == 2 && kept.engineCues.size() == 1);
+            assert(kept.storedCuesModifiedAt == Now && kept.storedEngineCuesModifiedAt == Before);
+            store(metadata, {both(more, {hotCue(1, 30000.0)}, false)}, sourceFor(stick, "RV2", Now));
+            kept = storedOf("Beide");
+            assert(kept.engineCues.size() == 1 && kept.engineCues[0].positionMs == 30000.0 && "Engine's moved cue is stored");
+        }
+
+        // A build that does not know the table changed the row since: its
+        // date speaks for the cues again.
+        {
+            Track track = sampleTrack(stick, "Contents/Kalte Nacht/Alt.mp3", "Alt");
+            track.cues = {hotCue(1, 2500.0)};
+            store(metadata, {track}, sourceFor(stick, "RV2", Before));
+            track.cues.clear();
+            track.cuesDamaged = true;
+            track.rating = 4;
+            store(metadata, {track}, sourceFor(stick, "RV2", Now));
+            assert(storedOf("Alt").storedCuesModifiedAt == Before);
+            rawExec(agesDb, "UPDATE tracks SET authored_at = '2031-01-01T00:00:00Z' WHERE title = 'Alt'");
+            assert(!storedOf("Alt").storedCuesModifiedAt);
+        }
+        std::cout << "case 40 (cues kept while the stick's are unread keep their age) OK\n";
+    }
+
     return 0;
 }

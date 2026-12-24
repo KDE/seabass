@@ -452,6 +452,12 @@ struct Track
     // comparison, so a source that does not set this cannot overwrite
     // anything on the strength of a date it does not have.
     std::int64_t metadataModifiedAt = 0;
+    // The same for the cues and for engineCues, where the backup kept them
+    // while something else of the track changed and its cues could not be
+    // read (#437): they are as old as before then, not as new as the rest.
+    // Set by the metadata store only; without one, metadataModifiedAt holds.
+    std::optional<std::int64_t> storedCuesModifiedAt;
+    std::optional<std::int64_t> storedEngineCuesModifiedAt;
 };
 
 }  // namespace seabass::domain

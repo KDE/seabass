@@ -642,6 +642,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // one, the mirror image of what MetadataStore::store() does with
         // the same three functions. One rule, applied from both ends.
         const std::int64_t storedAt = stored->metadataModifiedAt;
+        const std::int64_t cuesStoredAt = stored->storedCuesModifiedAt.value_or(storedAt);
 
         // ---- cues ----
         //
@@ -677,7 +678,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         proposal.engineCues = withoutJunkCues(stored->engineCues);
         proposal.datCues = stored->datCues;
         proposal.datCuesFile = stored->datCuesFile;
-        proposal.storedAt = storedAt;
+        proposal.storedAt = cuesStoredAt;
         proposal.stickModifiedAt = stickModifiedAt;
         // Half a beat when both copies know the tempo, else the fallback;
         // a loop only ever equals a loop (domain::sameCuePlace).
@@ -692,7 +693,7 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         const bool unread = stick->cuesDamaged
             || std::any_of(stick->catalogRows.begin(), stick->catalogRows.end(),
                            [](const CatalogRowRef &row) { return row.cuesDamaged; });
-        if (!unread && takeIncomingCues(storedCues, stickCues, storedAt, stickModifiedAt, toleranceMs)) {
+        if (!unread && takeIncomingCues(storedCues, stickCues, cuesStoredAt, stickModifiedAt, toleranceMs)) {
             proposal.cuesOffered = true;
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;

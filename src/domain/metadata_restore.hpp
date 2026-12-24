@@ -126,6 +126,7 @@ struct MetadataRestoreProposal
     std::string datCuesFile;
     enum class PadAnswer { Open, Rekordbox, Engine };
     PadAnswer answer = PadAnswer::Open;
+    // How old the backup's cues are, which can be older than its rating.
     std::int64_t storedAt = 0;
     std::int64_t stickModifiedAt = 0;
     bool cuesOffered = false;

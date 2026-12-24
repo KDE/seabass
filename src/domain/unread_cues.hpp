@@ -33,6 +33,14 @@ inline const Track *unreadAmong(const std::vector<const Track *> &tracks)
     return nullptr;
 }
 
+// Whether some cues of the track could not be read, in any of its libraries:
+// what was read says nothing of how the others are now.
+inline bool someCuesUnread(const Track &track)
+{
+    return track.cuesDamaged || track.cueFileMissing
+        || std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [](const CatalogRowRef &row) { return row.cuesDamaged; });
+}
+
 // Whether cues that could not be read are in rekordbox's libraries, not
 // (only) in Engine.
 inline bool rekordboxCuesUnread(const Track &track)

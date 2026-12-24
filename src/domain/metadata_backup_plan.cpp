@@ -185,8 +185,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         proposal.cuesOffered =
-            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt, toleranceMs);
-        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt, toleranceMs);
+            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, stored->storedCuesModifiedAt.value_or(storedAt), toleranceMs);
+        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt,
+                                                           stored->storedEngineCuesModifiedAt.value_or(storedAt), toleranceMs);
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }

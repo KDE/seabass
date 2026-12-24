@@ -696,6 +696,24 @@ int main()
         stored.cues = {hotCue(1, 2500.0)};
         const auto kept = planMetadataBackup({rows[0]}, {stored}, StickWrittenRecently);
         assert(kept.cuesKept.size() == 1 && (kept.proposals.empty() || !kept.proposals.front().cuesOffered));
+        // Its play count was stored with this stick's date while its cues
+        // could not be read: the kept ones are as old as before, and the one
+        // moved meanwhile is offered. The rating goes by the row's own date.
+        Track played = stored;
+        played.metadataModifiedAt = StickWrittenRecently;
+        played.storedCuesModifiedAt = StoredAt;
+        played.rating = 5;
+        Track movedSince = engineRow("Geraten", {hotCue(1, 3500.0)});
+        movedSince.rating = 2;
+        const auto moved = planMetadataBackup({movedSince}, {played}, StickWrittenRecently);
+        assert(moved.proposals.size() == 1 && moved.proposals.front().cuesOffered && !moved.proposals.front().ratingOffered);
+        // Nothing moved, nothing offered; and without that date a tie keeps
+        // the backup's.
+        movedSince.cues = stored.cues;
+        assert(planMetadataBackup({movedSince}, {played}, StickWrittenRecently).proposals.empty());
+        movedSince.cues = {hotCue(1, 3500.0)};
+        played.storedCuesModifiedAt.reset();
+        assert(planMetadataBackup({movedSince}, {played}, StickWrittenRecently).proposals.empty());
         // Readable again: offered, whatever an earlier backup said of it.
         stored.cues.clear();
         const auto readable = planMetadataBackup({engineRow("Geraten", {hotCue(1, 2500.0)})}, {stored}, StickWrittenRecently);
