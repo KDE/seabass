@@ -48,6 +48,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -70,6 +71,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 #include <djinterop/djinterop.hpp>
@@ -1641,6 +1643,111 @@ void afterAnotherChange()
     }
 }
 
+// The row of the track in the library under `root` names `relative`, a path
+// as long as its own.
+void pointRowAt(const Stick &stick, const std::string &library, const std::string &root, const std::string &relative)
+{
+    const std::string name = pathToUtf8(pathFromUtf8(relative).filename());
+    if (library == "engine") {
+        check(sqlExec(engineDbOf(root), "UPDATE Track SET path = '../" + relative + "' WHERE id = " + stick.engineId),
+              "Engine's row names " + relative);
+        return;
+    }
+    rb::PdbRowWriter rows(exportPdbOf(root));
+    const auto id = static_cast<std::uint32_t>(std::stoul(stick.track.rekordboxId));
+    // The fixture's names are padded with spaces, which readers leave out.
+    const auto room = rows.trackPathCapacity(id).value();
+    const auto filling = [](std::string text, std::size_t size) {
+        text.resize(std::max(text.size(), size), ' ');
+        return text;
+    };
+    std::string refusal;
+    check(rows.setTrackFilePath(id, filling(name, room.filename), filling("/" + relative, room.filePath), &refusal) && rows.commit(),
+          "DeviceLibrary's row names " + relative + ": " + refusal);
+}
+
+// Stands for Import: gives a library that did not list the track a row for it.
+class ListsTheTrack : public PendingChange
+{
+public:
+    ListsTheTrack(const Stick &stick, std::string library, std::string listedAs)
+        : m_stick(stick), m_library(std::move(library)), m_listedAs(std::move(listedAs))
+    {
+    }
+    QString id() const override { return QStringLiteral("addcue:lists-the-track"); }
+    QString description() const override { return QStringLiteral("List the track"); }
+    QString unit() const override { return QStringLiteral("test"); }
+    QStringList formatsTouched() const override { return {QString::fromStdString(m_library)}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const std::string pioneer = ctx.rekordboxPath().toStdString();
+        const std::string engine = ctx.enginePath().toStdString();
+        // As the edit of another track before this one looks.
+        oneLibraryRowsNow(ctx, pioneer, m_stick.file(), false);
+        engineRowsNow(ctx, engine, m_stick.file(), nullptr);
+        if (m_library == "onelibrary") {
+            ctx.backupOnce(pathToUtf8(m_stick.oneLibraryDb()), "test");
+            sharedOneLibraryWriter(ctx, pioneer).setTrackPath(pathToUtf8(m_stick.root / pathFromUtf8(m_listedAs)), m_stick.file());
+            return ChangeOutcome::success();
+        }
+        // export.pdb in a copy: the stick's own does not list the track yet.
+        const bool rekordbox = m_library == "rekordbox";
+        FormatWriteSession &session =
+            sharedFormatWriteSession(ctx, m_library, rekordbox ? pioneer : engine, rekordbox ? 100000 : 0, "test");
+        check(!rekordbox || session.usesScratch(), "export.pdb is written in a copy");
+        pointRowAt(m_stick, m_library, session.writeRoot(), m_stick.track.relative);
+        session.noteItemApplied();
+        return ChangeOutcome::success();
+    }
+
+private:
+    const Stick &m_stick;
+    std::string m_library;
+    std::string m_listedAs;
+};
+
+// A library that did not list the track when the edit was made, and does by
+// the time it is written: it may hold a cue on the pad nobody was shown, and
+// the others are not written without it.
+void listedEarlierInTheSave()
+{
+    for (const auto &[library, inACopy] : std::vector<std::pair<std::string, bool>>{
+             {"rekordbox", false}, {"onelibrary", false}, {"engine", false}, {"engine", true}}) {
+        const std::string what = "listed by " + library + " earlier in the save" + (inACopy ? ", written in a copy" : "");
+        const Stick stick("listed-" + library + (inACopy ? "-copy" : ""));
+        std::string elsewhere = stick.track.relative;
+        elsewhere.at(std::string("Contents/").size()) = 'q';
+        check(elsewhere != stick.track.relative, what + ": another path");
+        if (library == "onelibrary") {
+            testing::execOnOneLibrary(stick.rootUtf8(), "UPDATE content SET path = '/" + elsewhere + "' WHERE content_id = "
+                                                            + stick.track.contentId);
+        } else {
+            pointRowAt(stick, library, pathToUtf8(library == "engine" ? stick.engine : stick.pioneer), elsewhere);
+        }
+        const auto listed = [&, library = library] {
+            const TrackRows rows = findTrackRows(stick.pioneerQ(), stick.engineQ(), stick.file());
+            return (library == "engine" ? rows.engine : library == "rekordbox" ? rows.rekordbox : rows.oneLibrary).state
+                == CatalogRows::State::Listed;
+        };
+        check(!listed(), what + ": not when the edit is made");
+        const Kept others = allBut(stick, 8);
+        const auto edit = staged(stick, set(6, 8000.0));
+        std::vector<std::shared_ptr<PendingChange>> changes{std::make_shared<ListsTheTrack>(stick, library, elsewhere), edit};
+        if (inACopy) {
+            changes.insert(changes.begin(), std::make_shared<EngineInACopy>());
+        }
+        const SaveLoopResult result = save(stick, changes);
+        check(listed(), what + ": but after the save");
+        check(result.error.isEmpty() && result.leftAloneIds == QStringList{edit->id()},
+              what + ": the edit is left alone: " + result.error.toStdString());
+        const std::string notes = result.notes.join('\n').toStdString();
+        const std::string words = "\"Nachtfahrt\" was left alone in every library: " + formatLabel(library).toStdString()
+            + " does not list it the way it did when you made this change";
+        check(notes.find(words) != std::string::npos, what + ": the summary says \"" + words + "\": " + notes);
+        sameBut(stick, others, 8, what);
+    }
+}
+
 // Analyse again on the track beside an edit of a pad, in either order: each
 // reads what the other left.
 void besideAnalyseAgain()
@@ -1851,6 +1958,7 @@ int main(int argc, char **argv)
              {"two-changes", twoChanges},
              {"add-cue", besideAddCue},
              {"after-another", afterAnotherChange},
+             {"listed-meanwhile", listedEarlierInTheSave},
              {"analyse-again", besideAnalyseAgain},
              {"refused-staging", refusedAtStaging},
              {"refused-save", refusedAtTheSave}}) {
