@@ -1038,16 +1038,69 @@ int main(int argc, char **argv)
         }
 
         // Neither spelling listed where they differ: on a filesystem that
-        // folds case both open the file and the folder lists a third
-        // spelling, which cannot be answered; on a case-sensitive one
-        // neither is there, which cannot be answered either.
+        // folds case both open the folder's one entry of that key, a
+        // third spelling, so they are one; on a case-sensitive one
+        // neither is there, which cannot be answered.
         {
             write(contents / "Neither" / "x.mp3", "one");
             paths::FolderNames folders;
-            require(!paths::sameFileOnStick(pathToUtf8(contents / "nEITHER" / "x.mp3"),
-                                            pathToUtf8(contents / "NEITHER" / "x.mp3"), folders)
-                         .has_value(),
-                    "14: neither spelling listed cannot be answered" + how);
+            const auto neither = paths::sameFileOnStick(pathToUtf8(contents / "nEITHER" / "x.mp3"),
+                                                        pathToUtf8(contents / "NEITHER" / "x.mp3"), folders);
+            require(twoFiles ? !neither.has_value() : neither == std::optional<bool>(true),
+                    "14: neither spelling listed" + how);
+        }
+
+        // The same on every disk (#435 review, S1): a folder that lists
+        // only "ARTIST" while "Artist" and "artist" both open, as exFAT,
+        // NTFS and APFS do. This disk's own listing is cut to that one
+        // name; on a case-sensitive disk the two asked spellings are
+        // real folders (and files) so that both open.
+        {
+            const fs::path folder = contents / "Folded";
+            for (const char *name : {"ARTIST", "Artist", "artist"}) {
+                write(folder / name / "x.mp3", "one");
+            }
+            for (const char *name : {"TRACK.mp3", "Track.mp3", "track.mp3"}) {
+                write(folder / name, "one");
+            }
+            std::set<std::string> listsOnly{"ARTIST", "TRACK.mp3"};
+            paths::setFolderListingRuleForTesting([&](const fs::path &listed, std::set<std::string> &names) {
+                if (listed == folder) {
+                    names = listsOnly;
+                }
+            });
+            {
+                paths::FolderNames folders;
+                require(paths::sameFileOnStick(pathToUtf8(folder / "Artist" / "x.mp3"),
+                                               pathToUtf8(folder / "artist" / "x.mp3"), folders)
+                            == std::optional<bool>(true),
+                        "14: a folder listed only in a third spelling is one folder");
+                require(paths::sameFileOnStick(pathToUtf8(folder / "Track.mp3"), pathToUtf8(folder / "track.mp3"), folders)
+                            == std::optional<bool>(true),
+                        "14: a file listed only in a third spelling is one file");
+            }
+            // Two entries of that key, neither the asked spelling: no
+            // answer, as before.
+            listsOnly = {"ARTIST", "ArtisT", "TRACK.mp3", "TracK.mp3"};
+            {
+                paths::FolderNames folders;
+                require(!paths::sameFileOnStick(pathToUtf8(folder / "Artist" / "x.mp3"),
+                                                pathToUtf8(folder / "artist" / "x.mp3"), folders)
+                             .has_value(),
+                        "14: two folders listed in other spellings cannot be answered");
+                require(!paths::sameFileOnStick(pathToUtf8(folder / "Track.mp3"), pathToUtf8(folder / "track.mp3"), folders)
+                             .has_value(),
+                        "14: two files listed in other spellings cannot be answered");
+            }
+            // No entry of that key at all: no answer.
+            listsOnly = {"Other"};
+            {
+                paths::FolderNames folders;
+                require(!paths::sameFileOnStick(pathToUtf8(folder / "Track.mp3"), pathToUtf8(folder / "track.mp3"), folders)
+                             .has_value(),
+                        "14: no entry of that key cannot be answered");
+            }
+            paths::setFolderListingRuleForTesting({});
         }
 
         // Relative paths are not asked of the folders, wherever the

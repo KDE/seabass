@@ -212,6 +212,12 @@ std::optional<std::string> spellingBelowStickRoot(const std::string &stickRoot, 
 namespace
 {
 
+std::function<void(const fs::path &, std::set<std::string> &)> &folderListingTestRule()
+{
+    static std::function<void(const fs::path &, std::set<std::string> &)> rule;
+    return rule;
+}
+
 // What `folder` lists, whole, or nullopt on any failure.
 std::optional<std::set<std::string>> listedNames(const fs::path &folder)
 {
@@ -229,6 +235,9 @@ std::optional<std::set<std::string>> listedNames(const fs::path &folder)
         if (ec) {
             return std::nullopt;
         }
+        if (const auto &rule = folderListingTestRule()) {
+            rule(folder, names);
+        }
         return names;
     } catch (...) {
         // A name that is not UTF-8, or no memory: not a listing to go by.
@@ -237,6 +246,11 @@ std::optional<std::set<std::string>> listedNames(const fs::path &folder)
 }
 
 }  // namespace
+
+void setFolderListingRuleForTesting(std::function<void(const fs::path &folder, std::set<std::string> &names)> rule)
+{
+    folderListingTestRule() = std::move(rule);
+}
 
 const std::optional<std::set<std::string>> &FolderNames::of(const fs::path &folder, bool again)
 {
@@ -328,11 +342,13 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
             // other spelling would change.
             bool listsOne = false;
             bool listsOther = false;
+            const std::set<std::string> *listing = nullptr;
             for (const bool again : {false, true}) {
                 const auto &names = folders.of(folder, again);
                 if (!names) {
                     return std::nullopt;
                 }
+                listing = &*names;
                 listsOne = names->count(one) > 0;
                 listsOther = names->count(other) > 0;
                 if (listsOne && listsOther) {
@@ -341,7 +357,25 @@ std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, 
                 }
             }
             if (!listsOne && !listsOther) {
-                return std::nullopt;
+                // Neither spelling listed, yet both open (a folder "ARTIST"
+                // asked as "Artist" and "artist" on a disk folding case):
+                // both are the folder's one entry of that key, where it
+                // has exactly one.
+                const std::string key = application::normalizedPathKey(one);
+                const std::string *entry = nullptr;
+                for (const std::string &name : *listing) {
+                    if (application::normalizedPathKey(name) == key) {
+                        if (entry != nullptr) {
+                            return std::nullopt;
+                        }
+                        entry = &name;
+                    }
+                }
+                if (entry == nullptr) {
+                    return std::nullopt;
+                }
+                folder /= pathFromUtf8(*entry);
+                continue;
             }
             // One entry, which the other spelling, there as well, opens.
             folder /= listsOne ? ours[i] : theirs[i];

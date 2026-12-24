@@ -172,7 +172,10 @@ private:
 // which a FUSE mount may make up per name. A link counts as a name of its
 // own: a symlink or a hard link beside its target in the other spelling
 // answers "two files", and the row in that spelling is left out (the safe
-// way round; FAT32 and exFAT hold no links).
+// way round; FAT32 and exFAT hold no links). Where a folder lists neither
+// spelling while both open (a folder "ARTIST" asked as "Artist" and
+// "artist" on a disk folding case), both are the one entry it lists
+// under that key; with no such entry, or two, there is no answer.
 //
 // `folders` keeps the listings; whether each path is there is asked every
 // time. A kept listing is trusted where it lists both spellings: two
@@ -184,6 +187,11 @@ private:
 // tick as the listing as well, is seen; where the time stands still from
 // before the listing, the kept listing answers. Never throws.
 std::optional<bool> sameFileOnStick(const std::string &a, const std::string &b, FolderNames &folders);
+
+// For tests: `rule` may change every listing FolderNames reads, as a
+// filesystem folding case lists one name where the test's disk has
+// several. An empty rule takes it away.
+void setFolderListingRuleForTesting(std::function<void(const fs::path &folder, std::set<std::string> &names)> rule);
 
 // Whether two paths are spelled alike once their separators are one
 // form ("/" and "\" on Windows). False when either cannot be read.
