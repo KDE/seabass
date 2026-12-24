@@ -998,6 +998,75 @@ void differingLists()
     leftAlone(damaged, onDamaged, {"Analyse again repairs the file"}, "a damaged old list in the .EXT");
 }
 
+// Rows of exportLibrary.db, value after value.
+std::vector<std::string> oneLibraryValues(const Stick &stick, const std::string &sql, int columns)
+{
+    namespace ol = infrastructure::onelibrary;
+    const std::string file = pathToUtf8(stick.oneLibraryDb());
+    ol::SqlCipherLibrary lib;
+    ol::SqlCipherDb db(lib, file, /*readOnly=*/true);
+    db.exec(ol::oneLibraryKeyPragma(file));
+    ol::SqlCipherStatement query(db, sql);
+    std::vector<std::string> out;
+    while (query.step()) {
+        for (int i = 0; i < columns; ++i) {
+            out.push_back(query.columnIsNull(i) ? "NULL" : query.columnText(i));
+        }
+    }
+    return out;
+}
+
+// rekordbox's other ways of saying a cue's place, all filled as no row of the
+// fixture has them: gone with the old place, and another pad's stay.
+void placeColumns()
+{
+    const Stick stick("place-columns");
+    const std::string row = stick.track.contentId;
+    // As rekordbox spells them, the one capital O among it.
+    const std::vector<std::string> names{
+        "in150FramePerSec",             "out150FramePerSec",
+        "inMpegFrameNumber",            "outMpegFrameNumber",
+        "inMpegAbs",                    "outMpegAbs",
+        "inDecodingStartFramePosition", "outDecodingStartFramePosition",
+        "inFileOffsetInBlock",          "OutFileOffsetInBlock",
+        "inNumberOfSampleInBlock",      "outNumberOfSampleInBlock"};
+    std::string columns;
+    for (const std::string &name : names) {
+        columns += (columns.empty() ? "" : ", ") + name;
+    }
+    const int count = static_cast<int>(names.size());
+    const auto placesOf = [&](int pad) {
+        return oneLibraryValues(stick, "SELECT " + columns + " FROM cue WHERE content_id = " + row + " AND kind = "
+                                           + std::to_string(pad), count);
+    };
+    testing::execOnOneLibrary(stick.rootUtf8(), "DELETE FROM cue WHERE content_id = " + row);
+    std::map<int, std::vector<std::string>> was;
+    for (const int pad : {1, 2}) {
+        std::string values;
+        for (int i = 0; i < count; ++i) {
+            was[pad].push_back(std::to_string(pad * 100 + i));
+            values += ", " + was[pad].back();
+        }
+        const std::string usec = std::to_string(pad * 1000000);
+        testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO cue (content_id, isActiveLoop, kind, colorTableIndex, inUsec, outUsec, "
+                                                        + columns + ") VALUES (" + row + ", 0, " + std::to_string(pad) + ", 0, "
+                                                        + usec + ", " + usec + values + ")");
+        check(placesOf(pad) == was[pad], "place columns: all twelve filled for pad " + std::to_string(pad));
+    }
+    const auto before = stick.contents();
+    for (const PadEdit &edit : {move(1, 3000.0), set(1, 1500.0)}) {
+        const std::string what = edit.kind == PadEdit::Kind::Move ? "place columns, moved" : "place columns, set";
+        const auto result = saved(stick, {staged(stick, edit)}, what);
+        const std::vector<std::string> now = placesOf(1);
+        check(now.size() == names.size(), what + ": one row for the pad");
+        for (std::size_t i = 0; i < now.size() && i < names.size(); ++i) {
+            check(now[i] == "NULL", what + ": " + names[i] + " is not the old place's " + now[i]);
+        }
+        check(placesOf(2) == was[2], what + ": pad 2 keeps its own");
+        undone(stick, result, before, what);
+    }
+}
+
 // OneLibrary's own table: the pad's row stays the row it is, with its bank
 // links, until it is cleared; no other row and link changes (sameBut()).
 void bankLinks()
@@ -1011,21 +1080,7 @@ void bankLinks()
     }
     testing::execOnOneLibrary(stick.rootUtf8(), "INSERT INTO hotCueBankList_cue (hotCueBankList_id, cue_id, sequenceNo) "
                                                 "SELECT 1, cue_id, kind FROM cue WHERE kind > 0 AND content_id = " + row);
-    const auto rowsOf = [&](const std::string &sql, int columns) {
-        namespace ol = infrastructure::onelibrary;
-        const std::string file = pathToUtf8(stick.oneLibraryDb());
-        ol::SqlCipherLibrary lib;
-        ol::SqlCipherDb db(lib, file, /*readOnly=*/true);
-        db.exec(ol::oneLibraryKeyPragma(file));
-        ol::SqlCipherStatement query(db, sql);
-        std::vector<std::string> out;
-        while (query.step()) {
-            for (int i = 0; i < columns; ++i) {
-                out.push_back(query.columnIsNull(i) ? "NULL" : query.columnText(i));
-            }
-        }
-        return out;
-    };
+    const auto rowsOf = [&](const std::string &sql, int columns) { return oneLibraryValues(stick, sql, columns); };
     const auto padRow = [&](int pad) {
         return rowsOf("SELECT cue_id, inUsec, colorTableIndex, cueComment, (SELECT count(*) FROM hotCueBankList_cue AS bank "
                       "WHERE bank.cue_id = cue.cue_id) FROM cue WHERE content_id = " + row + " AND kind = " + std::to_string(pad), 5);
@@ -1526,6 +1581,7 @@ int main(int argc, char **argv)
              {"several-rows", severalOneLibraryRows},
              {"failing", failingLibrary},
              {"differing-lists", differingLists},
+             {"place-columns", placeColumns},
              {"bank-links", bankLinks},
              {"origins", originsEnd},
              {"pulled", [] { pulledMidSave(false); }},
