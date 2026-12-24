@@ -5,6 +5,7 @@
 #include "scan_controller.hpp"
 
 #include "gui/async_request.hpp"
+#include "gui/cue_variants.hpp"
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/unsupported_schema.hpp"
@@ -123,28 +124,6 @@ std::vector<std::string> libraryCopiesOf(const RecordingsListResult &listed, con
 
 }  // namespace
 
-namespace
-{
-// A track's cues as QML reads them (WaveformView, the player): one shape
-// for the list's rows and for Matching's candidates.
-QVariantList cuesToVariant(const domain::Track &track)
-{
-    QVariantList cues;
-    for (const auto &c : track.cues) {
-        QVariantMap m;
-        m["kind"] = c.kind == domain::CuePoint::Kind::Hot ? QStringLiteral("hot") : QStringLiteral("memory");
-        m["hotCueNumber"] = c.hotCueNumber;
-        m["positionMs"] = c.positionMs;
-        m["isLoop"] = c.isLoop;
-        m["loopEndMs"] = c.loopEndMs;
-        m["color"] = QString::fromStdString(c.color);
-        m["comment"] = QString::fromStdString(c.comment);
-        cues << m;
-    }
-    return cues;
-}
-}  // namespace
-
 TrackListModel::TrackListModel(QObject *parent) : QAbstractListModel(parent) {}
 
 int TrackListModel::rowCount(const QModelIndex &parent) const
@@ -202,7 +181,7 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
     case KeyRole:
         return QString::fromStdString(track.key);
     case CuesRole:
-        return cuesToVariant(track);
+        return cuesToVariant(track.cues);
     case PlaylistNamesRole: {
         QStringList names;
         for (const auto &p : track.playlists) {
@@ -2172,7 +2151,7 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
         // What playing a candidate from its cover needs, as a list row has.
         m["filePath"] = QString::fromStdString(track.filePath);
         m["streamingSource"] = QString::fromStdString(track.streamingSource);
-        m["cues"] = cuesToVariant(track);
+        m["cues"] = cuesToVariant(track.cues);
         QStringList playlistNames;
         for (const auto &p : track.playlists) {
             playlistNames << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(p.name));
@@ -2246,7 +2225,7 @@ QVariantMap ScanController::trackBySourceId(const QString &sourceId) const
     m["streamingSource"] = QString::fromStdString(track.streamingSource);
     m["artworkPath"] = m_model.artworkFor(track);
     m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
-    m["cues"] = cuesToVariant(track);
+    m["cues"] = cuesToVariant(track.cues);
     m["unreadable"] = m_model.isUnreadable(track);
     return m;
 }

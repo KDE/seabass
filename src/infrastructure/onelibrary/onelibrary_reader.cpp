@@ -435,4 +435,26 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryP
     return playlistMembershipsIn(db, [] {});
 }
 
+std::optional<rekordbox::TrackFiles> oneLibraryTrackFiles(const std::string &pioneerRoot, int64_t contentId)
+{
+    // As the memberships above: after Seabass's own save, from a copy.
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
+    db.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    SqlCipherStatement stmt(db, "SELECT analysisDataFilePath, path FROM content WHERE content_id = ?");
+    stmt.bindInt64(1, contentId);
+    if (!stmt.step()) {
+        return std::nullopt;
+    }
+    rekordbox::TrackFiles files{stmt.columnText(0), stmt.columnText(1)};
+    if (files.analysisFile.empty()) {
+        return std::nullopt;
+    }
+    if (!files.filePath.empty()) {
+        files.filePath = rekordbox::trackFilePathOnStick(paths::normalStickRootForCatalogPath(pioneerRoot), files.filePath);
+    }
+    return files;
+}
+
 }  // namespace seabass::infrastructure::onelibrary

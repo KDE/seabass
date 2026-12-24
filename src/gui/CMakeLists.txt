@@ -425,6 +425,7 @@ set(SEABASS_GUI_SOURCES
     beat_grid_ticks.cpp
     product_names.hpp
     product_names_qml.hpp
+    cue_variants.hpp
     playback_controller.hpp
     playback_controller.cpp
     cover_cache.hpp

@@ -12,6 +12,7 @@
 
 #include "infrastructure/database_read_copy.hpp"
 #include "application/ports/library_reader.hpp"
+#include "infrastructure/rekordbox/track_files.hpp"
 
 namespace seabass::infrastructure::onelibrary
 {
@@ -92,5 +93,11 @@ private:
 // playlists. Throws when the database cannot be read.
 std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryPlaylistMemberships(
     const std::string &pioneerRoot);
+
+// The files the content row `contentId` names, read from a copy as the
+// memberships above: the analysis file its cues are in, and its audio
+// file. Nullopt when there is no such row, or it names no analysis file.
+// Throws when the database cannot be read.
+std::optional<rekordbox::TrackFiles> oneLibraryTrackFiles(const std::string &pioneerRoot, int64_t contentId);
 
 }  // namespace seabass::infrastructure::onelibrary

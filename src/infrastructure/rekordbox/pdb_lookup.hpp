@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
+#include "infrastructure/rekordbox/track_files.hpp"
 
 namespace seabass::infrastructure::rekordbox
 {

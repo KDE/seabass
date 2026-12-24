@@ -579,7 +579,8 @@ private:
     // A write has ended: what it may have changed is read again (see
     // setLibraryBusy() and setWritePlaces()). `loadedTrackWritten`: the
     // write was on the loaded track's library, so its delivered detail
-    // goes too; rows and a pending analysis are read either way.
+    // goes too and its cues are read again; rows and a pending analysis are
+    // read either way.
     void readAgainAfterWrite(bool loadedTrackWritten = true);
     int m_analysisRevision = 0;
     // load() ran while its library was being written: the loaded track's
@@ -666,6 +667,12 @@ private:
         bool audioDecoded = false;
     };
     AsyncRequest<DetailRead> m_detailRequest{this, nullptr};
+    // The loaded track's cues, read from the stick again once a write or
+    // an undo on its library is over (#394), whichever page it came from:
+    // one row, off the GUI thread, taken as takeCues() takes them. What
+    // cannot be read for certain leaves the cues the player has.
+    AsyncRequest<std::optional<QVariantList>> m_cueRequest{this, nullptr};
+    void readLoadedCuesAgain();
     // The loaded track's audio file, for an Engine track's detail.
     QString m_currentFilePath;
     // Where the loaded track's audio is actually read from: the file

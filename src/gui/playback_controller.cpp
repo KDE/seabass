@@ -29,7 +29,9 @@
 
 #include "beat_grid_display.hpp"
 #include "application/path_key.hpp"
+#include "domain/track.hpp"
 #include "domain/beat_grid.hpp"
+#include "gui/cue_variants.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/edit/write_places.hpp"
 #if defined(Q_OS_LINUX)
@@ -43,10 +45,15 @@
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 #endif
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
+#include "infrastructure/rekordbox/track_files.hpp"
 #include <utility>
 
 namespace seabass::gui
@@ -71,6 +78,47 @@ QString audioNotFoundMessage(const QString &filePath)
         return QStringLiteral("This track's audio is not in the backup, or the backup cannot be read.");
     }
     return QStringLiteral("audio file not found: ") + filePath;
+}
+
+// One row's cues as Browse lists them, on rekordbox's timeline, read by the
+// readers the catalogs are read with. Nothing when the row is gone, is
+// `audioPath`'s no more, or its cues cannot be told for certain: damaged,
+// or placed at a guessed sample rate. Throws when the library cannot be
+// read. Reads the stick, so never on the GUI thread.
+std::optional<QVariantList> readRowCues(const QString &format, const std::string &libraryPath,
+                                        const std::string &sourceId, const std::string &audioPath,
+                                        const application::CancellationToken &cancel)
+{
+    // A browsed backup is never written.
+    if (cancel.cancelled() || infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(libraryPath))) {
+        return std::nullopt;
+    }
+    if (format == QLatin1String("engine")) {
+        infrastructure::engine::LibdjinteropEngineReader reader(libraryPath);
+        reader.setSampleRateSource([](const std::string &file) -> std::optional<double> {
+            const std::optional<int> rate = infrastructure::audio::sampleRateOfTrack(file);
+            return rate ? std::optional<double>(*rate) : std::nullopt;
+        });
+        const std::optional<domain::Track> row = reader.readTrack(sourceId);
+        if (!row || row->cuesDamaged || domain::anyCueAtAGuess(row->cues)
+            || !application::samePath(row->filePath, audioPath)) {
+            return std::nullopt;
+        }
+        return cuesToVariant(row->cues);
+    }
+    const std::optional<infrastructure::rekordbox::TrackFiles> files = format == QLatin1String("onelibrary")
+        ? infrastructure::onelibrary::oneLibraryTrackFiles(libraryPath, std::stoll(sourceId))
+        : infrastructure::rekordbox::findTrackFiles(libraryPath, static_cast<std::uint32_t>(std::stoul(sourceId)));
+    if (!files || !application::samePath(files->filePath, audioPath) || cancel.cancelled()) {
+        return std::nullopt;
+    }
+    bool damaged = false;
+    const auto cues = infrastructure::rekordbox::readAnalysisFileCues(
+        *infrastructure::rekordbox::anlzSourceForPioneerRoot(libraryPath), files->analysisFile, nullptr, &damaged);
+    if (!cues || damaged) {
+        return std::nullopt;
+    }
+    return cuesToVariant(*cues);
 }
 
 // For tests: the extract worker's decode check answers "could not check",
@@ -1212,6 +1260,8 @@ QVariantMap PlaybackController::detailWaveform() const
 void PlaybackController::dropDetailWaveform()
 {
     m_detailRequest.cancel();
+    // Called as the loaded track changes: its cues are not wanted either.
+    m_cueRequest.cancel();
     m_detailWanted = false;
     m_loadedDetail = {};
     m_loadedDetailKept = false;
@@ -1531,6 +1581,7 @@ void PlaybackController::setLibraryBusy(bool busy)
         // A read under way may meet a file half rewritten; asked again
         // once the write is over.
         m_detailRequest.cancel();
+        m_cueRequest.cancel();
     } else {
         readAgainAfterWrite();
     }
@@ -1554,6 +1605,7 @@ void PlaybackController::setWritePlaces(const QStringList &places)
     if (m_hasTrack && libraryBusyAt(m_currentLibraryPath)
         && !writePlacesCover(before, m_currentLibraryPath)) {
         m_detailRequest.cancel();
+        m_cueRequest.cancel();
     }
     // A write ended somewhere: what it wrote is read again. Rows and the
     // player of a library still being written keep waiting
@@ -1622,6 +1674,35 @@ bool PlaybackController::refusedByRestore(const QString &filePath, const QString
     return true;
 }
 
+void PlaybackController::readLoadedCuesAgain()
+{
+    // A stored backup row and a recording are no library's track.
+    if (!m_hasTrack || m_currentLibraryPath.isEmpty() || m_currentSourceId.startsWith(QLatin1String("recording:"))
+        || (m_currentFormat != QLatin1String("rekordbox") && m_currentFormat != QLatin1String("onelibrary")
+            && m_currentFormat != QLatin1String("engine"))) {
+        return;
+    }
+    const int serial = m_trackSerial;
+    const QString format = m_currentFormat;
+    const QString libraryPath = m_currentLibraryPath;
+    const QString sourceId = m_currentSourceId;
+    // Restarted: what a read under way saw may be from before this write.
+    m_cueRequest.restartOnSticks(
+        QString::number(serial), QStringList{QFileInfo(libraryPath).absolutePath()},
+        [format, path = libraryPath.toStdString(), id = sourceId.toStdString(),
+         audioPath = m_currentFilePath.toStdString()](application::CancellationToken cancel) {
+            return readRowCues(format, path, id, audioPath, cancel);
+        },
+        {[this, serial, format, libraryPath, sourceId](std::optional<QVariantList> &&cues) {
+             if (cues && serial == m_trackSerial) {
+                 takeCues(format, libraryPath, sourceId, *cues);
+             }
+         },
+         // A stick that is gone or cannot be read says nothing against the
+         // cues the player has, and is no error of the player's.
+         [](const QString &) {}, [] {}});
+}
+
 void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
 {
     // A write has just finished, and its library may now say something
@@ -1642,6 +1723,7 @@ void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
         // again rather than hand that back.
         m_loadedDetailKept = false;
         m_loadedDetail = {};
+        readLoadedCuesAgain();
     }
     if (loadedFree) {
         // A track loaded during the write: its analysis now, for the

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace seabass::infrastructure::rekordbox
 {
@@ -79,7 +80,7 @@ std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analy
     return pioneerRoot + "/" + rel;
 }
 
-std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot, uint32_t trackId)
+std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_t trackId)
 {
     const std::filesystem::path pdbPath = pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb";
     std::ifstream ifs(pdbPath, std::ifstream::binary);
@@ -91,7 +92,7 @@ std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot
     kaitai::kstream ks(&ifs);
     Pdb pdb(false, &ks);
 
-    std::optional<std::string> result;
+    std::optional<TrackFiles> result;
     for (const auto &table : *pdb.tables()) {
         if (table->type() != Pdb::PAGE_TYPE_TRACKS || result) {
             continue;
@@ -111,7 +112,18 @@ std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot
                     }
                     std::string analyzePath = sqlText(rowTrack->analyze_path());
                     if (!analyzePath.empty()) {
-                        result = analyzePath;
+                        // Undecodable bytes in the one path must not cost
+                        // the other, as in the reader.
+                        std::string filePath;
+                        try {
+                            filePath = sqlText(rowTrack->file_path());
+                            if (!filePath.empty()) {
+                                filePath = trackFilePathOnStick(paths::normalStickRootForCatalogPath(pioneerRoot), filePath);
+                            }
+                        } catch (const std::exception &) {
+                            filePath.clear();
+                        }
+                        result = TrackFiles{std::move(analyzePath), std::move(filePath)};
                     }
                     return;
                 }
@@ -119,6 +131,12 @@ std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot
         });
     }
     return result;
+}
+
+std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot, uint32_t trackId)
+{
+    std::optional<TrackFiles> files = findTrackFiles(pioneerRoot, trackId);
+    return files ? std::optional<std::string>(std::move(files->analysisFile)) : std::nullopt;
 }
 
 std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath)
