@@ -6938,7 +6938,7 @@ endif()
     if(NOT WIN32)
         target_link_libraries(onelibrary_cue_bank_links_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case IN ITEMS writer memory microseconds swapped loop-flag two-rows)
+    foreach(_case IN ITEMS writer memory microseconds swapped loop-flag colours two-rows)
         add_test(NAME onelibrary_cue_bank_links_${_case} COMMAND onelibrary_cue_bank_links_test ${_case})
     endforeach()
     add_test(NAME onelibrary_cue_bank_links_save COMMAND onelibrary_cue_bank_links_test save

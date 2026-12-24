@@ -23,6 +23,7 @@
 // loop-flag: a row with an out after its in is a loop, as the reader
 // takes it, flagged or not; a move keeps a memory loop's row apart from a
 // memory cue's at the same place.
+// colours: a cue's colour index is the row's it keeps, a new cue's 0.
 // two-rows: rows written as one with different tables; the row dropping
 // the highest cue_id does not hand it to the other's new row, and the
 // write passes its read-back.
@@ -37,7 +38,7 @@
 // columns reset; a row in the same place keeps them. Undo Last Save puts
 // B and its bank link back.
 //
-//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | two-rows
+//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | two-rows
 //   onelibrary_cue_bank_links_test save <tests/fixtures/anonymized_library>
 
 #include <cstdint>
@@ -389,6 +390,48 @@ int loopFlagCase()
     return 0;
 }
 
+// colorTableIndex by (kind, inUsec) for content row 1.
+std::map<std::pair<int64_t, int64_t>, int64_t> colours(const std::string &pioneer)
+{
+    Db d(pioneer, /*readOnly=*/true);
+    ol::SqlCipherStatement select(d.db, "SELECT kind, inUsec, colorTableIndex FROM cue WHERE content_id = 1");
+    std::map<std::pair<int64_t, int64_t>, int64_t> byPlace;
+    while (select.step()) {
+        byPlace[{select.columnInt64(0), select.columnInt64(1)}] = select.columnInt64(2);
+    }
+    return byPlace;
+}
+
+// A cue's colour index is the row's it is written over, and a new cue's
+// is 0: a memory cue replaced far away does not take the old one's colour,
+// and pads that swap places keep their colours with their moments.
+int coloursCase()
+{
+    {
+        const SmallStick stick = smallStick("colours_memory");
+        exec(stick, "INSERT INTO cue (cue_id, content_id, kind, colorTableIndex, isActiveLoop, inUsec, outUsec) VALUES "
+                    "(1, 1, 0, 6, 0, 4000000, 4000000), (2, 1, 0, 7, 0, 7000000, 7000000);");
+        writeRow1(stick, {CuePoint{CuePoint::Kind::Memory, 0, 7000.0, "", ""},
+                          CuePoint{CuePoint::Kind::Memory, 0, 90000.0, "", ""}});
+        const auto c = colours(stick.pioneer);
+        check(c.count({0, 7000000}) && c.at({0, 7000000}) == 7, "the cue at 7 s keeps its colour");
+        check(c.count({0, 90000000}) && c.at({0, 90000000}) == 0, "the new cue at 90 s gets 0, not the 4 s cue's colour");
+        fs::remove_all(stick.scratch);
+    }
+    {
+        const SmallStick stick = smallStick("colours_swapped");
+        exec(stick, "INSERT INTO cue (cue_id, content_id, kind, colorTableIndex, isActiveLoop, inUsec, outUsec) VALUES "
+                    "(1, 1, 1, 3, 0, 1000000, 1000000), (2, 1, 2, 4, 0, 5000000, 5000000);");
+        writeRow1(stick, {CuePoint{CuePoint::Kind::Hot, 1, 5000.0, "", ""}, CuePoint{CuePoint::Kind::Hot, 2, 1000.0, "", ""}});
+        const auto c = colours(stick.pioneer);
+        check(c.count({2, 1000000}) && c.at({2, 1000000}) == 3, "the cue at 1 s keeps its colour on pad B");
+        check(c.count({1, 5000000}) && c.at({1, 5000000}) == 4, "the cue at 5 s keeps its colour on pad A");
+        fs::remove_all(stick.scratch);
+    }
+    std::cout << "colours case done\n";
+    return 0;
+}
+
 int writerCase()
 {
     const SmallStick stick = smallStick("writer");
@@ -679,6 +722,8 @@ int main(int argc, char **argv)
         rc = microsecondsCase();
     } else if (which == "swapped") {
         rc = swappedPadsCase();
+    } else if (which == "colours") {
+        rc = coloursCase();
     } else if (which == "loop-flag") {
         rc = loopFlagCase();
     } else if (which == "two-rows") {
@@ -686,7 +731,7 @@ int main(int argc, char **argv)
     } else if (which == "save" && argc > 2) {
         rc = saveCase(argv[2]);
     } else {
-        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | two-rows | save <fixture dir>\n";
+        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | colours | two-rows | save <fixture dir>\n";
         return 2;
     }
     if (rc != 0 || failures > 0) {

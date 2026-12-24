@@ -284,89 +284,6 @@ std::vector<std::string> analysisFilesOf(SqlCipherDb &db, const std::vector<int6
     return files;
 }
 
-// One cue table row as it was before a rewrite: its slot (0 for a memory
-// cue, otherwise the hot cue number), position and colour index.
-struct StoredCue
-{
-    int64_t kind = 0;
-    int64_t inUsec = 0;
-    int64_t colour = 0;
-};
-
-// The colour index each cue of `written` (slot, position) gets, from the
-// rows `before` held. In this order:
-// - a row with the same slot and position: its colour;
-// - a hot cue: the colour its slot had, when exactly one row held that
-//   slot;
-// - a memory cue, when there are as many memory cues as before: the
-//   memory cues matching no row by position, old and new, are paired in
-//   order of position, and each takes its pair's colour;
-// - otherwise 0.
-// Only slot and position pair cues here; a colour never decides it.
-std::vector<int64_t> carriedColours(const std::vector<StoredCue> &before,
-                                    const std::vector<std::pair<int64_t, int64_t>> &written)
-{
-    std::vector<int64_t> colours(written.size(), 0);
-    std::vector<bool> resolved(written.size(), false);
-    std::vector<bool> oldMatched(before.size(), false);
-    for (size_t i = 0; i < written.size(); ++i) {
-        for (size_t j = 0; j < before.size(); ++j) {
-            if (before[j].kind == written[i].first && before[j].inUsec == written[i].second) {
-                colours[i] = before[j].colour;
-                resolved[i] = true;
-                oldMatched[j] = true;
-                break;
-            }
-        }
-    }
-    for (size_t i = 0; i < written.size(); ++i) {
-        if (resolved[i] || written[i].first == 0) {
-            continue;
-        }
-        const StoredCue *slot = nullptr;
-        size_t inSlot = 0;
-        for (const StoredCue &old : before) {
-            if (old.kind == written[i].first) {
-                slot = &old;
-                ++inSlot;
-            }
-        }
-        if (inSlot == 1) {
-            colours[i] = slot->colour;
-            resolved[i] = true;
-        }
-    }
-    const auto byPosition = [](std::vector<std::pair<int64_t, size_t>> &v) { std::stable_sort(v.begin(), v.end()); };
-    size_t memoryBefore = 0;
-    size_t memoryAfter = 0;
-    std::vector<std::pair<int64_t, size_t>> oldUnmatched;  // position, index into before
-    std::vector<std::pair<int64_t, size_t>> newUnmatched;  // position, index into written
-    for (size_t j = 0; j < before.size(); ++j) {
-        if (before[j].kind == 0) {
-            ++memoryBefore;
-            if (!oldMatched[j]) {
-                oldUnmatched.emplace_back(before[j].inUsec, j);
-            }
-        }
-    }
-    for (size_t i = 0; i < written.size(); ++i) {
-        if (written[i].first == 0) {
-            ++memoryAfter;
-            if (!resolved[i]) {
-                newUnmatched.emplace_back(written[i].second, i);
-            }
-        }
-    }
-    if (memoryBefore == memoryAfter && oldUnmatched.size() == newUnmatched.size()) {
-        byPosition(oldUnmatched);
-        byPosition(newUnmatched);
-        for (size_t k = 0; k < newUnmatched.size(); ++k) {
-            colours[newUnmatched[k].second] = before[oldUnmatched[k].second].colour;
-        }
-    }
-    return colours;
-}
-
 // One cue table row as it was before a rewrite, for keeping its cue_id
 // (#452): the hot cue bank lists name a cue by its cue_id, so a cue row
 // deleted and inserted again leaves every bank it was in. Also one cue as
@@ -378,6 +295,7 @@ struct StoredCueRow
     int64_t inUsec = 0;
     int64_t outUsec = 0;
     bool isLoop = false;
+    int64_t colour = 0;  // colorTableIndex
 };
 
 // Two places less than this apart are one moment: a table may hold
@@ -1219,26 +1137,19 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                                        static_cast<int64_t>(cue.positionMs * 1000.0));
     }
     // The colour index each written cue gets in each row. The domain model
-    // carries no OneLibrary colour, so it comes from the row's cues as
-    // they are now (carriedColours()): a cue keeps the colour of the cue
-    // at its slot and position, else a hot cue the colour of its slot,
-    // else a moved memory cue the colour of the memory cue it pairs with
-    // by order of position, else 0.
+    // carries no OneLibrary colour, so a cue keeps the colour of the row it
+    // is written over (rowsKept(), below), and a new cue gets 0: never the
+    // colour of another cue.
     std::map<int64_t, std::vector<int64_t>> coloursByContentId;
     // Each row's table as it was, by slot and position: told apart below
     // when the rows written as one held different tables.
     std::map<int64_t, std::vector<std::pair<int64_t, int64_t>>> tableBefore;
     for (int64_t contentId : contentIds) {
-        std::vector<StoredCue> before;
-        SqlCipherStatement colours(db, "SELECT kind, inUsec, colorTableIndex FROM cue WHERE content_id = ?");
-        colours.bindInt64(1, contentId);
-        while (colours.step()) {
-            before.push_back({colours.columnInt64(0), colours.columnInt64(1), colours.columnInt64(2)});
-        }
-        coloursByContentId[contentId] = carriedColours(before, slotsAndPositions);
         auto &table = tableBefore[contentId];
-        for (const StoredCue &cue : before) {
-            table.emplace_back(cue.kind, cue.inUsec);
+        SqlCipherStatement places(db, "SELECT kind, inUsec FROM cue WHERE content_id = ?");
+        places.bindInt64(1, contentId);
+        while (places.step()) {
+            table.emplace_back(places.columnInt64(0), places.columnInt64(1));
         }
         std::sort(table.begin(), table.end());
     }
@@ -1271,7 +1182,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     for (int64_t contentId : contentIds) {
         std::vector<StoredCueRow> rows;
         {
-            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec, outUsec, isActiveLoop FROM cue "
+            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec, outUsec, isActiveLoop, colorTableIndex FROM cue "
                                           "WHERE content_id = ? ORDER BY cue_id");
             select.bindInt64(1, contentId);
             while (select.step()) {
@@ -1283,6 +1194,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 // A loop as the reader takes one (cueTableEntry()): flagged,
                 // or an out after its in.
                 row.isLoop = (!select.columnIsNull(4) && select.columnInt64(4) != 0) || row.outUsec > row.inUsec;
+                row.colour = select.columnIsNull(5) ? 0 : select.columnInt64(5);
                 rows.push_back(row);
             }
         }
@@ -1292,6 +1204,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
         for (size_t i = 0; i < kept.size(); ++i) {
             const auto &row = kept[i];
             plan.keptCueId.push_back(row ? std::optional<int64_t>(rows[*row].cueId) : std::nullopt);
+            coloursByContentId[contentId].push_back(row ? rows[*row].colour : 0);
             // The end counts for a loop only: a cue point's out is its in,
             // or nothing in a row rekordbox wrote.
             plan.placeChanged.push_back(row
