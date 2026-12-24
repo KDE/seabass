@@ -209,6 +209,10 @@ private:
     // change earlier in the same save may have deleted the track, or given a
     // library a row for its file.
     bool listedOtherwise(const TrackRows &now);
+    // Whether the comment can no longer be written under `limit`: sets the
+    // same two. Asked at the same two times: another comment of this save
+    // may have taken the room.
+    bool commentHasNoRoom(const CommentLimit &limit);
 
     QString m_pioneerRoot;
     QString m_enginePath;

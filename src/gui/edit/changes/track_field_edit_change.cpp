@@ -400,15 +400,16 @@ TrackRows StickPathIndex::rowsFor(const std::string &filePath) const
     return rows;
 }
 
-CommentLimit StickPathIndex::limitFor(const TrackRows &rows) const
+namespace
+{
+// What every one of export.pdb's rows `ids` takes, each asked of `capacityOf`.
+CommentLimit limitOf(const std::vector<std::int64_t> &ids,
+                     const std::function<std::optional<infrastructure::rekordbox::PdbRowWriter::TrackCommentCapacity>(
+                         std::int64_t)> &capacityOf)
 {
     CommentLimit limit;
-    if (!m_data || rows.rekordbox.state != CatalogRows::State::Listed) {
-        return limit;
-    }
-    for (const auto id : rows.rekordbox.ids) {
-        const auto it = m_data->comments.find(id);
-        const auto capacity = it == m_data->comments.end() ? std::nullopt : it->second;
+    for (const auto id : ids) {
+        const auto capacity = capacityOf(id);
         const std::size_t units = capacity ? capacity->units : 0;
         limit.units = limit.limited ? std::min(limit.units, units) : units;
         limit.asciiOnly = limit.asciiOnly || (capacity && !capacity->utf16);
@@ -419,6 +420,18 @@ CommentLimit StickPathIndex::limitFor(const TrackRows &rows) const
     }
     limit.reason = limitReason(limit);
     return limit;
+}
+}  // namespace
+
+CommentLimit StickPathIndex::limitFor(const TrackRows &rows) const
+{
+    if (!m_data || rows.rekordbox.state != CatalogRows::State::Listed) {
+        return {};
+    }
+    return limitOf(rows.rekordbox.ids, [this](std::int64_t id) {
+        const auto it = m_data->comments.find(id);
+        return it == m_data->comments.end() ? std::nullopt : it->second;
+    });
 }
 
 TrackRows findTrackRows(const QString &pioneerRoot, const QString &enginePath, const std::string &filePath)
@@ -676,6 +689,17 @@ bool TrackFieldEditChange::listedOtherwise(const TrackRows &now)
     return false;
 }
 
+bool TrackFieldEditChange::commentHasNoRoom(const CommentLimit &limit)
+{
+    const QString why = commentNoLongerFits(m_value.text, limit);
+    if (why.isEmpty()) {
+        return false;
+    }
+    m_sinceStaged = 4;
+    m_listingNote = subject() + QStringLiteral(" was left alone: its new comment can no longer be written. ") + why;
+    return true;
+}
+
 void TrackFieldEditChange::beforeSave(SaveContext &ctx)
 {
     ++ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits;
@@ -725,10 +749,7 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
     // The room for a comment can have shrunk since it was typed. Found by
     // the writer it would fail the save, and every save after it.
     if (field == TrackField::Comment) {
-        if (const QString why = commentNoLongerFits(m_value.text, found.index.limitFor(now)); !why.isEmpty()) {
-            m_sinceStaged = 4;
-            m_listingNote = subject() + QStringLiteral(" was left alone: its new comment can no longer be written. ") + why;
-        }
+        (void)commentHasNoRoom(found.index.limitFor(now));
     }
 }
 
@@ -859,6 +880,12 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
             now.rekordbox = pdbRows(found, pioneer, m_filePath);
         }
         if (listedOtherwise(now)) {
+            return leftAlone();
+        }
+        if (pdb && !rating
+            && commentHasNoRoom(limitOf(now.rekordbox.ids, [&](std::int64_t id) {
+                   return pdb->trackCommentCapacity(static_cast<uint32_t>(id));
+               }))) {
             return leftAlone();
         }
 
