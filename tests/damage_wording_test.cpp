@@ -14,6 +14,9 @@
 //   copy-cues-onelibrary          Copy Cues onto a OneLibrary row whose own
 //                                 .DAT is cut to 0 bytes
 //   copy-cues-onelibrary-ext-gone the same with its .EXT taken away too
+//   copy-cues-engine-row-gone     Copy Cues onto an Engine row taken out of
+//                                 m.db, nothing damaged: its cues could not
+//                                 be read again, and the note says so
 //   restore-metadata-onelibrary   Restore Metadata's cues onto that row
 //   repair-onelibrary             a consistency repair onto that row
 //   cleanup-onelibrary            Clean Up whose kept copy's OneLibrary row,
@@ -51,6 +54,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -288,6 +292,89 @@ void copyCuesOneLibrary(const std::string &name, bool extGone)
                 QStringLiteral("The other copies in its group kept their cue points too."));
 }
 
+// Every track of m.db with its cue blobs, as one string to compare.
+std::string tracksAndCuesOf(const fs::path &mdb)
+{
+    std::string out;
+    sqlite3 *db = nullptr;
+    if (sqlite3_open_v2(pathToUtf8(mdb).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT t.id, hex(p.quickCues), hex(p.loops) FROM Track t LEFT JOIN PerformanceData p "
+                                   "ON p.trackId = t.id ORDER BY t.id",
+                               -1, &stmt, nullptr)
+            == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                for (int column = 0; column < 3; ++column) {
+                    const auto *text = sqlite3_column_text(stmt, column);
+                    out += text ? reinterpret_cast<const char *>(text) : "-";
+                    out += column < 2 ? "|" : "\n";
+                }
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    return out;
+}
+
+// File's Engine row as the page reads it.
+std::optional<Track> engineRowOf(const Stick &stick, const std::string &file)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(pathToUtf8(stick.root / "Engine Library"));
+    reader.setCorrectMp3CueTiming(true);
+    for (Track &row : reader.readAll()) {
+        if (isFile(row, file)) {
+            row.format = "engine";
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+// The track's Engine row taken out of m.db after the page read it: its
+// cues do not read at all, which is not damage. The track is left alone,
+// the note says its cues could not be read again, and nothing calls it
+// damaged.
+void copyCuesEngineRowGone()
+{
+    const std::string name = "copy-cues-engine-row-gone";
+    const Stick stick = freshStick(name);
+    const std::optional<Track> target = engineRowOf(stick, File);
+    const std::optional<Track> source = engineRowOf(stick, OtherFile);
+    if (!target || !source || source->cues.empty()) {
+        return check(false, name + ": the fixture's two Engine rows, the source with cues");
+    }
+    DuplicatesCopyOp op;
+    op.source = *source;
+    op.targets = {*target};
+    op.targetShiftMs = {0.0};
+    const auto change =
+        std::make_shared<CopyCuesChange>(QStringLiteral("engine"), stick.engineQ(), QStringLiteral("group"), op);
+    const fs::path mdb = stick.root / "Engine Library" / "Database2" / "m.db";
+    {
+        sqlite3 *db = nullptr;
+        const bool open = sqlite3_open(pathToUtf8(mdb).c_str(), &db) == SQLITE_OK;
+        const std::string sql = "DELETE FROM Track WHERE id = " + target->sourceId;
+        check(open && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_changes(db) == 1,
+              name + ": the row is taken out of m.db");
+        sqlite3_close(db);
+    }
+    const std::string mdbBefore = tracksAndCuesOf(mdb);
+    check(mdbBefore.find('|') != std::string::npos, name + ": m.db's tracks read");
+    const SaveLoopResult result = save(stick, {change});
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
+    check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.contains(change->id()),
+          name + ": left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    check(notes.contains(QString::fromStdString(target->title)
+                         + QStringLiteral(" was left alone: its cues could not be read again at Save, so Seabass "
+                                          "cannot tell what changed on the stick.")),
+          name + ": the note says its cues could not be read again");
+    check(!notes.contains(QStringLiteral("damaged")), name + ": nothing calls it damaged");
+    check(tracksAndCuesOf(mdb) == mdbBefore, name + ": no track or cue of m.db changed");
+}
+
 void restoreMetadataOneLibrary()
 {
     const std::string name = "restore-metadata-onelibrary";
@@ -382,6 +469,8 @@ int main(int argc, char **argv)
         copyCuesOneLibrary(which, false);
     } else if (which == "copy-cues-onelibrary-ext-gone") {
         copyCuesOneLibrary(which, true);
+    } else if (which == "copy-cues-engine-row-gone") {
+        copyCuesEngineRowGone();
     } else if (which == "restore-metadata-onelibrary") {
         restoreMetadataOneLibrary();
     } else if (which == "repair-onelibrary") {
