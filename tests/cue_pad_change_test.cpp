@@ -1107,6 +1107,8 @@ void bankLinks()
         const Kept others = allBut(stick, 1);
         const auto result = saved(stick, {staged(stick, edit)}, "bank links");
         check(padRow(1) == after, "bank links: pad 1's row and link");
+        check(result.info.join('\n').contains("hot cue bank list") == (edit.kind == PadEdit::Kind::Clear),
+              "bank links: the summary names a link that went, and no other: " + result.info.join('\n').toStdString());
         sameBut(stick, others, 1, "bank links");
         undone(stick, result, before, "bank links");
     }
