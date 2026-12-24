@@ -412,6 +412,7 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
         }
     }
     source.cues = playlist_export_rules::cuesToTake(track);
+    source.cuesFrom = playlist_export_rules::cuesTakenFrom(track);
     source.engineCuesStayBehind = playlist_export_rules::engineCuesStayBehind(track);
     source.title = track.title;
     source.artist = track.artist;
@@ -491,20 +492,49 @@ std::string verdictWords(const domain::ImportPlanEntry &entry)
 namespace playlist_export_rules
 {
 
+namespace
+{
+
+// The row whose cues go with a track, the one choice cuesToTake() and
+// cuesTakenFrom() both give. Engine first, then rekordbox, then
+// OneLibrary; a row placed at a guess (#433) only where no other has
+// cues placed for sure. A row holding nothing but junk (isJunkCue(): the
+// main cue Engine's analysis puts on the first beat, a stray press in the
+// first second) has no cues a DJ set and is passed by (#465); only where
+// no library has any other is the choice made as if junk were cues.
+const domain::CatalogRowRef *rowWhoseCuesToTake(const domain::Track &track)
+{
+    for (const bool junkCounts : {false, true}) {
+        const domain::CatalogRowRef *guessed = nullptr;
+        for (const char *format : {"engine", "rekordbox", "onelibrary"}) {
+            const domain::CatalogRowRef *row = rowIn(track, format);
+            if (row == nullptr || row->cues.empty() || (!junkCounts && domain::withoutJunkCues(row->cues).empty())) {
+                continue;
+            }
+            if (!domain::anyCueAtAGuess(row->cues)) {
+                return row;
+            }
+            guessed = row;
+        }
+        if (guessed != nullptr) {
+            return guessed;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
 std::vector<domain::CuePoint> cuesToTake(const domain::Track &track)
 {
-    std::vector<domain::CuePoint> guessed;
-    for (const char *format : {"engine", "rekordbox", "onelibrary"}) {
-        const domain::CatalogRowRef *row = rowIn(track, format);
-        if (row == nullptr || row->cues.empty()) {
-            continue;
-        }
-        if (!domain::anyCueAtAGuess(row->cues)) {
-            return row->cues;
-        }
-        guessed = row->cues;
-    }
-    return guessed;
+    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track);
+    return row != nullptr ? row->cues : std::vector<domain::CuePoint>{};
+}
+
+std::string cuesTakenFrom(const domain::Track &track)
+{
+    const domain::CatalogRowRef *row = rowWhoseCuesToTake(track);
+    return row != nullptr ? row->format : std::string();
 }
 
 bool engineCuesStayBehind(const domain::Track &track)

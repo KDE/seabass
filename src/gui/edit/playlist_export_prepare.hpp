@@ -283,7 +283,14 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
 // are read on rekordbox's timeline), else rekordbox's, else OneLibrary's.
 // Not Engine's when they were placed at a guessed sample rate (#433), unless
 // no other library has any: the track then goes to no Engine library.
+// A library whose cues are all junk (domain::isJunkCue(): Engine's main cue
+// as its analysis set it, a stray cue in the first second) has none to
+// take while another has cues a DJ set (#465).
 std::vector<domain::CuePoint> cuesToTake(const domain::Track &track);
+
+// The library those come from ("engine", "rekordbox", "onelibrary"); empty
+// when no library has a cue.
+std::string cuesTakenFrom(const domain::Track &track);
 
 // Whether those are another library's because Engine's were placed at a
 // guess: a hot cue or loop only Engine has does not go along. A stray cue

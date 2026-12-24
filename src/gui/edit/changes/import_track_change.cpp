@@ -26,6 +26,7 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "application/ports/analysis_writer.hpp"
 #include "domain/mp3_lead_in.hpp"
+#include "domain/sync_planning.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -1801,6 +1802,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 // On rekordbox's timeline; the row's own shift is taken
                 // off where Engine's cues are written.
                 row.source.cues = stickSource->cues;
+                ctx.log().record(std::string(Label) + ": " + track.stickPath + ": Engine's cues from "
+                                 + (stickSource->cuesFrom.empty() ? std::string("no library, none has any")
+                                                                  : domain::catalogDisplayName(stickSource->cuesFrom))
+                                 + " (" + std::to_string(stickSource->cues.size()) + ")");
             }
             domain::TrackTags tags;
             tags.album = track.album;

@@ -340,8 +340,11 @@ struct StickTrackSource
     std::int64_t engineTrackId = -1;
     // The cues the new Engine row gets, on rekordbox's timeline: those
     // of the other stick's Engine row where it has one (loops included),
-    // else those of its rekordbox rows.
+    // else those of its rekordbox rows (playlist_export_rules::cuesToTake()).
     std::vector<domain::CuePoint> cues;
+    // The library they come from: "engine", "rekordbox", "onelibrary", or
+    // empty for no cues (playlist_export_rules::cuesTakenFrom()).
+    std::string cuesFrom;
     // Its Engine row has cues the above are not, as they were read at a
     // guessed sample rate: hot cues and loops only that row has stay
     // behind (playlist_export_rules::engineCuesStayBehind(), #433).

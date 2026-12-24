@@ -508,16 +508,71 @@ void rekordboxHotCuesOverEnginesUntouchedMainCue()
         }
         return true;
     };
+    // Each its own check, all run before the case ends.
+    int failed = 0;
+    const auto check = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAILED: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto behind = [](const std::vector<seabass::domain::CatalogRowRef> &rows) {
+        seabass::domain::Track track;
+        track.catalogRows = rows;
+        return engineCuesStayBehind(track);
+    };
+    const auto from = [](const std::vector<seabass::domain::CatalogRowRef> &rows) {
+        seabass::domain::Track track;
+        track.catalogRows = rows;
+        return cuesTakenFrom(track);
+    };
     const std::vector<CuePoint> djs = {hot(1, 32000.0), hot(2, 64000.0), hot(3, 96000.0)};
     for (const double at : {286.0, 539.0, 750.0}) {
-        const auto cues = takes({row("rekordbox", djs), row("engine", {mainCue(at)})});
+        const std::vector<seabass::domain::CatalogRowRef> rows = {row("rekordbox", djs), row("engine", {mainCue(at)})};
+        const auto cues = takes(rows);
         std::cout << "  Engine's main cue at " << at << " ms alone: " << cues.size() << " cue(s) taken, the first at "
                   << (cues.empty() ? -1.0 : cues.front().positionMs) << " ms\n";
-        require(hasHotCues(cues, djs), "rekordbox's hot cues go along where Engine has only its main cue at "
-                                           + std::to_string(static_cast<int>(at)) + " ms");
+        const std::string ms = std::to_string(static_cast<int>(at)) + " ms";
+        check(hasHotCues(cues, djs) && cues.size() == djs.size(),
+              "rekordbox's hot cues go along, and no main cue with them, where Engine has only its main cue at " + ms);
+        check(from(rows) == "rekordbox", "they come from rekordbox where Engine has only its main cue at " + ms);
+        check(!behind(rows), "nothing stays behind where Engine has only its main cue at " + ms);
     }
-    const auto stray = takes({row("rekordbox", djs), row("engine", {hot(1, 7.0)})});
-    require(hasHotCues(stray, djs), "rekordbox's hot cues go along where Engine has only a stray cue at 7 ms");
+    const std::vector<seabass::domain::CatalogRowRef> strayRows = {row("rekordbox", djs), row("engine", {hot(1, 7.0)})};
+    check(hasHotCues(takes(strayRows), djs), "rekordbox's hot cues go along where Engine has only a stray cue at 7 ms");
+    // OneLibrary's where rekordbox has none, past Engine's main cue too.
+    const std::vector<seabass::domain::CatalogRowRef> oneRows = {row("onelibrary", djs), row("rekordbox", {}),
+                                                                 row("engine", {mainCue(286.0)})};
+    check(hasHotCues(takes(oneRows), djs) && from(oneRows) == "onelibrary",
+          "OneLibrary's hot cues go along where Engine has only its main cue and rekordbox none");
+    // A memory cue the DJ set further in is a cue: Engine's go along.
+    const std::vector<seabass::domain::CatalogRowRef> setRows = {row("rekordbox", djs),
+                                                                 row("engine", {mainCue(40000.0)})};
+    const auto set = takes(setRows);
+    check(set.size() == 1 && set.front().positionMs == 40000.0 && from(setRows) == "engine",
+          "Engine's cues go along where it has a memory cue the DJ set at 40 s");
+    // No library with a cue a DJ set: as before, Engine's main cue and all.
+    const std::vector<seabass::domain::CatalogRowRef> noneRows = {row("rekordbox", {hot(1, 7.0)}),
+                                                                  row("engine", {mainCue(286.0)})};
+    const auto none = takes(noneRows);
+    check(none.size() == 1 && none.front().positionMs == 286.0 && from(noneRows) == "engine",
+          "with no cue a DJ set anywhere, Engine's main cue goes along as before");
+    check(from({row("rekordbox", {}), row("engine", {})}).empty() && takes({row("rekordbox", {})}).empty(),
+          "no library with a cue: none taken, from none");
+    // Engine's real cues at a guess, rekordbox's only junk: Engine's are
+    // the only cues a DJ set, taken (the track then goes to no Engine
+    // library), and so not said to stay behind.
+    CuePoint guessed = hot(2, 30000.0);
+    guessed.guessedRateOf = "file";
+    const std::vector<seabass::domain::CatalogRowRef> guessRows = {row("rekordbox", {hot(1, 7.0)}),
+                                                                   row("engine", {guessed})};
+    check(from(guessRows) == "engine" && !behind(guessRows),
+          "Engine's cues at a guess are taken over rekordbox's stray one, and do not stay behind");
+    // And beside rekordbox's real cues they stay behind, rekordbox's taken.
+    const std::vector<seabass::domain::CatalogRowRef> realRows = {row("rekordbox", djs), row("engine", {guessed})};
+    check(from(realRows) == "rekordbox" && behind(realRows),
+          "Engine's cues at a guess stay behind where rekordbox's are taken");
+    require(failed == 0, "rekordbox's hot cues over Engine's untouched main cue: " + std::to_string(failed) + " failed");
     std::cout << "rekordbox's hot cues go along over Engine's untouched main cue OK\n";
 }
 
