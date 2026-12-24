@@ -158,8 +158,37 @@ std::string pendingDeletionBytes(const fs::path &pioneerRoot)
 // which of the two mirror sites the case exercises -- a merged set
 // bigger than the survivor's own runs the cue mirror, an unchanged one
 // leaves the row removal as the only mirror write in the change.
-DuplicateCleanupPlan cleanupPlan(const Track &survivor, const std::vector<Track> &doomed, bool withAnExtraCue)
+// A copy as Clean Up's scan hands it over: folded, its export.pdb row its
+// one catalog row. An unfolded plan on a stick with OneLibrary is one its
+// save leaves alone (unfoldedWithOneLibraryUnsure(), #424). A copy whose
+// path the mirror does not know keeps it too: OneLibrary has no row of it.
+Track folded(Track copy)
 {
+    if (!copy.catalogRows.empty() || copy.isUnreferenced) {
+        return copy;
+    }
+    seabass::domain::CatalogRowRef row;
+    row.format = copy.format;
+    row.sourceId = copy.sourceId;
+    row.cues = copy.cues;
+    row.analysisFile = copy.analysisFile;
+    row.bpm = copy.bpm;
+    row.cueTimelineShiftMs = copy.cueTimelineShiftMs;
+    row.cuesDamaged = copy.cuesDamaged;
+    row.cueRateUnverified = copy.cueRateUnverified;
+    row.annotation = {copy.rating, copy.comment};
+    copy.catalogRows = {std::move(row)};
+    return copy;
+}
+
+DuplicateCleanupPlan cleanupPlan(const Track &unfoldedSurvivor, const std::vector<Track> &unfoldedDoomed,
+                                 bool withAnExtraCue)
+{
+    const Track survivor = folded(unfoldedSurvivor);
+    std::vector<Track> doomed;
+    for (const Track &copy : unfoldedDoomed) {
+        doomed.push_back(folded(copy));
+    }
     DuplicateCleanupPlan plan;
     plan.group.tracks = doomed;
     plan.group.tracks.insert(plan.group.tracks.begin(), survivor);
