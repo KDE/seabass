@@ -13,6 +13,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <system_error>
 #include <stdexcept>
 #include <utility>
 
@@ -435,7 +436,12 @@ std::vector<std::string> rekordboxCueFilesFor(const std::string &pioneerRoot, co
 {
     std::vector<std::string> files{extAnlzPath(pioneerRoot, analyzePath)};
     const std::string dat = datAnlzPath(pioneerRoot, analyzePath);
-    if (std::filesystem::exists(pathFromUtf8(dat))) {
+    // A .DAT that cannot be looked at (a loop of links, a folder that does
+    // not open) is listed as though it were there: whoever reads or backs
+    // it up then says it cannot, where leaving it out would let a writer
+    // go ahead without its backup, and a throw here took the save down.
+    std::error_code ec;
+    if (std::filesystem::exists(pathFromUtf8(dat), ec) || ec) {
         files.push_back(dat);
     }
     return files;
