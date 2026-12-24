@@ -780,6 +780,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/plan_engine_update.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
+    src/application/use_cases/grid_under_taken_cues.cpp
     src/application/sync_analysis_policy.cpp
     src/application/use_cases/summarize_engine_update.cpp
     src/infrastructure/local/engine_update_stick_facts.cpp
@@ -857,6 +858,7 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/plan_engine_update.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
+    src/application/use_cases/grid_under_taken_cues.cpp
     src/application/sync_analysis_policy.cpp
     src/application/use_cases/summarize_engine_update.cpp
     src/domain/engine_overview.cpp
@@ -3299,6 +3301,12 @@ add_executable(carry_cues_to_new_grid_test tests/carry_cues_to_new_grid_test.cpp
 target_include_directories(carry_cues_to_new_grid_test PRIVATE src tests)
 target_link_libraries(carry_cues_to_new_grid_test PRIVATE seabass_core)
 add_test(NAME carry_cues_to_new_grid_test COMMAND carry_cues_to_new_grid_test)
+
+# #454: Engine's grid under cue points another library set, on one timeline.
+add_executable(grid_under_taken_cues_test tests/grid_under_taken_cues_test.cpp)
+target_include_directories(grid_under_taken_cues_test PRIVATE src tests)
+target_link_libraries(grid_under_taken_cues_test PRIVATE seabass_core)
+add_test(NAME grid_under_taken_cues_test COMMAND grid_under_taken_cues_test)
 
 # How many tracks are analysed at once (cores by strength), and the gate
 # that asks the free memory before each track starts.

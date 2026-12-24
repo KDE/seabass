@@ -27,6 +27,7 @@
 #include "application/ports/analysis_writer.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "domain/sync_planning.hpp"
+#include "application/use_cases/grid_under_taken_cues.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -40,6 +41,7 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/presence.hpp"
@@ -133,6 +135,106 @@ void noteWithoutGrid(SaveContext &ctx, const QString &id, bool named)
             ctx.addSummaryNote(QStringLiteral("%1 imported tracks went onto the stick without a beat grid from "
                                               "Seabass's analysis. The import named them, with the reasons.")
                                    .arg(landed));
+        }
+    });
+}
+
+// The exports of this save whose cue points came from rekordbox (or
+// OneLibrary) and whose Engine grid on the other stick was not taken with
+// them (#454), by change id.
+struct EngineGridLeftOut
+{
+    struct Track
+    {
+        QString name;
+        // Engine's grid would have put this many of the cue points off the
+        // beat; 0 where it could not be told.
+        int offTheBeat = 0;
+        // rekordbox's analysis went in instead; else no analysis at all.
+        bool rekordboxGrid = false;
+    };
+    std::map<QString, Track> byId;
+};
+
+// The names, the first ten of them, as the export page names tracks.
+QString namedTracks(const std::vector<QString> &names)
+{
+    constexpr std::size_t Named = 10;
+    QString list;
+    for (std::size_t i = 0; i < names.size() && i < Named; ++i) {
+        list += (i == 0 ? QStringLiteral("\"") : QStringLiteral(", \"")) + names[i] + QStringLiteral("\"");
+    }
+    if (names.size() > Named) {
+        list += QStringLiteral(" and %1 more").arg(names.size() - Named);
+    }
+    return list;
+}
+
+// Notes `id` for the summary. Once the save has committed, the tracks that
+// landed are said, grouped: those that got rekordbox's grid in Engine DJ,
+// and those that got none.
+void noteEngineGridLeftOut(SaveContext &ctx, const QString &id, EngineGridLeftOut::Track track)
+{
+    static const std::string key = "track-import:engine-grid-left-out";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<EngineGridLeftOut>(key, [&]() {
+        created = true;
+        return std::make_unique<EngineGridLeftOut>();
+    });
+    notes.byId[id] = std::move(track);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<EngineGridLeftOut>(key);
+        if (notes == nullptr) {
+            return;
+        }
+        std::vector<const EngineGridLeftOut::Track *> rekordbox;
+        std::vector<const EngineGridLeftOut::Track *> none;
+        for (const auto &[id, track] : notes->byId) {
+            if (after.appliedIds.contains(id) && !after.skippedIds.contains(id)) {
+                (track.rekordboxGrid ? rekordbox : none).push_back(&track);
+            }
+        }
+        const auto namesOf = [](const std::vector<const EngineGridLeftOut::Track *> &tracks) {
+            std::vector<QString> names;
+            for (const auto *track : tracks) {
+                names.push_back(track->name);
+            }
+            return namedTracks(names);
+        };
+        const auto offTheBeat = [](const EngineGridLeftOut::Track &track) {
+            return track.offTheBeat > 0 ? QStringLiteral("would have put %1 of them off the beat").arg(track.offTheBeat)
+                                        : QStringLiteral("could not be told to fit them");
+        };
+        if (rekordbox.size() == 1) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" got the beat grid of its rekordbox analysis in Engine DJ, not the "
+                                              "one Engine DJ has for it on the other stick: its cue points come from "
+                                              "rekordbox, and Engine DJ's grid %2.")
+                                   .arg(rekordbox.front()->name, offTheBeat(*rekordbox.front())));
+        } else if (rekordbox.size() > 1) {
+            ctx.addSummaryNote(QStringLiteral("%1 tracks got the beat grid of their rekordbox analysis in Engine DJ, not "
+                                              "the one Engine DJ has for them on the other stick: their cue points come "
+                                              "from rekordbox, and Engine DJ's grid would have put some of them off the "
+                                              "beat, or could not be told to fit them. The tracks are: %2.")
+                                   .arg(rekordbox.size())
+                                   .arg(namesOf(rekordbox)));
+        }
+        if (none.size() == 1) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" went into Engine DJ without a beat grid: its cue points come from "
+                                              "rekordbox, Engine DJ's grid on the other stick %2, and it has no rekordbox "
+                                              "grid there to take instead. It plays without a beat grid until Engine DJ "
+                                              "or the player analyses it.")
+                                   .arg(none.front()->name, offTheBeat(*none.front())));
+        } else if (none.size() > 1) {
+            ctx.addSummaryNote(QStringLiteral("%1 tracks went into Engine DJ without a beat grid: their cue points come "
+                                              "from rekordbox, Engine DJ's grid on the other stick would have put some "
+                                              "of them off the beat, or could not be told to fit them, and they have no "
+                                              "rekordbox grid there to take instead. They play without a beat grid until "
+                                              "Engine DJ or the player analyses them. The tracks are: %2.")
+                                   .arg(none.size())
+                                   .arg(namesOf(none)));
         }
     });
 }
@@ -1844,6 +1946,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // rekordbox analysis, where it has one, as for a track with no
             // Engine row there.
             bool fromEngineRow = false;
+            // #454: Engine's grid refused and no rekordbox grid to take.
+            bool leaveEngineAnalysisOut = false;
             std::string engineRowGone;
             if (stickSource && stickSource->engineTrackId >= 0) {
                 // The other stick's Engine analysis, as it is stored
@@ -1900,6 +2004,73 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                         QStringLiteral("The Engine analysis of %1 on the other stick cannot be read (%2).")
                             .arg(subject(), QString::fromStdString(readError)));
                 }
+                // Cue points another library set, on its grid: Engine's
+                // goes in under them only where it keeps them on the beat
+                // (#454). Asked before anything of the analysis is written.
+                if (kept && kept->engineColumns && stickSource->cuesFrom != "engine") {
+                    const std::vector<domain::CuePoint> cues = domain::withoutJunkCues(stickSource->cues);
+                    if (!cues.empty()) {
+                        std::vector<double> rekordboxBeatsMs;
+                        if (stickAnlz) {
+                            try {
+                                KeptAnlzFiles files(stickAnlz->anlzFiles);
+                                for (const domain::Beat &beat :
+                                     infrastructure::rekordbox::readTrackAnalysis(files, stickSource->analysisFile).beats) {
+                                    rekordboxBeatsMs.push_back(beat.timeMs);
+                                }
+                            } catch (const std::exception &e) {
+                                ctx.log().record(std::string(Label) + ": " + track.stickPath
+                                                 + ": the grid of its rekordbox analysis could not be read (" + e.what()
+                                                 + ")");
+                                rekordboxBeatsMs.clear();
+                            }
+                        }
+                        application::GridOverCues answer = application::GridOverCues::CannotTell;
+                        int offTheBeat = 0;
+                        try {
+                            const infrastructure::engine::BeatGridFromColumns grid =
+                                infrastructure::engine::beatGridOfColumns(*kept->engineColumns);
+                            application::EngineGridToCheck engine;
+                            const application::EngineSqlValue &beatData = kept->engineColumns->beatData;
+                            engine.present = !beatData.isNull() && !beatData.bytes.empty();
+                            engine.beats = grid.beats;
+                            engine.rateRecorded = grid.rateRecorded;
+                            const double shiftMs = application::engineBeatsShiftMs(
+                                engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
+                                    .cueTimelineShiftMs(std::to_string(m_engineId)),
+                                kept->engineOnRekordboxTimeline);
+                            answer = application::engineGridUnderTakenCues(cues, rekordboxBeatsMs, engine, shiftMs);
+                            if (answer == application::GridOverCues::OffTheBeat) {
+                                offTheBeat = application::cuesTakenOffTheBeat(
+                                    cues, rekordboxBeatsMs,
+                                    application::engineBeatsOnRekordboxTimeline(engine.beats, shiftMs));
+                            }
+                        } catch (const std::exception &e) {
+                            ctx.log().record(std::string(Label) + ": " + track.stickPath
+                                             + ": Engine's grid on the other stick could not be compared with its cue "
+                                               "points ("
+                                             + e.what() + ")");
+                            answer = application::GridOverCues::CannotTell;
+                        }
+                        if (answer != application::GridOverCues::GoesIn) {
+                            const bool rekordboxGrid = rekordboxBeatsMs.size() >= 2;
+                            kept.reset();
+                            fromEngineRow = false;
+                            leaveEngineAnalysisOut = !rekordboxGrid;
+                            noteEngineGridLeftOut(ctx, id(), {subject(), offTheBeat, rekordboxGrid});
+                        }
+                        ctx.log().record(
+                            std::string(Label) + ": " + track.stickPath + ": its cue points come from "
+                            + domain::catalogDisplayName(stickSource->cuesFrom) + "; Engine's grid on the other stick "
+                            + (answer == application::GridOverCues::GoesIn
+                                   ? std::string("keeps them on the beat and goes in")
+                                   : (answer == application::GridOverCues::OffTheBeat
+                                          ? "would put " + std::to_string(offTheBeat) + " of them off the beat"
+                                          : std::string("could not be told to fit them"))
+                                         + (leaveEngineAnalysisOut ? ", and no rekordbox grid is there: no Engine analysis"
+                                                                   : ", rekordbox's analysis goes in")));
+                    }
+                }
                 if (kept && kept->engineColumns) {
                     const auto put = engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
                                          .putBackAnalysis(std::to_string(m_engineId), *kept->engineColumns);
@@ -1911,8 +2082,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     m_engineAnalysed = true;
                 }
             }
-            if (fromEngineRow) {
-                // Taken from the row above.
+            if (fromEngineRow || leaveEngineAnalysisOut) {
+                // Taken from the row above, or nothing to take.
             } else if (stickSource && stickAnlz) {
                 // No Engine row there: the grid and overview from its
                 // rekordbox analysis, as Create Engine Library takes them.

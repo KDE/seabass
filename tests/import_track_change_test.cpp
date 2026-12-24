@@ -29,9 +29,13 @@
 // 13. a file copied ahead of the save is renamed into its place, not
 //    copied again, and only while it is flushed and its own bytes;
 //    otherwise it is dropped and the track copied from the computer.
+// 20. (#454) a track of another stick whose cue points come from rekordbox
+//    takes the other stick's Engine grid only where it keeps them on the
+//    beat; else rekordbox's analysis, or none without a rekordbox grid.
 
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -53,6 +57,9 @@
 #include "gui/edit/format_write_session.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/engine/engine_cue_timeline.hpp"
+#include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -1504,6 +1511,257 @@ int main(int argc, char **argv)
             assert(saved.error.isEmpty() && fs::exists(destination) && "an hour off on FAT is the same file");
         }
         std::cout << "case 19 (a track of another stick replaced since it was staged is not imported) OK\n";
+    }
+
+    // 20. A track of another stick whose cue points come from rekordbox,
+    //     set on rekordbox's grid, and whose Engine row there (1332 of the
+    //     fixture, with a grid and the mark of Engine's rekordbox import)
+    //     has a grid of its own (#454):
+    //     a. rekordbox's grid 30 ms later than Engine's: Engine's would put
+    //        the three cue points off the beat, so rekordbox's analysis
+    //        goes in, and the save says so with the number;
+    //     b. the same with the cue points Engine's: Engine's grid;
+    //     c. Engine's beat data that does not decode: rekordbox's grid,
+    //        and the save says it could not be told;
+    //     d. no rekordbox analysis file there, or one with no beat or one:
+    //        no Engine analysis at all, and the save says the track plays
+    //        without a grid;
+    //     e. Engine's cues stayed behind (#433): rekordbox's grid, and only
+    //        the one note of it;
+    //     f. the two grids alike, with and without the mark: Engine's;
+    //     g. an MP3 with a LAME lead-in, Engine's grid where the lead-in
+    //        puts rekordbox's on Engine's timeline: alike, so Engine's,
+    //        with and without the mark (no false alarm, #50).
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                std::cerr << "FAILED: 20" << what << "\n";
+                ++failed;
+            }
+        };
+        const std::int64_t rowId = 1332;
+        const std::string place = "/Contents/Hand Built/From Disk/04 Imported.mp3";
+        const std::string analysisFile = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        const std::vector<domain::Beat> engineBeats =
+            infrastructure::engine::readBeatGrid(pathToUtf8(fixture / "engine"), std::to_string(rowId));
+        assert(engineBeats.size() > 100 && "row 1332 of the fixture has a grid");
+        const auto shifted = [](std::vector<domain::Beat> beats, double ms) {
+            for (domain::Beat &beat : beats) {
+                beat.timeMs += ms;
+            }
+            return beats;
+        };
+        const auto sqlExec = [](const fs::path &db, const std::string &sql) {
+            sqlite3 *handle = nullptr;
+            assert(sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
+            char *error = nullptr;
+            const int done = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &error);
+            if (done != SQLITE_OK) {
+                std::cerr << sql << ": " << (error ? error : "?") << "\n";
+            }
+            sqlite3_free(error);
+            sqlite3_close(handle);
+            assert(done == SQLITE_OK);
+        };
+        // The other stick: the fixture's Engine library, `sql` run on it,
+        // `audio` as row 1332's file, and an analysis file with `anlzBeats`.
+        const auto otherStick = [&](const std::string &name, const std::string &sql,
+                                    const std::optional<std::vector<domain::Beat>> &anlzBeats, const fs::path &audio) {
+            const fs::path other = computer / name;
+            fs::remove_all(other);
+            const fs::path otherEngine = other / "Engine Library";
+            fs::create_directories(otherEngine / "Contents");
+            fs::copy(fixture / "engine" / "Database2", otherEngine / "Database2", fs::copy_options::recursive);
+            if (!sql.empty()) {
+                sqlExec(otherEngine / "Database2" / "m.db", sql);
+            }
+            fs::copy_file(audio, otherEngine / "Contents" / "10d74b.mp3");
+            if (anlzBeats) {
+                infrastructure::rekordbox::NewAnlzInput input;
+                input.trackPath = place;
+                input.durationMs = 200500.0;
+                input.sampleRateHz = 44100;
+                input.beats = *anlzBeats;
+                const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
+                const fs::path folder = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+                fs::create_directories(folder);
+                std::ofstream(folder / "ANLZ0000.DAT", std::ios::binary) << files.dat;
+                std::ofstream(folder / "ANLZ0000.EXT", std::ios::binary) << files.ext;
+                std::ofstream(folder / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+            }
+            return other;
+        };
+        const auto hotAt = [](const std::vector<domain::Beat> &beats) {
+            std::vector<domain::CuePoint> cues;
+            int number = 1;
+            for (const std::size_t beat : {16, 48, 80}) {
+                domain::CuePoint cue;
+                cue.kind = domain::CuePoint::Kind::Hot;
+                cue.hotCueNumber = number++;
+                cue.positionMs = beats.at(beat).timeMs;
+                cues.push_back(cue);
+            }
+            return cues;
+        };
+        struct Exported
+        {
+            bool analysed = false;
+            // No overview and no beat data on the new row.
+            bool noAnalysis = false;
+            std::vector<domain::Beat> grid;
+            QStringList said;
+            std::string log;
+        };
+        const auto exportFrom = [&](const fs::path &other, const std::string &name, const std::string &cuesFrom,
+                                    const std::vector<domain::CuePoint> &cues, bool stayBehind = false) {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            testing::levelImportCounter(stick);
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / "Engine Library" / "Contents" / "10d74b.mp3"),
+                                                              pathToQString(stick.root), stick.pioneerPath(),
+                                                              stick.enginePath(), description(place), AllThree, 1);
+            StickTrackSource from;
+            from.engineLibraryDir = pathToUtf8(other / "Engine Library");
+            from.engineTrackId = rowId;
+            from.pioneerRoot = pathToUtf8(other / "PIONEER");
+            from.analysisFile = analysisFile;
+            from.bpm = 120.0;
+            from.cues = cues;
+            from.cuesFrom = cuesFrom;
+            from.engineCuesStayBehind = stayBehind;
+            change->setStickSource(from);
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            if (!saved.error.isEmpty()) {
+                std::cerr << name << ": the import said: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty() && "the track is imported");
+            Exported out;
+            out.analysed = change->engineAnalysed();
+            const auto columns = testing::sqlRows(stick.db, "SELECT overviewWaveFormData IS NULL AND beatData IS NULL "
+                                                            "FROM PerformanceData WHERE trackId = "
+                                                                + std::to_string(change->engineId()) + ";");
+            out.noAnalysis = columns.empty() || columns[0][0] == "1";
+            out.grid = infrastructure::engine::readBeatGrid(stick.engineUtf8(), std::to_string(change->engineId()));
+            out.said = saved.notes + saved.info;
+            out.log = testing::fileBytes(infrastructure::paths::stickOperationLog(stick.root));
+            return out;
+        };
+        // Whether `grid` has a beat within a millisecond of each of `at`'s
+        // beats 16, 48 and 80.
+        const auto beatsAt = [](const std::vector<domain::Beat> &grid, const std::vector<domain::Beat> &at) {
+            if (grid.empty()) {
+                return false;
+            }
+            for (const std::size_t beat : {16, 48, 80}) {
+                const double want = at.at(beat).timeMs;
+                const bool near = std::any_of(grid.begin(), grid.end(),
+                                              [&](const domain::Beat &b) { return std::fabs(b.timeMs - want) < 1.0; });
+                if (!near) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto saidOf = [](const Exported &done, const QString &text) {
+            return !done.said.filter(text).isEmpty();
+        };
+        const QString rekordboxGridNote = QStringLiteral("got the beat grid of its rekordbox analysis in Engine DJ");
+        const QString noGridNote = QStringLiteral("went into Engine DJ without a beat grid");
+        const auto anyNote = [&](const Exported &done) {
+            return saidOf(done, rekordboxGridNote) || saidOf(done, noGridNote);
+        };
+        const auto said = [](const Exported &done) { return done.said.join(QStringLiteral(" | ")).toStdString(); };
+
+        const std::vector<domain::Beat> rekordboxBeats = shifted(engineBeats, 30.0);
+        const std::vector<domain::CuePoint> cues = hotAt(rekordboxBeats);
+        const fs::path apart = otherStick("OTHERSTICK454", {}, rekordboxBeats, source);
+
+        // a.
+        const Exported a = exportFrom(apart, "import_track_454a", "rekordbox", cues);
+        expect(a.analysed && beatsAt(a.grid, rekordboxBeats) && !beatsAt(a.grid, engineBeats),
+               "a: Engine gets rekordbox's grid, not the other stick's Engine grid");
+        expect(saidOf(a, QString::fromUtf8("\"Imported S\xc3\xb6ng, Hand Built\" ") + rekordboxGridNote)
+                   && saidOf(a, QStringLiteral("would have put 3 of them off the beat")),
+               "a: the save says so, with the number: " + said(a));
+        expect(a.log.find("Engine's grid on the other stick would put 3 of them off the beat, rekordbox's analysis goes in")
+                   != std::string::npos,
+               "a: the log has the answer");
+        std::cout << "case 20a (rekordbox's cue points, Engine's grid 30 ms apart: rekordbox's grid) done\n";
+
+        // b.
+        const Exported b = exportFrom(apart, "import_track_454b", "engine", cues);
+        expect(b.analysed && beatsAt(b.grid, engineBeats) && !anyNote(b), "b: Engine's cue points keep Engine's grid");
+        std::cout << "case 20b (Engine's cue points: Engine's grid) done\n";
+
+        // c.
+        const fs::path undecodable = otherStick(
+            "OTHERSTICK454c", "UPDATE PerformanceData SET beatData = x'00112233445566778899' WHERE trackId = 1332;",
+            rekordboxBeats, source);
+        const Exported c = exportFrom(undecodable, "import_track_454c", "rekordbox", cues);
+        expect(c.analysed && beatsAt(c.grid, rekordboxBeats), "c: beat data that does not decode: rekordbox's grid");
+        expect(saidOf(c, rekordboxGridNote) && saidOf(c, QStringLiteral("could not be told to fit them")),
+               "c: the save says it could not be told: " + said(c));
+        std::cout << "case 20c (Engine's beat data does not decode: rekordbox's grid) done\n";
+
+        // d.
+        const fs::path noAnlz = otherStick("OTHERSTICK454d", {}, std::nullopt, source);
+        const Exported d = exportFrom(noAnlz, "import_track_454d", "rekordbox", cues);
+        expect(!d.analysed && d.grid.empty() && d.noAnalysis, "d: no rekordbox analysis there: no Engine analysis");
+        expect(saidOf(d, noGridNote) && saidOf(d, QStringLiteral("would have put 3 of them off the beat")) == false
+                   && saidOf(d, QStringLiteral("could not be told to fit them")),
+               "d: the save says the track plays without a grid: " + said(d));
+        const fs::path oneBeat =
+            otherStick("OTHERSTICK454d1", {}, std::vector<domain::Beat>{rekordboxBeats.front()}, source);
+        const Exported d1 = exportFrom(oneBeat, "import_track_454d1", "rekordbox", cues);
+        expect(!d1.analysed && d1.grid.empty() && d1.noAnalysis && saidOf(d1, noGridNote),
+               "d: an analysis file of one beat is none: " + said(d1));
+        const fs::path noBeats = otherStick("OTHERSTICK454d0", {}, std::vector<domain::Beat>{}, source);
+        const Exported d0 = exportFrom(noBeats, "import_track_454d0", "rekordbox", cues);
+        expect(!d0.analysed && d0.grid.empty() && d0.noAnalysis && saidOf(d0, noGridNote),
+               "d: an analysis file without a grid is none, its waveform not taken either: " + said(d0));
+        std::cout << "case 20d (no rekordbox grid there: no Engine analysis) done\n";
+
+        // e.
+        const Exported e = exportFrom(apart, "import_track_454e", "rekordbox", cues, true);
+        expect(e.analysed && beatsAt(e.grid, rekordboxBeats), "e: Engine's cues stayed behind: rekordbox's grid");
+        expect(e.said.filter(rekordboxGridNote).size() == 1 && e.said.filter(QStringLiteral("only Engine DJ has")).isEmpty(),
+               "e: one note, the #433 one not said again: " + said(e));
+        std::cout << "case 20e (Engine's cues stayed behind: rekordbox's grid, one note) done\n";
+
+        // f.
+        for (const bool marked : {true, false}) {
+            const std::string mark = marked ? "with" : "without";
+            const fs::path alike = otherStick(
+                "OTHERSTICK454f", marked ? "" : "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = 1332;",
+                engineBeats, source);
+            const Exported f = exportFrom(alike, "import_track_454f", "rekordbox", hotAt(engineBeats));
+            expect(f.analysed && beatsAt(f.grid, engineBeats) && !anyNote(f),
+                   "f: grids alike, " + mark + " the mark: Engine's grid, nothing said: " + said(f));
+        }
+        std::cout << "case 20f (grids alike: Engine's) done\n";
+
+        // g.
+        const fs::path lame = fixture.parent_path() / "beat-click" / "beats-D-lame-44100.mp3";
+        assert(fs::is_regular_file(lame));
+        const double leadInMs = infrastructure::engine::engineCueShiftMs(infrastructure::audio::readMp3LeadIn(pathToUtf8(lame)));
+        assert(leadInMs > 40.0 && "a LAME lead-in, rekordbox's timeline ahead of Engine's");
+        const std::vector<domain::Beat> onRekordbox = shifted(engineBeats, leadInMs);
+        for (const bool marked : {true, false}) {
+            const std::string mark = marked ? "with" : "without";
+            const fs::path mp3 = otherStick(
+                "OTHERSTICK454g", marked ? "" : "UPDATE PerformanceData SET thirdPartySourceId = NULL WHERE trackId = 1332;",
+                onRekordbox, lame);
+            const Exported g = exportFrom(mp3, "import_track_454g", "rekordbox", hotAt(onRekordbox));
+            expect(g.analysed && beatsAt(g.grid, engineBeats) && !anyNote(g),
+                   "g: an MP3 whose grids agree once the lead-in is taken into account, " + mark
+                       + " the mark: Engine's grid, nothing said: " + said(g));
+        }
+        std::cout << "case 20g (an MP3 with a lead-in, grids alike: Engine's) done\n";
+
+        if (failed > 0) {
+            std::cerr << failed << " check(s) of case 20 failed\n";
+            return 1;
+        }
     }
 
     std::cout << "import_track_change_test: all cases passed\n";
