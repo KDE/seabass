@@ -116,6 +116,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         hurt: 0,
         cheats: { speed: false, harpoons: false, shield: false, magnet: false }, // endless power-ups, set from the cheat screen
         cheat: false,         // unlimited lives: a hit never takes the last air
+        cheated: false,       // any cheat was on at any point: the run never enters the high scores
         fireCooldown: 0,
         timers: { shield: 0, fin: 0, magnet: 0, rapid: 0 },
         shots: [],            // bubbles and harpoons: {x, y, life, harpoon}

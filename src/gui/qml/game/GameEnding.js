@@ -4,6 +4,7 @@
 
 .pragma library
 .import "GameLevels.js" as Levels
+.import "GameScenery.js" as Scenery
 
 // The ending: a rescue dash to Verne's Nautilus, the ride, Atlantis with the
 // pearls counted into the treasure hall, the captain's salute and the credits.
@@ -319,110 +320,224 @@ function drawDash(ctx, e) {
     }
 }
 
-// One strip of the world behind the salon window, for the level with this index.
-function rideScenery(ctx, index, ox, t) {
+// The world rushing past the porthole: the real level scenery at speed, one
+// stretch per level (reef, kelp, the deep with its wreck and the empty lair,
+// the naval waters). Far and near layers move at different speeds.
+const stretchTicks = 105
+
+function rideWorld(ctx, index, t, k) {
     const lv = Levels.levels[index % Levels.levels.length]
     const th = lv.theme
-    const seg = 160
-    box(ctx, ox, 0, seg, height, th.bands[2])
-    box(ctx, ox, 0, seg, 50, th.bands[0])
-    box(ctx, ox, 50, seg, 50, th.bands[1])
-    box(ctx, ox, height - 40, seg, 40, th.floor)
-    if (index % 4 === 0) {
-        for (let i = 0; i < 4; i++) {
-            const cx = ox + 14 + i * 38
-            box(ctx, cx, height - 62 - (i % 2) * 8, 10, 24, "#e8607a")
-            box(ctx, cx - 6, height - 52, 8, 14, "#f2a65a")
-            box(ctx, cx + 8, height - 54, 8, 16, "#c94a8a")
+    const top = Levels.floorTop
+    const cam = 400 + k * 7 + index * 900
+    Scenery.setWidth(width)
+    for (let i = 0; i < th.bands.length; i++) {
+        box(ctx, 0, i * 30, width, 30, th.bands[i])
+    }
+    ctx.fillStyle = th.ray
+    for (let i = 0; i < 5; i++) {
+        const rx = ((i * 90 - cam * 0.2) % 450 + 450) % 450 - 60
+        ctx.beginPath()
+        ctx.moveTo(rx, 0)
+        ctx.lineTo(rx + 24, 0)
+        ctx.lineTo(rx + 64, top)
+        ctx.lineTo(rx + 28, top)
+        ctx.closePath()
+        ctx.fill()
+    }
+    ctx.fillStyle = th.shimmer
+    for (let x = 0; x < width; x += 4) {
+        ctx.fillRect(x, 3 + Math.round(Math.sin((x + cam * 0.5 + t) / 12) * 1.5), 2, 1)
+    }
+    ctx.fillStyle = th.farRock
+    if (th.scenery === "rocky") {
+        Scenery.deepWreck(ctx, cam, top)
+        Scenery.deepRocks(ctx, cam, top)
+    } else if (th.scenery === "reef") {
+        Scenery.reefFar(ctx, cam, top)
+    } else if (th.scenery === "naval") {
+        Scenery.navalFar(ctx, cam, t, top)
+    } else if (th.scenery === "kelp") {
+        Scenery.kelpBack(ctx, cam, t, top, th)
+    }
+    if (th.scenery === "naval") {
+        Scenery.navalNet(ctx, cam, t, top)
+    }
+    box(ctx, 0, top, width, height - top, th.floor)
+    if (th.scenery === "reef") {
+        Scenery.reefFront(ctx, cam, t, top)
+        Scenery.npcFish(ctx, cam, t)
+    } else if (th.scenery === "rocky") {
+        Scenery.deepFloor(ctx, cam, top)
+    } else if (th.scenery === "naval") {
+        Scenery.navalFloor(ctx, cam, top)
+    } else if (th.scenery === "kelp") {
+        Scenery.kelpFront(ctx, cam * 1.3, t, top, -99999)
+    }
+}
+
+// Bubbles and specks streaking past the glass, right to left.
+function streaks(ctx, t) {
+    for (let i = 0; i < 26; i++) {
+        const speed = 5 + (i * 7) % 9
+        const x = (((i * 61 + 300) - t * speed) % 360 + 360) % 360 - 20
+        const y = 14 + (i * 37) % 150
+        const len = 3 + speed
+        ctx.fillStyle = i % 3 ? "rgba(230, 245, 255, 0.35)" : "rgba(255, 255, 255, 0.6)"
+        ctx.fillRect(Math.round(x), y, len, 1)
+        if (i % 4 === 0) {
+            ctx.fillRect(Math.round(x) + 1, y - 1, 2, 3)
         }
-    } else if (index % 4 === 1) {
-        for (let i = 0; i < 6; i++) {
-            const kx = ox + 8 + i * 26
-            const sway = Math.round(Math.sin(t * 0.05 + i) * 3)
-            box(ctx, kx + sway, height - 100 + (i % 3) * 10, 5, 70, th.kelp)
-            box(ctx, kx - 3 + sway, height - 70, 4, 30, th.kelp)
-        }
-    } else if (index % 4 === 2) {
-        box(ctx, ox + 20, height - 90, 14, 50, "#1a1020")
-        box(ctx, ox + 100, height - 80, 18, 40, "#1a1020")
-        for (let i = 0; i < 2; i++) {
-            const blink = Math.floor(t / 30) % 5 === 0 ? 1 : 3
-            box(ctx, ox + 60 + i * 12, 60, 5, blink, "#ff4a3a")
-        }
-    } else {
-        box(ctx, ox + 18, height - 74, 120, 36, "#4b3a26")
-        box(ctx, ox + 70, height - 120, 3, 48, "#4b3a26")
-        box(ctx, ox + 74, height - 116, 26, 20, "#6e5a40")
-        for (let i = 0; i < 6; i++) {
-            box(ctx, ox + 24 + i * 19, height - 66, 6, 6, "#1a1208")
-        }
+    }
+}
+
+function rivets(ctx, x0, y0, x1, y1, n) {
+    for (let i = 0; i <= n; i++) {
+        const x = Math.round(x0 + (x1 - x0) * i / n)
+        const y = Math.round(y0 + (y1 - y0) * i / n)
+        box(ctx, x, y, 2, 2, "#8a6c2c")
+        box(ctx, x, y, 1, 1, "#f0d788")
+    }
+}
+
+function drawSalonDetail(ctx, t) {
+    // (the wall planking is laid by drawRide, around the window)
+    // the chart on the left wall
+    box(ctx, 12, 28, 62, 44, "#5a3f1c")
+    box(ctx, 14, 30, 58, 40, "#d9c48f")
+    ctx.strokeStyle = "#7a5a2a"
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(18, 58)
+    ctx.lineTo(30, 44)
+    ctx.lineTo(44, 52)
+    ctx.lineTo(58, 36)
+    ctx.lineTo(68, 46)
+    ctx.stroke()
+    box(ctx, 52, 56, 12, 8, "#a8946a")
+    box(ctx, 22, 36, 3, 3, "#b03030")
+    box(ctx, 40, 48, 3, 3, "#b03030")
+    rivets(ctx, 12, 28, 72, 28, 5)
+    rivets(ctx, 12, 71, 72, 71, 5)
+    // the organ on the right wall
+    box(ctx, 244, 108, 62, 12, "#5a3f1c")
+    box(ctx, 246, 106, 58, 3, "#c9a24a")
+    for (let i = 0; i < 7; i++) {
+        const h = 36 + ((i * 5) % 4) * 8 - Math.abs(i - 3) * 2
+        box(ctx, 247 + i * 8, 106 - h, 6, h, "#c9a24a")
+        box(ctx, 248 + i * 8, 106 - h, 1, h, "#f0d788")
+        box(ctx, 251 + i * 8, 106 - h, 1, h, "#7a5f24")
+        box(ctx, 248 + i * 8, 106 - h + 4, 4, 2, "#3a2a10")
+    }
+    for (let i = 0; i < 12; i++) {
+        box(ctx, 248 + i * 4, 112, 3, 6, i % 3 === 1 ? "#222" : "#e8e0c8")
+    }
+    // gauge and a hanging lamp above the window
+    box(ctx, 264, 30, 30, 30, "#7a5f24")
+    disc(ctx, 279, 45, 13, "#1b2a33")
+    disc(ctx, 279, 45, 11, "#c8d6d0")
+    const a = -2.2 + Math.sin(t / 25) * 0.3
+    ctx.strokeStyle = "#a02020"
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(279, 45)
+    ctx.lineTo(279 + Math.cos(a) * 9, 45 + Math.sin(a) * 9)
+    ctx.stroke()
+    // floor boards with a brass skirting
+    box(ctx, 0, height - 18, width, 18, "#10171e")
+    box(ctx, 0, height - 18, width, 2, "#c9a24a")
+    for (let x = 6; x < width; x += 22) {
+        box(ctx, x, height - 12, 1, 12, "#0a0f14")
     }
 }
 
 function drawRide(ctx, e) {
     const t = e.t
-    // the world scrolls past the window; each level is one stretch
-    const seg = 160
-    const total = seg * 4
-    const off = (t * 5) % total
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(0, 0, width, height)
-    ctx.clip()
-    for (let k = -1; k < 4; k++) {
-        const idx = Math.floor(off / seg) + k + 1
-        const ox = Math.round(idx * seg - off - 0)
-        rideScenery(ctx, ((idx % 4) + 4) % 4, ox - seg, t)
-    }
-    ctx.restore()
-    bubbles(ctx, t * 3, "rgba(220, 240, 255, 0.4)")
-    // the salon: dark panelled wall with one big round window
     const cx = width / 2
     const cy = 86
     const r = 70
-    ctx.fillStyle = "#17212b"
+    const idx = Math.floor(t / stretchTicks) % 4
+    // the world seen through the glass; it is painted over the whole picture
+    // and the wall is then laid around the round window row by row (the canvas
+    // does not give the clip back on restore, so no clip is used at all)
+    rideWorld(ctx, idx, t, t)
+    // a quick dive through the dark between two stretches
+    const into = t % stretchTicks
+    const edge = Math.min(into, stretchTicks - 1 - into)
+    if (edge < 8) {
+        ctx.fillStyle = "rgba(4, 12, 20, " + ((8 - edge) / 8 * 0.7).toFixed(2) + ")"
+        ctx.fillRect(0, 0, width, height)
+    }
+    streaks(ctx, t)
+    // a soft glass shimmer
+    ctx.fillStyle = "rgba(255, 255, 255, 0.06)"
     ctx.beginPath()
-    ctx.rect(0, 0, width, height)
-    ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
-    ctx.fill("evenodd")
-    // brass ring
-    ctx.strokeStyle = "#c9a24a"
-    ctx.lineWidth = 4
-    ctx.beginPath()
-    ctx.arc(cx, cy, r + 2, 0, Math.PI * 2)
-    ctx.stroke()
+    ctx.moveTo(cx - 52, cy - 44)
+    ctx.lineTo(cx - 30, cy - 58)
+    ctx.lineTo(cx - 6, cy + 20)
+    ctx.lineTo(cx - 28, cy + 30)
+    ctx.closePath()
+    ctx.fill()
+    // wall planking: a row of boards, painted only where the glass is not
+    for (let y = 0; y < height; y++) {
+        const dy = y + 0.5 - cy
+        const plank = y >= 22 && y < height - 18 && (y - 22) % 20 === 0
+        const wall = plank ? "#101820" : "#17212b"
+        const dx = Math.abs(dy) >= r ? 0 : Math.round(Math.sqrt(r * r - dy * dy))
+        const spans = dx === 0 ? [[0, width]] : [[0, cx - dx], [cx + dx, width]]
+        for (const sp of spans) {
+            box(ctx, sp[0], y, sp[1] - sp[0], 1, wall)
+            if (y < height - 18 && !plank) {
+                for (let x = Math.ceil(sp[0] / 40) * 40; x < sp[1]; x += 40) {
+                    box(ctx, x, y, 1, 1, "#141d26")
+                }
+            }
+        }
+    }
+    drawSalonDetail(ctx, t)
+    // brass frame: heavy ring, inner shadow, rivets
     ctx.strokeStyle = "#7a5f24"
+    ctx.lineWidth = 8
+    ctx.beginPath()
+    ctx.arc(cx, cy, r + 5, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = "#c9a24a"
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = "#f0d788"
     ctx.lineWidth = 1
     ctx.beginPath()
-    ctx.arc(cx, cy, r - 1, 0, Math.PI * 2)
+    ctx.arc(cx, cy, r + 6, 0, Math.PI * 2)
     ctx.stroke()
-    for (let i = 0; i < 16; i++) {
-        const a = i * Math.PI / 8
-        box(ctx, cx + Math.cos(a) * (r + 2) - 1, cy + Math.sin(a) * (r + 2) - 1, 3, 3, "#f0d788")
+    ctx.strokeStyle = "#3a2a10"
+    ctx.beginPath()
+    ctx.arc(cx, cy, r + 1, 0, Math.PI * 2)
+    ctx.stroke()
+    for (let i = 0; i < 24; i++) {
+        const an = i * Math.PI / 12
+        const rx = cx + Math.cos(an) * (r + 4)
+        const ry = cy + Math.sin(an) * (r + 4)
+        disc(ctx, rx, ry, 2, "#8a6c2c")
+        box(ctx, Math.round(rx) - 1, Math.round(ry) - 1, 1, 1, "#fff0b0")
     }
-    // panelling and a lamp
-    for (let i = 0; i < 4; i++) {
-        box(ctx, 8 + i * 4, 20, 2, 140, "#222f3b")
-        box(ctx, width - 16 - i * 4, 20, 2, 140, "#222f3b")
-    }
-    box(ctx, 0, height - 18, width, 18, "#10171e")
-    box(ctx, 0, height - 18, width, 2, "#c9a24a")
-    ctx.fillStyle = "rgba(255, 220, 140, 0.10)"
+    ctx.fillStyle = "rgba(255, 220, 140, 0.08)"
     ctx.fillRect(0, 0, width, height)
     drawFish(ctx, 40, height - 40, t, false)
-    caption(ctx, t < 140 ? "Safe aboard the Nautilus" : t > rideTicks - 120 ? "Down, below the deepest floor..." : "")
+    caption(ctx, t < 140 ? "Safe aboard the Nautilus" : t > rideTicks - 120 ? "Down, below the deepest floor..." : "", 174)
 }
 
-function caption(ctx, text) {
+function caption(ctx, text, y) {
     if (!text) {
         return
     }
     ctx.font = "bold 8px monospace"
     ctx.textAlign = "center"
     ctx.fillStyle = "#04121e"
-    ctx.fillText(text, width / 2 + 1, 17)
+    ctx.fillText(text, width / 2 + 1, (y || 16) + 1)
     ctx.fillStyle = "#ffe8a0"
-    ctx.fillText(text, width / 2, 16)
+    ctx.fillText(text, width / 2, y || 16)
 }
 
 // The drowned city: the one bright place in the whole game.
@@ -510,19 +625,28 @@ function drawPearlHeap(ctx, n, t) {
     }
 }
 
+// Readable text on any background: a dark plate, a dark outline all round, then the colour.
+function label(ctx, text, y, colour, size) {
+    ctx.font = "bold " + size + "px monospace"
+    ctx.textAlign = "center"
+    const w = ctx.measureText(text).width + 8
+    ctx.fillStyle = "rgba(4, 18, 30, 0.62)"
+    ctx.fillRect(Math.round(width / 2 - w / 2), y - size, Math.round(w), size + 3)
+    ctx.fillStyle = "#04121e"
+    for (const d of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+        ctx.fillText(text, width / 2 + d[0], y + d[1])
+    }
+    ctx.fillStyle = colour
+    ctx.fillText(text, width / 2, y)
+}
+
 function drawCityStage(ctx, e) {
     drawCity(ctx, e.t, e.secret, e.secret)
     drawPearlHeap(ctx, e.shown, e.t)
-    ctx.font = "bold 8px monospace"
-    ctx.textAlign = "center"
-    caption(ctx, "Atlantis")
-    ctx.fillStyle = "#04121e"
-    ctx.fillText("Pearls " + e.shown + "   Score " + displayScore(e), width / 2 + 1, 33)
-    ctx.fillStyle = "#ffffff"
-    ctx.fillText("Pearls " + e.shown + "   Score " + displayScore(e), width / 2, 32)
+    label(ctx, "Atlantis", 16, "#ffd75a", 10)
+    label(ctx, "Pearls " + e.shown + "   Score " + displayScore(e), 31, "#ffffff", 8)
     if (e.secret) {
-        ctx.fillStyle = "#ffe8a0"
-        ctx.fillText("All four caves found: the gate is open", width / 2, 44)
+        label(ctx, "All four caves found: the gate is open", 44, "#ffe8a0", 8)
     }
 }
 

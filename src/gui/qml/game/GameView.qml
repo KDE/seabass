@@ -62,6 +62,8 @@ FocusScope {
                                               || (Window.window.visible && Window.window.visibility !== Window.Minimized))
     // The picture fills the window as far as the shape allows, so a maximised
     // window has no black frame. The scale need not be a whole number.
+    // The title fish swims above the menu column at any window size (picture pixels).
+    readonly property real titleFishY: Math.max(2, Math.floor((titleColumn.y - viewport.y) / pixelScale) - 28)
     readonly property real pixelScale: Math.max(1, Math.min(width / Levels.width, height / Levels.height))
 
     property var held: ({})
@@ -75,6 +77,11 @@ FocusScope {
     readonly property int cheatWindow: 150
     // True once any option was ticked: the run is marked on the score board.
     property bool cheat: false
+    // Sticky: a game where any cheat was on at any point is off the board.
+    readonly property string endMessage: cheated
+        ? qsTr("%1. Score %2. Cheats were on: no high score this time").arg(endReason).arg(finalScore)
+        : qsTr("%1. Score %2").arg(endReason).arg(finalScore)
+    property bool cheated: false
     readonly property var cheatItems: [
         { id: "lives", label: qsTr("Unlimited lives") },
         { id: "speed", label: qsTr("Endless speedup") },
@@ -168,7 +175,11 @@ FocusScope {
     function applyCheats() {
         const o = cheatOptions
         cheat = o.lives || o.speed || o.harpoons || o.shield || o.magnet
+        if (cheat) {
+            cheated = true
+        }
         if (game) {
+            game.cheated = cheated
             game.cheat = o.lives
             game.cheats = { speed: o.speed, harpoons: o.harpoons, shield: o.shield, magnet: o.magnet }
         }
@@ -248,6 +259,7 @@ FocusScope {
     function chooseMenu(id) {
         cheatOptions = { lives: false, speed: false, harpoons: false, shield: false, magnet: false }
         cheat = false
+        cheated = false
         if (id === "resume") {
             resumeSuspended()
         } else if (id === "continue") {
@@ -287,6 +299,7 @@ FocusScope {
         unlocked = store.unlocked
         const c = state.cheats
         cheatOptions = { lives: state.cheat === true, speed: c.speed, harpoons: c.harpoons, shield: c.shield, magnet: c.magnet }
+        cheated = state.cheated === true
         game = state
         applyCheats()
         syncJob(false)
@@ -424,7 +437,7 @@ FocusScope {
     // The dash is won, the ride and the counting are over.
     function endingCounted() {
         store.newGame()
-        mode = store.qualifies(finalScore) ? "entry" : "won"
+        mode = !cheated && store.qualifies(finalScore) ? "entry" : "won"
     }
 
     // After the name or the "won" page: Nemo, then the credits, then the board.
@@ -482,13 +495,11 @@ FocusScope {
         finalScore = game.score
         endReason = qsTr("Out of air")
         ending = null
-        mode = store.qualifies(finalScore) ? "entry" : "over"
+        mode = !cheated && store.qualifies(finalScore) ? "entry" : "over"
     }
 
-    // A cheated run goes on the board with a star after the name.
     function submitName(name) {
-        const shown = cheat ? name.slice(0, 11) + "*" : name
-        store.submitScore(shown, finalScore)
+        store.submitScore(name, finalScore)
         if (ending && ending.stage === "city") {
             afterWin()
         } else {
@@ -1213,7 +1224,7 @@ FocusScope {
 
                 if (!playing) {
                     ctx.fillStyle = th.rock
-                    canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, 70 + Math.round(Math.sin(t / 15) * 4), 0)
+                    canvas.rects(ctx, Sprites.fish[Math.floor(t / 6) % 4], 150, root.titleFishY + Math.round(Math.sin(t / 15) * 3), 0)
                     return
                 }
 
@@ -1534,6 +1545,7 @@ FocusScope {
         color: root.mode === "title" ? "transparent" : "#aa04121e"
 
         Column {
+            id: titleColumn
             anchors.centerIn: parent
             spacing: Theme.rowSpacing
             width: Math.min(parent.width - Theme.sectionSpacing * 2, root.mode === "help" ? 720 : 420)
@@ -1574,7 +1586,7 @@ FocusScope {
                         return qsTr("Next: %1. Press Enter.").arg(root.levelTitle(store.level))
                     }
                     if (root.mode === "over" || root.mode === "entry" || root.mode === "won") {
-                        return qsTr("%1. Score %2").arg(root.endReason).arg(root.finalScore)
+                        return root.endMessage
                     }
                     if (root.mode === "paused" && root.jobFailed) {
                         return qsTr("%1. Escape goes back to Seabass").arg(root.jobMessage)
@@ -1583,7 +1595,7 @@ FocusScope {
                         return qsTr("Press P to go on, Escape for the title, ? for help")
                     }
                     if (root.mode === "cheats") {
-                        return qsTr("Enter ticks an option, Escape goes on. Cheated scores get a star")
+                        return qsTr("Enter ticks an option, Escape goes on. Cheated games make no high score")
                     }
                     if (root.mode === "settings") {
                         return qsTr("Difficulty. Enter picks, Escape goes back")

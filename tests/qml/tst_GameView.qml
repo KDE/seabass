@@ -391,15 +391,49 @@ TestCase {
         compare(view.mode, "playing");
     }
 
-    function test_aCheatedScoreGetsAStar() {
-        const view = makeView(scratch + "-cheatstar");
+    function test_aCheatedGameNeverEntersTheHighScores() {
+        const view = makeView(scratch + "-cheatnoscore");
         keyClick(Qt.Key_Return);
         typeWord("sebas");
         keyClick(Qt.Key_Return);
         keyClick(Qt.Key_Escape);
-        view.finalScore = 500;
+        // Switch it off again: one cheat at any point is enough.
+        typeWord("sebas");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        compare(view.cheat, false);
+        compare(view.cheated, true);
+        const before = view.gameStore.highScores.length;
+        view.game.score = 5000;
+        view.finishGame();
+        verify(view.gameStore.qualifies(5000), "the score would have qualified");
+        compare(view.mode, "over");
+        compare(view.gameStore.highScores.length, before);
+        verify(view.endMessage.indexOf("Cheats were on") >= 0, view.endMessage);
+    }
+
+    function test_aCleanGameStillEntersTheHighScores() {
+        const view = makeView(scratch + "-cleanscore");
+        keyClick(Qt.Key_Return);
+        compare(view.cheated, false);
+        view.game.score = 5000;
+        view.finishGame();
+        compare(view.mode, "entry");
         view.submitName("Ann");
-        compare(view.gameStore.highScores[0].name, "Ann*");
+        compare(view.gameStore.highScores[0].name, "Ann");
+        verify(view.endMessage.indexOf("Cheats") < 0);
+    }
+
+    function test_theCheatedFlagSurvivesASuspend() {
+        const view = makeView(scratch + "-cheatedsave");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        keyClick(Qt.Key_P);
+        const saved = JSON.parse(JSON.stringify(view.game));
+        compare(saved.cheated, true);
+        verify(Logic.fitsState(Logic.newState(0, 0, 3, "normal"), saved));
     }
 
     function test_secretWordTypedTooSlowlyDoesNothing() {
