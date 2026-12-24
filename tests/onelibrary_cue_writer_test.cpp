@@ -21,6 +21,7 @@
 
 #include "read_stops.hpp"
 #include "scratch_path.hpp"
+#include "unlookable.hpp"
 
 using namespace seabass::infrastructure::onelibrary;
 using namespace seabass::domain;
@@ -1486,6 +1487,163 @@ int main()
         }
         OneLibraryCueWriter whole(pathToUtf8(pioneerRoot));
         std::cout << "case #296 (a database read only in part is not checksummed) OK\n";
+    }
+
+    // Case (#444): keptRowFor() and keptRowForId() answer, before a save
+    // writes anything, what removeTrackByPathReplacingWith() and
+    // removeTrackByIdReplacingWithFile() would do with the kept copy's row.
+    // The other spellings differ in letter case, so the cases need a disk
+    // that tells letter case apart.
+    if (const fs::path probe = freshScratch(); (std::ofstream(probe / "case.txt") << "x", fs::exists(probe / "CASE.txt"))) {
+        std::cout << "SKIPPED on a disk that ignores letter case: case #444 (keptRowFor)\n";
+    } else {
+        using Kept = OneLibraryCueWriter::KeptRowInPlus;
+        const auto name = [](Kept kept) {
+            switch (kept) {
+            case Kept::NoWork:
+                return "NoWork";
+            case Kept::Fine:
+                return "Fine";
+            case Kept::NotListed:
+                return "NotListed";
+            case Kept::RowOfAnotherFile:
+                return "RowOfAnotherFile";
+            case Kept::CannotTell:
+                return "CannotTell";
+            }
+            return "?";
+        };
+        // The removed copy is row 1 at /Contents/copy.mp3; `keptRow` is the
+        // kept copy's row as stored (none when empty); `files` are put on
+        // the stick, `unlookable` made a link loop.
+        struct Setup
+        {
+            std::string what;
+            std::string removedRow = "/Contents/copy.mp3";
+            std::string keptRow;
+            std::vector<std::string> files;
+            std::string unlookable;
+            Kept expected = Kept::Fine;
+            bool removalThrows = false;
+        };
+        const std::vector<Setup> setups = {
+            {"the removed copy is not listed", "", "/Contents/kept.mp3", {"copy.mp3", "kept.mp3"}, "", Kept::NoWork},
+            {"the removed copy is listed only as another file's row", "/Contents/Copy.mp3", "/Contents/kept.mp3",
+             {"copy.mp3", "Copy.mp3", "kept.mp3"}, "", Kept::NoWork},
+            {"the kept copy's row names its file", "/Contents/copy.mp3", "/Contents/kept.mp3",
+             {"copy.mp3", "kept.mp3"}, "", Kept::Fine},
+            {"the kept copy has no row", "/Contents/copy.mp3", "", {"copy.mp3", "kept.mp3"}, "", Kept::NotListed,
+             true},
+            {"the kept copy's row names another file", "/Contents/copy.mp3", "/Contents/Kept.mp3",
+             {"copy.mp3", "kept.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+            {"the kept copy's row names nothing, its file is there", "/Contents/copy.mp3", "/Contents/Kept.mp3",
+             {"copy.mp3", "kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+            {"the kept copy's row names a file, the kept file is gone", "/Contents/copy.mp3", "/Contents/Kept.mp3",
+             {"copy.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+            {"the kept copy's row cannot be looked at", "/Contents/copy.mp3", "/Contents/Kept.mp3",
+             {"copy.mp3", "kept.mp3"}, "Kept.mp3", Kept::CannotTell, true},
+            {"the kept file cannot be looked at", "/Contents/copy.mp3", "/Contents/Kept.mp3", {"copy.mp3", "Kept.mp3"},
+             "kept.mp3", Kept::CannotTell, true},
+            {"every file is gone and the kept row is the kept path spelled otherwise", "/Contents/copy.mp3",
+             "/Contents/Kept.mp3", {}, "", Kept::Fine},
+            {"the kept file is gone, the removed one is not, the row spelled otherwise", "/Contents/copy.mp3",
+             "/Contents/Kept.mp3", {"copy.mp3"}, "", Kept::RowOfAnotherFile, true},
+        };
+        int failures = 0;
+        for (const Setup &setup : setups) {
+            for (const bool byId : {false, true}) {
+                if (byId && setup.removedRow != "/Contents/copy.mp3") {
+                    continue;  // by id the row is the one chosen, whatever its path
+                }
+                const fs::path scratch = freshScratch();
+                const fs::path pioneerRoot = scratch / "PIONEER";
+                createFixture(pioneerRoot);
+                fs::create_directories(scratch / "Contents");
+                int fileNumber = 0;
+                for (const std::string &file : setup.files) {
+                    std::ofstream(pathFromUtf8(pathToUtf8(scratch / "Contents") + "/" + file), std::ios::binary)
+                        << "audio " << ++fileNumber;
+                }
+                if (!setup.unlookable.empty()
+                    && !seabass::testing::makeUnlookable(pathFromUtf8(pathToUtf8(scratch / "Contents") + "/" + setup.unlookable))) {
+                    continue;
+                }
+                {
+                    SqlCipherLibrary lib;
+                    const std::string dbPath = OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot));
+                    SqlCipherDb db(lib, dbPath, /*readOnly=*/false);
+                    db.exec(oneLibraryKeyPragma(dbPath));
+                    db.exec("DELETE FROM content;");
+                    if (!setup.removedRow.empty()) {
+                        SqlCipherStatement add(db, "INSERT INTO content (content_id, title, path) VALUES (1, 'Copy', ?)");
+                        add.bindText(1, setup.removedRow);
+                        add.step();
+                    }
+                    if (!setup.keptRow.empty()) {
+                        SqlCipherStatement add(db, "INSERT INTO content (content_id, title, path) VALUES (2, 'Kept', ?)");
+                        add.bindText(1, setup.keptRow);
+                        add.step();
+                    }
+                    db.exec("INSERT INTO playlist_content (content_id, playlist_id, sequenceNo) VALUES (1, 99, 0);");
+                }
+                const std::string removed = pathToUtf8(scratch / "Contents" / "copy.mp3");
+                const std::string kept = pathToUtf8(scratch / "Contents" / "kept.mp3");
+                const std::string how = setup.what + (byId ? " (by id)" : " (by path)");
+                OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+                const Kept answer = byId ? writer.keptRowForId(1, kept)
+                                         : writer.keptRowFor(removed, kept);
+                if (answer != setup.expected) {
+                    std::cerr << "FAIL: " << how << ": " << name(answer) << ", expected " << name(setup.expected)
+                              << "\n";
+                    ++failures;
+                    continue;
+                }
+                // The removal itself refuses exactly where the answer is not
+                // Fine, and writes nothing then.
+                if (setup.expected != Kept::NoWork) {
+                    std::string thrown;
+                    try {
+                        if (byId) {
+                            writer.removeTrackByIdReplacingWithFile(1, kept);
+                        } else {
+                            writer.removeTrackByPathReplacingWith(removed, kept);
+                        }
+                    } catch (const OneLibrarySurvivorMissing &error) {
+                        thrown = error.what();
+                    }
+                    if (thrown.empty() == setup.removalThrows) {
+                        std::cerr << "FAIL: " << how << ": the removal "
+                                  << (thrown.empty() ? "went ahead" : "refused: " + thrown) << "\n";
+                        ++failures;
+                        continue;
+                    }
+                }
+                std::cout << "case #444 (" << how << ": " << name(answer) << ") OK\n";
+            }
+        }
+        // Nothing to remove: a row id that is not there, and a kept copy
+        // whose path leads to the removed copy's own row.
+        {
+            const fs::path scratch = freshScratch();
+            const fs::path pioneerRoot = scratch / "PIONEER";
+            createFixture(pioneerRoot);  // row 1 at /Contents/Test Track.mp3
+            OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            const std::string listed = pathToUtf8(scratch / "Contents" / "Test Track.mp3");
+            const std::string otherCase = pathToUtf8(scratch / "Contents" / "test track.mp3");
+            const Kept noRow = writer.keptRowForId(7, listed);
+            const Kept sameRow = writer.keptRowFor(listed, otherCase);
+            const Kept sameRowById = writer.keptRowForId(1, otherCase);
+            if (noRow != Kept::NoWork || sameRow != Kept::NoWork || sameRowById != Kept::NoWork) {
+                std::cerr << "FAIL: nothing to remove read as " << name(noRow) << ", " << name(sameRow) << ", "
+                          << name(sameRowById) << "\n";
+                ++failures;
+            } else {
+                std::cout << "case #444 (no such row, and both copies on one row: NoWork) OK\n";
+            }
+        }
+        if (failures != 0) {
+            return 1;
+        }
     }
 
     std::cout << "All onelibrary_cue_writer_test cases passed.\n";

@@ -2061,17 +2061,10 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
         throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
                                    + doomedContentPath);
     }
-    // A row in another spelling may be another file's (#417, #432). A file
-    // that cannot be looked at counts as there, and as another one.
-    const std::string stored = storedPathOf(doomedIds.front()).value_or(std::string());
-    if (stored != doomedContentPath) {
-        const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored));
-        paths::FolderNames folders;
-        if (!lookAt(named).notThere()
-            && paths::sameFileOnStick(pathToUtf8(named), doomedFilePath, folders) != std::optional<bool>(true)) {
-            throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path "
-                                       + doomedContentPath + "; " + stored + " is another file");
-        }
+    if (removedRowIsAnotherFile(doomedIds.front(), doomedContentPath, doomedFilePath)) {
+        throw OneLibraryRowMissing("onelibrary: no content row for the copy being removed, path " + doomedContentPath
+                                   + "; " + storedPathOf(doomedIds.front()).value_or(std::string())
+                                   + " is another file");
     }
     // Any one of the survivor's rows will do to repoint playlists at.
     int64_t survivorId = 0;
@@ -2093,7 +2086,7 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
         throw OneLibrarySameRow("onelibrary: the copy to remove and the copy to keep are the same content row, id="
                                 + std::to_string(survivorId));
     }
-    refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath);
+    refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath, doomedFilePath);
     for (int64_t doomedId : doomedIds) {
         if (doomedId != survivorId) {
             removeTrackByIdReplacingWith(doomedId, survivorId);
@@ -2101,21 +2094,157 @@ void OneLibraryCueWriter::removeTrackByPathReplacingWith(const std::string &doom
     }
 }
 
-void OneLibraryCueWriter::refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath,
-                                                const std::string &filePath)
+bool OneLibraryCueWriter::removedRowIsAnotherFile(int64_t removedId, const std::string &removedContentPath,
+                                                  const std::string &removedFilePath)
 {
-    // Stricter than the removed copy's look above: a row whose file is gone
-    // is fine to remove, and no place to send playlists (#439).
-    const std::string stored = storedPathOf(survivorId).value_or(std::string());
-    if (stored == contentPath) {
-        return;
+    // A row in another spelling may be another file's (#417, #432). A file
+    // that cannot be looked at counts as there, and as another one.
+    const std::string stored = storedPathOf(removedId).value_or(std::string());
+    if (stored == removedContentPath) {
+        return false;
     }
     const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, stored));
     paths::FolderNames folders;
-    if (!lookAt(named).isFile()
-        || paths::sameFileOnStick(pathToUtf8(named), filePath, folders) != std::optional<bool>(true)) {
+    return !lookAt(named).notThere()
+           && paths::sameFileOnStick(pathToUtf8(named), removedFilePath, folders) != std::optional<bool>(true);
+}
+
+OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowOf(int64_t survivorId, const std::string &contentPath,
+                                                                  const std::string &keptFilePath,
+                                                                  const std::string &removedFilePath)
+{
+    // Stricter than the removed copy's look above: a row whose file is gone
+    // is fine to remove, and no place to send playlists (#439).
+    const std::optional<std::string> stored = storedPathOf(survivorId);
+    if (!stored) {
+        return KeptRowInPlus::NotListed;
+    }
+    if (*stored == contentPath) {
+        return KeptRowInPlus::Fine;
+    }
+    const auto named = pathFromUtf8(rekordbox::trackFilePathOnStick(m_stickRoot, *stored));
+    const Looked there = lookAt(named);
+    if (there.cannotTell()) {
+        return KeptRowInPlus::CannotTell;
+    }
+    if (there.isFile()) {
+        const Looked kept = lookAt(pathFromUtf8(keptFilePath));
+        if (kept.cannotTell()) {
+            return KeptRowInPlus::CannotTell;
+        }
+        if (kept.notThere()) {
+            return KeptRowInPlus::RowOfAnotherFile;  // a file, and not the kept one, which is gone
+        }
+        paths::FolderNames folders;
+        const std::optional<bool> same = paths::sameFileOnStick(pathToUtf8(named), keptFilePath, folders);
+        if (!same) {
+            return KeptRowInPlus::CannotTell;
+        }
+        return *same ? KeptRowInPlus::Fine : KeptRowInPlus::RowOfAnotherFile;
+    }
+    if (!there.notThere()) {
+        return KeptRowInPlus::RowOfAnotherFile;  // a folder, or something else that is no file
+    }
+    // The row names nothing on the stick. With every copy's file gone too
+    // there is no other file it could be: one place, spelled otherwise, is
+    // the kept copy's row (#434, #444).
+    const auto gone = [](const std::string &file) {
+        if (file.empty()) {
+            return std::optional<bool>(true);
+        }
+        const Looked looked = lookAt(pathFromUtf8(file));
+        return looked.cannotTell() ? std::nullopt : std::optional<bool>(looked.notThere());
+    };
+    const std::optional<bool> keptGone = gone(keptFilePath);
+    const std::optional<bool> removedGone = gone(removedFilePath);
+    if (!keptGone || !removedGone) {
+        return KeptRowInPlus::CannotTell;
+    }
+    if (*keptGone && *removedGone
+        && application::normalizedPathKey(*stored) == application::normalizedPathKey(contentPath)) {
+        return KeptRowInPlus::Fine;
+    }
+    return KeptRowInPlus::RowOfAnotherFile;
+}
+
+void OneLibraryCueWriter::refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath,
+                                                const std::string &filePath, const std::string &removedFilePath)
+{
+    switch (keptRowOf(survivorId, contentPath, filePath, removedFilePath)) {
+    case KeptRowInPlus::Fine:
+    case KeptRowInPlus::NoWork:
+        return;
+    case KeptRowInPlus::NotListed:
+        throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath);
+    case KeptRowInPlus::CannotTell:
         throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath
-                                        + "; " + stored + " is not its file");
+                                        + "; " + storedPathOf(survivorId).value_or(std::string())
+                                        + " could not be looked at");
+    case KeptRowInPlus::RowOfAnotherFile:
+        break;
+    }
+    throw OneLibrarySurvivorMissing("onelibrary: the copy being kept has no content row, path " + contentPath + "; "
+                                    + storedPathOf(survivorId).value_or(std::string()) + " is not its file");
+}
+
+OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowFor(const std::string &removedFilePath,
+                                                                   const std::string &keptFilePath)
+{
+    try {
+        const std::string removedContentPath = toContentPath(m_stickRoot, removedFilePath);
+        const std::string keptContentPath = toContentPath(m_stickRoot, keptFilePath);
+        SqlCipherDb &db = writeConnection();
+        std::vector<int64_t> removedIds;
+        try {
+            removedIds = contentIdsAt(db, removedContentPath);
+        } catch (const OneLibraryRowMissing &) {
+            return KeptRowInPlus::NoWork;  // two spellings included, as the removal takes them
+        }
+        if (removedRowIsAnotherFile(removedIds.front(), removedContentPath, removedFilePath)) {
+            return KeptRowInPlus::NoWork;
+        }
+        int64_t keptId = 0;
+        try {
+            keptId = contentIdsAt(db, keptContentPath).front();
+        } catch (const OneLibraryRowInTwoSpellings &) {
+            return KeptRowInPlus::CannotTell;
+        } catch (const OneLibraryRowMissing &) {
+            return KeptRowInPlus::NotListed;
+        }
+        if (std::all_of(removedIds.begin(), removedIds.end(), [keptId](int64_t id) { return id == keptId; })) {
+            return KeptRowInPlus::NoWork;
+        }
+        return keptRowOf(keptId, keptContentPath, keptFilePath, removedFilePath);
+    } catch (const std::exception &) {
+        return KeptRowInPlus::CannotTell;
+    }
+}
+
+OneLibraryCueWriter::KeptRowInPlus OneLibraryCueWriter::keptRowForId(int64_t removedContentId,
+                                                                     const std::string &keptFilePath)
+{
+    try {
+        const std::optional<std::string> removedStored = storedPathOf(removedContentId);
+        if (!removedStored) {
+            return KeptRowInPlus::NoWork;
+        }
+        const std::string keptContentPath = toContentPath(m_stickRoot, keptFilePath);
+        int64_t keptId = 0;
+        try {
+            keptId = contentIdsAt(writeConnection(), keptContentPath).front();
+        } catch (const OneLibraryRowInTwoSpellings &) {
+            return KeptRowInPlus::CannotTell;
+        } catch (const OneLibraryRowMissing &) {
+            return KeptRowInPlus::NotListed;
+        }
+        if (keptId == removedContentId) {
+            return KeptRowInPlus::NoWork;
+        }
+        const std::string removedFile =
+            removedStored->empty() ? std::string() : rekordbox::trackFilePathOnStick(m_stickRoot, *removedStored);
+        return keptRowOf(keptId, keptContentPath, keptFilePath, removedFile);
+    } catch (const std::exception &) {
+        return KeptRowInPlus::CannotTell;
     }
 }
 
@@ -2149,7 +2278,11 @@ void OneLibraryCueWriter::removeTrackByIdReplacingWithFile(int64_t doomedContent
                                         + survivorContentPath);
     }
     if (doomedContentId != survivorId) {
-        refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath);
+        const std::optional<std::string> doomedStored = storedPathOf(doomedContentId);
+        refuseKeptRowOfNoFile(survivorId, survivorContentPath, survivorFilePath,
+                              doomedStored && !doomedStored->empty()
+                                  ? rekordbox::trackFilePathOnStick(m_stickRoot, *doomedStored)
+                                  : std::string());
     }
     removeTrackByIdReplacingWith(doomedContentId, survivorId);
 }

@@ -451,6 +451,26 @@ public:
     // survivorFilePath.
     void removeTrackByIdReplacingWithFile(int64_t doomedContentId, const std::string &survivorFilePath);
 
+    // Whether a removal of the copy at `removedFilePath` (or of the row
+    // `removedContentId`) onto the copy at `keptFilePath` can be done in
+    // this catalog, asked before anything of a save's change is written
+    // (#444): the same answer removeTrackByPathReplacingWith() and
+    // removeTrackByIdReplacingWithFile() act on, without writing.
+    // - NoWork: nothing to remove here (the removed copy is not listed, or
+    //   only as another file's row, or both copies are one row).
+    // - Fine: the row the kept copy has leads to its file.
+    // - NotListed: the kept copy has no row at all.
+    // - RowOfAnotherFile: the kept copy is listed only under a path that
+    //   is not its file (#439). Not when neither that path nor any copy's
+    //   file is on the stick and the two paths fold to one key: with every
+    //   file gone there is no other file it could be, so that is Fine.
+    // - CannotTell: the catalog or a file could not be read.
+    // Reads only, through the write connection, without the staleness
+    // check, as cueTableOf() does.
+    enum class KeptRowInPlus { NoWork, Fine, NotListed, RowOfAnotherFile, CannotTell };
+    KeptRowInPlus keptRowFor(const std::string &removedFilePath, const std::string &keptFilePath);
+    KeptRowInPlus keptRowForId(int64_t removedContentId, const std::string &keptFilePath);
+
     // True if a content row lists this (absolute) file path. For a caller
     // whose row may already have gone earlier in the same save -- a
     // rekordbox repair mirrors its row removal here -- and that must tell
@@ -863,8 +883,21 @@ public:
 
 private:
     // Throws OneLibrarySurvivorMissing when the row taken for the copy being
-    // kept is spelled otherwise and does not name that copy's file.
-    void refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath, const std::string &filePath);
+    // kept is spelled otherwise and does not name that copy's file
+    // (keptRowOf() says anything but Fine).
+    void refuseKeptRowOfNoFile(int64_t survivorId, const std::string &contentPath, const std::string &filePath,
+                               const std::string &removedFilePath);
+    // keptRowFor()'s answer for the kept copy's row `survivorId`, found at
+    // `contentPath` (the kept file's path in the catalog's form);
+    // `removedFilePath` is the removed copy's file, absolute, or empty
+    // when it is not known.
+    KeptRowInPlus keptRowOf(int64_t survivorId, const std::string &contentPath, const std::string &keptFilePath,
+                            const std::string &removedFilePath);
+    // The row `removedId`'s file is another file than `removedFilePath`
+    // (removeTrackByPathReplacingWith()'s look at a row found under
+    // another spelling).
+    bool removedRowIsAnotherFile(int64_t removedId, const std::string &removedContentPath,
+                                 const std::string &removedFilePath);
     // addToPlaylist's append to the playlist of this id, without asking
     // what kind of node it is: the path form keeps writing where it always
     // has, addToPlaylistById refuses a folder first.
