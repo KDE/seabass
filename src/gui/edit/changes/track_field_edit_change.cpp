@@ -6,7 +6,6 @@
 #include "gui/product_names.hpp"
 
 #include <algorithm>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <set>
@@ -22,240 +21,30 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
-#include "infrastructure/paths/seabass_paths.hpp"
-#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
 namespace seabass::gui
 {
-
-namespace fs = std::filesystem;
 
 namespace
 {
 
 constexpr const char *Label = "track-edit";
 
-std::string exportPdbOf(const std::string &pioneerRoot)
-{
-    return pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
-}
-
-std::string engineDbOf(const std::string &enginePath)
-{
-    return pathToUtf8(pathFromUtf8(enginePath) / "Database2" / "m.db");
-}
-
-// A catalog that will not say whether it is there is not a missing one: the
-// field would go into the others only and be reported saved (#415).
-bool isFile(const std::string &path)
-{
-    if (path.empty()) {
-        return false;
-    }
-    const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(path));
-    if (looked.cannotTell()) {
-        throw std::runtime_error("Seabass could not look at " + path + ". Check the stick is still there, then try "
-                                 "again.");
-    }
-    return looked.isFile();
-}
-
-// For the files to back up: apply() refuses what will not say, so a file
-// that is not clearly gone is named.
-bool mayBeThere(const std::string &path)
-{
-    return !infrastructure::lookAt(pathFromUtf8(path)).notThere();
-}
-
-bool hasPdb(const std::string &pioneer)
-{
-    return !pioneer.empty() && isFile(exportPdbOf(pioneer));
-}
-
-bool hasOneLibrary(const std::string &pioneer)
-{
-    return !pioneer.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
-}
-
-bool hasEngine(const std::string &engine)
-{
-    return !engine.empty() && isFile(engineDbOf(engine));
-}
-
 QString fieldName(TrackField field)
 {
     return field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
 }
 
-std::string keyOf(const std::string &path)
-{
-    return application::normalizedPathKey(pathToUtf8(pathFromUtf8(path).lexically_normal()));
-}
-
-// A catalog's rows for the file whose key is `wanted`: `stored` are its
-// (id, path as stored) pairs and `onStick` joins a stored path onto the
-// stick the way that catalog's reader does.
-template <typename Id>
-CatalogRows match(const std::vector<std::pair<Id, std::string>> &stored, const std::string &wanted,
-                  const std::function<std::string(const std::string &)> &onStick)
-{
-    CatalogRows rows;
-    rows.state = CatalogRows::State::NotListed;
-    std::set<std::string> spellings;
-    for (const auto &[id, path] : stored) {
-        if (path.empty() || keyOf(onStick(path)) != wanted) {
-            continue;
-        }
-        spellings.insert(path);
-        rows.ids.push_back(static_cast<std::int64_t>(id));
-        rows.spelling = path;
-    }
-    if (spellings.size() > 1) {
-        rows.state = CatalogRows::State::Ambiguous;
-        rows.spellings.assign(spellings.begin(), spellings.end());
-        rows.ids.clear();
-        rows.spelling.clear();
-    } else if (!spellings.empty()) {
-        rows.state = CatalogRows::State::Listed;
-    }
-    return rows;
-}
-
-std::function<std::string(const std::string &)> rekordboxJoin(const std::string &pioneer)
-{
-    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneer);
-    return [stickRoot](const std::string &stored) {
-        return infrastructure::rekordbox::trackFilePathOnStick(stickRoot, stored);
-    };
-}
-
-std::function<std::string(const std::string &)> engineJoin(const std::string &engine)
-{
-    return [engine](const std::string &stored) {
-        return pathToUtf8((pathFromUtf8(engine) / pathFromUtf8(stored)).lexically_normal());
-    };
-}
-
-// Engine's track paths, read without touching the stick: from a copy
-// when m.db is in WAL mode (its -shm would be written otherwise), straight
-// from the file, read-only, when it keeps a rollback journal (measured:
-// unchanged).
-std::vector<std::pair<std::int64_t, std::string>> enginePathsUntouched(const std::string &engineRoot)
-{
-    const fs::path db = pathFromUtf8(engineRoot) / "Database2" / "m.db";
-    if (infrastructure::isWalModeSqlite(db)) {
-        const infrastructure::DatabaseReadCopy copy(db, fs::path("Database2") / "m.db");
-        return infrastructure::engine::engineTrackPaths(pathToUtf8(copy.root()));
-    }
-    return infrastructure::engine::engineTrackPaths(engineRoot);
-}
-
-// As enginePathsUntouched(), with each row's comment, for the index. Not
-// a save's own lookup: a save waits for it (#271).
+// Engine's rows with their comments, for the index, without touching the
+// stick. Not a save's own lookup: a save waits for it (#271).
 std::vector<infrastructure::engine::EngineTrackRow> engineRowsUntouched(const std::string &engineRoot)
 {
     const auto read = infrastructure::StickDatabaseRead::engine(engineRoot);
     return infrastructure::engine::engineTrackRows(read.rootUtf8());
 }
 
-std::vector<std::pair<std::int64_t, std::string>> pdbPaths(const infrastructure::rekordbox::PdbRowWriter &pdb)
-{
-    std::vector<std::pair<std::int64_t, std::string>> paths;
-    for (const auto &row : pdb.trackPathRows()) {
-        paths.emplace_back(row.id, row.filePath);
-    }
-    return paths;
-}
-
-CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const std::string &pioneer,
-                    const std::string &filePath)
-{
-    return match(pdbPaths(pdb), keyOf(filePath), rekordboxJoin(pioneer));
-}
-
-// An Engine 1.x library on the stick: m.db at the library folder's top
-// level and no Database2. The stick scan hands no Engine path over for
-// one (it looks for Database2/m.db only), so it is looked for from the
-// stick's root as well as at `engine`.
-bool hasEngine1x(const std::string &pioneer, const std::string &engine)
-{
-    std::vector<fs::path> libraries;
-    if (!engine.empty()) {
-        libraries.push_back(pathFromUtf8(engine));
-    }
-    if (!pioneer.empty()) {
-        libraries.push_back(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneer)) / "Engine Library");
-    }
-    for (const auto &library : libraries) {
-        if (!isFile(pathToUtf8(library / "Database2" / "m.db")) && isFile(pathToUtf8(library / "m.db"))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-QString catalogName(const char *catalog)
-{
-    if (std::string_view(catalog) == "engine" || std::string_view(catalog) == "Engine")
-        return productName(domain::product_names::kEngineDj);
-    return QString::fromLatin1(catalog);
-}
-
-}  // namespace
-
-bool TrackRows::listedAnywhere() const
-{
-    using State = CatalogRows::State;
-    return rekordbox.state == State::Listed || oneLibrary.state == State::Listed || engine.state == State::Listed;
-}
-
-bool TrackRows::commentsDisagree() const
-{
-    std::set<std::string> held;
-    for (const CatalogRows *rows : {&rekordbox, &oneLibrary, &engine}) {
-        if (rows->state != CatalogRows::State::Listed) {
-            continue;
-        }
-        for (const auto &comment : rows->comments) {
-            const auto first = comment.find_first_not_of(" \t\r\n");
-            held.insert(first == std::string::npos
-                            ? std::string()
-                            : comment.substr(first, comment.find_last_not_of(" \t\r\n") - first + 1));
-        }
-    }
-    return held.size() > 1;
-}
-
-std::string TrackRows::refusal() const
-{
-    using State = CatalogRows::State;
-    for (const auto &[name, rows] : {std::pair<const char *, const CatalogRows *>{"export.pdb", &rekordbox},
-                                     std::pair<const char *, const CatalogRows *>{"OneLibrary", &oneLibrary},
-                                     std::pair<const char *, const CatalogRows *>{"Engine", &engine}}) {
-        if (rows->state == State::Unwritable) {
-            return catalogName(name).toStdString() + " is on the stick in a form Seabass does not write (an Engine 1.x library), "
-                   + "so editing here would leave it saying something else";
-        }
-        if (rows->state == State::Ambiguous) {
-            std::string spelled;
-            for (const auto &s : rows->spellings) {
-                spelled += (spelled.empty() ? "\"" : ", \"") + s + "\"";
-            }
-            return catalogName(name).toStdString() + " lists this file under more than one spelling of its path (" + spelled
-                   + "), so Seabass cannot tell which row is the track and does not edit it";
-        }
-    }
-    if (!listedAnywhere()) {
-        return "no catalog on the stick lists this file";
-    }
-    return {};
-}
-
-namespace
-{
 // Every row of one catalog, with its path's key, and the rows by key.
 struct IndexedCatalog
 {
@@ -272,7 +61,7 @@ struct IndexedCatalog
         if (stored.empty()) {
             return;
         }
-        byKey[keyOf(join(stored))].push_back(rows.size());
+        byKey[trackPathKey(join(stored))].push_back(rows.size());
         rows.emplace_back(id, stored);
         comments.push_back(comment);
         ratings.push_back(rating);
@@ -389,7 +178,7 @@ TrackRows StickPathIndex::rowsFor(const std::string &filePath) const
     if (!m_data) {
         return rows;
     }
-    const std::string wanted = keyOf(filePath);
+    const std::string wanted = trackPathKey(filePath);
     rows.rekordbox = m_data->rekordbox.find(wanted);
     rows.oneLibrary = m_data->oneLibrary.find(wanted);
     rows.engine = m_data->engine.find(wanted);
@@ -449,7 +238,7 @@ QString unreadableRatingNote(const QString &name)
 QString trackFieldChangeId(TrackField field, const std::string &filePath)
 {
     return QStringLiteral("addcue:track-") + fieldName(field) + QLatin1Char(':')
-           + QString::fromStdString(keyOf(filePath));
+           + QString::fromStdString(trackPathKey(filePath));
 }
 
 TrackFieldEditChange::TrackFieldEditChange(QString pioneerRoot, QString enginePath, std::string filePath,
@@ -509,7 +298,7 @@ QString TrackFieldEditChange::verb() const
 // keeps them together.
 QStringList TrackFieldEditChange::unitKeys() const
 {
-    return {QStringLiteral("track-edit:") + QString::fromStdString(keyOf(m_filePath))};
+    return {QStringLiteral("track-edit:") + QString::fromStdString(trackPathKey(m_filePath))};
 }
 
 QStringList TrackFieldEditChange::formatsTouched() const
@@ -577,16 +366,6 @@ struct TrackEditCount
     int edits = 0;
 };
 constexpr const char *CountKey = "track-edit:count";
-struct OneLibraryPathsRead
-{
-    std::vector<std::pair<int64_t, std::string>> rows;
-};
-constexpr const char *OneLibraryPathsKey = "track-edit:onelibrary-paths";
-struct EnginePathsRead
-{
-    std::vector<std::pair<std::int64_t, std::string>> rows;
-};
-constexpr const char *EnginePathsKey = "track-edit:engine-paths:";
 // The stick as the save found it, read once for the whole save by the
 // reader Browse staged the edits from, so the values compared were read
 // the same way. An empty error: read; otherwise why it could not be.
@@ -815,26 +594,13 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
             }
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
             oneLibrary = &sharedOneLibraryWriter(ctx, pioneer);
-            now.oneLibrary = match(oneLibrary->contentPaths(), keyOf(m_filePath), rekordboxJoin(pioneer));
+            now.oneLibrary = oneLibraryRowsNow(ctx, pioneer, m_filePath, true);
         } else if (hasOneLibrary(pioneer)) {
-            if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
-                // Written by a change of this save: what it holds by now,
-                // and not what the look before the save read.
-                now.oneLibrary = match(writer->contentPaths(), keyOf(m_filePath), rekordboxJoin(pioneer));
-            } else if (m_oneLibraryAsFound) {
-                // The look before the save read it already (#424): that
-                // read is the one used.
-                now.oneLibrary = *m_oneLibraryAsFound;
-            } else {
-                // Read once for the whole save, however many tracks it edits:
-                // each read is a copy of the database (see oneLibraryContentPaths).
-                const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
-                    auto rows = std::make_unique<OneLibraryPathsRead>();
-                    rows->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
-                    return rows;
-                });
-                now.oneLibrary = match(paths.rows, keyOf(m_filePath), rekordboxJoin(pioneer));
-            }
+            // The look before the save read it already (#424): that read is
+            // the one used, unless a change of this save writes OneLibrary.
+            now.oneLibrary = m_oneLibraryAsFound && !existingOneLibraryWriter(ctx, pioneer)
+                ? *m_oneLibraryAsFound
+                : oneLibraryRowsNow(ctx, pioneer, m_filePath, false);
         }
         FormatWriteSession *engineSession = nullptr;
         if (m_rows.engine.state == State::Listed) {
@@ -843,26 +609,9 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
                     QStringLiteral("Engine's library is no longer on the stick, so no catalog was written."));
             }
             engineSession = &sharedFormatWriteSession(ctx, "engine", engine, hint, Label);
-            now.engine = match(infrastructure::engine::engineTrackPaths(engineSession->writeRoot()), keyOf(m_filePath),
-                               engineJoin(engine));
+            now.engine = engineRowsNow(ctx, engine, m_filePath, engineSession);
         } else if (hasEngine(engine)) {
-            // Engine untouched by this save so far is read once for the
-            // whole save, as OneLibrary is above: a WAL-mode m.db is copied
-            // for each read (#108). Once a change of this save writes
-            // Engine, its session's copy is what is read, afresh.
-            const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine);
-            const auto untouched = [&]() -> const std::vector<std::pair<std::int64_t, std::string>> & {
-                return ctx
-                    .sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
-                        auto read = std::make_unique<EnginePathsRead>();
-                        read->rows = enginePathsUntouched(engine);
-                        return read;
-                    })
-                    .rows;
-            };
-            now.engine = existing
-                ? match(enginePathsUntouched(existing->writeRoot()), keyOf(m_filePath), engineJoin(engine))
-                : match(untouched(), keyOf(m_filePath), engineJoin(engine));
+            now.engine = engineRowsNow(ctx, engine, m_filePath, nullptr);
         }
         FormatWriteSession *pdbSession = nullptr;
         std::unique_ptr<infrastructure::rekordbox::PdbRowWriter> pdb;

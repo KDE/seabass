@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/edit/changes/track_rows.hpp"
+
+#include <filesystem>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+
+#include "application/path_key.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/format_write_session.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/product_names.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/presence.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+
+namespace seabass::gui
+{
+
+namespace fs = std::filesystem;
+
+namespace
+{
+
+// Engine's track paths, read without touching the stick: from a copy
+// when m.db is in WAL mode (its -shm would be written otherwise), straight
+// from the file, read-only, when it keeps a rollback journal (measured:
+// unchanged).
+std::vector<std::pair<std::int64_t, std::string>> enginePathsUntouched(const std::string &engineRoot)
+{
+    const fs::path db = pathFromUtf8(engineRoot) / "Database2" / "m.db";
+    if (infrastructure::isWalModeSqlite(db)) {
+        const infrastructure::DatabaseReadCopy copy(db, fs::path("Database2") / "m.db");
+        return infrastructure::engine::engineTrackPaths(pathToUtf8(copy.root()));
+    }
+    return infrastructure::engine::engineTrackPaths(engineRoot);
+}
+
+std::vector<std::pair<std::int64_t, std::string>> pdbPaths(const infrastructure::rekordbox::PdbRowWriter &pdb)
+{
+    std::vector<std::pair<std::int64_t, std::string>> paths;
+    for (const auto &row : pdb.trackPathRows()) {
+        paths.emplace_back(row.id, row.filePath);
+    }
+    return paths;
+}
+
+QString catalogName(const char *catalog)
+{
+    if (std::string_view(catalog) == "engine" || std::string_view(catalog) == "Engine")
+        return productName(domain::product_names::kEngineDj);
+    return QString::fromLatin1(catalog);
+}
+
+struct OneLibraryPathsRead
+{
+    std::vector<std::pair<std::int64_t, std::string>> rows;
+};
+constexpr const char *OneLibraryPathsKey = "track-edit:onelibrary-paths";
+struct EnginePathsRead
+{
+    std::vector<std::pair<std::int64_t, std::string>> rows;
+};
+constexpr const char *EnginePathsKey = "track-edit:engine-paths:";
+
+}  // namespace
+
+std::string exportPdbOf(const std::string &pioneerRoot)
+{
+    return pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
+}
+
+std::string engineDbOf(const std::string &enginePath)
+{
+    return pathToUtf8(pathFromUtf8(enginePath) / "Database2" / "m.db");
+}
+
+bool isFile(const std::string &path)
+{
+    if (path.empty()) {
+        return false;
+    }
+    const infrastructure::Looked looked = infrastructure::lookAt(pathFromUtf8(path));
+    if (looked.cannotTell()) {
+        throw std::runtime_error("Seabass could not look at " + path + ". Check the stick is still there, then try "
+                                 "again.");
+    }
+    return looked.isFile();
+}
+
+bool mayBeThere(const std::string &path)
+{
+    return !infrastructure::lookAt(pathFromUtf8(path)).notThere();
+}
+
+bool hasPdb(const std::string &pioneer)
+{
+    return !pioneer.empty() && isFile(exportPdbOf(pioneer));
+}
+
+bool hasOneLibrary(const std::string &pioneer)
+{
+    return !pioneer.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
+}
+
+bool hasEngine(const std::string &engine)
+{
+    return !engine.empty() && isFile(engineDbOf(engine));
+}
+
+std::string trackPathKey(const std::string &path)
+{
+    return application::normalizedPathKey(pathToUtf8(pathFromUtf8(path).lexically_normal()));
+}
+
+std::function<std::string(const std::string &)> rekordboxJoin(const std::string &pioneer)
+{
+    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(pioneer);
+    return [stickRoot](const std::string &stored) {
+        return infrastructure::rekordbox::trackFilePathOnStick(stickRoot, stored);
+    };
+}
+
+std::function<std::string(const std::string &)> engineJoin(const std::string &engine)
+{
+    return [engine](const std::string &stored) {
+        return pathToUtf8((pathFromUtf8(engine) / pathFromUtf8(stored)).lexically_normal());
+    };
+}
+
+CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const std::string &pioneer,
+                    const std::string &filePath)
+{
+    return matchRows(pdbPaths(pdb), trackPathKey(filePath), rekordboxJoin(pioneer));
+}
+
+// An Engine 1.x library on the stick: m.db at the library folder's top
+// level and no Database2. The stick scan hands no Engine path over for
+// one (it looks for Database2/m.db only), so it is looked for from the
+// stick's root as well as at `engine`.
+bool hasEngine1x(const std::string &pioneer, const std::string &engine)
+{
+    std::vector<fs::path> libraries;
+    if (!engine.empty()) {
+        libraries.push_back(pathFromUtf8(engine));
+    }
+    if (!pioneer.empty()) {
+        libraries.push_back(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneer)) / "Engine Library");
+    }
+    for (const auto &library : libraries) {
+        if (!isFile(pathToUtf8(library / "Database2" / "m.db")) && isFile(pathToUtf8(library / "m.db"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+CatalogRows oneLibraryRowsNow(SaveContext &ctx, const std::string &pioneer, const std::string &filePath, bool writing)
+{
+    if (writing) {
+        return matchRows(sharedOneLibraryWriter(ctx, pioneer).contentPaths(), trackPathKey(filePath), rekordboxJoin(pioneer));
+    }
+    // Once a change of this save writes OneLibrary, what its writer has by
+    // now: an earlier change may have given the file a row (#425).
+    if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
+        return matchRows(writer->contentPaths(), trackPathKey(filePath), rekordboxJoin(pioneer));
+    }
+    // Else read once for the whole save, however many tracks it edits: each
+    // read is a copy of the database (see oneLibraryContentPaths).
+    const auto &paths = ctx.sharedForWholeSave<OneLibraryPathsRead>(OneLibraryPathsKey, [&] {
+        auto read = std::make_unique<OneLibraryPathsRead>();
+        read->rows = infrastructure::onelibrary::oneLibraryContentPaths(pioneer);
+        return read;
+    });
+    return matchRows(paths.rows, trackPathKey(filePath), rekordboxJoin(pioneer));
+}
+
+CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std::string &filePath,
+                          const FormatWriteSession *writing)
+{
+    if (writing) {
+        return matchRows(infrastructure::engine::engineTrackPaths(writing->writeRoot()), trackPathKey(filePath),
+                         engineJoin(engine));
+    }
+    // Engine untouched by this save so far is read once for the whole save,
+    // as OneLibrary is above: a WAL-mode m.db is copied for each read
+    // (#108). Once a change of this save writes Engine, its session's copy
+    // is what is read, afresh.
+    if (const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine)) {
+        return matchRows(enginePathsUntouched(existing->writeRoot()), trackPathKey(filePath), engineJoin(engine));
+    }
+    const auto &paths = ctx.sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
+        auto read = std::make_unique<EnginePathsRead>();
+        read->rows = enginePathsUntouched(engine);
+        return read;
+    });
+    return matchRows(paths.rows, trackPathKey(filePath), engineJoin(engine));
+}
+
+bool TrackRows::listedAnywhere() const
+{
+    using State = CatalogRows::State;
+    return rekordbox.state == State::Listed || oneLibrary.state == State::Listed || engine.state == State::Listed;
+}
+
+bool TrackRows::commentsDisagree() const
+{
+    std::set<std::string> held;
+    for (const CatalogRows *rows : {&rekordbox, &oneLibrary, &engine}) {
+        if (rows->state != CatalogRows::State::Listed) {
+            continue;
+        }
+        for (const auto &comment : rows->comments) {
+            const auto first = comment.find_first_not_of(" \t\r\n");
+            held.insert(first == std::string::npos
+                            ? std::string()
+                            : comment.substr(first, comment.find_last_not_of(" \t\r\n") - first + 1));
+        }
+    }
+    return held.size() > 1;
+}
+
+std::string TrackRows::refusal() const
+{
+    using State = CatalogRows::State;
+    for (const auto &[name, rows] : {std::pair<const char *, const CatalogRows *>{"export.pdb", &rekordbox},
+                                     std::pair<const char *, const CatalogRows *>{"OneLibrary", &oneLibrary},
+                                     std::pair<const char *, const CatalogRows *>{"Engine", &engine}}) {
+        if (rows->state == State::Unwritable) {
+            return catalogName(name).toStdString() + " is on the stick in a form Seabass does not write (an Engine 1.x library), "
+                   + "so editing here would leave it saying something else";
+        }
+        if (rows->state == State::Ambiguous) {
+            std::string spelled;
+            for (const auto &s : rows->spellings) {
+                spelled += (spelled.empty() ? "\"" : ", \"") + s + "\"";
+            }
+            return catalogName(name).toStdString() + " lists this file under more than one spelling of its path (" + spelled
+                   + "), so Seabass cannot tell which row is the track and does not edit it";
+        }
+    }
+    if (!listedAnywhere()) {
+        return "no catalog on the stick lists this file";
+    }
+    return {};
+}
+
+}  // namespace seabass::gui
