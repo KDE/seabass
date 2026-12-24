@@ -46,6 +46,7 @@ public:
     // writes anything (#424): one that changed on the stick since the
     // group was chosen leaves the whole group alone.
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
     bool notesWhyLeftAlone() const override { return !m_changedSinceStaged.empty(); }
 

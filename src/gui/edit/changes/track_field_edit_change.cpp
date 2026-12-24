@@ -382,9 +382,8 @@ StickPathIndex buildStickPathIndex(const QString &pioneerRoot, const QString &en
             const infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(pioneer));
             for (const auto &row : pdb.trackPathRows()) {
                 // The reader's rule: a rating byte of 0 is no stars.
-                const std::optional<int> byte = pdb.trackRating(row.id);
                 data.rekordbox.add(row.id, row.filePath, join, row.commentText,
-                                   byte && *byte > 0 ? byte : std::nullopt);
+                                   row.ratingByte > 0 ? std::optional<int>(row.ratingByte) : std::nullopt);
                 data.comments[row.id] = row.comment;
             }
         });

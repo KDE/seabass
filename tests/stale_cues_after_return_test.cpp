@@ -15,7 +15,7 @@
 //
 // Cases (argv[1]):
 //   copies     Duplicate Copies (CopyCuesChange), rekordbox
-//   cleanup    Clean Up duplicates (CleanupGroupChange), rekordbox
+//   cleanup    Clean Up duplicates (CleanupGroupChange), folded by its scan
 //   metadata   Restore Metadata (RestoreMetadataChange), rekordbox
 //   control    Restore Metadata with nothing changed on the stick: it writes
 //   rating     Restore Metadata of a rating the player changed (pdb byte)
@@ -24,6 +24,12 @@
 //   looped     its analysis files are links to themselves: the save stops
 //              with an error, writes nothing and does not throw
 //   twin       Clean Up whose doomed twin got a cue: the group is left alone
+//   annotated  Clean Up of a folded group rated and commented in OneLibrary,
+//              nobody touching the stick: cleaned
+//   foldedengine Clean Up of a folded group, a pad set on the kept copy's
+//              Engine row, then on the removed one's: left alone; untouched:
+//              cleaned in both libraries
+//   unfolded   Clean Up of a plan the scan could not fold: left alone
 //   consistency Library Consistency's repair (RepairIssueChange), rekordbox
 //   untouched  copies, cleanup and consistency with nobody touching the
 //              stick: each writes, none is left alone
@@ -55,13 +61,12 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/library_consistency.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
-#include "engine_change_fixture.hpp"
-#include "engine_rates_fixture.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
@@ -76,13 +81,20 @@
 #include "gui/qt_path.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "gui/stick_catalogs.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
+
+// After the project's headers: the fixture includes sqlite3.h, which defines
+// as macros names sqlcipher_dyn.hpp (through the OneLibrary writer) declares.
+#include "engine_change_fixture.hpp"
+#include "engine_rates_fixture.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -199,6 +211,23 @@ void expectLeftAloneUnreadable(const std::string &caseName, const SaveLoopResult
                               .arg(what));
 }
 
+// Clean Up's note names the libraries the copy changed in ("its cues in
+// rekordbox and OneLibrary changed ..."), once per copy and reason.
+void expectCleanupLeftAlone(const std::string &caseName, const SaveLoopResult &result, const QString &what,
+                            const QString &library)
+{
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    if (notes.count(QStringLiteral(" was left alone: ")) != 1) {
+        fail(caseName, "not exactly one note says the group was left alone");
+    }
+    if (!notes.contains(QStringLiteral(" was left alone: its %1 in ").arg(what)) || !notes.contains(library)) {
+        fail(caseName, "no note names the " + what.toStdString() + " in " + library.toStdString());
+    }
+    if (result.leftAloneIds.size() != 1) {
+        fail(caseName, "left alone " + std::to_string(result.leftAloneIds.size()) + " change(s), not 1");
+    }
+}
+
 struct Stick
 {
     fs::path root;
@@ -238,6 +267,42 @@ std::optional<Track> rekordboxRowOf(const Stick &stick, const char *file)
 std::optional<Track> rekordboxRow(const Stick &stick)
 {
     return rekordboxRowOf(stick, File);
+}
+
+// The second track of the fixture: Clean Up's other copy.
+const char *const TwinFile = "beats-A-notag-44100.mp3";
+
+// Clean Up's rows as its scan reads them: every catalog of the stick folded
+// into files (collapseForCleanupScan()), each copy knowing its row in
+// rekordbox, Engine and OneLibrary.
+std::vector<Track> cleanupScan(const Stick &stick)
+{
+    LibraryCatalogCache::instance().invalidate("rekordbox", stick.pioneer());
+    LibraryCatalogCache::instance().invalidate("onelibrary", stick.pioneer());
+    LibraryCatalogCache::instance().invalidate("engine", pathToUtf8(stick.root / "Engine Library"));
+    application::CancellationToken token;
+    auto read = readAllStickCatalogs(stick.pioneer(), application::NullProgressReporter::instance(), token);
+    auto scan = application::collapseForCleanupScan(read.catalogs, read.failed, {});
+    if (!scan.collapsedAcrossCatalogs) {
+        return {};
+    }
+    return std::move(scan.rows);
+}
+
+std::optional<Track> scannedCopy(const std::vector<Track> &rows, const char *file)
+{
+    for (const auto &row : rows) {
+        if (pathFromUtf8(row.filePath).filename() == pathFromUtf8(file)) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+bool listedIn(const Track &copy, const std::string &format)
+{
+    return std::any_of(copy.catalogRows.begin(), copy.catalogRows.end(),
+                       [&](const domain::CatalogRowRef &ref) { return ref.format == format; });
 }
 
 SaveLoopResult save(const Stick &stick, const std::vector<std::shared_ptr<PendingChange>> &changes)
@@ -370,24 +435,151 @@ void copiesCase(bool playerTouches = true)
         }, playerTouches);
 }
 
+std::optional<Track> engineRowById(const std::string &enginePath, const std::string &id)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(enginePath);
+    reader.setCorrectMp3CueTiming(false);
+    for (auto &row : reader.readAll()) {
+        if (row.sourceId == id) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+// Clean Up, through its scan's fold: each copy knows its rows in rekordbox,
+// Engine and OneLibrary, as a real scan hands them to the change. The kept
+// copy is the fixture track, the removed one the fixture's second track.
+domain::DuplicateCleanupPlan foldedPlan(const Track &survivor, const Track &doomed)
+{
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = survivor;
+    plan.toRemove = {doomed};
+    plan.group.tracks = {survivor, doomed};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = domain::mergedCuesFor(plan, "rekordbox");
+    return plan;
+}
+
 void cleanupCase(bool playerTouches = true)
 {
-    runRekordboxCase("cleanup", [](const Stick &stick, const Track &row) {
-        // The survivor is the fixture track; the doomed twin is another
-        // real row of the stick, so the removal can succeed and the save
-        // gets as far as writing the survivor's cues.
-        const auto twin = rekordboxRowOf(stick, "beats-A-notag-44100.mp3");
-        assert(twin && "the fixture has a second track");
-        Track doomed = *twin;
-        domain::DuplicateCleanupPlan plan;
-        plan.survivor = row;
-        plan.toRemove = {doomed};
-        plan.group.tracks = {plan.survivor, doomed};
-        plan.removedShiftMs = {0.0};
-        plan.mergedCuesForSurvivor = withExtra(row);
-        plan.mergedCuesForSurvivor.push_back(memory(7000.0));
-        return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
-        }, playerTouches);
+    const std::string caseName = playerTouches ? "cleanup" : "cleanup untouched";
+    const Stick stick = freshStick(playerTouches ? "cleanup" : "cleanup_untouched");
+    // The removed copy holds a cue the kept one lacks: a folded plan merges
+    // the rows' own cues, so that cue is what the kept copy gains.
+    const auto before = rekordboxRow(stick);
+    const auto twinBefore = rekordboxRowOf(stick, TwinFile);
+    if (!before || !twinBefore) {
+        fail(caseName, "the fixture rows are missing");
+        return;
+    }
+    infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer())
+        .writeCuesToAnalysisFile(twinBefore->analysisFile, withExtra(*before));
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    const auto doomed = scannedCopy(rows, TwinFile);
+    const auto staged = rekordboxRow(stick);
+    if (!survivor || !doomed || !staged || !listedIn(*survivor, "rekordbox") || !listedIn(*survivor, "onelibrary")) {
+        fail(caseName, "the scan did not fold the fixture's tracks across its catalogs");
+        return;
+    }
+    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                       foldedPlan(*survivor, *doomed), 1);
+    int pad = 0;
+    if (playerTouches) {
+        pad = playerAddsRekordboxCue(stick, caseName);
+        if (pad == 0) {
+            return;
+        }
+    }
+    const SaveLoopResult result = save(stick, {change});
+    const auto after = rekordboxRow(stick);
+    const auto twinAfter = rekordboxRowOf(stick, TwinFile);
+    std::cout << "case " << caseName << ": after save " << (after ? describe(after->cues) : "gone") << ", twin "
+              << (twinAfter ? "listed" : "removed") << ", notes \"" << result.notes.join(QLatin1Char(' ')).toStdString()
+              << "\"\n";
+    if (!result.error.isEmpty()) {
+        fail(caseName, "the save failed: " + result.error.toStdString());
+        return;
+    }
+    if (!playerTouches) {
+        if (!result.leftAloneIds.isEmpty() || notesSay(result, QStringLiteral("was left alone"))) {
+            fail(caseName, "a group nobody touched was left alone as changed");
+        }
+        if (result.appliedIds.size() != 1 || twinAfter) {
+            fail(caseName, "the group was not cleaned: the second copy is still listed");
+        }
+        if (!after || after->cues.size() <= staged->cues.size()) {
+            fail(caseName, "the kept copy did not get its merged cues");
+        }
+        return;
+    }
+    if (!after || !hasPad(after->cues, pad)) {
+        fail(caseName, "the player's pad " + std::to_string(pad) + " was written over silently");
+    }
+    if (!twinAfter) {
+        fail(caseName, "the second copy was removed although its group was left alone");
+    }
+    expectCleanupLeftAlone(caseName, result, QStringLiteral("cues"), QStringLiteral("rekordbox"));
+}
+
+// R2-M1: a OneLibrary rating and comment on both copies, nobody touching the
+// stick. The fold leaves them out of the file and keeps them on OneLibrary's
+// row ref; the save compares that row with what it held, finds it the same
+// and cleans the group. Compared with nothing instead, every rated or
+// commented copy read as changed and its group was never cleaned.
+void annotatedCase()
+{
+    const std::string caseName = "annotated";
+    const Stick stick = freshStick(caseName);
+    const auto survivorRow = rekordboxRow(stick);
+    const auto doomedRow = rekordboxRowOf(stick, TwinFile);
+    if (!survivorRow || !doomedRow) {
+        fail(caseName, "the fixture rows are missing");
+        return;
+    }
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneer());
+        writer.writeAnnotationForPath(survivorRow->filePath, 4, std::string("peak time"));
+        writer.writeAnnotationForPath(doomedRow->filePath, 2, std::string("warm up"));
+    }
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    const auto doomed = scannedCopy(rows, TwinFile);
+    if (!survivor || !doomed) {
+        fail(caseName, "the scan did not fold the fixture's tracks");
+        return;
+    }
+    const auto rated = std::find_if(survivor->catalogRows.begin(), survivor->catalogRows.end(),
+                                    [](const domain::CatalogRowRef &ref) { return ref.format == "onelibrary"; });
+    if (rated == survivor->catalogRows.end() || rated->annotation.rating != std::optional<int>(4)
+        || rated->annotation.comment != "peak time") {
+        fail(caseName, "the scan's OneLibrary row does not carry the rating and comment written");
+        return;
+    }
+    domain::DuplicateGroup group;
+    group.tracks = {*survivor, *doomed};
+    const domain::DuplicateCleanupPlan plan = domain::DuplicateCleanupPlanner::plan(group);
+    if (plan.toRemove.size() != 1) {
+        fail(caseName, "the planner removes no copy");
+        return;
+    }
+    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
+    const SaveLoopResult result = save(stick, {change});
+    const char *const removed = pathFromUtf8(plan.toRemove.front().filePath).filename() == pathFromUtf8(File)
+                                    ? File
+                                    : TwinFile;
+    std::cout << "case " << caseName << ": notes \"" << result.notes.join(QLatin1Char(' ')).toStdString() << "\"\n";
+    if (!result.error.isEmpty()) {
+        fail(caseName, "the save failed: " + result.error.toStdString());
+        return;
+    }
+    if (!result.leftAloneIds.isEmpty() || notesSay(result, QStringLiteral("was left alone"))) {
+        fail(caseName, "a rated, commented group nobody touched was left alone as changed");
+    }
+    if (result.appliedIds.size() != 1 || rekordboxRowOf(stick, removed)) {
+        fail(caseName, "the group was not cleaned: the removed copy is still listed");
+    }
 }
 
 void metadataCase()
@@ -617,17 +809,17 @@ void twinCase()
 {
     const std::string caseName = "twin";
     const Stick stick = freshStick(caseName);
-    const auto survivor = rekordboxRow(stick);
-    const char *const twinFile = "beats-A-notag-44100.mp3";
-    const auto twin = rekordboxRowOf(stick, twinFile);
-    assert(survivor && twin);
-    domain::DuplicateCleanupPlan plan;
-    plan.survivor = *survivor;
-    plan.toRemove = {*twin};
-    plan.group.tracks = {plan.survivor, *twin};
-    plan.removedShiftMs = {0.0};
-    plan.mergedCuesForSurvivor = withExtra(*survivor);
-    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
+    const auto rows = cleanupScan(stick);
+    const auto survivor = scannedCopy(rows, File);
+    const auto folded = scannedCopy(rows, TwinFile);
+    const auto twin = rekordboxRowOf(stick, TwinFile);
+    const auto staged = rekordboxRow(stick);
+    if (!survivor || !folded || !twin || !staged) {
+        fail(caseName, "the scan did not fold the fixture's tracks");
+        return;
+    }
+    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                       foldedPlan(*survivor, *folded), 1);
 
     std::vector<CuePoint> cues = twin->cues;
     const int pad = freePad(cues);
@@ -636,8 +828,9 @@ void twinCase()
     infrastructure::rekordbox::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(twin->analysisFile, cues);
 
     const SaveLoopResult result = save(stick, {change});
-    const auto twinAfter = rekordboxRowOf(stick, twinFile);
+    const auto twinAfter = rekordboxRowOf(stick, TwinFile);
     const auto survivorAfter = rekordboxRow(stick);
+    std::cout << "case " << caseName << ": notes \"" << result.notes.join(QLatin1Char(' ')).toStdString() << "\"\n";
     if (!result.error.isEmpty()) {
         fail(caseName, "the save failed: " + result.error.toStdString());
         return;
@@ -645,10 +838,159 @@ void twinCase()
     if (!twinAfter || !hasPad(twinAfter->cues, pad)) {
         fail(caseName, "the twin or the player's cue on it is gone");
     }
-    if (!survivorAfter || survivorAfter->cues.size() != survivor->cues.size()) {
+    if (!survivorAfter || survivorAfter->cues.size() != staged->cues.size()) {
         fail(caseName, "the survivor was written although its group was left alone");
     }
-    expectLeftAlone(caseName, result, QStringLiteral("cues"));
+    expectCleanupLeftAlone(caseName, result, QStringLiteral("cues"), QStringLiteral("rekordbox"));
+}
+
+// R2-S1: Clean Up of a group the scan folded, where the player set a pad on
+// a copy's Engine row: once on the kept copy's, once on the removed one's.
+// The plan comes from the scan and the planner, as the page makes it. The
+// whole group is left alone: the pad is still there, all four rows remain
+// and rekordbox's files are byte for byte as they were. Then the same group
+// untouched is cleaned in both libraries.
+std::string fileBytes(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::string rekordboxBytes(const Stick &stick)
+{
+    std::string all;
+    std::vector<fs::path> files;
+    for (const auto &entry : fs::recursive_directory_iterator(stick.root / "PIONEER")) {
+        if (entry.is_regular_file() && entry.path().filename() != "exportLibrary.db"
+            && pathToUtf8(entry.path().filename()).rfind("exportLibrary.db", 0) != 0) {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    for (const auto &file : files) {
+        all += pathToUtf8(file) + "\n" + fileBytes(file);
+    }
+    return all;
+}
+
+std::optional<std::string> engineIdOf(const Track &copy)
+{
+    for (const auto &ref : copy.catalogRows) {
+        if (ref.format == "engine") {
+            return ref.sourceId;
+        }
+    }
+    return std::nullopt;
+}
+
+void foldedEngineCase()
+{
+    const std::string enginePathName = "Engine Library";
+    for (const char *who : {"kept", "removed", "untouched"}) {
+        const std::string caseName = std::string("folded engine ") + who;
+        const Stick stick = freshStick(std::string("folded_engine_") + who);
+        const std::string enginePath = pathToUtf8(stick.root / enginePathName);
+        const auto rows = cleanupScan(stick);
+        const auto a = scannedCopy(rows, File);
+        const auto b = scannedCopy(rows, TwinFile);
+        if (!a || !b || !listedIn(*a, "engine") || !listedIn(*b, "engine") || !listedIn(*a, "rekordbox")
+            || !listedIn(*b, "rekordbox")) {
+            fail(caseName, "the scan did not fold both tracks with a rekordbox and an Engine row");
+            return;
+        }
+        domain::DuplicateGroup group;
+        group.tracks = {*a, *b};
+        const domain::DuplicateCleanupPlan plan = domain::DuplicateCleanupPlanner::plan(group);
+        if (plan.toRemove.size() != 1) {
+            fail(caseName, "the planner removes no copy");
+            return;
+        }
+        const Track &kept = plan.survivor;
+        const Track &gone = plan.toRemove.front();
+        auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1);
+
+        const bool touches = std::string(who) != "untouched";
+        const std::string engineId = engineIdOf(std::string(who) == "removed" ? gone : kept).value_or("");
+        int pad = 0;
+        if (touches) {
+            auto now = engineRowById(enginePath, engineId);
+            if (!now) {
+                fail(caseName, "the Engine row " + engineId + " is not there");
+                return;
+            }
+            std::vector<CuePoint> cues = now->cues;
+            pad = freePad(cues);
+            cues.push_back(hot(pad, clearPosition(cues, now->durationSeconds * 1000.0)));
+            infrastructure::engine::LibdjinteropEngineCueWriter(enginePath).writeEngineStoredCues(engineId, cues);
+            std::cout << "case " << caseName << ": player wrote " << describe(cues) << " on Engine row " << engineId
+                      << "\n";
+        }
+        const std::string rekordboxBefore = rekordboxBytes(stick);
+        const SaveLoopResult result = save(stick, {change});
+        std::cout << "case " << caseName << ": notes \"" << result.notes.join(QLatin1Char(' ')).toStdString()
+                  << "\"\n";
+        if (!result.error.isEmpty()) {
+            fail(caseName, "the save failed: " + result.error.toStdString());
+            continue;
+        }
+        const char *const goneFile = pathFromUtf8(gone.filePath).filename() == pathFromUtf8(File) ? File : TwinFile;
+        const char *const keptFile = goneFile == File ? TwinFile : File;
+        const bool goneInRekordbox = rekordboxRowOf(stick, goneFile).has_value();
+        const bool goneInEngine = engineRowById(enginePath, engineIdOf(gone).value_or("")).has_value();
+        if (!touches) {
+            if (!result.leftAloneIds.isEmpty() || notesSay(result, QStringLiteral("was left alone"))) {
+                fail(caseName, "a group nobody touched was left alone as changed");
+            }
+            if (result.appliedIds.size() != 1 || goneInRekordbox || goneInEngine) {
+                fail(caseName, std::string("the group was not cleaned in both libraries: the removed copy is still "
+                                           "listed in ")
+                                   + (goneInRekordbox ? "rekordbox" : "Engine"));
+            }
+            continue;
+        }
+        const auto after = engineRowById(enginePath, engineId);
+        if (!after || !hasPad(after->cues, pad)) {
+            fail(caseName, "the player's Engine pad " + std::to_string(pad) + " is gone");
+        }
+        if (!goneInRekordbox || !goneInEngine || !rekordboxRowOf(stick, keptFile)
+            || !engineRowById(enginePath, engineIdOf(kept).value_or(""))) {
+            fail(caseName, "a row of the group went although the group was left alone");
+        }
+        if (rekordboxBytes(stick) != rekordboxBefore) {
+            fail(caseName, "rekordbox's files changed although the group was left alone");
+        }
+        expectCleanupLeftAlone(caseName, result, QStringLiteral("cues"), QStringLiteral("Engine DJ"));
+    }
+}
+
+// R2-S3: a plan the scan could not fold (a catalog unreadable then) knows no
+// OneLibrary rows, yet the save would write the kept copy's and remove the
+// other's by path. Nothing tells what OneLibrary held when it was chosen, so
+// the group is left alone and the note says why.
+void unfoldedCase()
+{
+    const std::string caseName = "unfolded";
+    const Stick stick = freshStick(caseName);
+    const auto survivor = rekordboxRow(stick);
+    const auto twin = rekordboxRowOf(stick, TwinFile);
+    if (!survivor || !twin) {
+        fail(caseName, "the fixture rows are missing");
+        return;
+    }
+    auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(),
+                                                       foldedPlan(*survivor, *twin), 1);
+    const SaveLoopResult result = save(stick, {change});
+    std::cout << "case " << caseName << ": notes \"" << result.notes.join(QLatin1Char(' ')).toStdString() << "\"\n";
+    if (!result.error.isEmpty()) {
+        fail(caseName, "the save failed: " + result.error.toStdString());
+        return;
+    }
+    if (!rekordboxRowOf(stick, TwinFile)) {
+        fail(caseName, "the second copy was removed from a plan that knew none of its OneLibrary rows");
+    }
+    expectLeftAloneSaying(caseName, result,
+                          QStringLiteral(" was left alone: its rating and comment in OneLibrary could not be read "
+                                         "again at Save"));
 }
 
 void consistencyCase(bool playerTouches = true)
@@ -678,18 +1020,6 @@ void waitUntilIdle(RekordboxExportSyncController &controller)
     for (int i = 0; i < 3000 && controller.busy(); ++i) {
         busy.wait(100);
     }
-}
-
-std::optional<Track> engineRowById(const std::string &enginePath, const std::string &id)
-{
-    infrastructure::engine::LibdjinteropEngineReader reader(enginePath);
-    reader.setCorrectMp3CueTiming(false);
-    for (auto &row : reader.readAll()) {
-        if (row.sourceId == id) {
-            return row;
-        }
-    }
-    return std::nullopt;
 }
 
 void exportSyncCase(const fs::path &fixture)
@@ -993,6 +1323,12 @@ int main(int argc, char **argv)
         unreadableCase();
     } else if (which == "looped") {
         loopedCase();
+    } else if (which == "annotated") {
+        annotatedCase();
+    } else if (which == "foldedengine") {
+        foldedEngineCase();
+    } else if (which == "unfolded") {
+        unfoldedCase();
     } else if (which == "twin") {
         twinCase();
     } else if (which == "consistency") {

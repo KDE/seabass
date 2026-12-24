@@ -56,6 +56,7 @@ public:
     // made from what the page read. Its rating and comment likewise, by
     // the value each library it writes them into held when staged.
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
     bool notesWhyLeftAlone() const override
     {

@@ -78,6 +78,7 @@ public:
     // The plan's cues, when the target is rekordbox or OneLibrary.
     std::vector<RekordboxWrite> rekordboxWrites() const override;
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
 protected:

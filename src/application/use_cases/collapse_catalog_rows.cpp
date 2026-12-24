@@ -235,6 +235,30 @@ std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Trac
     return rows;
 }
 
+void restoreOneLibraryRowAnnotations(std::vector<domain::Track> &files,
+                                     const std::vector<domain::Track> &rowsAsRead)
+{
+    std::map<std::string, domain::TrackAnnotation> asRead;
+    for (const domain::Track &row : rowsAsRead) {
+        if (row.format == "onelibrary") {
+            asRead[row.sourceId] = {row.rating, row.comment};
+        }
+    }
+    if (asRead.empty()) {
+        return;
+    }
+    for (domain::Track &file : files) {
+        for (domain::CatalogRowRef &ref : file.catalogRows) {
+            if (ref.format != "onelibrary") {
+                continue;
+            }
+            if (const auto found = asRead.find(ref.sourceId); found != asRead.end()) {
+                ref.annotation = found->second;
+            }
+        }
+    }
+}
+
 std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> &rows, const SameFile &same)
 {
     // The rows of one path key, and where each of its files went.
@@ -351,9 +375,9 @@ CleanupScanRows collapseForCleanupScan(const CatalogTracks &catalogs,
             rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
         }
     }
-    // OneLibrary's rating and comment left out, as before #105: see
-    // withoutOneLibraryAnnotations().
-    rows = withoutOneLibraryAnnotations(std::move(rows));
+    // OneLibrary's rating and comment left out of the fold, as before
+    // #105: see withoutOneLibraryAnnotations(). Its row refs get them back
+    // afterwards, for the save's look at the stick (#424).
     rows = withoutStreaming(std::move(rows));
     if (rows.empty()) {
         // No catalog supplied anything. Falling through to an empty
@@ -362,7 +386,9 @@ CleanupScanRows collapseForCleanupScan(const CatalogTracks &catalogs,
         // scan was handed nothing".
         return {fallback(std::move(singleCatalogRows)), false};
     }
-    return {collapseCatalogRows(rows), true};
+    std::vector<domain::Track> files = collapseCatalogRows(withoutOneLibraryAnnotations(rows));
+    restoreOneLibraryRowAnnotations(files, rows);
+    return {std::move(files), true};
 }
 
 }  // namespace seabass::application

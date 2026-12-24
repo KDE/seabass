@@ -253,6 +253,9 @@ public:
         std::optional<TrackCommentCapacity> comment;
         // The comment it holds, padding trimmed.
         std::string commentText;
+        // The rating byte as trackRating() reads it, from the same walk:
+        // asking trackRating() per row walks the table again each time.
+        int ratingByte = 0;
     };
     std::vector<TrackPathRow> trackPathRows() const;
 

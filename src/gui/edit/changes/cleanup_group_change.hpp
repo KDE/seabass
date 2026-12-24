@@ -45,6 +45,7 @@ public:
     // save writes anything (#424): if any of them changed on the stick
     // since the group was chosen, the whole group is left alone.
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
     // Either reason holds the whole group: the kept copy's file (#434), or a
     // copy that changed on the stick since it was chosen (#424).

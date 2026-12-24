@@ -539,6 +539,8 @@ TestCase {
             let emittedInBurst = -1;
             let burstMs = -1;
             let summary = null;
+            let offeredAfterSave = -1;
+            let listedAfterSave = -1;
             const onApplied = function() {
                 if (burstStarted === 0) {
                     burstStarted = Date.now();
@@ -550,6 +552,11 @@ TestCase {
                 // runs once the controller has taken the burst.
                 burstMs = burstStarted > 0 ? Date.now() - burstStarted : -1;
                 emittedInBurst = emitted;
+                // Counted here, before the read after the save can land:
+                // that read compares the stick with the sandboxed store,
+                // which is empty, and then offers nothing at all.
+                offeredAfterSave = controller.proposalCount;
+                listedAfterSave = findChild(page, "proposalList").count;
                 summary = result;
             };
             // The session says the save is over (pendingChanged, then
@@ -591,12 +598,11 @@ TestCase {
             compare(controller.stagedCount, 0, "every staged proposal landed");
             compare(stagedWhenPendingChanged, 0, "already gone when the session's pending count changed");
             compare(stagedWhenWritingEnded, 0, "already gone when the page stopped writing");
-            // The page reads the stick again after a save: count what it
-            // offers once that read is done, not while it runs.
+            compare(offeredAfterSave, prepared - kept, "and is no longer offered");
+            compare(listedAfterSave, scoped - kept, "RV2 lists only what it could not restore");
+            // The page reads the stick again after a save; let that read
+            // end before the page goes.
             tryVerify(() => !controller.busy, 60000, "the read after the save finishes");
-            compare(controller.proposalCount, prepared - kept, "and is no longer offered");
-            compare(findChild(page, "proposalList").count, scoped - kept,
-                    "RV2 lists only what it could not restore");
         } finally {
             controller.analysisChanged.disconnect(count);
             EditSessionRegistry.closeSession(libraryId);

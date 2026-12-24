@@ -268,6 +268,11 @@ public:
     // writes the library must not write here; nothing is protected yet.
     virtual void beforeSave(SaveContext &ctx) { (void)ctx; }
 
+    // Whether beforeSave() reads the stick again to see what changed since
+    // this was staged (#424): the save names that look on its label only
+    // when a change makes it.
+    virtual bool looksAtStickBeforeSave() const { return false; }
+
     // Whether this change writes export.pdb only through the save's shared
     // buffer (sharedPdbRows()) and opens the file no other way. The save
     // loop lands the held rows before every change that does not, so a

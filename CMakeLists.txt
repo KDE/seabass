@@ -6578,7 +6578,7 @@ endif()
         writer-other-spelling align-no-path align-spellings align-device-spellings
         align-sibling-table merge-cues-spellings remove-junk-mirror remove-junk-own
         add-cue-mirror add-cue-own repair-own adapter-own merge-cues-mirror repair-device restore-metadata-device
-        cleanup-survivor removal-spellings sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
+        cleanup-survivor cleanup-strays removal-spellings sync-device sync-device-spellings sync-own sync-twins sync-onelibrary-only
         sync-rows-unknown cli-sync cli-scan cli-scan-spellings)
     foreach(_case IN LISTS _onelibrary_row_write_cases)
         add_test(NAME onelibrary_row_writes_${_case} COMMAND onelibrary_row_writes_test ${_case})
@@ -6625,6 +6625,8 @@ endif()
         src/gui/rekordbox_export_sync_list_model.cpp
         src/gui/staged_cue_edit_controller.hpp
         src/gui/staged_cue_edit_controller.cpp
+        src/gui/stick_catalogs.hpp
+        src/gui/stick_catalogs.cpp
         src/gui/sync_plan_list_model.hpp
         src/gui/sync_plan_list_model.cpp
         tests/stale_cues_after_return_test.cpp)

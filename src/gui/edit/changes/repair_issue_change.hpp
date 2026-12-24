@@ -36,6 +36,7 @@ public:
     // merge was worked out from (#424). Read before anything of the save
     // is written, so a write of this save never counts as a change.
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
     bool notesWhyLeftAlone() const override { return m_sinceStaged != SinceStaged::Same; }
 

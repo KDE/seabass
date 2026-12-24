@@ -137,6 +137,10 @@ public:
         : FakeChange(std::move(id), Behavior::Ok, log), m_cancels(cancels), m_checks(checks)
     {
     }
+    bool looksAtStickBeforeSave() const override
+    {
+        return true;
+    }
     void beforeSave(SaveContext &ctx) override
     {
         ++m_checks;
@@ -317,8 +321,8 @@ int main()
         assert(result.error.isEmpty() && !result.cancelled && result.failedId.isEmpty());
         assert(hookRan && hookOk);
         assert(log.statuses.contains("apply b"));
-        assert(log.statuses.contains("Checking what changed on the stick since you chose this")
-               && "the look at the stick before writing is named on the label (#424)");
+        assert(!log.statuses.contains("Checking what changed on the stick since you chose this")
+               && "no change looks at the stick before writing, so the label does not say so (#424)");
         std::cout << "case 1 (all applied) OK\n";
     }
 
@@ -967,6 +971,8 @@ int main()
             std::cerr << "case 4b: " << checks << " changes read the stick again after the cancel came\n";
         }
         assert(checks == 1 && "no change reads the stick after a cancel");
+        assert(log.statuses.contains("Checking what changed on the stick since you chose this")
+               && "the look at the stick before writing is named on the label (#424)");
         assert(result.cancelled && result.appliedIds.isEmpty() && log.applied.isEmpty());
         std::cout << "case 4b (a cancel while the stick is read again stops the reading) OK\n";
     }

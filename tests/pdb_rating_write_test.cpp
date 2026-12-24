@@ -118,6 +118,20 @@ int main()
         std::cout << "case 1 (the rating lands, and no other byte of any track moves) OK\n";
     }
 
+    // ---- case 1b: trackPathRows() gives each row's rating byte, as -----
+    // trackRating() does, from its one walk (#424: the Browse index read
+    // it per row, a walk of the table each).
+    {
+        const PdbRowWriter writer(seabass::pathToUtf8(pdb));
+        bool sawTarget = false;
+        for (const auto &row : writer.trackPathRows()) {
+            assert(writer.trackRating(row.id) == std::optional<int>(row.ratingByte));
+            sawTarget = sawTarget || (row.id == trackId && row.ratingByte == 4);
+        }
+        assert(sawTarget);
+        std::cout << "case 1b (trackPathRows carries the rating byte trackRating reads) OK\n";
+    }
+
     // ---- case 2: zero clears it -------------------------------------
     {
         PdbRowWriter writer(seabass::pathToUtf8(pdb));

@@ -63,19 +63,7 @@ std::vector<domain::Track> filesOf(const Catalogs &catalogs)
     // Each row's own rating and comment, OneLibrary's too: a save that
     // writes either into a catalog compares what it finds there with what
     // that catalog held (#424), and the fold above took OneLibrary's away.
-    std::map<std::pair<std::string, std::string>, domain::TrackAnnotation> asRead;
-    for (const domain::Track &row : rows) {
-        if (row.format == "onelibrary") {
-            asRead[{row.format, row.sourceId}] = {row.rating, row.comment};
-        }
-    }
-    for (domain::Track &file : files) {
-        for (domain::CatalogRowRef &ref : file.catalogRows) {
-            if (const auto found = asRead.find({ref.format, ref.sourceId}); found != asRead.end()) {
-                ref.annotation = found->second;
-            }
-        }
-    }
+    application::restoreOneLibraryRowAnnotations(files, rows);
     return files;
 }
 

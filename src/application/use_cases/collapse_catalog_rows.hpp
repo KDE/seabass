@@ -115,6 +115,14 @@ std::optional<std::size_t> spellingNamed(const std::vector<std::string> &spellin
 // such disagreements is a separate feature.
 std::vector<domain::Track> withoutOneLibraryAnnotations(std::vector<domain::Track> rows);
 
+// After a fold made withoutOneLibraryAnnotations(): each OneLibrary
+// CatalogRowRef of `files` gets back the rating and comment its row in
+// `rowsAsRead` holds. The folded Track keeps them out; the row refs carry
+// them, because a save that writes or removes a row compares what that
+// catalog holds now with what it held at the scan (#424).
+void restoreOneLibraryRowAnnotations(std::vector<domain::Track> &files,
+                                     const std::vector<domain::Track> &rowsAsRead);
+
 // What a cleanup scan should group, given every catalog on the stick.
 //
 // Two answers, and the difference is a safety rule rather than a

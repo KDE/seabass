@@ -64,6 +64,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "hang_limit.hpp"
 #include "onelibrary_rows_fixture.hpp"
 #include "scratch_path.hpp"
@@ -495,9 +496,10 @@ void restoreMetadataDeviceLibrary()
 }
 
 // A byte for byte copy of 102's audio file in a folder of its own as a
-// second DeviceLibrary row, with no cues and no OneLibrary row: a copy
-// Clean Up removes. Read back as the reader gives it.
-std::optional<Track> deviceLibraryCopyOf102(const TwoRows &t)
+// second DeviceLibrary row, with no OneLibrary row: a copy Clean Up
+// removes. With `cues`, it has an analysis file of its own holding them;
+// without, it has no cues. Read back as the reader gives it.
+std::optional<Track> deviceLibraryCopyOf102(const TwoRows &t, const std::vector<CuePoint> *cues = nullptr)
 {
     namespace rb = infrastructure::rekordbox;
     const Track device = deviceRow(t);
@@ -514,30 +516,113 @@ std::optional<Track> deviceLibraryCopyOf102(const TwoRows &t)
         row.durationSeconds = static_cast<int>(std::lround(device.durationSeconds));
         row.sampleRateHz = 44100;
         row.date = "2026-11-28";
+        if (cues != nullptr) {
+            // The kept row's analysis files, copied into a folder of the
+            // copy's own and given its cues below.
+            const fs::path from = t.stick.root / pathFromUtf8(device.analysisFile.substr(1));
+            const fs::path into = t.stick.root / "PIONEER" / "USBANLZ" / "P0C0" / "00000001";
+            fs::create_directories(into);
+            for (const char *ext : {".DAT", ".EXT", ".2EX"}) {
+                const fs::path file = fs::path(from).replace_extension(ext);
+                if (fs::exists(file)) {
+                    fs::copy_file(file, into / file.filename(), fs::copy_options::overwrite_existing);
+                }
+            }
+            row.analyzePath = "/" + pathToGenericUtf8(fs::relative(into / from.filename(), t.stick.root));
+        }
         id = rows.addTrack(row);
         if (!rows.commit()) {
+            return std::nullopt;
+        }
+    }
+    if (cues != nullptr) {
+        const auto listed = testing::deviceLibraryRowWithCues(t.stick.str(), std::to_string(id));
+        if (!listed || listed->analysisFile.empty()
+            || !rb::RekordboxCueWriter(t.stick.pioneer()).writeCuesToAnalysisFile(listed->analysisFile, *cues)) {
+            std::cerr << "the copy did not get an analysis file of its own\n";
             return std::nullopt;
         }
     }
     return testing::deviceLibraryRowWithCues(t.stick.str(), std::to_string(id));
 }
 
+// A copy as Clean Up's scan hands it over: folded, knowing its own row as
+// export.pdb holds it. A plan the scan could not fold is left alone on a
+// stick with OneLibrary (#424): nothing tells what OneLibrary held then.
+Track foldedAsScanned(Track copy)
+{
+    domain::CatalogRowRef ref{"rekordbox", copy.sourceId, copy.cues};
+    ref.analysisFile = copy.analysisFile;
+    ref.cuesDamaged = copy.cuesDamaged;
+    ref.cueRateUnverified = copy.cueRateUnverified;
+    ref.annotation = domain::TrackAnnotation{copy.rating, copy.comment};
+    copy.catalogRows = {ref};
+    return copy;
+}
+
 void cleanUpSurvivorMirror()
 {
     auto t = twoRows("cleanup_survivor");
     if (!t) return ++failures, void();
-    const auto doomed = deviceLibraryCopyOf102(*t);
+    // The copy that goes holds the pad the kept row lacks: a plan the scan
+    // folded merges the rows' own cues into DeviceLibrary's file. The
+    // copy has no OneLibrary row, so nothing leaves OneLibrary and its
+    // rows are not written (the limit CleanupGroupChange::apply() states:
+    // its merged set would go over a row the plan never read).
+    const std::vector<CuePoint> given = with(t->device, padEight());
+    const auto doomed = deviceLibraryCopyOf102(*t, &given);
     if (!doomed) return ++failures, void();
     domain::DuplicateCleanupPlan plan;
-    plan.survivor = deviceRow(*t);
-    plan.toRemove = {*doomed};
-    plan.group.tracks = {plan.survivor, *doomed};
+    plan.survivor = foldedAsScanned(deviceRow(*t));
+    plan.toRemove = {foldedAsScanned(*doomed)};
+    plan.group.tracks = {plan.survivor, plan.toRemove.front()};
     plan.removedShiftMs = {0.0};
     plan.mergedCuesForSurvivor = with(t->device, padEight());
     const auto result =
         save(t->stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), t->stick.pioneerQ(), plan, 1)});
     check(result.error.isEmpty(), "the clean up saves");
-    mirroredOnlyIntoTheSharedRow(*t, plan.mergedCuesForSurvivor, "Clean Up's survivor, DeviceLibrary's row");
+    const std::string what = "Clean Up's survivor, DeviceLibrary's row";
+    check(sameCues(t->stick.device(), plan.mergedCuesForSurvivor),
+          what + ": DeviceLibrary's file gains the copy's pad: " + describe(t->stick.device()));
+    check(sameCues(t->stick.table(t->shared), t->sharedTable),
+          what + ": the shared row's cue table is not written: " + describe(t->stick.table(t->shared)));
+    ownRowAsItWas(*t, what);
+}
+
+// Two copies of one song that no catalog lists, on a stick with OneLibrary:
+// neither has a row to fold, nor a row OneLibrary could hold anything for, so
+// the save does not leave them alone as a plan the scan could not fold
+// (#424).
+void cleanUpStraysOnly()
+{
+    const Stick stick = freshStick("cleanup_strays");
+    const fs::path folder = stick.root / "Contents" / "strays";
+    fs::create_directories(folder);
+    const auto stray = [&](const std::string &name, std::uint64_t bytes) {
+        const fs::path file = folder / name;
+        std::ofstream(file, std::ios::binary) << std::string(bytes, '\0');
+        Track t;
+        t.sourceId = pathToUtf8(file);
+        t.format = "disk";
+        t.isUnreferenced = true;
+        t.filename = name;
+        t.filePath = pathToUtf8(file);
+        t.title = "Stray";
+        t.durationSeconds = 200;
+        t.bitrate = 320;
+        t.fileSizeBytes = bytes;
+        return t;
+    };
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = stray("kept.mp3", 40000);
+    plan.toRemove = {stray("other.mp3", 30000)};
+    plan.group.tracks = {plan.survivor, plan.toRemove.front()};
+    plan.removedShiftMs = {0.0};
+    const auto result =
+        save(stick, {std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), plan, 1)});
+    check(result.error.isEmpty(), "the clean up of unlisted files saves: " + result.error.toStdString());
+    check(result.leftAloneIds.isEmpty() && result.skippedIds.isEmpty(),
+          "the clean up of unlisted files is not left alone: " + result.notes.join(QStringLiteral(" ")).toStdString());
 }
 
 // Clean Up and Library Health's repair each remove a DeviceLibrary copy that
@@ -582,9 +667,9 @@ void removeInAnotherSpelling(bool cleanUp, bool unlookable)
     std::shared_ptr<PendingChange> change;
     if (cleanUp) {
         domain::DuplicateCleanupPlan plan;
-        plan.survivor = deviceRow(*t);
-        plan.toRemove = {*doomed};
-        plan.group.tracks = {plan.survivor, *doomed};
+        plan.survivor = foldedAsScanned(deviceRow(*t));
+        plan.toRemove = {foldedAsScanned(*doomed)};
+        plan.group.tracks = {plan.survivor, plan.toRemove.front()};
         plan.removedShiftMs = {0.0};
         plan.mergedCuesForSurvivor = t->device;
         change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), t->stick.pioneerQ(), plan, 1);
@@ -1533,6 +1618,7 @@ int main(int argc, char **argv)
         {"repair-device", repairDeviceLibrarySurvivor},
         {"restore-metadata-device", restoreMetadataDeviceLibrary},
         {"cleanup-survivor", cleanUpSurvivorMirror},
+        {"cleanup-strays", cleanUpStraysOnly},
         {"removal-spellings", removalsInAnotherSpelling},
         {"sync-device", syncOntoDeviceLibrary},
         {"sync-own", syncOntoOwnRow},

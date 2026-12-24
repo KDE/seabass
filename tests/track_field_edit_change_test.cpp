@@ -711,8 +711,9 @@ int main(int argc, char **argv)
         for (const std::string lost : {"onelibrary", "engine", "rekordbox"}) {
             FixtureStick s(fixture, "seabass_track_edit_lost_" + lost);
             const std::string file = s.threeCatalogTrack().filePath;
-            const auto staged = ratingChange(s, file, 5);
+            // Rated before it is staged, as in case 9.
             setRatings(s, file, 1, 2, 3);
+            const auto staged = ratingChange(s, file, 5);
             const Copies copies = s.copiesOf(file);
             if (lost == "onelibrary") {
                 oneLibraryExec(s, "UPDATE content SET path = '/Contents/gone.mp3' WHERE content_id = "

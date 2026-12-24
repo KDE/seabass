@@ -1070,27 +1070,54 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
 {
     CleanupTaskResult result;
     try {
-        auto &cache = LibraryCatalogCache::instance();
-        const auto readUnits =
-            cache.plannedUnits(format.toStdString(), path.toStdString(), LibraryCatalogCache::Detail::Full, cancel);
+        // Every catalog on the stick, as the scan reads them: see below.
+        const auto readUnits = plannedUnitsForAllStickCatalogs(path.toStdString(), cancel);
         const size_t shiftUnits = application::cueShiftProgressUnits(readUnits.value_or(0));
         application::PhasedProgress progress(*reporter, "Reading the library",
                                              readUnits ? *readUnits + shiftUnits : 0);
-        std::vector<domain::Track> tracks = cache.tracksFor(format.toStdString(), path.toStdString(), progress, cancel);
+        std::vector<domain::Track> tracks =
+            LibraryCatalogCache::instance().tracksFor(format.toStdString(), path.toStdString(), progress, cancel);
 
-        std::string idA = sourceIdA.toStdString();
-        std::string idB = sourceIdB.toStdString();
+        // Folded into files the way runRescanTask() folds them, so a
+        // hand-picked pair is planned with each catalog's row for its files
+        // and one save takes them all out. Unfolded, the save cannot tell
+        // what OneLibrary held when the pair was picked, and leaves the
+        // pair alone (#424). With a catalog unreadable this stays the
+        // page's own rows, and that is the save's answer then too.
+        const auto stickCatalogs = readAllStickCatalogs(path.toStdString(), progress, cancel);
+        tracks = application::collapseForCleanupScan(stickCatalogs.catalogs, stickCatalogs.failed, std::move(tracks))
+                     .rows;
+
+        const std::string formatName = format.toStdString();
+        const auto rowOf = [&](const domain::Track &t, const std::string &id) {
+            if (t.catalogRows.empty()) {
+                return t.sourceId == id;
+            }
+            return std::any_of(t.catalogRows.begin(), t.catalogRows.end(), [&](const domain::CatalogRowRef &row) {
+                return row.format == formatName && row.sourceId == id;
+            });
+        };
+        const std::string idA = sourceIdA.toStdString();
+        const std::string idB = sourceIdB.toStdString();
         const domain::Track *trackA = nullptr;
         const domain::Track *trackB = nullptr;
         for (const auto &t : tracks) {
-            if (t.sourceId == idA) {
+            if (!trackA && rowOf(t, idA)) {
                 trackA = &t;
-            } else if (t.sourceId == idB) {
+            }
+            if (!trackB && rowOf(t, idB)) {
                 trackB = &t;
             }
         }
         if (!trackA || !trackB) {
             result.errorMessage = "One or both tracks no longer exist in this library. Rescan and try again.";
+            return result;
+        }
+        if (trackA == trackB) {
+            // Two rows for one file: removing "the other copy" would remove
+            // the file that is kept.
+            result.errorMessage =
+                "Both tracks are the same file on the stick, so there is no copy to remove. They were left as they are.";
             return result;
         }
         if (!trackA->streamingSource.empty() || !trackB->streamingSource.empty()) {
@@ -1099,6 +1126,19 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         }
         if (trackA->cuesDamaged || trackB->cuesDamaged) {
             result.errorMessage = "The cues of one of these tracks could not be read, so they were left as they are.";
+            return result;
+        }
+        // The scan's other holds, in its order (#432, #434): folded, a
+        // hand-picked pair can be any group the scan does not offer.
+        if (trackA->pathUnread || trackB->pathUnread) {
+            result.errorMessage = "The file name of one of these tracks could not be read from the library, so which "
+                                  "file it is is unknown. They were left as they are.";
+            return result;
+        }
+        if (trackA->spellingUnsure || trackA->spellingMissing || trackB->spellingUnsure || trackB->spellingMissing) {
+            result.errorMessage = "The library entries on this stick spell a file name of these tracks in different "
+                                  "ways, and Seabass cannot tell that every spelling leads to the same file. They were "
+                                  "left as they are.";
             return result;
         }
 
@@ -1123,6 +1163,37 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
                   "with the missing file in Library Health."
                 : "The file of the track that would be kept could not be read from the stick, so both were left as "
                   "they are. Check the stick, then try again.";
+            return result;
+        }
+        // Folded, a pair can be one the scan holds back (#434): a removed
+        // copy has a row in a library the kept file is not in, and removing
+        // it would take the song out of that library, its playlist entries
+        // with it.
+        if (plan.wouldStrandAFormat) {
+            std::string stranded;
+            for (const auto &doomed : plan.toRemove) {
+                for (const auto &row : doomed.catalogRows) {
+                    const bool survivorHasIt =
+                        std::any_of(plan.survivor.catalogRows.begin(), plan.survivor.catalogRows.end(),
+                                    [&row](const domain::CatalogRowRef &s) { return s.format == row.format; });
+                    if (!survivorHasIt && stranded.empty()) {
+                        stranded = row.format;
+                    }
+                }
+            }
+            const auto name = [](std::string_view product) {
+                return QString::fromUtf8(product.data(), static_cast<int>(product.size()));
+            };
+            const bool engine = stranded == "engine";
+            const QString library = engine ? name(domain::product_names::kEngineDj)
+                : stranded == "onelibrary"  ? QStringLiteral("OneLibrary")
+                                            : QStringLiteral("DeviceLibrary");
+            result.errorMessage =
+                QStringLiteral("Removing the other track would take it out of the %1 library on this stick, as the "
+                               "file that would be kept is not in that library. Both were left as they are. Add that "
+                               "file there in %2, then try again.")
+                    .arg(library,
+                         name(engine ? domain::product_names::kEngineDjDesktop : domain::product_names::kRekordbox));
             return result;
         }
         result.plans = {std::move(plan)};

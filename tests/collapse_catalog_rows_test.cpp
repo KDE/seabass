@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 
 #include "application/use_cases/collapse_catalog_rows.hpp"
@@ -375,6 +376,37 @@ int main()
         assert(files[0].catalogRows[0].cuesDamaged == first && files[0].catalogRows[1].cuesDamaged != first);
     }
     std::cout << "case 19 (unread cues in either catalog mark the file) OK\n";
+
+    // #424: the fold leaves OneLibrary's rating and comment out of the file
+    // (case 17), but its row ref keeps them, so the save's look at the stick
+    // compares OneLibrary's row with what OneLibrary held, not with nothing.
+    // Without them every rated or commented copy read as changed at Save and
+    // its group was never cleaned.
+    {
+        Track rb = row("rekordbox", "rb1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        Track ol = row("onelibrary", "ol1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        ol.rating = 4;
+        ol.comment = "peak time";
+        application::CatalogTracks catalogs;
+        catalogs.rekordbox = std::vector<Track>{rb};
+        catalogs.oneLibrary = std::vector<Track>{ol};
+        const auto scan = application::collapseForCleanupScan(catalogs, {}, {});
+        assert(scan.collapsedAcrossCatalogs && scan.rows.size() == 1);
+        const Track &file = scan.rows[0];
+        assert(!file.rating.has_value() && file.comment.empty());
+        bool sawOne = false;
+        for (const auto &ref : file.catalogRows) {
+            if (ref.format == "onelibrary") {
+                sawOne = true;
+                assert(ref.annotation.rating == std::optional<int>(4));
+                assert(ref.annotation.comment == "peak time");
+            } else {
+                assert(!ref.annotation.rating.has_value() && ref.annotation.comment.empty());
+            }
+        }
+        assert(sawOne);
+        std::cout << "case 21 (OneLibrary's row ref keeps its rating and comment after the fold) OK\n";
+    }
 
     std::cout << "all collapse_catalog_rows_test cases passed\n";
     // #105: OneLibrary's reader reads ratings and comments now. Clean Up

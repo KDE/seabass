@@ -378,6 +378,11 @@ std::vector<RowSinceStaged> everyRowSinceStaged(SaveContext &ctx, const domain::
         if (track.catalogRows.size() == 1) {
             rows.back().format = ref.format;
             rows.back().sourceId = ref.sourceId;
+            // The row's own rating and comment: a fold leaves OneLibrary's
+            // out of the Track (withoutOneLibraryAnnotations()) and keeps
+            // them on the ref only.
+            rows.back().rating = ref.annotation.rating;
+            rows.back().comment = ref.annotation.comment;
         }
     }
     for (const domain::Track &row : rows) {

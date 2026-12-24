@@ -706,6 +706,42 @@ void stillOffered(const fs::path &scratch, bool filesThere)
     std::cout << std::endl;
 }
 
+// #424: a pair picked by hand on a stick with OneLibrary is planned with every
+// catalog's rows for its files, as a scan plans a group, and saved: not left
+// alone as a plan nothing tells OneLibrary's part of.
+void handPickedSaved(const fs::path &scratch)
+{
+    const std::string what = "a hand-picked pair on a stick with OneLibrary";
+    const fs::path stick = fs::canonical(scratch) / "STICK-hand";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
+    const fs::path pioneer = stick / "PIONEER";
+    if (!seabass::infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pathToUtf8(pioneer))) {
+        fail(what + ": the fixture has no OneLibrary");
+    }
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    planByHand(controller, stick, what);
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": not planned: " + controller.errorMessage().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty() || spelledRows(stick).size() != 1
+        || summary.value(QStringLiteral("leftAlone")).toInt() != 0) {
+        fail(what + ": the save left " + std::to_string(spelledRows(stick).size()) + " rows and says "
+             + summary.value(QStringLiteral("notes")).toString().toStdString() + " "
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    std::cout << what << " is saved OK\n";
+}
+
 void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
 {
     namespace infra = seabass::infrastructure;
@@ -738,29 +774,20 @@ void deadKeptRowInPlusRefused(const fs::path &scratch)
     addCopyToPlus(stick, original);
     const fs::path pioneer = stick / "PIONEER";
     const fs::path copy = folder / "other copy.mp3";
-    auto *registry = EditSessionRegistry::instance();
-    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
-                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
-    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    // Planned with every catalog's rows for its files (#424), the pair is
+    // one a scan holds back (#434), for its spelling or for the library it
+    // would leave: not offered, and nothing changes.
     CleanupController controller;
-    planByHand(controller, stick, what);
-    if (controller.plansModel()->plans().size() != 1) {
-        fail(what + ": expected the pair to be planned, " + controller.errorMessage().toStdString());
-    }
-    controller.setAllIncluded(true);
-    controller.apply();
     const std::string before = catalogsNaming(stick, copy);
-    session->save();
-    const QVariantMap summary = waitForSave(saved);
-    waitIdle(controller);
-    const std::string error = summary.value(QStringLiteral("error")).toString().toStdString();
-    if (catalogsNaming(stick, copy) != before || spelledRows(stick).size() != 2
-        || listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0
-        || error.find("the copy being kept is not listed there") == std::string::npos) {
+    planByHand(controller, stick, what);
+    const std::string error = controller.errorMessage().toStdString();
+    if (!controller.plansModel()->plans().empty() || catalogsNaming(stick, copy) != before
+        || spelledRows(stick).size() != 2 || listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0
+        || error.find("left as they are") == std::string::npos) {
         fail(what + ": the other copy was named by \"" + before + "\", now \"" + catalogsNaming(stick, copy)
-             + "\"; the save says " + error);
+             + "\"; the page says " + error);
     }
-    std::cout << what << " is refused by the save and nothing changes OK\n";
+    std::cout << what << " is not offered (" << error << ") and nothing changes OK\n";
 
     // Library Health's repair takes the same look, by row id.
     infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(pioneer));
@@ -1120,6 +1147,7 @@ int main(int argc, char **argv)
     stillOffered(scratch, false);
     keptFileGoneBeforeSave(scratch, false);
     keptFileGoneBeforeSave(scratch, true);
+    handPickedSaved(scratch);
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
     return EXIT_SUCCESS;

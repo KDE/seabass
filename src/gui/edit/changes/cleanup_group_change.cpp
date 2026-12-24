@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <QStringList>
+
 #include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "application/ports/library_cleanup_writer.hpp"
@@ -22,6 +24,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
+#include "gui/product_names.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -42,6 +45,18 @@ namespace fs = std::filesystem;
 
 namespace
 {
+
+// The library a row is listed in, as a note names it.
+QString libraryNameOf(const std::string &format)
+{
+    if (format == "rekordbox") {
+        return productName(domain::product_names::kRekordbox);
+    }
+    if (format == "onelibrary") {
+        return QStringLiteral("OneLibrary");
+    }
+    return productName(domain::product_names::kEngineDj);
+}
 
 // One format's writers for a clean-up. Which files a cleanup overwrites is
 // answered by filesWrittenFor() in change_helpers -- one definition, so
@@ -444,6 +459,24 @@ void CleanupGroupChange::beforeSave(SaveContext &ctx)
             m_changedSinceStaged.push_back(std::move(row));
         }
     };
+    // A plan the scan could not fold (a catalog unreadable then) holds the
+    // browsed format's rows only, with OneLibrary's rating and comment left
+    // out: nothing tells what OneLibrary held when you chose this, yet the
+    // save writes the kept copy's OneLibrary row and takes the others out
+    // of it by path. Unsure means conflict: the group is left alone. A
+    // file no catalog lists has no rows to fold, and no row to be unsure
+    // of: a group of those alone is not this case.
+    const auto folded = [](const domain::Track &copy) { return !copy.catalogRows.empty(); };
+    const auto listed = [](const domain::Track &copy) { return !copy.isUnreferenced; };
+    if (!folded(m_plan.survivor) && std::none_of(m_plan.toRemove.begin(), m_plan.toRemove.end(), folded)
+        && (listed(m_plan.survivor) || std::any_of(m_plan.toRemove.begin(), m_plan.toRemove.end(), listed))
+        && (m_format == QLatin1String("rekordbox") || m_format == QLatin1String("onelibrary"))
+        && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(m_path.toStdString())) {
+        domain::Track row = m_plan.survivor;
+        row.format = "onelibrary";
+        m_changedSinceStaged.push_back({std::move(row), SinceStaged::Unreadable, QStringLiteral("rating and comment")});
+        return;
+    }
     check(m_plan.survivor);
     for (const auto &doomed : m_plan.toRemove) {
         check(doomed);
@@ -481,9 +514,35 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     // or a removed one would take what changed with it. The whole group is
     // left alone, before anything of it is recorded, written or removed,
     // and each such copy is named.
+    // One note per copy and reason, naming the libraries: rekordbox and
+    // OneLibrary share one analysis file, so a single cue a player set
+    // there is found in both rows.
     if (!m_changedSinceStaged.empty()) {
+        struct Said
+        {
+            const RowSinceStaged *first = nullptr;
+            QStringList libraries;
+        };
+        std::vector<Said> said;
         for (const RowSinceStaged &changed : m_changedSinceStaged) {
-            noteChangedSinceStaged(ctx, changed.row, changed.since, changed.what, "cleanup");
+            const auto same = std::find_if(said.begin(), said.end(), [&](const Said &s) {
+                return s.first->row.filePath == changed.row.filePath && s.first->since == changed.since
+                       && s.first->what == changed.what;
+            });
+            const QString library = libraryNameOf(changed.row.format);
+            if (same == said.end()) {
+                said.push_back({&changed, {library}});
+            } else if (!same->libraries.contains(library)) {
+                same->libraries << library;
+            }
+        }
+        for (const Said &s : said) {
+            const QString in = s.libraries.size() > 1
+                                   ? s.libraries.mid(0, s.libraries.size() - 1).join(QStringLiteral(", "))
+                                         + QStringLiteral(" and ") + s.libraries.last()
+                                   : s.libraries.first();
+            noteChangedSinceStaged(ctx, s.first->row, s.first->since,
+                                   s.first->what + QStringLiteral(" in ") + in, "cleanup");
         }
         return ChangeOutcome::leaveAlone();
     }

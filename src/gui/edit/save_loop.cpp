@@ -397,7 +397,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     // Named on the label, so a long look at the stick (#424, one read per
     // staged track) does not read as the save standing still.
-    if (!changes.empty()) {
+    if (std::any_of(changes.begin(), changes.end(),
+                    [](const auto &change) { return change->looksAtStickBeforeSave(); })) {
         ctx.status(QStringLiteral("Checking what changed on the stick since you chose this"));
     }
     for (const auto &change : changes) {

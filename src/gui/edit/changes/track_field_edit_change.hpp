@@ -183,6 +183,7 @@ public:
     // what it held when the edit was staged (#424): a rating or comment
     // set on the player since is not written over.
     void beforeSave(SaveContext &ctx) override;
+    bool looksAtStickBeforeSave() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
     const TrackFieldValue &value() const { return m_value; }
