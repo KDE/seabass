@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/restore_metadata_change.hpp"
 
+#include <algorithm>
 #include <utility>
 #include <map>
 #include <filesystem>
@@ -667,6 +668,13 @@ QString ratingSinceReadNote(const std::string &title,
     using RatingSinceRead = infrastructure::onelibrary::OneLibraryCueWriter::RatingSinceRead;
     const QString name = QString::fromStdString(title);
     const QString again = QStringLiteral(" Look at it again on this page and choose anew.");
+    // Unreadable already when the page read it: choosing anew cannot help.
+    if (since == RatingSinceRead::Unreadable
+        && std::any_of(asRead.begin(), asRead.end(), [](const auto &r) { return !r.readable; })) {
+        return QStringLiteral("%1 was left alone: OneLibrary holds a rating for it that Seabass cannot read. To "
+                              "change it, set the rating in rekordbox and export to this stick again.")
+            .arg(name);
+    }
     if (since == RatingSinceRead::Unreadable) {
         return QStringLiteral("%1 was left alone: its rating in OneLibrary could not be read again at Save, so "
                               "Seabass cannot tell what changed on the stick.")

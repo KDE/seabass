@@ -3172,7 +3172,12 @@ void testSlashNameCreate(const fs::path &fixture)
 //         "keep Engine's" and left alone (OneLibrary changed): the answer is
 //         not remembered, so the page asks again;
 //       Disagree: two rows of the file, 2 and 4 stars, before the read: the
-//         row says so and is not ticked by itself; ticked, both take 3;
+//         row says so, writing "over them", and is not ticked by itself;
+//         ticked, both take 3;
+//       UnreadableBefore: a value that is no rating before the read: the
+//         row says the save leaves it alone and what helps instead, and is
+//         not ticked; ticked, it is left alone, and the summary says what
+//         helps rather than "choose anew";
 //       RowGone: OneLibrary's row of the file deleted before Save: left
 //         alone, "no longer lists it";
 //       RowsNew: OneLibrary listed the file nowhere when read, and does at
@@ -3185,7 +3190,7 @@ void testSlashNameCreate(const fs::path &fixture)
 //     (testOneLibraryRatingSinceRead; argv[2] "rating" runs them alone, or
 //     argv[3] names one.)
 enum class RatingSince { Changed, Same, Unreadable, NoOneLibrary, NullToZero, ListedTwice, RowAdded, KnownBefore,
-                         PdbFails, Remembered, Disagree, RowGone, RowsNew, Offered };
+                         PdbFails, Remembered, Disagree, RowGone, RowsNew, Offered, UnreadableBefore };
 
 const std::map<RatingSince, std::string> &ratingSinceNames()
 {
@@ -3196,7 +3201,8 @@ const std::map<RatingSince, std::string> &ratingSinceNames()
         {RatingSince::RowAdded, "rowadded"},       {RatingSince::KnownBefore, "knownbefore"},
         {RatingSince::PdbFails, "pdbfails"},       {RatingSince::Remembered, "remembered"},
         {RatingSince::Disagree, "disagree"},       {RatingSince::RowGone, "rowgone"},
-        {RatingSince::RowsNew, "rowsnew"},         {RatingSince::Offered, "offered"}};
+        {RatingSince::RowsNew, "rowsnew"},         {RatingSince::Offered, "offered"},
+        {RatingSince::UnreadableBefore, "unreadablebefore"}};
     return names;
 }
 
@@ -3378,6 +3384,7 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         const std::string before = since == RatingSince::NullToZero ? "NULL"
             : since == RatingSince::KnownBefore || offered          ? "2"
             : remembered                                            ? "4"
+            : since == RatingSince::UnreadableBefore                ? "'x'"
                                                                     : "0";
         testing::execOnOneLibrary(stickRoot, "UPDATE content SET rating = " + before + " WHERE content_id = " + inOneLibrary);
     }
@@ -3416,6 +3423,9 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     }
     const std::string rememberedAnswer = seabass::domain::keptRatingAnswer(3, "rating:4");
     seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot);
+    const std::string unreadableRemark =
+        "OneLibrary holds a rating for this track that Seabass cannot read, so a save leaves its rating alone in "
+        "rekordbox and in OneLibrary. To change it, set the rating in rekordbox and export to this stick again.";
     const auto ratingRowOf = [&](Section section) {
         const auto &rows = rowsOf(controller);
         for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -3457,9 +3467,12 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
             assert(!shown.included && "writing over OneLibrary's own rating is a choice");
         } else if (since == RatingSince::Disagree) {
             assert(reason.find("OneLibrary lists this track 2 times, with different ratings (2 stars and 4 stars): "
-                               "ticking this row writes 3 stars over it.")
+                               "ticking this row writes 3 stars over them.")
                    != std::string::npos);
             assert(!shown.included && "rows that disagree are not written over by themselves");
+        } else if (since == RatingSince::UnreadableBefore) {
+            assert(reason.find(unreadableRemark) != std::string::npos);
+            assert(!shown.included && "a rating the save leaves alone is not ticked");
         } else {
             assert(reason.find("OneLibrary has") == std::string::npos);
             assert(shown.included);
@@ -3550,6 +3563,14 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         assert(!oneLibraryRating().readable && "the value is left as it was");
         assert(!pdbRating());
         break;
+    case RatingSince::UnreadableBefore:
+        assert(notes.contains(title + QStringLiteral(" was left alone: OneLibrary holds a rating for it that Seabass "
+                                                     "cannot read. To change it, set the rating in rekordbox and "
+                                                     "export to this stick again.")));
+        assert(!notes.contains(again) && "choosing anew cannot help a rating that was unreadable all along");
+        assert(!oneLibraryRating().readable && "the value is left as it was");
+        assert(!pdbRating());
+        break;
     case RatingSince::NoOneLibrary:
         assert(!notes.contains(QStringLiteral("left alone")));
         assert(!fs::exists(stick.pioneer / "rekordbox" / "exportLibrary.db"));
@@ -3614,9 +3635,16 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     }
     // Left alone, the rating is still to do: the page offers it again, and
     // names OneLibrary's rating where it is neither side's.
-    if (since == RatingSince::Changed || since == RatingSince::Unreadable || since == RatingSince::RowAdded) {
+    if (since == RatingSince::Changed || since == RatingSince::Unreadable || since == RatingSince::RowAdded
+        || since == RatingSince::UnreadableBefore) {
         const int row = ratingRowOf(Section::RestoresToRekordbox);
         assert(row >= 0 && "the record does not count the rating as written");
+        if (since == RatingSince::Unreadable || since == RatingSince::UnreadableBefore) {
+            // Unreadable now, at this scan: said, and not ticked.
+            const auto &shown = rowsOf(controller)[static_cast<std::size_t>(row)];
+            assert(shown.header.reasonText.find(unreadableRemark) != std::string::npos);
+            assert(!shown.included && "a rating the save leaves alone is not ticked");
+        }
         if (since == RatingSince::Changed) {
             const auto &shown = rowsOf(controller)[static_cast<std::size_t>(row)];
             assert(shown.header.reasonText.find("OneLibrary has 2 stars: ticking this row writes 3 stars over it.") != std::string::npos);
