@@ -23,6 +23,16 @@
 //                                 which gets the merged cues, has that .DAT
 //   cleanup-onelibrary-damaged-at-scan  the same, the .DAT damaged already
 //                                 when the page read the row
+//   sync-onelibrary               Sync Cue Points onto that row, .EXT taken
+//                                 away too: its cues read as none
+//   sync-export-onelibrary        the same from Sync after Rekordbox Export
+//   sync-from-onelibrary          Sync Cue Points from that row onto Engine
+//   align-onelibrary              Align Cue Points on that row
+//   align-onelibrary-files-gone   the same with both files taken away: gone,
+//                                 not damaged and not changed
+//
+// None of them is a track that changed on the stick since it was chosen
+// (#425): nothing of it is staged again or marked so.
 //
 // One ctest per case: the case is the first argument.
 
@@ -48,10 +58,12 @@
 #include "domain/local_restore.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -257,16 +269,19 @@ void truncateAnalysisFiles(const Scene &s)
 // The change was left alone and said once, as damaged, on `library`, with
 // `alsoLeft`; nothing says it changed, is gone or could not be read again;
 // its analysis files are as damaged as they were.
+// Sync Cue Points and Align Cue Points skip the track rather than leave it
+// alone (`skips`).
 void saidDamaged(const std::string &name, const Scene &s, const SaveLoopResult &result, const QString &changeId,
-                 const QString &library, const QString &alsoLeft)
+                 const QString &library, const QString &alsoLeft, bool skips = false)
 {
     const std::string extBefore = fs::exists(s.ext) ? readAll(s.ext) : "gone";
     const std::string datBefore = readAll(s.dat);
     const QString notes = result.notes.join(QLatin1Char(' '));
     std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
     check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
-    check(result.leftAloneIds.contains(changeId),
+    check((skips ? result.skippedIds : result.leftAloneIds).contains(changeId),
           name + ": left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    check(result.changedSinceStagedIds.isEmpty(), name + ": not given as changed on the stick since it was chosen");
     check(notes.contains(QStringLiteral("was left alone on ") + library
                          + QStringLiteral(": its analysis file for cue points is damaged or empty, so its cue points "
                                           "were not written there.")),
@@ -386,6 +401,7 @@ void copyCuesEngineRowGone()
                                           "cannot tell what changed on the stick.")),
           name + ": the note says its cues could not be read again");
     check(!notes.contains(QStringLiteral("damaged")), name + ": nothing calls it damaged");
+    check(result.changedSinceStagedIds.isEmpty(), name + ": not given as changed on the stick since it was chosen");
     check(tracksAndCuesOf(mdb) == mdbBefore, name + ": no track or cue of m.db changed");
 }
 
@@ -490,6 +506,87 @@ void cleanupOneLibrary(const std::string &name, bool atScan)
     check(change->notesWhyLeftAlone(), name + ": the summary points at the note");
 }
 
+// The two sides of a sync, `target` getting one memory cue more than
+// `source` has.
+std::shared_ptr<SyncPlanChange> syncOf(const Stick &stick, const Track &source, const Track &target, bool asExport)
+{
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::Conflict;
+    plan.match.trackA = source;
+    plan.match.trackB = target;
+    plan.direction = domain::SyncPlan::Direction::ToB;
+    plan.cuesToApply = source.cues;
+    plan.cuesToApply.push_back(memory(7000.0));
+    auto change = std::make_shared<SyncPlanChange>(stick.pioneerQ(), stick.engineQ(), plan, 1);
+    change->setCheckTargetAsRead(true);
+    change->setLeftAloneAsChosen(asExport);
+    return change;
+}
+
+void syncOntoOneLibrary(const std::string &name, bool asExport)
+{
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    const std::optional<Track> engine = engineRowOf(s->stick, File);
+    if (!engine) {
+        return check(false, name + ": the fixture's Engine row");
+    }
+    const auto change = syncOf(s->stick, *engine, s->row, asExport);
+    damage(*s, true);
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"), {}, !asExport);
+}
+
+void syncFromOneLibrary()
+{
+    const std::string name = "sync-from-onelibrary";
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    const std::optional<Track> engine = engineRowOf(s->stick, File);
+    if (!engine) {
+        return check(false, name + ": the fixture's Engine row");
+    }
+    const auto change = syncOf(s->stick, s->row, *engine, false);
+    damage(*s, true);
+    const std::string engineBefore = tracksAndCuesOf(s->stick.root / "Engine Library" / "Database2" / "m.db");
+    saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"),
+                QStringLiteral("Nothing was copied from it."), true);
+    check(tracksAndCuesOf(s->stick.root / "Engine Library" / "Database2" / "m.db") == engineBefore,
+          name + ": no cue of Engine's changed");
+}
+
+void alignOneLibrary(const std::string &name, bool filesGone)
+{
+    const std::optional<Scene> s = scene(name);
+    if (!s) {
+        return;
+    }
+    std::vector<CuePoint> aligned = s->row.cues;
+    aligned.front().positionMs += 20.0;
+    const auto change = std::make_shared<AlignCuesChange>(s->stick.pioneerQ(), s->row, aligned, 0.0, 1);
+    if (!filesGone) {
+        damage(*s, true);
+        saidDamaged(name, *s, save(s->stick, {change}), change->id(), QStringLiteral("OneLibrary"), {}, true);
+        return;
+    }
+    fs::remove(s->ext);
+    fs::remove(s->dat);
+    const SaveLoopResult result = save(s->stick, {change});
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
+    check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+    check(result.skippedIds.contains(change->id()), name + ": left alone");
+    check(notes.contains(QStringLiteral("was left alone: its cue points could not be read again.")),
+          name + ": the note says its cue points could not be read");
+    check(!notes.contains(QStringLiteral("changed")) && !notes.contains(QStringLiteral("damaged")),
+          name + ": nothing says they changed or are damaged");
+    check(result.changedSinceStagedIds.isEmpty(), name + ": not given as changed on the stick since it was chosen");
+    check(!fs::exists(s->ext) && !fs::exists(s->dat), name + ": no analysis file is made");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -514,6 +611,16 @@ int main(int argc, char **argv)
         cleanupOneLibrary(which, false);
     } else if (which == "cleanup-onelibrary-damaged-at-scan") {
         cleanupOneLibrary(which, true);
+    } else if (which == "sync-onelibrary") {
+        syncOntoOneLibrary(which, false);
+    } else if (which == "sync-export-onelibrary") {
+        syncOntoOneLibrary(which, true);
+    } else if (which == "sync-from-onelibrary") {
+        syncFromOneLibrary();
+    } else if (which == "align-onelibrary") {
+        alignOneLibrary(which, false);
+    } else if (which == "align-onelibrary-files-gone") {
+        alignOneLibrary(which, true);
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

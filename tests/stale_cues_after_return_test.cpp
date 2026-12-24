@@ -204,6 +204,9 @@ void expectLeftAlone(const std::string &caseName, const SaveLoopResult &result, 
                           QStringLiteral(" was left alone: its %1 changed on the stick after you chose this. "
                                          "Look at it again on this page and choose anew.")
                               .arg(what));
+    if (result.changedSinceStagedIds != result.leftAloneIds) {
+        fail(caseName, "not given as changed on the stick since it was chosen (#425)");
+    }
 }
 
 // The same when the track's analysis file is damaged at Save: said as the
@@ -216,6 +219,9 @@ void expectLeftAloneDamaged(const std::string &caseName, const SaveLoopResult &r
                               .arg(library));
     if (notesSay(result, QStringLiteral("could not be read again")) || notesSay(result, QStringLiteral("changed on the stick"))) {
         fail(caseName, "a note says it could not be read or changed, not that it is damaged");
+    }
+    if (!result.changedSinceStagedIds.isEmpty()) {
+        fail(caseName, "a damaged track is given as changed on the stick since it was chosen (#425)");
     }
 }
 
