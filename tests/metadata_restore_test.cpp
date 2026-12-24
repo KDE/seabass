@@ -1556,6 +1556,25 @@ int main()
         devices.comment = devices.catalogRows[0].annotation.comment = "mine";
         assert(!planned(devices).any() && !planned(devices).conflict);
         std::cout << "case replaced (what of the stick goes, and what holds the row back) OK\n";
+
+        // Two pads chosen in DeviceLibrary, and one cue of OneLibrary's that
+        // nobody was asked about: fewer, and still not the DJ's choice.
+        MetadataRestoreProposal fewer;
+        fewer.stickTrack = stickTrack("Fewer");
+        fewer.stickTrack.catalogRows = {CatalogRowRef{"rekordbox", "42", {hotCue(1, 45'000.0), hotCue(2, 55'000.0)}},
+                                        CatalogRowRef{"engine", "42", {hotCue(1, 70'000.0), hotCue(2, 80'000.0)}}};
+        fewer.cues = {hotCue(1, 10'000.0), hotCue(2, 20'000.0), hotCue(3, 90'000.0)};
+        fewer.cuesToleranceMs = 200.0;
+        fewer.cuesOffered = fewer.cuesConflict = true;
+        fewer.storedAt = StoredAt;
+        fewer.stickModifiedAt = StickWrittenLongAgo;
+        fewer.answer = MetadataRestoreProposal::PadAnswer::Engine;
+        assert(fewer.padsThatDiffer().size() == 2);
+        assert(fewer.replaced(false).cues == 2 && !fewer.replaced(false).conflict && "only what was chosen");
+        fewer.stickTrack.catalogRows.push_back(CatalogRowRef{"onelibrary", "42", {hotCue(3, 100'000.0)}});
+        assert(fewer.padsThatDiffer().size() == 2);
+        assert(fewer.replaced(false).cues == 2 && fewer.replaced(false).conflict && "OneLibrary's pad 3 was not");
+        std::cout << "case replaced, per library (a cue nobody was asked about holds the row back) OK\n";
     }
 
     return 0;

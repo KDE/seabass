@@ -145,6 +145,24 @@ std::vector<CuePoint> cuesEngineHolds(std::vector<CuePoint> cues, double shiftMs
     return cues;
 }
 
+// Those of `now` that have no place in `gets`, the list written over them.
+std::vector<CuePoint> cuesTaken(std::vector<CuePoint> now, const std::vector<CuePoint> &gets, double toleranceMs)
+{
+    std::erase_if(now, [&](const CuePoint &cue) {
+        // Where a loop takes its place, a cue close by is another one.
+        return everyCueIn({cue}, gets, loopTakesItsPlace(cue, gets, toleranceMs) ? 1.0 : closeMs(toleranceMs));
+    });
+    return now;
+}
+
+std::vector<CuePoint> withoutPads(std::vector<CuePoint> cues, const std::vector<MetadataRestoreProposal::PadDifference> &pads)
+{
+    std::erase_if(cues, [&](const CuePoint &cue) {
+        return std::any_of(pads.begin(), pads.end(), [&](const auto &pad) { return isOnPad(cue, pad.engine.hotCueNumber); });
+    });
+    return cues;
+}
+
 }  // namespace
 
 std::vector<CuePoint> withNamesAndColoursNow(std::vector<CuePoint> cues, const std::vector<CuePoint> &now, double toleranceMs)
@@ -547,14 +565,7 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesReplaced() const
         if (!cuesOffered || !takesCues(row)) {
             continue;
         }
-        const std::vector<CuePoint> gets = cuesFor(row.format, row.sourceId);
-        std::vector<CuePoint> replaced = cuesNow(row);
-        std::erase_if(replaced, [&](const CuePoint &cue) {
-            // Where a loop takes its place, a cue close by is another one.
-            const double close = loopTakesItsPlace(cue, gets, cuesToleranceMs) ? 1.0 : closeMs(cuesToleranceMs);
-            return everyCueIn({cue}, gets, close)
-                || std::any_of(open.begin(), open.end(), [&](const PadDifference &pad) { return isOnPad(cue, pad.engine.hotCueNumber); });
-        });
+        std::vector<CuePoint> replaced = withoutPads(cuesTaken(cuesNow(row), cuesFor(row.format, row.sourceId), cuesToleranceMs), open);
         if (replaced.size() > most.size()) {
             most = std::move(replaced);
         }
@@ -568,16 +579,17 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
     const auto &rows = stickTrack.catalogRows;
     // Pads still in question hold the cues back, but the others go with them.
     if (padsOpen() || std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) { return cuesGoTo(row, withAnalysis); })) {
-        std::vector<CuePoint> lost = cuesReplaced();
-        gone.cues = static_cast<int>(lost.size());
-        if (answer != PadAnswer::Open && !lost.empty()) {
-            const std::vector<PadDifference> chosen = padsThatDiffer();
-            std::erase_if(lost, [&](const CuePoint &cue) {
-                return std::any_of(chosen.begin(), chosen.end(),
-                                   [&](const PadDifference &pad) { return isOnPad(cue, pad.engine.hotCueNumber); });
-            });
+        gone.cues = static_cast<int>(cuesReplaced().size());
+        // A pad the DJ chose a side for is decided, in whichever library; what
+        // else any of them loses is not, also in one that loses fewer.
+        const std::vector<PadDifference> asked = padsThatDiffer();
+        for (const CatalogRowRef &row : rows) {
+            if (!takesCues(row)) {
+                continue;
+            }
+            const std::vector<CuePoint> lost = cuesTaken(cuesNow(row), cuesFor(row.format, row.sourceId), cuesToleranceMs);
+            gone.conflict = gone.conflict || !withoutPads(lost, asked).empty();
         }
-        gone.conflict = !lost.empty();
     }
     // Each library by what it has itself: the track's own values are the
     // first library's that has one, and OneLibrary's are not among them.
