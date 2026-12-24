@@ -4,15 +4,24 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
+#ifdef SEABASS_HAVE_TAGLIB
+#include "infrastructure/audio/exact_sample_count.hpp"
+#endif
 #include "infrastructure/local/metadata_cache.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -41,20 +50,26 @@ public:
 
     std::optional<double> rateOf(const std::string &absoluteFilePath)
     {
-        loadCache();
-        if (const auto cached = m_cache->lookup(absoluteFilePath); cached && cached->sampleRate > 0) {
-            return static_cast<double>(cached->sampleRate);
+        const std::optional<double> rate = uncheckedRateOf(absoluteFilePath);
+#ifdef SEABASS_HAVE_TAGLIB
+        // An M4A states its rate twice, and one place cannot hold more than
+        // 65535 Hz (96 kHz reads as 30464 there, or 0). So the rate its row
+        // gets with an analysis is taken, and none when TagLib read another
+        // that is not that one cut off (#433).
+        const std::filesystem::path path = pathFromUtf8(absoluteFilePath);
+        std::string extension = pathToUtf8(path.extension());
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::error_code ec;
+        if ((extension == ".m4a" || extension == ".mp4") && std::filesystem::exists(path, ec)) {
+            const auto exact = audio::readExactSampleCount(absoluteFilePath);
+            if (!exact || (rate && *rate != exact->sampleRateHz && *rate != std::fmod(exact->sampleRateHz, 65536.0))) {
+                return std::nullopt;
+            }
+            return exact->sampleRateHz;
         }
-        ++m_probes;
-        const auto read = m_probe.read(absoluteFilePath);
-        if (!read) {
-            return std::nullopt;
-        }
-        m_cache->store(absoluteFilePath, *read);
-        if (read->sampleRate <= 0) {
-            return std::nullopt;
-        }
-        return static_cast<double>(read->sampleRate);
+#endif
+        return rate;
     }
 
     // The same, then the start of the file itself, as the Engine cue writer
@@ -128,6 +143,24 @@ public:
     std::size_t probes() const { return m_probes; }
 
 private:
+    std::optional<double> uncheckedRateOf(const std::string &absoluteFilePath)
+    {
+        loadCache();
+        if (const auto cached = m_cache->lookup(absoluteFilePath); cached && cached->sampleRate > 0) {
+            return static_cast<double>(cached->sampleRate);
+        }
+        ++m_probes;
+        const auto read = m_probe.read(absoluteFilePath);
+        if (!read) {
+            return std::nullopt;
+        }
+        m_cache->store(absoluteFilePath, *read);
+        if (read->sampleRate <= 0) {
+            return std::nullopt;
+        }
+        return static_cast<double>(read->sampleRate);
+    }
+
     void loadCache()
     {
         if (!m_cache) {
