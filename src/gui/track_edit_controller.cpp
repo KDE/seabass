@@ -8,8 +8,14 @@
 #include <QRegularExpression>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
+#include <utility>
+#include <vector>
 
+#include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/future_result.hpp"
@@ -32,6 +38,132 @@ QString paneText(const QString &reason)
 QString reasonSentence(const QString &reason)
 {
     return reason + QLatin1Char('.');
+}
+
+// One row's value of `field`, as the pane says it.
+QString valueText(TrackField field, const CatalogRows &rows, std::size_t row)
+{
+    if (field == TrackField::Comment) {
+        const QString comment = row < rows.comments.size() ? QString::fromStdString(rows.comments[row]).trimmed() : QString();
+        return comment.isEmpty() ? QStringLiteral("no comment") : comment;
+    }
+    const int stars = row < rows.ratings.size() ? rows.ratings[row].value_or(0) : 0;
+    return stars == 0 ? QStringLiteral("no rating")
+        : stars == 1 ? QStringLiteral("1 star")
+                     : QStringLiteral("%1 stars").arg(stars);
+}
+
+// What the stick holds for `field`: each value with the libraries that
+// hold it.
+using HeldValues = std::vector<std::pair<QString, QStringList>>;
+
+HeldValues heldValues(TrackField field, const TrackRows &rows)
+{
+    HeldValues held;
+    for (const auto &[format, catalog] : {std::pair<const char *, const CatalogRows *>{"rekordbox", &rows.rekordbox},
+                                          std::pair<const char *, const CatalogRows *>{"onelibrary", &rows.oneLibrary},
+                                          std::pair<const char *, const CatalogRows *>{"engine", &rows.engine}}) {
+        for (std::size_t row = 0; row < catalog->ids.size(); ++row) {
+            const QString value = valueText(field, *catalog, row);
+            auto at = std::find_if(held.begin(), held.end(), [&](const auto &h) { return h.first == value; });
+            if (at == held.end()) {
+                held.emplace_back(value, QStringList());
+                at = std::prev(held.end());
+            }
+            if (const QString library = formatLabel(format); !at->second.contains(library)) {
+                at->second << library;
+            }
+        }
+    }
+    return held;
+}
+
+// One value, or each with its libraries.
+QString heldText(const HeldValues &held)
+{
+    QStringList parts;
+    for (const auto &[value, libraries] : held) {
+        parts << (held.size() == 1 ? value : value + QStringLiteral(" in ") + libraries.join(QStringLiteral(" and ")));
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+QString stickNowText(TrackField field, const TrackRows &rows)
+{
+    return QStringLiteral("On the stick now: ") + heldText(heldValues(field, rows));
+}
+
+// A comment on one line, cut where a message has no room for more.
+QString cutComment(const QString &comment)
+{
+    constexpr qsizetype Longest = 60;
+    const QString line = comment.simplified();
+    if (line.size() <= Longest) {
+        return line;
+    }
+    QString cut = line.left(Longest - 1);
+    if (cut.back().isHighSurrogate()) {
+        cut.chop(1);
+    }
+    return cut.trimmed() + QStringLiteral("\u2026");
+}
+
+// The stick's value and the user's, for the message every user gets: what
+// the next save would write over is said there (#425). Put together with
+// +, never arg(): a comment may hold a "%1".
+QString bothValuesText(const TrackFieldValue &value, const TrackRows &rows)
+{
+    HeldValues held = heldValues(value.field, rows);
+    QString mine;
+    if (value.field == TrackField::Rating) {
+        const int stars = value.rating.value_or(0);
+        mine = stars == 0 ? QStringLiteral("your choice of no rating is")
+            : stars == 1 ? QStringLiteral("your 1 star is")
+                         : QStringLiteral("your %1 stars are").arg(stars);
+    } else {
+        const QString text = QString::fromStdString(value.text).trimmed();
+        // Two that read the same once cut are said whole.
+        QStringList whole{text};
+        for (const auto &[comment, libraries] : held) {
+            if (!whole.contains(comment)) {
+                whole << comment;
+            }
+        }
+        QStringList cut;
+        for (const QString &comment : std::as_const(whole)) {
+            cut << cutComment(comment);
+        }
+        const bool tell = cut.removeDuplicates() == 0;
+        const auto quoted = [tell](const QString &comment) -> QString {
+            return QStringLiteral("comment \"") + (tell ? cutComment(comment) : comment.simplified()) + QLatin1Char('"');
+        };
+        mine = text.isEmpty() ? QStringLiteral("your choice of no comment is")
+                              : QStringLiteral("your ") + quoted(text) + QStringLiteral(" is");
+        for (auto &[comment, libraries] : held) {
+            if (comment != QStringLiteral("no comment")) {
+                comment = QStringLiteral("the ") + quoted(comment);
+            }
+        }
+    }
+    return QStringLiteral("The stick now has ") + heldText(held)
+        + (held.size() == 1 ? QStringLiteral(", ") : QStringLiteral("; ")) + mine
+        + QStringLiteral(" staged again. Save to write yours, or take it back to keep the stick's.");
+}
+
+// Whether every row on the stick holds `value` already.
+bool heldEverywhere(const TrackFieldValue &value, const TrackRows &rows)
+{
+    for (const CatalogRows *catalog : {&rows.rekordbox, &rows.oneLibrary, &rows.engine}) {
+        const bool same = value.field == TrackField::Rating
+            ? std::all_of(catalog->ratings.begin(), catalog->ratings.end(),
+                          [&](const auto &rating) { return rating.value_or(0) == value.rating.value_or(0); })
+            : std::all_of(catalog->comments.begin(), catalog->comments.end(),
+                          [&](const auto &comment) { return comment == value.text; });
+        if (!same) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::function<void()> &buildGate()
@@ -103,7 +235,9 @@ void TrackEditController::takeRead(IndexRead read)
         m_index = std::move(read.index);
         m_indexState = IndexState::Ready;
         m_indexReason.clear();
+        stageLeftAloneAgain();
     } else {
+        m_leftAlone.clear();
         // Not kept: the next track shown reads the stick again.
         m_indexWanted = false;
         m_index = {};
@@ -233,6 +367,7 @@ void TrackEditController::readIndex(const QString &rekordboxPath, const QString 
     if (rekordboxPath != m_rekordboxPath || enginePath != m_enginePath) {
         m_rekordboxPath = rekordboxPath;
         m_enginePath = enginePath;
+        m_leftAlone.clear();
         ++m_generation;
         m_index = {};
         m_indexState = IndexState::None;
@@ -254,6 +389,7 @@ void TrackEditController::lookUpTrack(const QString &rekordboxPath, const QStrin
     if (rekordboxPath != m_rekordboxPath || enginePath != m_enginePath) {
         m_rekordboxPath = rekordboxPath;
         m_enginePath = enginePath;
+        m_leftAlone.clear();
         invalidate();
         return;
     }
@@ -292,6 +428,7 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
             disconnect(m_session, nullptr, this, nullptr);
         }
         m_session = session;
+        m_leftAlone.clear();
         if (m_session) {
             connect(m_session, &LibraryEditSession::aboutToSave, this, [this]() {
                 emit saveStarting();
@@ -307,6 +444,14 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
                 }
                 const TrackFieldValue value = it->second;
                 const QString file = m_files[changeId];
+                // Once only: staged again already, it is named and no more.
+                const bool again = m_stagedAgain.erase(changeId) > 0;
+                if (m_session->lastChangedSinceStagedIds().contains(changeId)) {
+                    m_foundOther = true;
+                    if (!again && !leaving()) {
+                        m_leftAlone[changeId] = {value, file, m_names[changeId]};
+                    }
+                }
                 m_staged.erase(it);
                 m_files.erase(changeId);
                 // Off the list either way; shown as saved only when written.
@@ -321,26 +466,36 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
                 emit pendingChanged();
             });
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &) {
-                const bool wrote = m_applied > 0;
+                const bool rescan = m_applied > 0 || m_foundOther;
                 m_applied = 0;
+                m_foundOther = false;
+                // Read whether or not a track is shown.
+                m_indexWanted = m_indexWanted || !m_leftAlone.empty();
                 // Any save of this stick, this page's or not, Undo Last
                 // Save too: the catalogs may have changed.
                 invalidate();
-                if (wrote) {
+                if (rescan) {
                     emit tracksSaved();
                 }
             });
-            connect(m_session, &LibraryEditSession::stickPresenceChanged, this, [this]() { invalidate(); });
+            connect(m_session, &LibraryEditSession::stickPresenceChanged, this, [this]() {
+                m_leftAlone.clear();
+                invalidate();
+            });
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() { forgetAll(); });
             // A change taken back elsewhere (the session's own unstage).
             connect(m_session, &LibraryEditSession::pendingChanged, this, [this]() {
                 if (m_session->writing()) {
                     return;
                 }
+                if (m_session->hasChange(QStringLiteral("undo:last-save"))) {
+                    m_leftAlone.clear();
+                }
                 bool dropped = false;
                 for (auto it = m_staged.begin(); it != m_staged.end();) {
                     if (!m_session->hasChange(it->first)) {
                         m_files.erase(it->first);
+                        m_stagedAgain.erase(it->first);
                         it = m_staged.erase(it);
                         dropped = true;
                     } else {
@@ -370,8 +525,67 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
     return true;
 }
 
+bool TrackEditController::leaving() const
+{
+    const auto *registry = EditSessionRegistry::instance();
+    return m_leavingAfterSave || registry->quitAfterSave() || registry->quitting() || registry->savingAll();
+}
+
+void TrackEditController::stageLeftAloneAgain()
+{
+    // While a save runs, the read after it does this.
+    if (m_leftAlone.empty() || (m_session && m_session->writing())) {
+        return;
+    }
+    const std::map<QString, LeftAlone> leftAlone = std::exchange(m_leftAlone, {});
+    // No page holds the session: an edit staged now would be nobody's.
+    if (!m_session || m_session->refs() == 0 || !m_session->stickPresent() || leaving()) {
+        return;
+    }
+    const QStringList notes = m_session->lastSummary().value(QStringLiteral("notes")).toString().split(QLatin1Char('\n'));
+    QStringList replaced;
+    QStringList said;
+    for (const auto &[id, edit] : leftAlone) {
+        const TrackRows rows = m_index.rowsFor(edit.file.toStdString());
+        const TrackField field = edit.value.field;
+        // Gone from the stick, or no longer to be written there: the
+        // save's own note stands.
+        if (!rows.refusal().empty() || heldEverywhere(edit.value, rows)
+            || (field == TrackField::Comment && !commentLimitRefusal(edit.value.text, m_index.limitFor(rows)).empty())) {
+            continue;
+        }
+        if (!m_session->stageAgain(std::make_unique<TrackFieldEditChange>(m_rekordboxPath, m_enginePath,
+                                                                          edit.file.toStdString(),
+                                                                          edit.name.toStdString(), edit.value, rows))) {
+            continue;
+        }
+        m_staged[id] = edit.value;
+        m_files[id] = edit.file;
+        m_stagedAgain[id] = stickNowText(field, rows);
+        const QString what = field == TrackField::Rating ? QStringLiteral("rating") : QStringLiteral("comment");
+        const QString start = edit.name + QStringLiteral(" was left alone: ");
+        const QString advice = chooseAnewAdvice();
+        const auto note = std::find_if(notes.begin(), notes.end(), [&](const QString &line) {
+            return line.startsWith(start) && line.endsWith(advice) && line.contains(QStringLiteral("its ") + what);
+        });
+        const QString why = note != notes.end()
+            ? note->chopped(advice.size())
+            : start + QStringLiteral("its ") + what + QStringLiteral(" changed on the stick after you chose this. ");
+        replaced << (note != notes.end() ? *note : QString());
+        said << why + bothValuesText(edit.value, rows);
+    }
+    if (said.isEmpty()) {
+        return;
+    }
+    ++m_pendingRevision;
+    emit pendingChanged();
+    emit stagedAgain(replaced, said);
+}
+
 void TrackEditController::forgetAll()
 {
+    m_leftAlone.clear();
+    m_stagedAgain.clear();
     if (!m_staged.empty()) {
         m_staged.clear();
         m_files.clear();
@@ -398,11 +612,16 @@ bool TrackEditController::stage(const QString &rekordboxPath, const QString &eng
     const QString id = trackFieldChangeId(value.field, filePath.toStdString());
     auto change = std::make_unique<TrackFieldEditChange>(rekordboxPath, enginePath, filePath.toStdString(),
                                                          title.toStdString(), value, rows);
+    const QString name = change->subject();
     if (!m_session->stage(std::move(change))) {
         // Refused (another instance holds the stick, or another page is
         // editing it): the session says so itself.
         return false;
     }
+    // The user's own choice from here on.
+    m_leftAlone.erase(id);
+    m_stagedAgain.erase(id);
+    m_names[id] = name;
     m_staged[id] = std::move(value);
     m_files[id] = filePath;
     ++m_pendingRevision;
@@ -413,6 +632,8 @@ bool TrackEditController::stage(const QString &rekordboxPath, const QString &eng
 void TrackEditController::unstage(TrackField field, const QString &filePath)
 {
     const QString id = trackFieldChangeId(field, filePath.toStdString());
+    m_leftAlone.erase(id);
+    m_stagedAgain.erase(id);
     m_files.erase(id);
     if (m_staged.erase(id) == 0) {
         return;
@@ -538,6 +759,18 @@ QString TrackEditController::stagedComment(const QString &filePath) const
 {
     const auto it = m_staged.find(trackFieldChangeId(TrackField::Comment, filePath.toStdString()));
     return it != m_staged.end() ? QString::fromStdString(it->second.text) : QString();
+}
+
+QString TrackEditController::stickRatingNow(const QString &filePath) const
+{
+    const auto it = m_stagedAgain.find(trackFieldChangeId(TrackField::Rating, filePath.toStdString()));
+    return it != m_stagedAgain.end() ? it->second : QString();
+}
+
+QString TrackEditController::stickCommentNow(const QString &filePath) const
+{
+    const auto it = m_stagedAgain.find(trackFieldChangeId(TrackField::Comment, filePath.toStdString()));
+    return it != m_stagedAgain.end() ? it->second : QString();
 }
 
 void TrackEditController::unstageRating(const QString &filePath)

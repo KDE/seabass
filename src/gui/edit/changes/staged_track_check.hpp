@@ -121,14 +121,13 @@ QString annotationFieldsText(AnnotationFields fields);
 void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceStaged since, const QString &what,
                             const std::string &logTag, const QString &alsoLeftIfDamaged = {});
 
-// The end of such a note, for a change that can be chosen again.
-QString chooseAnewAdvice();
-
 // The note itself: "<title> was left alone: its <what> changed on the
 // stick after you chose this. Look at it again on this page and choose
 // anew.", or that it could not be read again, or that its analysis file
 // is gone or damaged, as `since` says (damaged without naming a library:
 // noteChangedSinceStaged() names it).
 QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since);
+// The end of such a note: "Look at it again on this page and choose anew."
+QString chooseAnewAdvice();
 
 }  // namespace seabass::gui

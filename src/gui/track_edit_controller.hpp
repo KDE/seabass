@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QQmlEngine>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 #include <map>
@@ -39,6 +40,14 @@ class LibraryEditSession;
 // the pane says the stick is being read. Nothing in this class reads the
 // stick on the GUI thread.
 //
+// An edit a save left alone because the stick held something else than it
+// was made on is staged again by itself (#425), as a new change from the
+// index read after that save, with what the stick holds now to show beside
+// it (stickRatingNow(), stickCommentNow()). Once: left alone again, it is
+// only named, until the user sets that field. Not when leaving or quitting,
+// and not when the stick could not be read again or no longer lists the
+// track.
+//
 // Staging a field's original value again takes its staged change back
 // rather than leaving one that writes what is already there.
 class TrackEditController : public QObject
@@ -57,6 +66,9 @@ class TrackEditController : public QObject
     // The stick's index is not read yet (not started, or being read): true
     // whichever track, if any, is shown. A failed read is an answer.
     Q_PROPERTY(bool indexReading READ indexReading NOTIFY commentLimitChanged)
+    // The page is left once the running save is done: nothing is staged
+    // again then, the save's summary names it.
+    Q_PROPERTY(bool leavingAfterSave MEMBER m_leavingAfterSave NOTIFY leavingAfterSaveChanged)
     // Test seam: while true, a finished read of the stick is held back and
     // published only when this goes false again, so a test can look at
     // the pane in its "reading" state.
@@ -127,6 +139,11 @@ public:
     Q_INVOKABLE int stagedRating(const QString &filePath) const;
     Q_INVOKABLE bool hasStagedComment(const QString &filePath) const;
     Q_INVOKABLE QString stagedComment(const QString &filePath) const;
+    // For an edit staged again after a save left it alone, what the stick
+    // holds for that field now ("On the stick now: 3 stars"); else empty.
+    // Changes with pendingRevision.
+    Q_INVOKABLE QString stickRatingNow(const QString &filePath) const;
+    Q_INVOKABLE QString stickCommentNow(const QString &filePath) const;
     Q_INVOKABLE void unstageRating(const QString &filePath);
     Q_INVOKABLE void unstageComment(const QString &filePath);
     // What setComment() makes of `text`.
@@ -137,7 +154,14 @@ signals:
     void errorMessageChanged();
     void commentLimitChanged();
     void holdIndexForTestingChanged();
-    // A save wrote at least one of these edits: the page should rescan.
+    void leavingAfterSaveChanged();
+    // Edits a save left alone were staged again, all of them at once. For
+    // each, at the same place in both lists: the line the save's summary
+    // has for it (empty when it has none), and what is true now, with the
+    // stick's value and the user's.
+    void stagedAgain(const QStringList &notes, const QStringList &said);
+    // A save wrote at least one of these edits, or found the stick holding
+    // something else: the page should rescan.
     void tracksSaved();
     // One edit is on the stick now: `field` "rating" (stars, -1 for none)
     // or "comment" (text), for a pane showing the track.
@@ -165,6 +189,24 @@ private:
     // By change id: what is staged, for the queries, and for which file.
     std::map<QString, TrackFieldValue> m_staged;
     std::map<QString, QString> m_files;
+    // The track's name in each change's notes, by change id.
+    std::map<QString, QString> m_names;
+    // Edits the last save left alone, to be staged again once the stick is
+    // read. Dropped by whatever makes that wrong: the user setting the
+    // field, a discard, an undo, another stick, a read that failed.
+    struct LeftAlone
+    {
+        TrackFieldValue value;
+        QString file;
+        QString name;
+    };
+    std::map<QString, LeftAlone> m_leftAlone;
+    // Those staged again, with what the stick held then.
+    std::map<QString, QString> m_stagedAgain;
+    bool m_leavingAfterSave = false;
+    bool m_foundOther = false;
+    bool leaving() const;
+    void stageLeftAloneAgain();
     // The changes applied by the running save.
     int m_applied = 0;
     int m_pendingRevision = 0;
