@@ -20,6 +20,9 @@
 // 7.000, keeps both rows; 7.000 and 9.000 keeps one, and says the other.
 // swapped: pads A and B swap places, and each bank keeps its moment; a
 // pad set again at a new moment keeps its row.
+// loop-flag: a row with an out after its in is a loop, as the reader
+// takes it, flagged or not; a move keeps a memory loop's row apart from a
+// memory cue's at the same place.
 // two-rows: rows written as one with different tables; the row dropping
 // the highest cue_id does not hand it to the other's new row, and the
 // write passes its read-back.
@@ -34,7 +37,7 @@
 // columns reset; a row in the same place keeps them. Undo Last Save puts
 // B and its bank link back.
 //
-//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | two-rows
+//   onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | two-rows
 //   onelibrary_cue_bank_links_test save <tests/fixtures/anonymized_library>
 
 #include <cstdint>
@@ -333,6 +336,59 @@ int twoRowsCase()
     return 0;
 }
 
+// A row is a loop as the reader takes one: flagged, or an out after its
+// in. A memory loop stored with no flag (4 s to 6 s, beat loop 4), written
+// back as a cue at 4 s, keeps its row and loses its beat loop length.
+// And a move names a loop or a cue: a memory cue and a memory loop at one
+// place, both moved, each keep their own row and bank link.
+int loopFlagCase()
+{
+    {
+        const SmallStick stick = smallStick("loop_unflagged");
+        exec(stick, "ALTER TABLE cue ADD COLUMN beatLoopNumerator integer;");
+        exec(stick, "INSERT INTO cue (cue_id, content_id, kind, colorTableIndex, isActiveLoop, inUsec, outUsec, "
+                    "beatLoopNumerator) VALUES (1, 1, 0, 0, 0, 4000000, 6000000, 4);");
+        const CuePoint at4{CuePoint::Kind::Memory, 0, 4000.0, "", ""};
+        writeRow1(stick, {at4});
+        Db d(stick.pioneer, /*readOnly=*/true);
+        ol::SqlCipherStatement select(d.db, "SELECT cue_id, outUsec, beatLoopNumerator IS NULL FROM cue");
+        check(select.step() && select.columnInt64(0) == 1 && select.columnInt64(1) == 4000000,
+              "the unflagged loop written back as a cue keeps its row, out at its in");
+        check(select.columnInt64(2) == 1, "and its beat loop length is reset, as the loop is gone");
+        fs::remove_all(stick.scratch);
+    }
+    {
+        const SmallStick stick = smallStick("loop_moved");
+        // The loop's row first, so a rule blind to the flag finds it first.
+        exec(stick, "INSERT INTO cue (cue_id, content_id, kind, colorTableIndex, isActiveLoop, inUsec, outUsec) VALUES "
+                    "(1, 1, 0, 0, 1, 4000000, 6000000), (2, 1, 0, 0, 0, 4000000, 4000000);");
+        link(stick.pioneer, 1, 1, 1);
+        link(stick.pioneer, 2, 2, 1);
+        CuePoint cue{CuePoint::Kind::Memory, 0, 20000.0, "", ""};
+        CuePoint loop{CuePoint::Kind::Memory, 0, 30000.0, "", ""};
+        loop.isLoop = true;
+        loop.loopEndMs = 32000.0;
+        seabass::infrastructure::rekordbox::MovedCue cueMove;
+        cueMove.fromMs = 4000;
+        cueMove.toMs = 20000;
+        seabass::infrastructure::rekordbox::MovedCue loopMove;
+        loopMove.isLoop = true;
+        loopMove.fromMs = 4000;
+        loopMove.fromLoopEndMs = 6000;
+        loopMove.toMs = 30000;
+        loopMove.toLoopEndMs = 32000;
+        const auto dropped = writeRow1(stick, {cue, loop}, {cueMove, loopMove});
+        const auto ids = cueIds(stick.pioneer, 1);
+        check(ids.count({0, 20000000}) && ids.at({0, 20000000}) == 2, "the moved cue keeps the cue's row");
+        check(ids.count({0, 30000000}) && ids.at({0, 30000000}) == 1, "the moved loop keeps the loop's row");
+        check(dropped.empty() && bankLinks(stick.pioneer) == std::multiset<int64_t>{1, 2},
+              "both links stay on their own cue: " + joined(dropped));
+        fs::remove_all(stick.scratch);
+    }
+    std::cout << "loop flag case done\n";
+    return 0;
+}
+
 int writerCase()
 {
     const SmallStick stick = smallStick("writer");
@@ -623,12 +679,14 @@ int main(int argc, char **argv)
         rc = microsecondsCase();
     } else if (which == "swapped") {
         rc = swappedPadsCase();
+    } else if (which == "loop-flag") {
+        rc = loopFlagCase();
     } else if (which == "two-rows") {
         rc = twoRowsCase();
     } else if (which == "save" && argc > 2) {
         rc = saveCase(argv[2]);
     } else {
-        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | two-rows | save <fixture dir>\n";
+        std::cerr << "usage: onelibrary_cue_bank_links_test writer | memory | microseconds | swapped | loop-flag | two-rows | save <fixture dir>\n";
         return 2;
     }
     if (rc != 0 || failures > 0) {

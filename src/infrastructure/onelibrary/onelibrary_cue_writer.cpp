@@ -397,7 +397,7 @@ constexpr int64_t SameMomentUsec = 1000;
 // 3. a hot cue: the row its slot had, when exactly one row held that slot
 //    and the moment it held is gone (the pad set again);
 // 4. a memory cue named in `moved` (rekordbox::MovedCue): the row at the
-//    place it moved from;
+//    place it moved from, one with the move's loop flag first;
 // 5. the memory cues left, old and new, paired in order of position when
 //    there are as many of each, each pair only when under `toleranceUsec`
 //    apart.
@@ -468,10 +468,21 @@ std::vector<std::optional<size_t>> rowsKept(const std::vector<StoredCueRow> &bef
                 cue = i;
             }
         }
+        // The row at the place it moved from, a loop for a loop and a cue
+        // for a cue before the nearest: a memory cue and a memory loop at
+        // one place keep their own rows.
         std::optional<size_t> row;
+        const auto better = [&](size_t j, size_t than) {
+            const bool sameFlag = before[j].isLoop == move.isLoop;
+            const bool thanSameFlag = before[than].isLoop == move.isLoop;
+            if (sameFlag != thanSameFlag) {
+                return sameFlag;
+            }
+            return apart(before[j].inUsec, from) < apart(before[than].inUsec, from);
+        };
         for (size_t j = 0; cue && j < before.size(); ++j) {
             if (!taken[j] && before[j].kind == 0 && apart(before[j].inUsec, from) < SameMomentUsec
-                && (!row || apart(before[j].inUsec, from) < apart(before[*row].inUsec, from))) {
+                && (!row || better(j, *row))) {
                 row = j;
             }
         }
@@ -1269,7 +1280,9 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 row.kind = select.columnInt64(1);
                 row.inUsec = select.columnInt64(2);
                 row.outUsec = select.columnIsNull(3) ? row.inUsec : select.columnInt64(3);
-                row.isLoop = !select.columnIsNull(4) && select.columnInt64(4) != 0;
+                // A loop as the reader takes one (cueTableEntry()): flagged,
+                // or an out after its in.
+                row.isLoop = (!select.columnIsNull(4) && select.columnInt64(4) != 0) || row.outUsec > row.inUsec;
                 rows.push_back(row);
             }
         }
