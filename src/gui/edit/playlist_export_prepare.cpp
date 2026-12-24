@@ -34,6 +34,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
@@ -889,8 +890,22 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // third spelling that folds to both of a pair on a disk ignoring case
     // reads as each of them, so two such answers are no answer.
     infrastructure::paths::FolderNames targetFolders;
-    const auto targetNamed = [&](const std::vector<std::size_t> &atKey,
+    // A row whose file is gone names no file, and is not asked about.
+    const auto gone = [](const std::string &file) {
+        try {
+            return infrastructure::lookAt(pathFromUtf8(file)).notThere();
+        } catch (const std::exception &) {
+            return false;
+        }
+    };
+    const auto targetNamed = [&](const std::vector<std::size_t> &files,
                                  const std::string &spelled) -> std::optional<std::size_t> {
+        std::vector<std::size_t> atKey;
+        for (const std::size_t i : files) {
+            if (!gone(targetTracks[i].filePath)) {
+                atKey.push_back(i);
+            }
+        }
         for (const std::size_t i : atKey) {
             if (targetTracks[i].spellingUnsure) {
                 return std::nullopt;
@@ -925,9 +940,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         return targetNamed(atPlace, underRoot(targetRootText, place));
     };
-    const std::vector<domain::StickTrackMatch> matches = domain::matchTracksAcrossSticks(
-        inPlaylist, sourceRootText, targetTracks, targetRootText, pathKey, nullptr, spellings);
-    cancel.throwIfCancelled();
+    // A's other files of a track's key: where it has any, B's one file
+    // there is this track's only when spelled like it.
+    spellings.siblings = [&](const domain::Track &onA) {
+        std::vector<const domain::Track *> others;
+        if (const auto atKey = sourceByKey.find(application::normalizedPathKey(onA.filePath)); atKey != sourceByKey.end()) {
+            for (const std::size_t i : atKey->second) {
+                if (sourceTracks[i].filePath != onA.filePath) {
+                    others.push_back(&sourceTracks[i]);
+                }
+            }
+        }
+        return others;
+    };
 
     // The playlist on B.
     QString targetPioneer;
@@ -1011,6 +1036,18 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         return prepared;
     }
     prepared.playlistExists = !where.having.isEmpty();
+    // A playlist B has already may hold a track this cannot place: adding
+    // it there by hand would make it twice. Not so for a new name.
+    const std::string advice = prepared.playlistExists
+                                       && request.choices.existing != PlaylistExportChoices::Existing::NewName
+                                   ? " That playlist on the other stick may hold it already: look there in "
+                                         + std::string(domain::product_names::kRekordbox) + " or "
+                                         + std::string(domain::product_names::kEngineDj) + "."
+                                   : domain::PlaceSpellings::defaultAdvice();
+    spellings.advice = advice;
+    const std::vector<domain::StickTrackMatch> matches = domain::matchTracksAcrossSticks(
+        inPlaylist, sourceRootText, targetTracks, targetRootText, pathKey, nullptr, spellings);
+    cancel.throwIfCancelled();
     std::optional<ImportPlaylist> playlist;
     bool playlistAnswered = true;
     if (!prepared.playlistExists && !prepared.nameNeeded) {
@@ -1375,9 +1412,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                         row.status = Row::Status::LeftOut;
                         row.reason = "The other stick has this very file beside another whose name differs only in "
                                      "capitals or accents, and Seabass can't tell which one its entries are, so the "
-                                     "track was left out. Add it to that playlist on the other stick by hand, in "
-                                     + std::string(domain::product_names::kRekordbox) + " or "
-                                     + std::string(domain::product_names::kEngineDj) + ".";
+                                     "track was left out."
+                                     + advice;
                         row.targetFile.clear();
                         continue;
                     }
@@ -1501,6 +1537,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         const auto atKey = targetByKey.find(key);
         if (atKey == targetByKey.end() || atKey->second.size() < 2) {
             return key;
+        }
+        // A row whose file is gone is no second row of a file there.
+        if (gone(file)) {
+            return key + apart + "gone" + apart + file;
         }
         const auto named = targetNamed(atKey->second, file);
         return key + apart + (named ? std::to_string(*named) : std::string("?"));

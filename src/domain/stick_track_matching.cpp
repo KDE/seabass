@@ -99,13 +99,32 @@ std::string countOf(std::size_t files)
     return files == 2 ? "two" : files == 3 ? "three" : std::to_string(files);
 }
 
-std::string byHand()
+// Why a track of this stick, one of `names` sharing a place key, does
+// not take the other stick's one file there, `there`. `othersFile`: that
+// file is known to be another of them, so this track's own file is not
+// on the other stick at all and nothing there could be added by hand.
+std::string mirrorReason(const std::vector<std::string> &names, const std::string &there, bool othersFile,
+                         const std::string &advice)
+{
+    const std::string pair = "This stick has " + countOf(names.size())
+                             + " files whose names differ only in capitals or accents (" + listed(names) + ")";
+    if (othersFile) {
+        return pair + ", and the other stick has only " + there
+               + ", which is another of them. This track's own file would have to be copied there first, and Seabass "
+                 "doesn't put a file beside one whose name differs only in capitals or accents, so the track was left "
+                 "out.";
+    }
+    return pair + ", and the other stick has one of them, " + there
+           + ", and Seabass can't tell which one it is, so the track was left out." + advice;
+}
+
+}  // namespace
+
+std::string PlaceSpellings::defaultAdvice()
 {
     return " Add it to that playlist on the other stick by hand, in " + std::string(product_names::kRekordbox) + " or "
            + std::string(product_names::kEngineDj) + ".";
 }
-
-}  // namespace
 
 const StickTrackMatch::Candidate *StickTrackMatch::same() const
 {
@@ -205,9 +224,34 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
                 match.kind = StickTrackMatch::Kind::CannotTell;
                 match.reason = "The other stick has " + countOf(names.size())
                                + " files whose names differ only in capitals or accents (" + listed(names)
-                               + "), and Seabass can't tell which one this is, so the track was left out." + byHand();
+                               + "), and Seabass can't tell which one this is, so the track was left out."
+                               + spellings.advice;
                 matches.push_back(std::move(match));
                 continue;
+            }
+            // This stick has other files at that place key, not all of
+            // them matched now: the other stick's one file there is this
+            // track's only when spelled like it (#435).
+            if (at->second.size() == 1 && spellings.siblings) {
+                const std::vector<const Track *> others = spellings.siblings(track);
+                const Track &only = target[*picked];
+                if (!others.empty() && !(spellings.alike && spellings.alike(track, only))) {
+                    // Whose it is, where every one of them is told apart
+                    // from the others.
+                    bool sure = !track.spellingUnsure && spellings.alike;
+                    std::size_t owners = 0;
+                    std::vector<std::string> names{spelledPlace(track.filePath, sourceRoot)};
+                    for (const Track *other : others) {
+                        sure = sure && !other->spellingUnsure;
+                        owners += spellings.alike && spellings.alike(*other, only) ? 1 : 0;
+                        names.push_back(spelledPlace(other->filePath, sourceRoot));
+                    }
+                    match.kind = StickTrackMatch::Kind::CannotTell;
+                    match.reason = mirrorReason(names, spelledPlace(only.filePath, targetRoot), sure && owners == 1,
+                                                spellings.advice);
+                    matches.push_back(std::move(match));
+                    continue;
+                }
             }
             const Track &other = target[*picked];
             StickTrackMatch::Candidate candidate;
@@ -306,12 +350,7 @@ std::vector<StickTrackMatch> matchTracksAcrossSticks(const std::vector<Track> &s
             StickTrackMatch &match = matches[s];
             match.kind = StickTrackMatch::Kind::CannotTell;
             match.candidates.clear();
-            match.reason = "This stick has " + countOf(names.size())
-                           + " files whose names differ only in capitals or accents (" + listed(names)
-                           + "), and the other stick has one of them, " + there
-                           + (winner ? ", which is the other track's, so this track was left out."
-                                     : ", and Seabass can't tell which one it is, so the track was left out.")
-                           + byHand();
+            match.reason = mirrorReason(names, there, winner.has_value(), spellings.advice);
         }
         if (winner) {
             claimedAtPlace[t] = *winner;

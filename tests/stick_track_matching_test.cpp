@@ -315,14 +315,87 @@ int main()
             const StickTrackMatch &ofUpper = m[upperFirst ? 0 : 1];
             const StickTrackMatch &ofLower = m[upperFirst ? 1 : 0];
             assert(ofUpper.kind == Kind::Same && ofUpper.same()->target == 0);
-            assert(saysItCannotTell(ofLower) && ofLower.reason.find("the other track's") != std::string::npos);
+            // Its own file is not on the other stick: nothing there to
+            // add by hand (N1 of the #435 review).
+            assert(saysItCannotTell(ofLower) && ofLower.reason.find("another of them") != std::string::npos
+                   && ofLower.reason.find("copied there first") != std::string::npos
+                   && ofLower.reason.find("by hand") == std::string::npos);
         }
         m = spelled({upper, lower}, {});
         assert(saysItCannotTell(m[0]) && saysItCannotTell(m[1]));
         b = {track(B, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)};
         m = spelled({upper, lower}, tools);
         assert(saysItCannotTell(m[0]) && saysItCannotTell(m[1]));
+        assert(m[0].reason.find("can't tell which one") != std::string::npos && m[0].reason.find("by hand") != std::string::npos);
         std::cout << "20 (two of this stick's tracks at one file's place: the one spelled alike) OK\n";
+
+        // 21. Only one of this stick's two files matched (one of them in
+        //     the playlist), one file at the place on the other: taken
+        //     only when spelled like it, whichever of the two is matched.
+        b = {track(B, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)};
+        const std::vector<Track> onA{upper, lower};
+        PlaceSpellings withSiblings = tools;
+        withSiblings.siblings = [&](const Track &of) {
+            std::vector<const Track *> others;
+            for (const Track &t : onA) {
+                if (t.filePath != of.filePath && key(t.filePath) == key(of.filePath)) {
+                    others.push_back(&t);
+                }
+            }
+            return others;
+        };
+        m = spelled({lower}, withSiblings);
+        assert(saysItCannotTell(m[0]) && m[0].reason.find("another of them") != std::string::npos
+               && m[0].reason.find("by hand") == std::string::npos);
+        assert(m[0].reason.find("/Contents/X/Intro.mp3") != std::string::npos
+               && m[0].reason.find("/Contents/X/intro.mp3") != std::string::npos);
+        m = spelled({upper}, withSiblings);
+        assert(m[0].kind == Kind::Same && m[0].same()->target == 0);
+        // Spelled like neither: can't tell, and what to do.
+        b = {track(B, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)};
+        for (const Track &alone : onA) {
+            m = spelled({alone}, withSiblings);
+            assert(saysItCannotTell(m[0]) && m[0].reason.find("can't tell which one") != std::string::npos
+                   && m[0].reason.find("by hand") != std::string::npos);
+        }
+        // Without `alike` nothing is taken where there are siblings.
+        b = {track(B, "/Contents/X/Intro.mp3", 1000, "t", "x", 200)};
+        PlaceSpellings siblingsAlone;
+        siblingsAlone.siblings = withSiblings.siblings;
+        assert(saysItCannotTell(spelled({upper}, siblingsAlone)[0]));
+        // A sibling that could be the same file (spellingUnsure): whose
+        // the file is is not claimed.
+        {
+            std::vector<Track> unsureA{upper, lower};
+            unsureA[0].spellingUnsure = true;
+            PlaceSpellings unsureSiblings = tools;
+            unsureSiblings.siblings = [&](const Track &) { return std::vector<const Track *>{&unsureA[0]}; };
+            m = spelled({lower}, unsureSiblings);
+            assert(saysItCannotTell(m[0]) && m[0].reason.find("can't tell which one") != std::string::npos
+                   && m[0].reason.find("another of them") == std::string::npos);
+        }
+        // An ordinary track, no siblings: another spelling on the other
+        // stick is still the same place, as before.
+        b = {track(B, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)};
+        PlaceSpellings noSiblings = tools;
+        noSiblings.siblings = [](const Track &) { return std::vector<const Track *>{}; };
+        m = spelled({lower}, noSiblings);
+        assert(m[0].kind == Kind::Same && m[0].same()->target == 0);
+        std::cout << "21 (one of this stick's two files matched: taken only when spelled alike) OK\n";
+
+        // 22. The advice the caller gives ends a reason whose file the
+        //     other stick may hold (a playlist there that may hold it).
+        b = {track(B, "/Contents/X/INTRO.mp3", 1000, "t", "x", 200)};
+        PlaceSpellings advised = withSiblings;
+        advised.advice = " Look there.";
+        m = spelled({upper}, advised);
+        assert(saysItCannotTell(m[0]) && m[0].reason.find("Look there.") != std::string::npos
+               && m[0].reason.find("by hand") == std::string::npos);
+        b = {track(B, "/Contents/X/intro.mp3", 1000), track(B, "/Contents/X/Intro.mp3", 1000)};
+        m = spelled({track(A, "/Contents/X/INTRO.mp3", 1000)}, advised);
+        assert(saysItCannotTell(m[0]) && m[0].reason.find("Look there.") != std::string::npos
+               && m[0].reason.find("by hand") == std::string::npos);
+        std::cout << "22 (the caller's advice) OK\n";
     }
 
     std::cout << "stick_track_matching_test: all passed\n";

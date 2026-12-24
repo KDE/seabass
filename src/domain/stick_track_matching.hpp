@@ -74,6 +74,18 @@ struct PlaceSpellings
     // (indices into its tracks) `source` is: the one spelled alike, else
     // the one that stick says it is. nullopt when it cannot be told.
     std::function<std::optional<std::size_t>(const Track &source, const std::vector<std::size_t> &atPlace)> pick;
+    // This stick's other files sharing `source`'s place key, whether in
+    // the list matched or not: where there are any, one file of the other
+    // stick at that place is taken only when spelled alike (`alike`).
+    // Pointers into a list that outlives the call.
+    std::function<std::vector<const Track *>(const Track &source)> siblings;
+    // Ends a CannotTell reason whose file the other stick may hold: what
+    // a person can do about it. Not used where the track's own file is
+    // not on the other stick.
+    std::string advice = defaultAdvice();
+
+    // "Add it to that playlist on the other stick by hand, ..."
+    static std::string defaultAdvice();
 };
 
 // The tracks of one stick each paired with the other stick's. Both lists
@@ -102,8 +114,9 @@ struct PlaceSpellings
 // the one, or the track is CannotTell. Two tracks of this stick at the
 // place of one file of the other: the one spelled like it
 // (`spellings.alike`) takes it, the others are CannotTell; with none or
-// several spelled like it, every one of them is. Places with one file on
-// each side never ask either.
+// several spelled like it, every one of them is. The same where only one
+// of those tracks is matched and `spellings.siblings` names the others.
+// Places with one file on each side never ask either.
 // Same needs exactly one candidate and a strong one. A track on the
 // other stick that two of this stick's tracks could be is Unsure for
 // every one of them it is not the same place for: which of two copies it
