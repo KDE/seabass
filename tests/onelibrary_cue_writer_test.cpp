@@ -1492,11 +1492,18 @@ int main()
     // Case (#444): keptRowFor() and keptRowForId() answer, before a save
     // writes anything, what removeTrackByPathReplacingWith() and
     // removeTrackByIdReplacingWithFile() would do with the kept copy's row.
-    // The other spellings differ in letter case, so the cases need a disk
-    // that tells letter case apart.
-    if (const fs::path probe = freshScratch(); (std::ofstream(probe / "case.txt") << "x", fs::exists(probe / "CASE.txt"))) {
-        std::cout << "SKIPPED on a disk that ignores letter case: case #444 (keptRowFor)\n";
-    } else {
+    // The other spellings differ in letter case. The setups with two
+    // spellings on disk need a disk that tells letter case apart and are
+    // skipped elsewhere; the rest, case b among them (no file on disk at
+    // all), run on every disk.
+    // The two halves cover each other: Linux runs these, and Mac and
+    // Windows run clean_up_then_delete_test's "a third spelling on disk",
+    // which needs a disk that ignores letter case. All three platforms run
+    // before a push; either half skipped on every platform would be a fault.
+    {
+        const fs::path probe = freshScratch();
+        std::ofstream(probe / "case.txt") << "x";
+        const bool ignoresCase = fs::exists(probe / "CASE.txt");
         using Kept = OneLibraryCueWriter::KeptRowInPlus;
         const auto name = [](Kept kept) {
             switch (kept) {
@@ -1525,25 +1532,26 @@ int main()
             std::string unlookable;
             Kept expected = Kept::Fine;
             bool removalThrows = false;
+            bool twoSpellingsOnDisk = false;
         };
         const std::vector<Setup> setups = {
             {"the removed copy is not listed", "", "/Contents/kept.mp3", {"copy.mp3", "kept.mp3"}, "", Kept::NoWork},
             {"the removed copy is listed only as another file's row", "/Contents/Copy.mp3", "/Contents/kept.mp3",
-             {"copy.mp3", "Copy.mp3", "kept.mp3"}, "", Kept::NoWork},
+             {"copy.mp3", "Copy.mp3", "kept.mp3"}, "", Kept::NoWork, false, true},
             {"the kept copy's row names its file", "/Contents/copy.mp3", "/Contents/kept.mp3",
              {"copy.mp3", "kept.mp3"}, "", Kept::Fine},
             {"the kept copy has no row", "/Contents/copy.mp3", "", {"copy.mp3", "kept.mp3"}, "", Kept::NotListed,
              true},
             {"the kept copy's row names another file", "/Contents/copy.mp3", "/Contents/Kept.mp3",
-             {"copy.mp3", "kept.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+             {"copy.mp3", "kept.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true, true},
             {"the kept copy's row names nothing, its file is there", "/Contents/copy.mp3", "/Contents/Kept.mp3",
-             {"copy.mp3", "kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+             {"copy.mp3", "kept.mp3"}, "", Kept::RowOfAnotherFile, true, true},
             {"the kept copy's row names a file, the kept file is gone", "/Contents/copy.mp3", "/Contents/Kept.mp3",
-             {"copy.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true},
+             {"copy.mp3", "Kept.mp3"}, "", Kept::RowOfAnotherFile, true, true},
             {"the kept copy's row cannot be looked at", "/Contents/copy.mp3", "/Contents/Kept.mp3",
-             {"copy.mp3", "kept.mp3"}, "Kept.mp3", Kept::CannotTell, true},
+             {"copy.mp3", "kept.mp3"}, "Kept.mp3", Kept::CannotTell, true, true},
             {"the kept file cannot be looked at", "/Contents/copy.mp3", "/Contents/Kept.mp3", {"copy.mp3", "Kept.mp3"},
-             "kept.mp3", Kept::CannotTell, true},
+             "kept.mp3", Kept::CannotTell, true, true},
             {"every file is gone and the kept row is the kept path spelled otherwise", "/Contents/copy.mp3",
              "/Contents/Kept.mp3", {}, "", Kept::Fine},
             {"the kept file is gone, the removed one is not, the row spelled otherwise", "/Contents/copy.mp3",
@@ -1551,6 +1559,10 @@ int main()
         };
         int failures = 0;
         for (const Setup &setup : setups) {
+            if (setup.twoSpellingsOnDisk && ignoresCase) {
+                std::cout << "SKIPPED on a disk that ignores letter case: case #444 (" << setup.what << ")\n";
+                continue;
+            }
             for (const bool byId : {false, true}) {
                 if (byId && setup.removedRow != "/Contents/copy.mp3") {
                     continue;  // by id the row is the one chosen, whatever its path

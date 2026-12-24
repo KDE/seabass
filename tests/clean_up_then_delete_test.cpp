@@ -577,6 +577,11 @@ void thirdSpellingOffered(const fs::path &scratch)
     const seabass::domain::Track original = stickWithOneTrack(stick);
     const fs::path folder = stick / "Contents" / "spellings";
     plantKeptAndCopy(stick, original, {"Kept.mp3", "kept.mp3", "KEPT.mp3"});
+    // The two halves cover each other: Mac and Windows run this one, and
+    // Linux runs onelibrary_cue_writer_test's case #444 setups with two
+    // spellings on disk, which need a disk that tells letter case apart. All
+    // three platforms run before a push; either half skipped on every
+    // platform would be a fault.
     if (!fs::exists(folder / "kept.mp3")) {
         if (!fs::exists(folder / "KEPT.mp3")) {
             fail(what + ": the planted file is not there");
