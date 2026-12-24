@@ -456,11 +456,12 @@ struct KeptSpelling
     std::string onDisk;
 };
 
-void plantKeptAndCopy(const fs::path &stick, const seabass::domain::Track &original, const KeptSpelling &kept)
+void plantKeptAndCopy(const fs::path &stick, const seabass::domain::Track &original, const KeptSpelling &kept,
+                      const std::string &folderName = "spellings", const std::string &title = "Spelled track")
 {
     namespace infra = seabass::infrastructure;
     const fs::path pioneer = stick / "PIONEER";
-    const fs::path folder = stick / "Contents" / "spellings";
+    const fs::path folder = stick / "Contents" / folderName;
     const fs::path copy = folder / "other copy.mp3";
     fs::create_directories(folder);
     plant(copy, 3000000);
@@ -469,15 +470,15 @@ void plantKeptAndCopy(const fs::path &stick, const seabass::domain::Track &origi
     }
     infra::rekordbox::PdbRowWriter pdb(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
     infra::rekordbox::PdbRowWriter::NewTrack row;
-    row.title = "Spelled track";
+    row.title = title;
     row.artist = original.artist;
     row.durationSeconds = static_cast<int>(original.durationSeconds);
     row.date = "2026-12-24";
-    row.pathOnStick = "/Contents/spellings/" + kept.deviceLibrary;
+    row.pathOnStick = "/Contents/" + folderName + "/" + kept.deviceLibrary;
     row.fileSizeBytes = 4000000;
     row.bitrate = 320;
     pdb.addTrack(row);
-    row.pathOnStick = "/Contents/spellings/other copy.mp3";
+    row.pathOnStick = "/Contents/" + folderName + "/other copy.mp3";
     row.fileSizeBytes = 3000000;
     row.bitrate = 128;
     pdb.addTrack(row);
@@ -1027,13 +1028,14 @@ void unreadLibraryMayHideCopies(const fs::path &scratch, const std::string &form
     std::cout << what << " names the library and says copies may be missing OK\n";
 }
 
-void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original)
+void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original,
+                   const std::string &folderName = "spellings", const std::string &title = "Spelled track")
 {
     namespace infra = seabass::infrastructure;
     infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(stick / "PIONEER"));
     infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
-    plus.filePath = pathToUtf8(stick / "Contents" / "spellings" / "other copy.mp3");
-    plus.title = "Spelled track";
+    plus.filePath = pathToUtf8(stick / "Contents" / folderName / "other copy.mp3");
+    plus.title = title;
     plus.artist = original.artist;
     plus.lengthSeconds = static_cast<int>(original.durationSeconds);
     plus.fileSizeBytes = 3000000;
@@ -1041,9 +1043,12 @@ void addCopyToPlus(const fs::path &stick, const seabass::domain::Track &original
     oneLibrary.addTrack(plus);
 }
 
-// #439: Device Library Plus lists the other copy, and the kept one only by a
-// spelling that opens nothing. Picked by hand, the save must not send the
-// playlists to that row.
+// #439: Device Library Plus lists the other copy, and of the kept one only a
+// row whose file is gone. Picked by hand, the save must not send the
+// playlists to that row. The dead row names another file name, not another
+// letter case of the kept one, so this runs on every disk (#444); the
+// spellings that only a case-sensitive disk keeps apart are
+// onelibrary_cue_writer_test's case #444.
 void deadKeptRowInPlusRefused(const fs::path &scratch)
 {
     namespace infra = seabass::infrastructure;
@@ -1051,10 +1056,9 @@ void deadKeptRowInPlusRefused(const fs::path &scratch)
     const fs::path stick = fs::canonical(scratch) / "STICK-dead-kept";
     const seabass::domain::Track original = stickWithOneTrack(stick);
     const fs::path folder = stick / "Contents" / "spellings";
-    plantKeptAndCopy(stick, original, {"kept.mp3", "Kept.mp3", "kept.mp3"});
-    if (fs::exists(folder / "Kept.mp3")) {
-        std::cout << "SKIPPED on a disk that ignores letter case: " << what << std::endl;
-        return;
+    plantKeptAndCopy(stick, original, {"kept.mp3", "kept gone.mp3", "kept.mp3"});
+    if (fs::exists(folder / "kept gone.mp3")) {
+        fail(what + ": the dead row's file is there");
     }
     addCopyToPlus(stick, original);
     const fs::path pioneer = stick / "PIONEER";
