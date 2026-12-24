@@ -75,6 +75,9 @@ class RekordboxExportSyncController : public StagedCueEditController
     Q_PROPERTY(QVariantMap sectionCounts READ sectionCounts NOTIFY listChanged)
     // Ticked rows per section name, for the section-wide checkboxes.
     Q_PROPERTY(QVariantMap sectionCheckedCounts READ sectionCheckedCounts NOTIFY listChanged)
+    // Unticked rows per section name that a section-wide checkbox leaves
+    // out (RekordboxExportSyncListModel::sectionLeftOutCounts).
+    Q_PROPERTY(QVariantMap sectionLeftOutCounts READ sectionLeftOutCounts NOTIFY listChanged)
     // Rows per category for the overview bar
     // (RekordboxExportSyncListModel::categoryCounts).
     Q_PROPERTY(QVariantMap categoryCounts READ categoryCounts NOTIFY listChanged)
@@ -132,6 +135,7 @@ public:
     bool analyzed() const { return m_analysis != nullptr; }
     QVariantMap sectionCounts() const { return m_model.sectionCounts(); }
     QVariantMap sectionCheckedCounts() const { return m_model.sectionCheckedCounts(); }
+    QVariantMap sectionLeftOutCounts() const { return m_model.sectionLeftOutCounts(); }
     QVariantMap categoryCounts() const { return m_model.categoryCounts(); }
     QVariantMap summaryCounts() const { return m_model.summaryCounts(); }
     QVariantMap legendTexts() const { return RekordboxExportSyncListModel::legendTexts(m_model.summaryCounts()); }

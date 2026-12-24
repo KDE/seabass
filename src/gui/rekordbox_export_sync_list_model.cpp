@@ -552,6 +552,8 @@ QVariant RekordboxExportSyncListModel::data(const QModelIndex &index, int role) 
         return cueSidesOf(row);
     case PlayTrackRole:
         return row.playTrack;
+    case ChangedSinceChosenRole:
+        return row.changedSinceChosen;
     default:
         return {};
     }
@@ -584,6 +586,7 @@ QHash<int, QByteArray> RekordboxExportSyncListModel::roleNames() const
         {ArtworkPathRole, "artworkPath"},
         {FallbackArtworkPathRole, "fallbackArtworkPath"},
         {CueSidesRole, "cueSides"},
+        {ChangedSinceChosenRole, "changedSinceChosen"},
     };
 }
 
@@ -874,6 +877,9 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
     m_bulk = true;
     const std::set<std::string> open = openConflictKeys();
     setKeysIncluded({open.begin(), open.end()}, false);
+    // And the rows a save left alone, now with what the stick holds, which
+    // nobody has chosen yet (#425).
+    applyChangedMarks();
     m_bulk = false;
     endResetModel();
     emit countsChanged();
@@ -979,7 +985,119 @@ bool RekordboxExportSyncListModel::setIncluded(int rowIndex, bool included)
     if (!writable(start.section)) {
         return false;
     }
-    return setKeysIncluded({start.header.key}, included);
+    const bool changed = setKeysIncluded({start.header.key}, included);
+    if (included && !m_changed.isEmpty()) {
+        // Taken again, with what the tick brought along.
+        bool forgot = false;
+        for (const auto &row : m_rows) {
+            if (row.changedSinceChosen && row.included) {
+                forgot = m_changed.forget(markKeysOf(row)) || forgot;
+            }
+        }
+        if (forgot) {
+            applyChangedMarks();
+        }
+    }
+    return changed;
+}
+
+QStringList RekordboxExportSyncListModel::markKeysOf(const Row &row)
+{
+    QStringList keys{q(row.header.key)};
+    const auto cuesOf = [&keys](const EngineUpdateEdit &edit) {
+        if (const auto *cues = std::get_if<CueEdit>(&edit)) {
+            keys << QStringLiteral("cues-of|") + q(cues->pathKey);
+        } else if (const auto *move = std::get_if<domain::CueGridMoveEdit>(&edit)) {
+            keys << QStringLiteral("cues-of|") + q(move->pathKey);
+        }
+    };
+    if (row.edit) {
+        cuesOf(*row.edit);
+    }
+    for (const auto *conflict : conflictsOf(row)) {
+        keys << q(conflict->header.key);
+        for (const auto &edit : conflict->rekordboxChoice) {
+            cuesOf(edit);
+        }
+        for (const auto &edit : conflict->engineChoice) {
+            cuesOf(edit);
+        }
+    }
+    return keys;
+}
+
+QStringList RekordboxExportSyncListModel::markKeysAt(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(m_rows.size())) {
+        return {};
+    }
+    return markKeysOf(m_rows[static_cast<std::size_t>(index)]);
+}
+
+bool RekordboxExportSyncListModel::changedSinceChosen(int index) const
+{
+    return index >= 0 && index < static_cast<int>(m_rows.size())
+        && m_rows[static_cast<std::size_t>(index)].changedSinceChosen;
+}
+
+void RekordboxExportSyncListModel::applyChangedMarks()
+{
+    bool moved = false;
+    std::vector<std::string> keys;
+    for (auto &row : m_rows) {
+        const bool written = writable(row.section);
+        const bool marked = !m_changed.isEmpty() && !row.staged && (written || row.section == Section::Conflicts)
+            && m_changed.hasAny(markKeysOf(row));
+        moved = moved || marked != row.changedSinceChosen;
+        row.changedSinceChosen = marked;
+        if (marked && written) {
+            keys.push_back(row.header.key);
+        }
+    }
+    if (!keys.empty()) {
+        setKeysIncluded(keys, false, false);
+        // One already held back for a conflict is the mark's all the same.
+        for (auto &row : m_rows) {
+            row.untickedByMark = row.untickedByMark || (row.changedSinceChosen && !row.included);
+        }
+    }
+    if (m_bulk || !moved || m_rows.empty()) {
+        return;
+    }
+    emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ChangedSinceChosenRole});
+    emit countsChanged();
+}
+
+std::set<std::string> RekordboxExportSyncListModel::keysBringingMarked() const
+{
+    std::set<std::string> keys;
+    for (const auto &row : m_rows) {
+        if (row.changedSinceChosen) {
+            keys.insert(row.header.key);
+        }
+    }
+    const auto included = [this](const std::string &key) {
+        return std::any_of(m_rows.begin(), m_rows.end(), [&key](const Row &row) {
+            return writable(row.section) && row.included && row.header.key == key;
+        });
+    };
+    for (bool grew = !keys.empty(); grew;) {
+        grew = false;
+        for (const auto &row : m_rows) {
+            if (!writable(row.section) || keys.count(row.header.key)) {
+                continue;
+            }
+            const auto &all = row.header.dependsOn;
+            const auto &one = row.header.dependsOnOneOf;
+            // As setKeysIncluded() follows them.
+            if (std::any_of(all.begin(), all.end(), [&keys](const std::string &key) { return keys.count(key) != 0; })
+                || (!one.empty() && keys.count(one.front()) && std::none_of(one.begin(), one.end(), included))) {
+                keys.insert(row.header.key);
+                grew = true;
+            }
+        }
+    }
+    return keys;
 }
 
 std::set<std::string> RekordboxExportSyncListModel::openConflictKeys() const
@@ -1000,7 +1118,7 @@ std::set<std::string> RekordboxExportSyncListModel::openConflictKeys() const
     return keys;
 }
 
-bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys, bool included)
+bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand)
 {
     if (included) {
         // What the tick would bring, by dependsOn: nothing of it while it
@@ -1053,7 +1171,8 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
                 // One item: every row of the key goes with it.
                 if (row.included != included) {
                     row.included = included;
-                    row.touched = true;
+                    row.touched = row.touched || byHand;
+                    row.untickedByMark = !byHand && !included;
                     changed = true;
                 }
                 if (included) {
@@ -1199,10 +1318,13 @@ void RekordboxExportSyncListModel::setSectionIncluded(Section section, bool incl
         return;
     }
     // By uid: a tick never moves a row, but going by identity costs
-    // nothing and survives one that does.
+    // nothing and survives one that does. A row changed on the stick since
+    // it was chosen is looked at on its own (#425), and so is one that
+    // would bring it.
+    const std::set<std::string> leftOut = included ? keysBringingMarked() : std::set<std::string>{};
     std::vector<int> uids;
     for (const auto &row : m_rows) {
-        if (row.section == section) {
+        if (row.section == section && !leftOut.count(row.header.key)) {
             uids.push_back(row.uid);
         }
     }
@@ -1303,6 +1425,10 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
         return false;  // a refusal: its reason says what to do instead
     }
     const int conflictUid = at.uid;
+    // Answered again: chosen, on what the stick holds now.
+    if (at.changedSinceChosen && m_changed.forget(markKeysOf(at))) {
+        applyChangedMarks();
+    }
     std::vector<std::string> keys;
     for (const auto &conflict : conflicts) {
         keys.push_back(conflict.header.key);
@@ -1328,9 +1454,11 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
     // earlier answer. One that writes nothing leaves them out.
     if (!added.empty()) {
         const std::set<int> &byHand = m_leftOutByHand[conflictUid];
+        const std::set<std::string> marked = keysBringingMarked();
         for (int uid : dependentsOfAnswer(conflictUid, keys)) {
             const int row = rowIndexOfUid(uid);
-            if (!byHand.count(uid) && row >= 0 && !m_rows[static_cast<std::size_t>(row)].included) {
+            if (!byHand.count(uid) && row >= 0 && !m_rows[static_cast<std::size_t>(row)].included
+                && !marked.count(m_rows[static_cast<std::size_t>(row)].header.key)) {
                 setIncluded(row, true);
             }
         }
@@ -1365,9 +1493,26 @@ bool RekordboxExportSyncListModel::clearResolution(int rowIndex)
 
 void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide)
 {
+    // Not one changed on the stick since it was answered, nor one whose
+    // answer would tick such a row (#425).
+    const std::set<std::string> leftOut = keysBringingMarked();
+    const auto bringsMarked = [&](const domain::EngineUpdateConflict *conflict) {
+        const auto needsMarked = [&](const domain::EngineUpdateItemHeader &header) {
+            return std::any_of(header.dependsOn.begin(), header.dependsOn.end(),
+                               [&](const std::string &key) { return leftOut.count(key) != 0; });
+        };
+        const auto &choice = rekordboxSide ? conflict->rekordboxChoice : conflict->engineChoice;
+        return needsMarked(conflict->header)
+            || std::any_of(choice.begin(), choice.end(),
+                           [&](const EngineUpdateEdit &edit) { return needsMarked(headerOf(edit)); });
+    };
     std::vector<int> uids;
     for (const auto &row : m_rows) {
-        if (row.section == Section::Conflicts) {
+        if (row.section != Section::Conflicts || row.changedSinceChosen) {
+            continue;
+        }
+        const auto conflicts = conflictsOf(row);
+        if (leftOut.empty() || std::none_of(conflicts.begin(), conflicts.end(), bringsMarked)) {
             uids.push_back(row.uid);
         }
     }
@@ -1768,6 +1913,24 @@ QVariantMap RekordboxExportSyncListModel::sectionCheckedCounts() const
     for (const auto &row : m_rows) {
         if (row.included) {
             ++n[static_cast<std::size_t>(row.section)];
+        }
+    }
+    for (std::size_t i = 0; i < SectionNames.size(); ++i) {
+        counts.insert(QString::fromLatin1(SectionNames[i]), n[i]);
+    }
+    return counts;
+}
+
+QVariantMap RekordboxExportSyncListModel::sectionLeftOutCounts() const
+{
+    QVariantMap counts;
+    std::array<int, SectionNames.size()> n{};
+    const std::set<std::string> leftOut = keysBringingMarked();
+    if (!leftOut.empty()) {
+        for (const auto &row : m_rows) {
+            if (writable(row.section) && !row.included && leftOut.count(row.header.key)) {
+                ++n[static_cast<std::size_t>(row.section)];
+            }
         }
     }
     for (std::size_t i = 0; i < SectionNames.size(); ++i) {

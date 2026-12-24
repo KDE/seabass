@@ -113,6 +113,11 @@ public:
         // the row is about (Engine's for a removal, rekordbox's for an
         // add); {} for a row without one.
         PlayTrackRole,
+        // A save left this row's change alone because the stick had
+        // changed since it was chosen (#425): not ticked, and neither its
+        // section's checkbox nor a side for all takes it, until it is
+        // ticked, or answered, on its own.
+        ChangedSinceChosenRole,
     };
 
     // The page's order: the questions first, then what a tick writes,
@@ -167,6 +172,11 @@ public:
         // Ticked or unticked since the rows were made: the person's own
         // choice, where `included` may still be the page's default (#448).
         bool touched = false;
+        // ChangedSinceChosenRole.
+        bool changedSinceChosen = false;
+        // Unticked by that mark, itself or with what it depends on, and
+        // not by the person since: never a "no" of theirs to record.
+        bool untickedByMark = false;
         QString resolvedSide;
         // Unique for the life of the model, never reused: what an answer's
         // rows name their conflict by while indexes move.
@@ -201,15 +211,18 @@ public:
     // With dependsOn as above. A conflict row is ticked by answering it;
     // unticking it takes the answer back. Engine's own and the refused
     // adds cannot be ticked. False when nothing changed.
+    // Ticking a row marked as changed since it was chosen takes it again,
+    // and its mark goes; so does the mark of what the tick brings along.
     bool setIncluded(int row, bool included);
+    // Ticking leaves out the marked rows, and those that would bring one.
     void setSectionIncluded(Section section, bool included);
     // False for a row that is not a conflict, or a side nothing can be
     // written for while the other side can (a refusal: both empty).
     bool resolveConflict(int row, bool rekordboxSide);
     bool clearResolution(int row);
     // Every conflict row, answered ones included, answered the one way (a
-    // refusal, which nothing answers, stays as it is), or every answer
-    // taken back. One model reset, not a row change per answer.
+    // refusal, which nothing answers, and one marked as changed since it
+    // was chosen stay as they are), or every answer taken back. One model reset, not a row change per answer.
     void resolveAllConflicts(bool rekordboxSide);
     void clearAllResolutions();
 
@@ -232,6 +245,9 @@ public:
     // Ticked rows per section name, every section present: what a
     // section-wide checkbox shows (ticked when every row is).
     QVariantMap sectionCheckedCounts() const;
+    // Unticked rows per section name that ticking the section leaves out,
+    // every section present: the marked ones and those that need one.
+    QVariantMap sectionLeftOutCounts() const;
     // What the proposal holds, for the page's overview bar, rows per
     // category, every category present: "newTracks" (tracks to add),
     // "newPlaylists" (playlist and folder creates), "changed" (membership
@@ -275,6 +291,13 @@ public:
     void setStaged(int index, bool staged, const QString &description) override;
     void removePlanAt(int index) override;
     void clearStaged() override;
+    // The item's key and, for cues, the track they are on: cues are listed
+    // by the first that differs, which is another once the stick changed.
+    QStringList markKeysAt(int index) const override;
+    bool changedSinceChosen(int index) const override;
+
+protected:
+    void applyChangedMarks() override;
 
 signals:
     void countsChanged();
@@ -300,7 +323,12 @@ private:
     // Ticks or unticks the rows of `keys` and, by dependsOn, what goes
     // with them (setIncluded's rule). Refuses a tick (false, nothing
     // changed) that would bring a row depending on an open conflict.
-    bool setKeysIncluded(std::vector<std::string> keys, bool included);
+    // `byHand` false: a mark unticks them, not the person.
+    bool setKeysIncluded(std::vector<std::string> keys, bool included, bool byHand = true);
+    static QStringList markKeysOf(const Row &row);
+    // The keys no "all" button may tick: the marked rows' and, by
+    // dependsOn, those of the rows a tick of which would bring one.
+    std::set<std::string> keysBringingMarked() const;
     // The rows held back for an answer to the conflict row `conflictUid`
     // (its `keys`): writable, ticked by default, depending on one of them,
     // not the answer's own (#128).

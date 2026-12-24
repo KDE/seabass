@@ -1174,7 +1174,9 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                     }
                     continue;
                 }
-                const bool openWithoutRecord = !analysis.baseline && !refusal;
+                // One a save left alone because the stick had changed is
+                // asked again: nobody left it open (#425).
+                const bool openWithoutRecord = !analysis.baseline && !refusal && !row.changedSinceChosen;
                 // Held only while the conflict is open: answered, they go
                 // with the answer (EngineUpdateConflict::heldWhileOpen).
                 if (!emptyAnswer && !answeredByARow.count(row.uid)) {
@@ -1209,6 +1211,9 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
         }
         if (!row.header.checkedByDefault && !row.touched) {
             continue;  // offered unticked and never touched: offered, not declined (#448)
+        }
+        if (row.untickedByMark) {
+            continue;  // changed on the stick since it was chosen: no "no" of the person's (#425)
         }
         declined[row.header.key] = row.header.rekordboxState;
         for (const auto &item : row.header.cueItems) {
