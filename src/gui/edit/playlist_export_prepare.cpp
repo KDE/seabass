@@ -410,15 +410,7 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
             source.engineTrackId = -1;
         }
     }
-    // Engine's row keeps loops too; its cues are read on rekordbox's
-    // timeline.
-    if (engine != nullptr && !engine->cues.empty()) {
-        source.cues = engine->cues;
-    } else if (rekordbox != nullptr && !rekordbox->cues.empty()) {
-        source.cues = rekordbox->cues;
-    } else if (oneLibrary != nullptr) {
-        source.cues = oneLibrary->cues;
-    }
+    source.cues = playlist_export_rules::cuesToTake(track);
     source.title = track.title;
     source.artist = track.artist;
     source.album = track.album;
@@ -496,6 +488,22 @@ std::string verdictWords(const domain::ImportPlanEntry &entry)
 
 namespace playlist_export_rules
 {
+
+std::vector<domain::CuePoint> cuesToTake(const domain::Track &track)
+{
+    std::vector<domain::CuePoint> guessed;
+    for (const char *format : {"engine", "rekordbox", "onelibrary"}) {
+        const domain::CatalogRowRef *row = rowIn(track, format);
+        if (row == nullptr || row->cues.empty()) {
+            continue;
+        }
+        if (!domain::anyCueAtAGuess(row->cues)) {
+            return row->cues;
+        }
+        guessed = row->cues;
+    }
+    return guessed;
+}
 
 Difference differenceOf(const domain::Track &a, const domain::Track &b)
 {
@@ -1370,8 +1378,13 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         cancel.throwIfCancelled();
-        if (const std::string refusal = analysisRefusal(stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine),
-                                                        "/" + place, entry.offered.file.fileSizeBytes);
+        const StickTrackSource from = stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine);
+        if (formats.count("engine") > 0 && domain::anyCueAtAGuess(from.cues)) {
+            notCopied[file] =
+                std::string(CuesWithoutAPlace) + ". Check that the file plays, then export the playlist again";
+            continue;
+        }
+        if (const std::string refusal = analysisRefusal(from, "/" + place, entry.offered.file.fileSizeBytes);
             !refusal.empty()) {
             notCopied[file] = refusal;
             continue;

@@ -432,6 +432,12 @@ domain::ImportedTrack withShorterComment(domain::ImportedTrack track, size_t cha
 // look for another file.
 bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath);
 
+// Why a track of another stick is left out whose only cues were read at a
+// guessed sample rate (domain::anyCueAtAGuess(), #433).
+inline constexpr const char *CuesWithoutAPlace =
+    "only Engine DJ has cue points for it, and the sample rate of its file could not be read, so where they belong is "
+    "not known";
+
 class ImportTrackChange : public PendingChange
 {
 public:

@@ -101,8 +101,7 @@ std::vector<CuePoint> withCuesKept(std::vector<CuePoint> cues, std::vector<CuePo
         }
         used[i] = true;
         if (!everyCueIn({cues[i]}, settled, 0.5)) {
-            cues[i].positionMs = cue.positionMs;
-            cues[i].loopEndMs = cue.loopEndMs;
+            cues[i].takePlaceOf(cue);
         }
     }
     for (const CuePoint &cue : left) {

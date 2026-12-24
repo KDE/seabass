@@ -816,7 +816,7 @@ void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineRe
 void requirePlacedCues(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
                        const std::vector<domain::CuePoint> &cues)
 {
-    if (std::none_of(cues.begin(), cues.end(), [](const domain::CuePoint &cue) { return cue.guessedRateOf.has_value(); })) {
+    if (!domain::anyCueAtAGuess(cues)) {
         return;
     }
     const auto rates = saveLeadInsOf(ctx, catalogPath).rates;

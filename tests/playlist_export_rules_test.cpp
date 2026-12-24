@@ -413,6 +413,38 @@ void theTemposThatDiffer()
     std::cout << "a question about a tempo shows the two that differ OK\n";
 }
 
+void cuesOfTheLibraryThatPlacesThem()
+{
+    const auto cue = [](double ms, bool guessed = false) {
+        seabass::domain::CuePoint at;
+        at.kind = seabass::domain::CuePoint::Kind::Hot;
+        at.hotCueNumber = 1;
+        at.positionMs = ms;
+        if (guessed) {
+            at.guessedRateOf = "file";
+        }
+        return at;
+    };
+    const auto takes = [](const std::vector<seabass::domain::CatalogRowRef> &rows) {
+        seabass::domain::Track track;
+        track.catalogRows = rows;
+        const auto cues = cuesToTake(track);
+        return cues.empty() ? 0.0 : cues.front().positionMs;
+    };
+    const auto row = [](const char *format, const std::vector<seabass::domain::CuePoint> &cues) {
+        return seabass::domain::CatalogRowRef{format, "1", cues};
+    };
+    require(takes({row("rekordbox", {cue(2)}), row("engine", {cue(1)})}) == 1.0, "Engine's cues come first");
+    require(takes({row("rekordbox", {cue(2)}), row("engine", {})}) == 2.0, "rekordbox's where Engine has none");
+    require(takes({row("onelibrary", {cue(3)}), row("rekordbox", {})}) == 3.0, "OneLibrary's where rekordbox has none");
+    require(takes({row("rekordbox", {cue(2)}), row("engine", {cue(0), cue(1, true)})}) == 2.0,
+            "rekordbox's where one of Engine's is placed at a guess");
+    require(takes({row("onelibrary", {cue(3)}), row("engine", {cue(1, true)})}) == 3.0, "or OneLibrary's");
+    require(takes({row("rekordbox", {}), row("engine", {cue(1, true)})}) == 1.0,
+            "Engine's all the same where no library has another: the track is then left out");
+    std::cout << "the cues taken are of a library that knows where they are OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -431,5 +463,6 @@ int main()
     librariesAsThePageNamesThem();
     semicolonsOffered();
     theTemposThatDiffer();
+    cuesOfTheLibraryThatPlacesThem();
     return 0;
 }

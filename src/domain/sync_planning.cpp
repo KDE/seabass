@@ -153,10 +153,7 @@ void takeWinnersPlace(std::vector<CuePoint> &written, const std::vector<CuePoint
         if (held[pair.have] == Held::InWrite && !pair.otherKind) {
             erase[pair.cue] = true;
         } else {
-            cue.positionMs = have.positionMs;
-            if (cue.isLoop) {
-                cue.loopEndMs = have.loopEndMs;
-            }
+            cue.takePlaceOf(have);
         }
         held[pair.have] = Held::Matched;
     }
@@ -895,7 +892,7 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
                 for (CuePoint &cue : *list) {
                     if (cue.isLoop && cue.positionMs == loop.memory.positionMs
                         && cue.loopEndMs == loop.memory.loopEndMs) {
-                        cue.loopEndMs = loop.pad.loopEndMs;
+                        cue.takeLoopEndOf(loop.pad);
                     }
                 }
             }
@@ -1128,8 +1125,7 @@ std::vector<CuePoint> keepExistingPlaces(std::vector<CuePoint> cues, const std::
     for (const Pair &pair : pairs) {
         if (!placed[pair.cue] && !used[pair.stored]) {
             placed[pair.cue] = used[pair.stored] = true;
-            cues[pair.cue].positionMs = existing[pair.stored].positionMs;
-            cues[pair.cue].loopEndMs = existing[pair.stored].loopEndMs;
+            cues[pair.cue].takePlaceOf(existing[pair.stored]);
         }
     }
     return cues;

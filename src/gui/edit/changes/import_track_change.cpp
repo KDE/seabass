@@ -1405,6 +1405,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
     }
 
+    // Only an Engine row takes them; rekordbox's come with its files.
+    if (moment && toEngine && domain::anyCueAtAGuess(stickSource->cues)) {
+        return leaveOut(QString::fromLatin1(CuesWithoutAPlace));
+    }
     // Read again, a long comment is cut as it is when staged.
     if (moment && track.comment.size() > 250 && !rowRefusal(track, m_libraries, sourceSize, stickAnlz.has_value()).empty()) {
         track = withShorterComment(std::move(track));

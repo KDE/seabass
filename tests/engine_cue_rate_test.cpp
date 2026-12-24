@@ -652,6 +652,43 @@ void restoreAfterTheFileCameBack()
     checkPad(lib, "Known", 2, 96000.0, "Restore Metadata");
 }
 
+// The backup's cue is within half a beat of the row's, read too late, and
+// takes its place.
+void restoreOfACueTheRowHas()
+{
+    const Library lib = makeLibrary("restore_same", {{"Late", File::NotAudio, {}, {{1, 120000.0}}},
+                                                     {"Right", File::NotAudio, {}, {{1, 110250.0}}},
+                                                     {"Known", File::At48k, {}, {{1, 120000.0}}}});
+    const auto late = stored(lib, "Late");
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    for (const std::string title : {"Late", "Right", "Known"}) {
+        domain::MetadataRestoreProposal proposal;
+        proposal.stickTrack = asRead(lib, title);
+        proposal.stickTrack.bpm = 120.0;
+        proposal.stickTrack.catalogRows = {
+            domain::CatalogRowRef{"engine", proposal.stickTrack.sourceId, proposal.stickTrack.cues}};
+        proposal.cues = {hot(1, 2500.0), hot(2, 60000.0)};
+        proposal.cuesToleranceMs = 250.0;
+        proposal.cuesOffered = true;
+        const auto written = proposal.cuesFor("engine", lib.id(title));
+        check(std::any_of(written.begin(), written.end(), [&](const CuePoint &cue) {
+                  return cue.hotCueNumber == 1 && std::fabs(cue.positionMs - proposal.stickTrack.cues.at(0).positionMs) < 0.01;
+              }), title + ": the cue stays where the row has it, or this case proves nothing");
+        changes.push_back(std::make_shared<gui::RestoreMetadataChange>(
+            QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), proposal));
+    }
+    fileComesBack(lib, "Late");
+    testing::writeFileAtRate(lib.root / "Contents" / "Right.wav", 44100);
+    const auto result = save(lib, changes, "Restore Metadata of a cue the row has");
+    check(stored(lib, "Late") == late, "the row is not written with a place read at a guess");
+    check(notesSay(result, notAsRead("Late")), "named: " + notesOf(result));
+    check(result.leftAloneIds.size() == 1, "nothing else is left alone: " + notesOf(result));
+    checkPad(lib, "Right", 1, 110250.0, "a guess that was right: the cue that was there");
+    checkPad(lib, "Right", 2, 2646000.0, "a guess that was right: the backup's");
+    checkPad(lib, "Known", 1, 120000.0, "a rate that was known: the cue that was there");
+    checkPad(lib, "Known", 2, 2880000.0, "a rate that was known: the backup's");
+}
+
 // Removing a cue places none: a row nobody knows the rate of loses its stray
 // and the rest stays at its samples, colours and all.
 void removeWithoutARate()
@@ -1116,6 +1153,7 @@ int main(int argc, char **argv)
         {"Add Cue on a scratch copy", addCuesOnAScratchCopy},
         {"Add Cue after a guess", addCueAfterTheFileCameBack},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
+        {"Restore Metadata of a cue the row has", restoreOfACueTheRowHas},
         {"a cue out without a rate", removeWithoutARate},
         {"real files", realFiles},
         {"Copy to duplicates", copyToDuplicates},

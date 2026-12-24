@@ -630,6 +630,11 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     // exists to protect.
     bool wroteIntoWriteRoot = false;
     if (m_proposal.cuesOffered) {
+        if (m_format == "engine") {
+            // The backup's cues were matched with the row's as the scan read
+            // them, and stay at the row's places where they are the same.
+            requirePlacedCues(ctx, m_path.toStdString(), track, m_proposal.cuesNowOn("engine", sourceId));
+        }
         const infrastructure::onelibrary::NamesForNewCues names(writer.oneLibrary);
         auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(writer.writer.get());
         // A stored copy taken from Engine goes back where Engine had it:

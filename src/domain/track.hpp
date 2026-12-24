@@ -51,11 +51,41 @@ struct CuePoint
     // Read from an Engine row that holds no sample rate, while its file gave
     // none either: placed at the reader's 44.1 kHz guess (#433). The file
     // that decides whether that was right, empty when no file can. Goes along
-    // wherever the cue is copied or merged, is part of no comparison, and
-    // refuses the write unless the file turns out to have that rate
-    // (refuseCuesReadAtAGuess()).
+    // wherever the cue is copied or merged, or gives another its place
+    // (takePlaceOf()), is part of no comparison, and refuses the write
+    // unless the file turns out to have that rate (refuseCuesReadAtAGuess()).
     std::optional<std::string> guessedRateOf;
+
+    // This cue at the place `other` has in another list: the only way to do
+    // that. A position taken without its mark is a guess nobody can tell
+    // from a place that was read (#433). A mark of its own stays: which cues
+    // are the same was decided with that guess.
+    void takePlaceOf(const CuePoint &other)
+    {
+        positionMs = other.positionMs;
+        takeLoopEndOf(other);
+    }
+    void takeLoopEndOf(const CuePoint &other)
+    {
+        if (isLoop) {
+            loopEndMs = other.loopEndMs;
+        }
+        if (other.guessedRateOf) {
+            guessedRateOf = other.guessedRateOf;
+        }
+    }
 };
+
+// Whether any of them was placed at a guessed rate (guessedRateOf).
+inline bool anyCueAtAGuess(const std::vector<CuePoint> &cues)
+{
+    for (const CuePoint &cue : cues) {
+        if (cue.guessedRateOf) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // A cue comment as Seabass keeps it: without trailing NUL characters.
 // rekordbox stores its comments with one (its automatic hot cues say

@@ -386,8 +386,7 @@ std::optional<std::vector<CuePoint>> cuesMovedToPlacesOf(const std::vector<CuePo
         }
     }
     for (size_t i = 0; i < moved.size(); ++i) {
-        moved[i].positionMs = places[i].positionMs;
-        moved[i].loopEndMs = places[i].loopEndMs;
+        moved[i].takePlaceOf(places[i]);
     }
     return moved;
 }

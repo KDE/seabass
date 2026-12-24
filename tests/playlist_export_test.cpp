@@ -93,6 +93,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -101,6 +102,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "analysis_place_fixture.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
@@ -2488,6 +2490,64 @@ int main(int argc, char **argv)
             }
         }
     }
+    // 32. Two tracks A's Engine library has too, in rows without a sample
+    //     rate, beside files that tell none (#433): one with cues in
+    //     rekordbox as well, which go along, and one with none there, which
+    //     is left out and says why. The others are exported.
+    {
+        bareAgain();
+        const std::string onlyEngine = inOrder[2];
+        const domain::Track cued = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
+        const domain::Track uncued = *byPlace(readBack(a).rekordbox, a.root).at(key(onlyEngine)).front();
+        require(!cued.cues.empty(), "32: rekordbox has cues of the first");
+        infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(a.pioneer)).writeHotCues(uncued.sourceId, {});
+        for (const domain::Track &track : {cued, uncued}) {
+            infrastructure::engine::NewEngineTrack row;
+            row.source.title = track.title;
+            row.source.artist = track.artist;
+            row.source.bpm = track.bpm;
+            row.source.durationSeconds = track.durationSeconds;
+            row.source.filePath = track.filePath;
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 5;
+            cue.positionMs = 33333.0;
+            row.source.cues = {cue};
+            row.sampleRateHz = 48000.0;
+            row.realEngineLibraryPath = a.engineUtf8();
+            infrastructure::engine::EngineTrackCover cover;
+            std::string error;
+            require(infrastructure::engine::createEngineTrack(a.engineUtf8(), row, &cover, &error) > 0,
+                    "32: a row in A's Engine library: " + error);
+            std::ofstream(pathFromUtf8(track.filePath), std::ios::binary | std::ios::trunc)
+                << "tells no sample rate: " << track.filePath;
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+        const Libraries onA = readBack(a);
+        require(byPlace(onA.rekordbox, a.root).at(key(onlyEngine)).front()->cues.empty()
+                    && byPlace(onA.oneLibrary, a.root).at(key(onlyEngine)).front()->cues.empty(),
+                "32: neither rekordbox library has cues of the other");
+        for (const std::string &place : {first, onlyEngine}) {
+            require(domain::anyCueAtAGuess(byPlace(onA.engine, a.root).at(key(place)).front()->cues),
+                    "32: Engine's row has a cue placed at a guess");
+        }
+        const PreparedPlaylistExport ready = staged();
+        expect(ready.leftOut == 1 && ready.toCopy == static_cast<int>(inOrder.size()) - 1,
+               "32: one is left out, the others are to copy (" + std::to_string(ready.leftOut) + " left out)");
+        for (const auto &row : ready.rows) {
+            const bool isOut = row.status == PlaylistExportRow::Status::LeftOut;
+            expect(isOut == (key(placeOf(row.sourceFile, a.root)) == key(onlyEngine)),
+                   "32: the one only Engine has cues for");
+            expect(!isOut || row.reason.find("the sample rate of its file could not be read") != std::string::npos,
+                   "32: with the reason: " + row.reason);
+        }
+        const auto done = saveOnB(ready);
+        expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "32: it saves: " + done.error.toStdString());
+        expectPlaylistOnB(playlist, without(onlyEngine), "32");
+        expectAsOnA(first, "32");
+        expect(!fs::exists(b.root / pathFromUtf8(onlyEngine)), "32: no file of the one left out");
+    }
+    std::cout << "case 32 (Engine's cues at a guessed sample rate: rekordbox's instead, else left out) done\n";
 
     if (failures > 0) {
         std::cerr << failures << " check(s) of cases 19 to 31 failed\n";

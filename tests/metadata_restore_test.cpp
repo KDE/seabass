@@ -12,6 +12,8 @@
 #include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/metadata_restore.hpp"
+#include "domain/sync_planning.hpp"
+#include "domain/track_matching.hpp"
 
 using seabass::domain::CuePoint;
 using seabass::domain::MetadataRestoreProposal;
@@ -1403,6 +1405,37 @@ int main()
         assert(is(2, "#FF0000", "old") && "lost in a write of Seabass's own");
         assert(is(3, "#FF0000", "old") && "gone from the stick");
         std::cout << "case looks (a cue still there keeps its name and colour) OK\n";
+    }
+
+    // ---- case guess: a place taken from a list read at a guessed sample
+    // rate is a guess too, whichever rule took it (#433) ---
+    {
+        CuePoint guessed = hotCue(1, 1001.0);
+        guessed.guessedRateOf = "file";
+        const auto isGuess = [](const std::vector<CuePoint> &cues, double at) {
+            return cues.size() == 1 && cues[0].positionMs == at && cues[0].guessedRateOf == "file";
+        };
+        MetadataRestoreProposal proposal;
+        proposal.stickTrack = stickTrack("Guess");
+        proposal.stickTrack.catalogRows = {seabass::domain::CatalogRowRef{"engine", "42", {guessed}}};
+        proposal.cues = {hotCue(1, 1000.0)};
+        proposal.cuesToleranceMs = 250.0;
+        proposal.cuesOffered = true;
+        assert(isGuess(proposal.cuesFor("engine", "42"), 1001.0) && "the backup's cue at the row's place");
+        assert(isGuess(seabass::domain::keepExistingPlaces({hotCue(1, 1000.0)}, {guessed}), 1001.0));
+        const auto moved = seabass::domain::cuesMovedToPlacesOf({hotCue(1, 1000.0)}, {guessed}, 250.0, 0.0, 20.0);
+        assert(moved && isGuess(*moved, 1001.0));
+        assert(isGuess(seabass::domain::keepExistingPlaces({guessed}, {hotCue(1, 1000.0)}), 1000.0)
+               && "a guess stays one at a place that was read");
+        CuePoint loop = hotCue(2, 1000.0);
+        loop.isLoop = true;
+        loop.loopEndMs = 2000.0;
+        CuePoint longer = loop;
+        longer.loopEndMs = 3000.0;
+        longer.guessedRateOf = "file";
+        loop.takeLoopEndOf(longer);
+        assert(loop.loopEndMs == 3000.0 && loop.guessedRateOf == "file");
+        std::cout << "case guess (a place read at a guess keeps its mark) OK\n";
     }
 
     return 0;

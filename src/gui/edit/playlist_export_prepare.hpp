@@ -279,6 +279,12 @@ bool importAnyway(double knownSeconds, const std::string *unsureChoice);
 // Returns whether the question is still open.
 bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices);
 
+// The cues that go with a track: Engine's, as its row keeps loops too (they
+// are read on rekordbox's timeline), else rekordbox's, else OneLibrary's.
+// Not Engine's when they were placed at a guessed sample rate (#433), unless
+// no other library has any: the track then goes to no Engine library.
+std::vector<domain::CuePoint> cuesToTake(const domain::Track &track);
+
 // The libraries `formats` names ("rekordbox", "onelibrary", "engine"),
 // each as the page names it, joined by ", ".
 std::string librariesNamed(const std::vector<std::string> &formats);

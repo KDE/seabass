@@ -246,11 +246,7 @@ std::vector<CuePoint> CueOffsetFinding::cuesMoved(CueOffsetSide side, std::optio
         }
         const CueOffset &offset = cues[i];
         const CuePoint &from = onEngine ? rekordbox.cues[offset.rekordboxIndex] : engine.cues[offset.engineIndex];
-        CuePoint &cue = cuesOut[onEngine ? offset.engineIndex : offset.rekordboxIndex];
-        cue.positionMs = from.positionMs;
-        if (cue.isLoop) {
-            cue.loopEndMs = from.loopEndMs;
-        }
+        cuesOut[onEngine ? offset.engineIndex : offset.rekordboxIndex].takePlaceOf(from);
     }
     return cuesOut;
 }
