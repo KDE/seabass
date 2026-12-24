@@ -107,6 +107,7 @@ struct SpelledFile
 {
     std::size_t file = 0;
     bool unsure = false;
+    bool missing = false;  // opens nothing, and goes with a file that opens
 };
 
 // The key ignores letter case and the composed form of accents, so a
@@ -156,7 +157,7 @@ std::vector<SpelledFile> tellFilesApart(const std::vector<std::string> &spelling
     // Beside two files, which one it means is not known.
     for (const std::size_t i : opensNothing) {
         if (opening.size() == 1 && !unlooked) {
-            told[i] = {told[opening.front()].file, false};
+            told[i] = {told[opening.front()].file, false, true};
         } else if (opening.empty() && !unlooked) {
             told[i] = {files, false};
         } else {
@@ -270,10 +271,12 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged});
             files.back().spellingUnsure = spelled.unsure;
+            files.back().spellingMissing = spelled.missing;
             continue;
         }
         domain::Track &existing = files[group.at[spelled.file]];
         existing.spellingUnsure = existing.spellingUnsure || spelled.unsure;
+        existing.spellingMissing = existing.spellingMissing || spelled.missing;
         // Its own cues travel with it: Track::cues below becomes the
         // union, and a per-catalog write needs the difference between
         // the two.

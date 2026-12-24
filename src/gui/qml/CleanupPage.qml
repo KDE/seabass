@@ -1140,9 +1140,12 @@ Page {
             EmptyState {
                 visible: plansListView.count === 0 && !cleanupController.busy
                     && cleanupController.errorMessage.length === 0
-                tone: "good"
-                iconName: "checkmark"
-                text: "No duplicate tracks with a removable copy found."
+                // No tick while the note above names groups left out.
+                tone: cleanupController.groupsLeftOut > 0 ? "info" : "good"
+                iconName: cleanupController.groupsLeftOut > 0 ? "help-about" : "checkmark"
+                text: cleanupController.groupsLeftOut > 0
+                    ? "Duplicate tracks were found, but none of them can be offered. The note above says why."
+                    : "No duplicate tracks with a removable copy found."
             }
         }
     }

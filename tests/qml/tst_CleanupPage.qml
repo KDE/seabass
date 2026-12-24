@@ -766,6 +766,7 @@ TestCase {
             property string stickFreeBytes: "1 GB"
             property string stickTotalBytes: "58 GB"
             property string audioComparisonNote: ""
+            property int groupsLeftOut: 0
             property string errorMessage: ""
             property string statusMessage: ""
             property var playlistNames: []

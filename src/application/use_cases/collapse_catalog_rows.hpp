@@ -21,7 +21,8 @@ namespace seabass::application
 // Rows whose paths share a normalizedPathKey() but are spelled differently
 // are folded only while the stick does not say they are two files (#432):
 // folded, a removal of one took the other's rows. A spelling that opens
-// nothing goes with the only file there is under that key. Where it cannot
+// nothing goes with the only file there is under that key, which then has
+// Track::spellingMissing set. Where it cannot
 // be told (the folders cannot say, a path cannot be looked at, or a spelling
 // opens nothing beside two files), the rows stay apart and each of them has
 // Track::spellingUnsure set.

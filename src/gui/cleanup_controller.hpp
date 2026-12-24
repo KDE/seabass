@@ -298,6 +298,9 @@ struct CleanupTaskResult
     std::vector<domain::Track> unreadCues;
     // Of each group held back for it, the row whose path could not be read.
     std::vector<domain::Track> unreadPaths;
+    // Of each group held back for how its file name is spelled, the row that
+    // showed it (#434).
+    std::vector<domain::Track> spellingHeld;
     infrastructure::audio::AudioDecoding alignmentDecoding = infrastructure::audio::AudioDecoding::Available;
 };
 
@@ -374,6 +377,8 @@ class CleanupController : public QObject
     // either be overwritten by the next save or colour this as a
     // success it is not.
     Q_PROPERTY(QString audioComparisonNote READ audioComparisonNote NOTIFY plansChanged)
+    // Groups the scan found, did not offer, and says so in the note.
+    Q_PROPERTY(int groupsLeftOut READ groupsLeftOut NOTIFY plansChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     Q_PROPERTY(QString totalWastedBytesHuman READ totalWastedBytesHuman NOTIFY plansChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY plansChanged)
@@ -448,6 +453,7 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     QString statusMessage() const { return m_statusMessage; }
     QString audioComparisonNote() const { return m_audioComparisonNote; }
+    int groupsLeftOut() const { return m_groupsLeftOut; }
     bool canUndo() const;
     QString totalWastedBytesHuman() const;
     QStringList playlistNames() const { return m_playlistNames; }
@@ -666,6 +672,7 @@ private:
     QString m_errorMessage;
     QString m_statusMessage;
     QString m_audioComparisonNote;
+    int m_groupsLeftOut = 0;
     bool m_statusIsAboutStaging = false;
 
     // Last, so it is destroyed first: it cancels a scan and lets it go.

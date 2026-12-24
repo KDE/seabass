@@ -39,6 +39,7 @@
 #include "domain/duplicate_cue_consolidation.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/matching_policy.hpp"
+#include "domain/product_names.hpp"
 #include "domain/track_scope.hpp"
 #include "gui/cancellable_audio_probe.hpp"
 #include "application/use_cases/measure_duplicate_cue_shifts.hpp"
@@ -967,13 +968,17 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             }
             // Nor a group with a file that may be another of its members
             // under a different spelling: removing it could remove the
-            // one that is kept (#432).
-            const auto unsure = std::find_if(group.tracks.begin(), group.tracks.end(),
-                                             [](const domain::Track &t) { return t.spellingUnsure; });
-            if (unsure != group.tracks.end()) {
-                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(unsure->title) << "("
-                                  << QString::fromStdString(unsure->artist) << "): could not tell whether"
-                                  << QString::fromStdString(unsure->filePath) << "is a file of its own";
+            // one that is kept (#432). Nor one with a row that names a
+            // spelling which opens nothing: kept, its file would leave that
+            // row with the removed copies' playlists (#434).
+            const auto spelled = std::find_if(group.tracks.begin(), group.tracks.end(), [](const domain::Track &t) {
+                return t.spellingUnsure || t.spellingMissing;
+            });
+            if (spelled != group.tracks.end()) {
+                result.spellingHeld.push_back(*spelled);
+                qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(spelled->title) << "("
+                                  << QString::fromStdString(spelled->artist) << "): the libraries spell"
+                                  << QString::fromStdString(spelled->filePath) << "in different ways";
                 continue;
             }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
@@ -1156,6 +1161,34 @@ std::pair<qlonglong, qlonglong> stickSpace(const QString &libraryPath)
     }
     return {static_cast<qlonglong>(info.capacity), static_cast<qlonglong>(info.available)};
 }
+
+// What the page says about the groups held back for how a file name is
+// spelled (#432, #434). `held` is not empty.
+QString spellingHeldText(const std::vector<domain::Track> &held)
+{
+    const domain::Track &first = held.front();
+    QString name = QLatin1Char('"')
+        + QString::fromStdString(first.title.empty() ? first.filename : first.title) + QLatin1Char('"');
+    if (!first.artist.empty()) {
+        name += QStringLiteral(" by ") + QString::fromStdString(first.artist);
+    }
+    const bool one = held.size() == 1;
+    const QString which = one
+        ? QStringLiteral("The group of copies of %1 is not offered").arg(name)
+        : QStringLiteral("%1 groups of copies are not offered, the first of them %2").arg(held.size()).arg(name);
+    const QString remedy = one ? QStringLiteral("Remove that track and add it again")
+                               : QStringLiteral("Remove those tracks and add them again");
+    return which
+        + QStringLiteral(": the libraries on this stick spell a file name in different ways, and Seabass cannot tell "
+                         "that every spelling leads to the same file. ")
+        + remedy
+        + QStringLiteral(" in %1 and %2, then scan again.")
+              .arg(QString::fromUtf8(domain::product_names::kRekordbox.data(),
+                                     static_cast<int>(domain::product_names::kRekordbox.size())),
+                   QString::fromUtf8(domain::product_names::kEngineDjDesktop.data(),
+                                     static_cast<int>(domain::product_names::kEngineDjDesktop.size())));
+}
+
 }  // namespace
 
 qlonglong CleanupController::stickTotalBytes() const
@@ -1379,6 +1412,14 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
                                   : QStringLiteral(", so their groups of copies are not offered. "))
             + QString::fromStdString(application::unreadPathRemedy(unread)) + QStringLiteral(", then scan again.");
     }
+    if (!result.spellingHeld.empty()) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote += spellingHeldText(result.spellingHeld);
+    }
+    m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
+                                       + result.spellingHeld.size());
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still
     // listed (the change itself lives in the session).

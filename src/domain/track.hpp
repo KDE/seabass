@@ -238,6 +238,10 @@ struct Track
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.
     bool spellingUnsure = false;
+    // Set by collapseCatalogRows(): one of this file's rows spells a path that
+    // opens nothing. Kept in a clean-up, the file would hand that row the
+    // playlists of the copies removed.
+    bool spellingMissing = false;
     // The analysis file the row names for its cues (.EXT) is not there: no
     // cues to read, and none can be written.
     bool cueFileMissing = false;

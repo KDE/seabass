@@ -442,6 +442,137 @@ void unsureSpellingNotOffered(const fs::path &scratch)
     std::cout << "a group whose files cannot be told apart is not offered OK\n";
 }
 
+// A copy of one song in two files, "kept" the larger and so the one a clean-up
+// keeps. export.pdb names it `deviceLibrary` and lists the other file too;
+// Device Library Plus names it `deviceLibraryPlus` (no row if empty). On disk
+// it is `onDisk` (no file if empty).
+struct KeptSpelling
+{
+    std::string deviceLibrary;
+    std::string deviceLibraryPlus;
+    std::string onDisk;
+};
+
+void plantKeptAndCopy(const fs::path &stick, const seabass::domain::Track &original, const KeptSpelling &kept)
+{
+    namespace infra = seabass::infrastructure;
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path folder = stick / "Contents" / "spellings";
+    const fs::path copy = folder / "other copy.mp3";
+    fs::create_directories(folder);
+    plant(copy, 3000000);
+    if (!kept.onDisk.empty()) {
+        plant(folder / kept.onDisk, 4000000);
+    }
+    infra::rekordbox::PdbRowWriter pdb(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+    infra::rekordbox::PdbRowWriter::NewTrack row;
+    row.title = "Spelled track";
+    row.artist = original.artist;
+    row.durationSeconds = static_cast<int>(original.durationSeconds);
+    row.date = "2026-12-24";
+    row.pathOnStick = "/Contents/spellings/" + kept.deviceLibrary;
+    row.fileSizeBytes = 4000000;
+    pdb.addTrack(row);
+    row.pathOnStick = "/Contents/spellings/other copy.mp3";
+    row.fileSizeBytes = 3000000;
+    pdb.addTrack(row);
+    if (!pdb.commit()) {
+        fail("export.pdb was not written: " + pdb.commitRefusal());
+    }
+    if (!kept.deviceLibraryPlus.empty()) {
+        infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(pioneer));
+        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+        plus.filePath = pathToUtf8(folder / kept.deviceLibraryPlus);
+        plus.title = row.title;
+        plus.artist = row.artist;
+        plus.lengthSeconds = row.durationSeconds;
+        plus.fileSizeBytes = 4000000;
+        plus.date = "2026-12-24";
+        // The writer takes no row for a file that is not there.
+        const fs::path named = folder / kept.deviceLibraryPlus;
+        const bool dead = !fs::exists(named);
+        if (dead) {
+            plant(named, 4000000);
+        }
+        oneLibrary.addTrack(plus);
+        if (dead) {
+            fs::remove(named);
+        }
+    }
+}
+
+// From the scan on: the group is not offered, the page is told, and the other
+// copy keeps its row. Offered, it is saved first, so that the failure says
+// what a clean-up would have done.
+void expectHeld(const fs::path &stick, const std::string &what, const std::string &said)
+{
+    const fs::path pioneer = stick / "PIONEER";
+    const fs::path copy = stick / "Contents" / "spellings" / "other copy.mp3";
+    auto *registry = EditSessionRegistry::instance();
+    const QString libraryId = registry->libraryIdForPath(pathToQString(pioneer));
+    auto *session = registry->openSession(libraryId, QStringLiteral("STICK"), pathToQString(pioneer),
+                                          pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (!controller.errorMessage().isEmpty()) {
+        fail(what + ": the scan: " + controller.errorMessage().toStdString());
+    }
+    if (!controller.plansModel()->plans().empty()) {
+        controller.setAllIncluded(true);
+        controller.apply();
+        session->save();
+        waitForSave(saved);
+        waitIdle(controller);
+        fail(what + ": offered; after the save the other copy is named by \"" + catalogsNaming(stick, copy)
+             + "\"" + (listed(controller, stick).count("Contents/spellings/other copy.mp3") != 0
+                           ? " and its file is listed for deletion"
+                           : ""));
+    }
+    const std::string note = controller.audioComparisonNote().toStdString();
+    if (controller.groupsLeftOut() != 1 || note.find("\"Spelled track\"") == std::string::npos
+        || note.find(said) == std::string::npos) {
+        fail(what + ": the page is told " + std::to_string(controller.groupsLeftOut()) + " groups: " + note);
+    }
+    std::cout << what << " is not offered OK\n";
+}
+
+// #434: one library names the kept file by a spelling that opens nothing (on a
+// disk that tells spellings apart), so the two rows fold into one file.
+void deadRowNotOffered(const fs::path &scratch, bool deadInDeviceLibrary)
+{
+    const std::string what = deadInDeviceLibrary ? "a dead row in export.pdb beside the kept file"
+                                                 : "a dead row in Device Library Plus beside the kept file";
+    const fs::path stick = fs::canonical(scratch) / (deadInDeviceLibrary ? "STICK-dead-dl" : "STICK-dead-plus");
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    const fs::path folder = stick / "Contents" / "spellings";
+    plantKeptAndCopy(stick, original,
+                     {deadInDeviceLibrary ? "Kept.mp3" : "kept.mp3", deadInDeviceLibrary ? "kept.mp3" : "Kept.mp3",
+                      "kept.mp3"});
+    if (fs::exists(folder / "Kept.mp3")) {
+        std::cout << "SKIPPED on a disk that ignores letter case: " << what << std::endl;
+        return;
+    }
+    expectHeld(stick, what, "spell a file name in different ways");
+}
+
+// #434: both libraries' spellings open the one file, which the folder lists
+// under a third.
+void thirdSpellingNotOffered(const fs::path &scratch)
+{
+    const std::string what = "a third spelling on disk";
+    const fs::path stick = fs::canonical(scratch) / "STICK-third";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    const fs::path folder = stick / "Contents" / "spellings";
+    plantKeptAndCopy(stick, original, {"Kept.mp3", "kept.mp3", "KEPT.mp3"});
+    if (!fs::exists(folder / "kept.mp3")) {
+        std::cout << "SKIPPED on a disk that tells letter case apart: " << what << std::endl;
+        return;
+    }
+    expectHeld(stick, what, "spell a file name in different ways");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -709,5 +840,8 @@ int main(int argc, char **argv)
     otherSpellingStays(scratch, false);
     otherSpellingStays(scratch, true);
     unsureSpellingNotOffered(scratch);
+    deadRowNotOffered(scratch, true);
+    deadRowNotOffered(scratch, false);
+    thirdSpellingNotOffered(scratch);
     return EXIT_SUCCESS;
 }
