@@ -1528,12 +1528,20 @@ void OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int64_
     // leaves NULL too: of a cue that goes elsewhere they are not true.
     std::string places;
     {
+        // Without case, as SQLite has names: one of them is
+        // OutFileOffsetInBlock in rekordbox's own exports.
+        const auto lower = [](std::string text) {
+            for (char &c : text) {
+                c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+            }
+            return text;
+        };
         SqlCipherStatement columns(db, "PRAGMA table_info(cue)");
         while (columns.step()) {
             const std::string name = columns.columnText(1);
             for (const char *way : {"150FramePerSec", "MpegFrameNumber", "MpegAbs", "DecodingStartFramePosition",
                                     "FileOffsetInBlock", "NumberOfSampleInBlock"}) {
-                if (name == std::string("in") + way || name == std::string("out") + way) {
+                if (lower(name) == lower(std::string("in") + way) || lower(name) == lower(std::string("out") + way)) {
                     places += ", " + name + " = NULL";
                 }
             }
