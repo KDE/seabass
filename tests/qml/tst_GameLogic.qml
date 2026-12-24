@@ -859,7 +859,7 @@ TestCase {
         Logic.step(s, idle);
         verify(s.caveHinted);
         compare(hinted(), 1);
-        compare(s.popups[0].x, s.level.cave.x);
+        compare(s.popups.filter(q => q.text.indexOf("glints") >= 0)[0].x, s.level.cave.x);
         // Scrolling away and back says nothing more.
         s.popups = [];
         s.cam = 0;

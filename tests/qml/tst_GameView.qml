@@ -285,15 +285,27 @@ TestCase {
         }
     }
 
-    function test_secretWordGivesUnlimitedLives() {
+    function test_secretWordOpensTheCheatScreen() {
         const view = makeView(scratch + "-cheat");
         keyClick(Qt.Key_Return);
         compare(view.mode, "playing");
         compare(view.cheat, false);
         typeWord("sebas");
+        compare(view.mode, "cheats");
+        compare(view.cheat, false, "nothing is ticked yet");
+        // Escape closes it and the game goes on.
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "playing");
+    }
+
+    function test_unlimitedLivesCanBeTicked() {
+        const view = makeView(scratch + "-cheatlives");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        keyClick(Qt.Key_Return);
         compare(view.cheat, true);
         compare(view.game.cheat, true);
-        verify(view.game.popups.some(p => p.text === "Unlimited lives!"));
+        keyClick(Qt.Key_Escape);
         const g = view.game;
         g.hurt = 0;
         g.timers.shield = 0;
@@ -303,23 +315,109 @@ TestCase {
         verify(g.air >= 1);
     }
 
+    function test_severalOptionsAndTheirEffects() {
+        const view = makeView(scratch + "-cheatmany");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);  // speed
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);  // shield
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);  // magnet
+        compare(view.cheatOptions.lives, false);
+        compare(view.cheatOptions.speed, true);
+        compare(view.cheatOptions.harpoons, false);
+        compare(view.cheatOptions.shield, true);
+        compare(view.cheatOptions.magnet, true);
+        keyClick(Qt.Key_Escape);
+        compare(view.mode, "playing");
+        const g = view.game;
+        compare(g.cheats.speed, true);
+        compare(g.cheat, false);
+        for (let i = 0; i < 40; i++) {
+            Logic.step(g, { left: false, right: false, up: false, down: false, fire: false });
+        }
+        verify(g.timers.fin > 0 && g.timers.shield > 0 && g.timers.magnet > 0, "an endless power-up ran out");
+        // Unticking one takes it back.
+        typeWord("sebas");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(view.cheatOptions.speed, false);
+        compare(view.game.cheats.speed, false);
+    }
+
+    function test_endlessHarpoonsNeverRunOut() {
+        const view = makeView(scratch + "-cheatharp");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        for (let i = 0; i < 2; i++) { keyClick(Qt.Key_Down); }
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        const g = view.game;
+        g.harpoons = 0;
+        for (let i = 0; i < 30; i++) {
+            Logic.step(g, { left: false, right: false, up: false, down: false, fire: true });
+        }
+        verify(g.harpoons >= 1, "harpoons ran out");
+    }
+
+    function test_cheatsSurviveASuspend() {
+        const view = makeView(scratch + "-cheatsave");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        keyClick(Qt.Key_P);
+        compare(view.mode, "paused");
+        const saved = JSON.parse(JSON.stringify(view.game));
+        compare(saved.cheats.speed, true);
+        verify(Logic.fitsState(Logic.newState(0, 0, 3, "normal"), saved));
+    }
+
+    function test_theCheatScreenWorksWithTheMouseAndPad() {
+        const view = makeView(scratch + "-cheatmouse");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        const row = findChild(view, "cheat_magnet");
+        verify(row, "no magnet row");
+        mouseClick(row);
+        compare(view.cheatOptions.magnet, true);
+        view.padPressed("choose");
+        compare(view.cheatOptions.magnet, false, "pad toggles the selected row");
+        view.padPressed("back");
+        compare(view.mode, "playing");
+    }
+
+    function test_aCheatedScoreGetsAStar() {
+        const view = makeView(scratch + "-cheatstar");
+        keyClick(Qt.Key_Return);
+        typeWord("sebas");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Escape);
+        view.finalScore = 500;
+        view.submitName("Ann");
+        compare(view.gameStore.highScores[0].name, "Ann*");
+    }
+
     function test_secretWordTypedTooSlowlyDoesNothing() {
         const view = makeView(scratch + "-slow");
         keyClick(Qt.Key_Return);
         typeWord("seb");
         view.ticks += 151;
         typeWord("as");
-        compare(view.cheat, false);
-        compare(view.game.cheat, false);
+        compare(view.mode, "playing");
     }
 
     function test_secretWordNeedsTheRightOrder() {
         const view = makeView(scratch + "-order");
         keyClick(Qt.Key_Return);
         typeWord("sebsa");
-        compare(view.cheat, false);
+        compare(view.mode, "playing");
         typeWord("sebas");
-        compare(view.cheat, true);
+        compare(view.mode, "cheats");
     }
 
     // F toggles fullscreen on the window; Escape then leaves it and does

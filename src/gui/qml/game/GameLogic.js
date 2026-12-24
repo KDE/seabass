@@ -114,6 +114,7 @@ function newState(levelIndex, pearls, air, difficulty) {
         carryAir: Math.max(1, Math.min(ceiling, air)),
         score: pearls * 10,
         hurt: 0,
+        cheats: { speed: false, harpoons: false, shield: false, magnet: false }, // endless power-ups, set from the cheat screen
         cheat: false,         // unlimited lives: a hit never takes the last air
         fireCooldown: 0,
         timers: { shield: 0, fin: 0, magnet: 0, rapid: 0 },
@@ -761,8 +762,12 @@ function step(state, input) {
     }
     state.popups = state.popups.filter(q => q.age < q.life)
 
+    // A ticked cheat keeps its power-up full: it never runs down.
+    const endless = { fin: state.cheats.speed, shield: state.cheats.shield, magnet: state.cheats.magnet }
     for (const k of ["shield", "fin", "magnet", "rapid"]) {
-        if (state.timers[k] > 0) {
+        if (endless[k]) {
+            state.timers[k] = powerupTicksFor(state.difficulty, k)
+        } else if (state.timers[k] > 0) {
             state.timers[k] -= 1
         }
     }
@@ -813,8 +818,13 @@ function step(state, input) {
     if (state.harpoonCooldown > 0) {
         state.harpoonCooldown -= 1
     }
+    if (state.cheats.harpoons && state.harpoons < 1) {
+        state.harpoons = 1
+    }
     if (input.harpoon && state.harpoonCooldown === 0 && state.harpoons > 0) {
-        state.harpoons -= 1
+        if (!state.cheats.harpoons) {
+            state.harpoons -= 1
+        }
         state.harpoonCooldown = 20
         state.shots.push({ x: fish.x + 28, y: fish.y + 6, life: 90, harpoon: true })
         events.push("shoot")

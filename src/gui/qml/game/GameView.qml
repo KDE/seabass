@@ -69,11 +69,20 @@ FocusScope {
     property real pointerY: 0
     property bool pointerDown: false
     property int ticks: 0
-    // The secret word: typed in order within cheatWindow ticks (5 s) it gives
-    // unlimited lives for the rest of the run.
+    // The secret word: typed in order within cheatWindow ticks (5 s) it opens
+    // the cheat screen, where one or more options are ticked for the run.
     readonly property string cheatWord: "sebas"
     readonly property int cheatWindow: 150
+    // True once any option was ticked: the run is marked on the score board.
     property bool cheat: false
+    readonly property var cheatItems: [
+        { id: "lives", label: qsTr("Unlimited lives") },
+        { id: "speed", label: qsTr("Endless speedup") },
+        { id: "harpoons", label: qsTr("Endless harpoons") },
+        { id: "shield", label: qsTr("Endless shield") },
+        { id: "magnet", label: qsTr("Endless magnet") }
+    ]
+    property var cheatOptions: ({ lives: false, speed: false, harpoons: false, shield: false, magnet: false })
     property int cheatIndex: 0
     property int cheatStart: 0
     property var ambient: []
@@ -144,7 +153,7 @@ FocusScope {
     function startLevel(index, pearls, air) {
         store.discardSuspended()
         game = Logic.newState(index, pearls, air, store.difficulty)
-        game.cheat = cheat
+        applyCheats()
         syncJob(false)
         if (unlocked.indexOf(Levels.levels[index].id) < 0) {
             unlocked = unlocked.concat([Levels.levels[index].id])
@@ -153,6 +162,44 @@ FocusScope {
         audio.playTune(index)
         syncHud()
         root.requestPaint()
+    }
+
+    // The ticked options go into the running game; one tick marks the run.
+    function applyCheats() {
+        const o = cheatOptions
+        cheat = o.lives || o.speed || o.harpoons || o.shield || o.magnet
+        if (game) {
+            game.cheat = o.lives
+            game.cheats = { speed: o.speed, harpoons: o.harpoons, shield: o.shield, magnet: o.magnet }
+        }
+    }
+
+    function toggleCheat(index) {
+        const id = cheatItems[index].id
+        const o = Object.assign({}, cheatOptions)
+        o[id] = !o[id]
+        cheatOptions = o
+        applyCheats()
+        audio.playEffect("powerup")
+        saveNow()
+    }
+
+    // The secret word pauses the game and opens the options over it.
+    function openCheats() {
+        if (mode === "playing") {
+            pause()
+        }
+        if (mode === "paused" && !jobFailed) {
+            selected = 0
+            mode = "cheats"
+        }
+    }
+
+    function closeCheats() {
+        if (mode === "cheats") {
+            mode = "paused"
+            resume()
+        }
     }
 
     // Feed one typed letter to the secret word; true when it just completed.
@@ -199,6 +246,7 @@ FocusScope {
     }
 
     function chooseMenu(id) {
+        cheatOptions = { lives: false, speed: false, harpoons: false, shield: false, magnet: false }
         cheat = false
         if (id === "resume") {
             resumeSuspended()
@@ -237,8 +285,10 @@ FocusScope {
             return
         }
         unlocked = store.unlocked
-        cheat = state.cheat === true
+        const c = state.cheats
+        cheatOptions = { lives: state.cheat === true, speed: c.speed, harpoons: c.harpoons, shield: c.shield, magnet: c.magnet }
         game = state
+        applyCheats()
         syncJob(false)
         mode = "paused"
         audio.playTune(where.levelIndex)
@@ -293,7 +343,7 @@ FocusScope {
     // Writes where the player stands: the start of the level, so a retry
     // can never count pearls twice.
     function saveNow() {
-        if (game && (mode === "playing" || mode === "paused")) {
+        if (game && (mode === "playing" || mode === "paused" || mode === "cheats")) {
             store.saveProgress(game.levelIndex, game.carryPearls, game.carryAir, unlocked)
             // Only a living fish mid-level is worth suspending; a dying one is
             // not, and must not leave an older suspend behind.
@@ -431,13 +481,14 @@ FocusScope {
         audio.stopTune()
         finalScore = game.score
         endReason = qsTr("Out of air")
-        // A run with unlimited lives is not a score to put on the board.
         ending = null
-        mode = !cheat && store.qualifies(finalScore) ? "entry" : "over"
+        mode = store.qualifies(finalScore) ? "entry" : "over"
     }
 
+    // A cheated run goes on the board with a star after the name.
     function submitName(name) {
-        store.submitScore(name, finalScore)
+        const shown = cheat ? name.slice(0, 11) + "*" : name
+        store.submitScore(shown, finalScore)
         if (ending && ending.stage === "city") {
             afterWin()
         } else {
@@ -574,7 +625,7 @@ FocusScope {
     // screen pixels, so a slow camera moves by screen pixels, not by a block
     // of pixelScale of them. The canvas is one logical pixel wider for that.
     readonly property bool inEnding: ending !== null && (mode === "ending" || mode === "entry" || mode === "won")
-    readonly property bool inWorld: game !== null && !inEnding && (mode === "playing" || mode === "paused" || mode === "levelend" || mode === "over" || mode === "entry" || mode === "won"
+    readonly property bool inWorld: game !== null && !inEnding && (mode === "playing" || mode === "paused" || mode === "cheats" || mode === "levelend" || mode === "over" || mode === "entry" || mode === "won"
                                                       || (mode === "help" && previousMode === "paused"))
     // What the last picture used, for the screen position of the world.
     property int paintedCamI: 0
@@ -1445,8 +1496,9 @@ FocusScope {
                 font.bold: true
                 style: Text.Outline
                 styleColor: "#04121e"
+                readonly property bool endless: root.game !== null && ({ shield: root.game.cheats.shield, fin: root.game.cheats.speed, magnet: root.game.cheats.magnet })[modelData.type] === true
                 text: ({ shield: qsTr("Shield"), fin: qsTr("Fin"), magnet: qsTr("Magnet"), rapid: qsTr("Rapid") })[modelData.type]
-                      + " " + Math.ceil(modelData.ticks / 30)
+                      + (endless ? "" : " " + Math.ceil(modelData.ticks / 30))
             }
         }
     }
@@ -1502,6 +1554,7 @@ FocusScope {
                     scores: qsTr("High scores"),
                     settings: qsTr("Settings"),
                     paused: root.jobFailed ? qsTr("Stopped") : qsTr("Paused"),
+                    cheats: qsTr("Cheats"),
                     help: qsTr("How to play"),
                     levelend: qsTr("Level complete"),
                     over: qsTr("Game over"),
@@ -1528,6 +1581,9 @@ FocusScope {
                     }
                     if (root.mode === "paused") {
                         return qsTr("Press P to go on, Escape for the title, ? for help")
+                    }
+                    if (root.mode === "cheats") {
+                        return qsTr("Enter ticks an option, Escape goes on. Cheated scores get a star")
                     }
                     if (root.mode === "settings") {
                         return qsTr("Difficulty. Enter picks, Escape goes back")
@@ -1557,6 +1613,41 @@ FocusScope {
                     MouseArea {
                         anchors.fill: parent
                         onClicked: root.chooseMenu(modelData.id)
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.mode === "cheats" ? root.cheatItems : []
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    objectName: "cheat_" + modelData.id
+                    width: parent.width
+                    height: Theme.fontLarge * 2.4
+                    color: root.selected === index ? "#cc3c5367" : "#8804121e"
+                    border.color: root.selected === index ? "#ffcf4a" : "#5d7790"
+                    // The square is filled while the option is on.
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Theme.rowSpacing
+                        width: Theme.fontNormal
+                        height: width
+                        color: root.cheatOptions[modelData.id] ? "#ffcf4a" : "transparent"
+                        border.color: "#ffcf4a"
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        color: "#eef4f7"
+                        font.pointSize: Theme.fontLarge
+                        text: modelData.label
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            root.selected = index
+                            root.toggleCheat(index)
+                        }
                     }
                 }
             }
@@ -1887,6 +1978,12 @@ FocusScope {
             if (name === "pause") { resume() }
             else if (name === "help") { showHelp() }
             else if (name === "back") { jobFailed || jobDone ? leave() : toTitle() }
+        } else if (mode === "cheats") {
+            const n = cheatItems.length
+            if (name === "up") { selected = (selected + n - 1) % n }
+            else if (name === "down") { selected = (selected + 1) % n }
+            else if (name === "choose") { toggleCheat(selected) }
+            else if (name === "back" || name === "pause") { closeCheats() }
         } else if (mode === "help") {
             if (name === "back") { closeHelp() }
             else if (name === "left") { helpPage = 0 }
@@ -1941,11 +2038,19 @@ FocusScope {
             return
         }
         // "?" is Shift and / on most keyboards, so the text decides too.
-        if (mode === "playing" && game && game.status === "playing" && typeCheat(event.text) && !cheat) {
-            cheat = true
-            game.cheat = true
-            Logic.addPopup(game, "Unlimited lives!", game.fish.x + 15, game.fish.y - 6)
-            audio.playEffect("powerup")
+        if ((mode === "playing" && game && game.status === "playing" || mode === "paused") && typeCheat(event.text)) {
+            openCheats()
+            event.accepted = true
+            return
+        }
+        if (mode === "cheats") {
+            const n = cheatItems.length
+            if (k === Qt.Key_Up || k === Qt.Key_W) { selected = (selected + n - 1) % n }
+            else if (k === Qt.Key_Down || k === Qt.Key_S) { selected = (selected + 1) % n }
+            else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) { toggleCheat(selected) }
+            else if (k === Qt.Key_Escape || k === Qt.Key_P) { closeCheats() }
+            event.accepted = true
+            return
         }
         const question = k === Qt.Key_Question || k === Qt.Key_F1 || event.text === "?"
         if (mode === "help") {
