@@ -671,6 +671,31 @@ void stillOffered(const fs::path &scratch, bool filesThere)
     std::cout << std::endl;
 }
 
+// #434: the other copy is in Device Library Plus and the copy that would be
+// kept is not: removing it would take the song out of that library. The group
+// is not offered, and the page says so.
+void strandingGroupIsTold(const fs::path &scratch)
+{
+    namespace infra = seabass::infrastructure;
+    const fs::path stick = fs::canonical(scratch) / "STICK-stranding";
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", "kept.mp3"});
+    {
+        infra::onelibrary::OneLibraryCueWriter oneLibrary(pathToUtf8(stick / "PIONEER"));
+        infra::onelibrary::OneLibraryCueWriter::NewTrack plus;
+        plus.filePath = pathToUtf8(stick / "Contents" / "spellings" / "other copy.mp3");
+        plus.title = "Spelled track";
+        plus.artist = original.artist;
+        plus.lengthSeconds = static_cast<int>(original.durationSeconds);
+        plus.fileSizeBytes = 3000000;
+        plus.date = "2026-12-24";
+        oneLibrary.addTrack(plus);
+    }
+    expectHeld(stick, "a group that would leave a library without the song",
+               "out of the OneLibrary library on this stick, as the file that would be kept, "
+               "Contents/spellings/kept.mp3, is not in that library. Add that file there in rekordbox");
+}
+
 // #434: the kept copy's file goes after the group was staged: the save looks
 // again and leaves the group.
 void keptFileGoneBeforeSave(const fs::path &scratch, bool byHand)
@@ -996,5 +1021,6 @@ int main(int argc, char **argv)
     stillOffered(scratch, false);
     keptFileGoneBeforeSave(scratch, false);
     keptFileGoneBeforeSave(scratch, true);
+    strandingGroupIsTold(scratch);
     return EXIT_SUCCESS;
 }

@@ -249,10 +249,11 @@ struct CleanupTaskResult
 
     // Groups the scan found and deliberately did not offer, because
     // applying them would take a recording out of one catalog entirely
-    // (DuplicateCleanupPlan::wouldStrandAFormat). Counted rather than
+    // (DuplicateCleanupPlan::wouldStrandAFormat). Said on the page rather than
     // silently dropped: a group that vanishes with no explanation reads
     // as a scan that missed it, and the DJ would go looking.
-    int groupsHeldBackStranding = 0;
+    std::vector<domain::Track> strandingHeld;  // the copies that would be kept
+    std::string strandedFrom;  // the library the first of them is not in
 
     // What the filesystem said about the files these plans would remove.
     // See application::measureRealFileSizes(): the catalogs cannot answer

@@ -1006,7 +1006,8 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             // writer refuses these too, but by then the DJ has already
             // chosen them and the save fails; better never to offer.
             if (plan.wouldStrandAFormat) {
-                ++result.groupsHeldBackStranding;
+                const bool first = result.strandingHeld.empty();
+                result.strandingHeld.push_back(plan.survivor);
                 // Named, not only counted: which group and which format,
                 // so a count that differs between two machines (8 offered
                 // on Windows, 9 on Linux, same stick, round 8) can be
@@ -1017,6 +1018,9 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                             std::any_of(plan.survivor.catalogRows.begin(), plan.survivor.catalogRows.end(),
                                         [&row](const domain::CatalogRowRef &s) { return s.format == row.format; });
                         if (!survivorHasIt) {
+                            if (first && result.strandedFrom.empty()) {
+                                result.strandedFrom = row.format;
+                            }
                             qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title)
                                               << "(" << QString::fromStdString(plan.survivor.artist) << "): copy"
                                               << QString::fromStdString(doomed.sourceId) << "has a row in"
@@ -1212,6 +1216,25 @@ QString unreadableKeptText(const std::vector<domain::Track> &held)
     return groupsNotOfferedText(held)
         + QStringLiteral(": the file of the copy that would be kept could not be read from the stick. Check the "
                          "stick, then scan again.");
+}
+
+// What the page says about the groups held back because the file that would be
+// kept, `kept`, is not in the library `format` that a removed copy is in.
+// `held` is not empty.
+QString strandingHeldText(const std::vector<domain::Track> &held, const std::string &format, const QString &kept)
+{
+    const auto name = [](std::string_view product) {
+        return QString::fromUtf8(product.data(), static_cast<int>(product.size()));
+    };
+    const bool engine = format == "engine";
+    const QString library = engine ? name(domain::product_names::kEngineDj)
+        : format == "onelibrary"   ? QStringLiteral("OneLibrary")
+                                   : QStringLiteral("DeviceLibrary");
+    return groupsNotOfferedText(held)
+        + QStringLiteral(": removing the other copies would take it out of the %1 library on this stick, as the file "
+                         "that would be kept, %2, is not in that library. Add that file there in %3, then scan again.")
+              .arg(library, kept,
+                   name(engine ? domain::product_names::kEngineDjDesktop : domain::product_names::kRekordbox));
 }
 
 // What the page says about the groups held back for how a file name is
@@ -1473,9 +1496,22 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
         m_audioComparisonNote += unreadableKeptText(result.unreadableKeptHeld);
     }
+    if (!result.strandingHeld.empty()) {
+        const std::string &file = result.strandingHeld.front().filePath;
+        const std::string onStick =
+            infrastructure::paths::spellingBelowStickRoot(
+                infrastructure::paths::normalStickRootForCatalogPath(m_path.toStdString()), file)
+                .value_or(file);
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        m_audioComparisonNote +=
+            strandingHeldText(result.strandingHeld, result.strandedFrom,
+                              QString::fromStdString(onStick).mid(onStick.starts_with('/') ? 1 : 0));
+    }
     m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
                                        + result.spellingHeld.size() + result.missingHeld.size()
-                                       + result.unreadableKeptHeld.size());
+                                       + result.unreadableKeptHeld.size() + result.strandingHeld.size());
     m_model.setPlans(std::move(result.plans));
     // Groups staged before this rescan keep their mark if they are still
     // listed (the change itself lives in the session).
