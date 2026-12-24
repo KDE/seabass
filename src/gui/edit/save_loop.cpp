@@ -415,9 +415,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     closeStagedTrackReaders(ctx);
 
     size_t done = 0;
-    // The unit keys of every change that landed, and once a cancel has
-    // arrived, which of the changes still to come belong to a unit one of
-    // them started (changesACancelLetsLand()).
+    // The unit keys of every change that landed (not of one left alone,
+    // which wrote nothing), and once a cancel has arrived, which of the
+    // changes still to come belong to a unit one of them started
+    // (changesACancelLetsLand()).
     QStringList landedKeys;
     // The unit keys of a change skipped over a damaged Engine row: the rest
     // of its unit is skipped too.
@@ -667,7 +668,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (change->sharesHeldWrites()) {
             holding.push_back(index);
         }
-        landedKeys << change->unitKeys();
+        // One left alone wrote nothing. An ordinary skip may have written
+        // (AddToPlaylistChange::onlyReordered()), so it counts as landed.
+        if (!outcome.leftAlone) {
+            landedKeys << change->unitKeys();
+        }
         result.appliedIds << change->id();
         if (outcome.skipped) {
             result.skippedIds << change->id();
