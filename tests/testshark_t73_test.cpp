@@ -125,6 +125,9 @@
 #include "engine_chain_check.hpp"
 #include "engine_change_fixture.hpp"
 #include "application/sync_analysis_policy.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/engine_library_creation_task.hpp"
@@ -147,6 +150,7 @@
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -5431,6 +5435,360 @@ void testLeftover()
     std::cout << "leftover OK\n";
 }
 
+// --- ownsaves (#457) ---------------------------------------------------
+
+using Changes = std::vector<std::unique_ptr<seabass::gui::PendingChange>>;
+
+// The changes staged and saved as Browse saves them.
+void saveOwn(const testing::EngineChangeStick &stick, Changes changes)
+{
+    LibraryEditSession *session = sessionOf(stick);
+    session->setLibraryPaths(stick.pioneerPath(), stick.enginePath());
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    const bool staged = session->stageAll(std::move(changes));
+    assert(staged);
+    (void)staged;
+    session->save();
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the save finished");
+    const auto summary = finished.takeFirst().at(0).toMap();
+    if (!summary.value("error").toString().isEmpty()) {
+        std::cerr << "save: " << summary.value("error").toString().toStdString() << "\n";
+    }
+    assert(summary.value("error").toString().isEmpty());
+}
+
+// Creates its playlist, then the user presses Cancel.
+class CreateThenCancel : public seabass::gui::CreatePlaylistChange
+{
+public:
+    using CreatePlaylistChange::CreatePlaylistChange;
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &ctx) override
+    {
+        auto outcome = CreatePlaylistChange::apply(ctx);
+        seabass::application::CancellationToken pressed = ctx.cancel();
+        pressed.cancel();
+        return outcome;
+    }
+};
+
+void undoOwn(const testing::EngineChangeStick &stick)
+{
+    LibraryEditSession *session = sessionOf(stick);
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    assert(session->canUndo());
+    session->undoLastSave();
+    assert(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }) && "the undo finished");
+    assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+}
+
+std::vector<std::string> tickedKeys(RekordboxExportSyncController &page)
+{
+    std::vector<std::string> keys;
+    for (const Row &row : page.rows()->rows()) {
+        if (row.included) {
+            keys.push_back(row.header.key);
+        }
+    }
+    return keys;
+}
+
+d::RekordboxBaseline recordNow(const testing::EngineChangeStick &stick)
+{
+    std::string error;
+    auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty());
+    return *record;
+}
+
+// Seabass changes a playlist in both libraries on a stick whose record is
+// current; the player then changes Engine's. Sync must take that for what
+// it is, Engine's own change: nothing may be ticked to take it back.
+bool ownSaveThenEngine(const std::string &name,
+                       const std::function<void(const testing::EngineChangeStick &, Changes &, const QStringList &)> &mine,
+                       const std::function<void(const testing::EngineChangeStick &, Changes &, const QStringList &)> &player)
+{
+    const auto stick = makeStick("t73_own_" + name, "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    const std::string record = fileBytes(recordOf(stick));
+    Changes changes;
+    mine(stick, changes, both);
+    saveOwn(stick, std::move(changes));
+    assert(fileBytes(recordOf(stick)) != record && "the save is in the record");
+    undoOwn(stick);
+    assert(fileBytes(recordOf(stick)) == record && "Undo Last Save puts the record back as it was");
+    changes.clear();
+    mine(stick, changes, both);
+    saveOwn(stick, std::move(changes));
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    sayBadgeAndPage(name + ", saved", stick, page);
+    const bool level = page.proposalEmpty();
+    Changes theirs;
+    player(stick, theirs, {QStringLiteral("engine")});
+    saveOwn(stick, std::move(theirs));
+    analyze(page, stick);
+    sayBadgeAndPage(name + ", then changed in Engine", stick, page);
+    bool ticked = false;
+    for (const Row &row : page.rows()->rows()) {
+        ticked = ticked || row.included;
+    }
+    std::cout << "RESULT " << name << ": level after the save " << level << ", ticked against the player " << ticked
+              << "\n";
+    return level && !ticked;
+}
+
+void testOwnSaves()
+{
+    using namespace seabass::gui;
+    SyncAnalysisPolicy::reset();
+    const auto fileOf = [](const testing::EngineChangeStick &stick, const std::string &track) {
+        for (const auto &t : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+            if (t.filePath.find("-" + track + "-") != std::string::npos) {
+                return t.filePath;
+            }
+        }
+        assert(false && "the stick has the track");
+        std::abort();
+    };
+    const std::string List = "T73 Renamed";
+    const auto create = [](const std::string &list) {
+        return [list](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<CreatePlaylistChange>(s.pioneerPath(), s.enginePath(), list, in));
+        };
+    };
+    const auto drop = [](const std::string &list) {
+        return [list](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<DeletePlaylistChange>(s.pioneerPath(), s.enginePath(), list, in));
+        };
+    };
+    const auto put = [&](const std::string &list, const std::string &track) {
+        return [=](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<AddToPlaylistChange>(s.pioneerPath(), s.enginePath(), list, fileOf(s, track),
+                                                              QString::fromStdString(track), in));
+        };
+    };
+    const auto take = [&](const std::string &list, const std::string &track) {
+        return [=](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<RemoveFromPlaylistChange>(s.pioneerPath(), s.enginePath(), list,
+                                                                   fileOf(s, track), QString::fromStdString(track), in));
+        };
+    };
+    const auto rename = [](const std::string &from, const std::string &to) {
+        return [=](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<RenamePlaylistChange>(s.pioneerPath(), s.enginePath(), from, to, in));
+        };
+    };
+    std::vector<std::string> wrong;
+    const auto check = [&](const std::string &name, const auto &mine, const auto &player) {
+        if (!ownSaveThenEngine(name, mine, player)) {
+            wrong.push_back(name);
+        }
+    };
+    check("created", create("Made in Seabass"), drop("Made in Seabass"));
+    check("deleted", drop(List), create(List));
+    const auto createAndFill = [&](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+        create(List)(s, c, in);
+        put(List, "N1")(s, c, in);
+        put(List, "N2")(s, c, in);
+    };
+    check("deleted-refilled", drop(List), createAndFill);
+    // The same playlist again, track by track as it was.
+    check("deleted-same", drop(List), [&](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+        create(List)(s, c, in);
+        for (const char *track : {"B01", "B02", "B03", "B04", "B12"}) {
+            put(List, track)(s, c, in);
+        }
+    });
+    check("added", put("T73 Folder/T73 New", "B04"), take("T73 Folder/T73 New", "B04"));
+    check("removed", take("T73 Folder/T73 New", "N2"), put("T73 Folder/T73 New", "N2"));
+    check("renamed", rename(List, "T73 Renamed Twice"), rename("T73 Renamed Twice", List));
+    const std::string New = "T73 Folder/T73 New";
+    const auto move = [&](const std::string &list, const std::string &track, int to) {
+        return [=](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<MoveInPlaylistChange>(s.pioneerPath(), s.enginePath(), list, fileOf(s, track),
+                                                               QString::fromStdString(track), to, in));
+        };
+    };
+    check("reordered", move(New, "N3", 0), move(New, "N3", 2));
+    const auto renameFolder = [](const std::string &from, const std::string &to) {
+        return [=](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+            c.push_back(std::make_unique<RenameFolderChange>(s.pioneerPath(), s.enginePath(),
+                                                             std::vector<std::string>{from}, to, in));
+        };
+    };
+    check("folder-renamed", renameFolder("T73 Folder", "T73 Box"), renameFolder("T73 Box", "T73 Folder"));
+    const auto createFolder = [](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+        c.push_back(std::make_unique<CreateFolderChange>(s.pioneerPath(), s.enginePath(), "T73 Made", in));
+    };
+    const auto dropFolder = [](const testing::EngineChangeStick &s, Changes &c, const QStringList &in) {
+        c.push_back(std::make_unique<DeleteFolderChange>(s.pioneerPath(), s.enginePath(),
+                                                         std::vector<std::string>{"T73 Made"}, in));
+    };
+    check("folder-created", createFolder, dropFolder);
+    check("inside-renamed-folder", renameFolder("T73 Folder", "T73 Box"), take("T73 Box/T73 New", "N1"));
+    for (const auto &name : wrong) {
+        std::cerr << "FAIL: " << name << "\n";
+    }
+    assert(wrong.empty());
+
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    const auto save = [](const testing::EngineChangeStick &s, const auto &what, const QStringList &in) {
+        Changes changes;
+        what(s, changes, in);
+        saveOwn(s, std::move(changes));
+    };
+    const auto look = [](const testing::EngineChangeStick &s, const std::string &name) {
+        RekordboxExportSyncController page;
+        analyze(page, s);
+        sayBadgeAndPage(name, s, page);
+        return tickedKeys(page);
+    };
+    using Keys = std::vector<std::string>;
+    // Changed in rekordbox's library alone: still to be synced, and the
+    // same playlist changed in both beside it is not (the mixed case).
+    {
+        const auto stick = makeStick("t73_own_mixed", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        save(stick, put(New, "B04"), {QStringLiteral("rekordbox")});
+        const Keys b04 = look(stick, "rekordbox only");
+        assert(b04.size() == 1 && b04[0].rfind("member:5:", 0) == 0);
+        save(stick, put(New, "B01"), both);
+        assert(look(stick, "and one in both") == b04 && "the open one is still offered, and only it");
+        save(stick, take(New, "B01"), {QStringLiteral("engine")});
+        assert(look(stick, "and taken out in Engine") == b04 && "Engine's own removal is not taken back");
+        save(stick, rename(List, "T73 Other"), {QStringLiteral("rekordbox")});
+        const Keys renamed = look(stick, "renamed in rekordbox only");
+        assert(renamed.size() == 2 && std::count(renamed.begin(), renamed.end(), std::string("playlist:7")) == 1);
+    }
+    // #451: a record left behind by an earlier Seabass, cues set on the
+    // player since. Any save brings it up to date; the cues are still asked.
+    for (const bool engineOnly : {false, true}) {
+        const auto stick = makeStickBehind(engineOnly ? "t73_own_behind_engine" : "t73_own_behind");
+        addEngineCue(stick, "N1", 3, 45000);
+        addEngineCue(stick, "B01", 1, 15000);
+        const Keys cues = look(stick, "behind, cues on Engine");
+        assert(cues.size() == 2);
+        save(stick, create("Made in Seabass"), engineOnly ? QStringList{QStringLiteral("engine")} : both);
+        const auto pdb = seabass::infrastructure::engine::readRekordboxImportState({}, stick.pioneerPath().toStdString());
+        assert(recordNow(stick).pdbSequence == pdb.librarySequence && "any save brings the record up to date");
+        assert(badgeOf(stick).empty() && look(stick, "after a save") == cues && "the cues are asked again");
+    }
+    // The same with a track of a rekordbox export still to come: the
+    // record stays behind it, and the badge with it.
+    {
+        const auto stick = makeStickBehind("t73_own_newtrack", [](d::RekordboxBaseline &record) {
+            const std::string gone = recordedRow(record, "n1").pathKey;
+            std::erase_if(record.tracks, [&](const auto &track) { return track.pathKey == gone; });
+            for (auto &list : record.playlists) {
+                std::erase(list.members, gone);
+            }
+        });
+        const std::string n1 = std::to_string(trackIdOf(stick, "N1"));
+        const bool removed = testing::sqlExec(stick.db, "DELETE FROM PlaylistEntity WHERE trackId = " + n1
+                                                            + "; DELETE FROM Track WHERE id = " + n1 + ";");
+        assert(removed);
+        (void)removed;
+        const Keys open = look(stick, "a new rekordbox track");
+        assert(!open.empty());
+        save(stick, create("Made in Seabass"), both);
+        assert(recordNow(stick).pdbSequence == 120 && badgeOf(stick) == "library");
+        assert(look(stick, "after a save") == open && "the export is still to be synced");
+        assert(recordNow(stick).findPlaylistByPath("Made in Seabass") && "the save's own is recorded all the same");
+        save(stick, drop("Made in Seabass"), {QStringLiteral("engine")});
+        assert(look(stick, "and deleted in Engine") == open);
+    }
+    // A sync saved, and taken back: the sync's own record, and nothing the
+    // save loop adds to it.
+    {
+        const auto stick = makeStick("t73_own_roundtrip", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        save(stick, put(New, "B04"), {QStringLiteral("rekordbox")});
+        save(stick, create("Made in Seabass"), both);
+        const std::string record = fileBytes(recordOf(stick));
+        const auto engine = engineFacts(stick.engine);
+        const std::string pdb = fileBytes(stick.pioneer / "rekordbox" / "export.pdb");
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        const Keys open = tickedKeys(page);
+        assert(open.size() == 1);
+        page.stageSelected();
+        waitForSave(sessionOf(stick), page, false);
+        assert(page.proposalEmpty() && badgeOf(stick).empty() && fileBytes(recordOf(stick)) != record);
+        waitForSave(sessionOf(stick), page, true);
+        assert(fileBytes(recordOf(stick)) == record && fileBytes(stick.pioneer / "rekordbox" / "export.pdb") == pdb);
+        assert(sameFacts(engine, engineFacts(stick.engine), "undone against before the sync"));
+        assert(tickedKeys(page) == open && "offered again after Undo");
+    }
+    // Cancelled after its first change: what was written is recorded.
+    {
+        const auto stick = makeStick("t73_own_cancelled", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        Changes changes;
+        changes.push_back(std::make_unique<CreateThenCancel>(stick.pioneerPath(), stick.enginePath(), "First", both));
+        create("Second")(stick, changes, both);
+        saveOwn(stick, std::move(changes));
+        const auto record = recordNow(stick);
+        assert(record.findPlaylistByPath("First") && !record.findPlaylistByPath("Second"));
+        sessionOf(stick)->discard();
+        assert(look(stick, "cancelled").empty() && badgeOf(stick).empty());
+        save(stick, drop("First"), {QStringLiteral("engine")});
+        assert(look(stick, "and deleted in Engine").empty());
+    }
+    // A track imported into both, and deleted from both again.
+    {
+        const auto stick = makeStick("t73_own_import", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::size_t tracks = recordNow(stick).tracks.size();
+        const fs::path source = stick.root.parent_path() / "t73_own_import_source.flac";
+        std::ofstream(source, std::ios::binary) << std::string(100000, 'x');
+        d::TrackTags tags;
+        tags.title = "Imported";
+        tags.artist = "Own";
+        tags.bpm = 126.5;
+        d::AudioFormat audio;
+        audio.durationSeconds = 200.5;
+        audio.sampleRateHz = 44100;
+        audio.bitsPerSample = 16;
+        Changes changes;
+        changes.push_back(std::make_unique<ImportTrackChange>(
+            pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(),
+            d::describeImportedTrack(tags, audio, "/Contents/Own/Imported.flac", "2026-12-24"),
+            QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")}, 1));
+        saveOwn(stick, std::move(changes));
+        fs::remove(source);
+        assert(recordNow(stick).tracks.size() == tracks + 1);
+        assert(look(stick, "imported").empty() && badgeOf(stick).empty());
+        DeleteTracksChange::Entry entry;
+        const auto rowsOf = [&](const std::vector<d::Track> &all) {
+            for (const auto &track : all) {
+                if (track.title == "Imported") {
+                    entry.filePath = track.filePath;
+                    entry.title = track.title;
+                    entry.artist = track.artist;
+                    entry.rows.push_back(track);
+                }
+            }
+        };
+        rowsOf(seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll());
+        rowsOf(seabass::infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(stick.engine)).readAll());
+        assert(entry.rows.size() == 2);
+        entry.rows.push_back(entry.rows.front());  // OneLibrary's, as Browse names it
+        entry.rows.back().format = "onelibrary";
+        Changes gone;
+        gone.push_back(std::make_unique<DeleteTracksChange>(stick.pioneerPath(), stick.enginePath(),
+                                                            std::vector<DeleteTracksChange::Entry>{entry}));
+        saveOwn(stick, std::move(gone));
+        assert(recordNow(stick).tracks.size() == tracks);
+        assert(look(stick, "and deleted again").empty() && badgeOf(stick).empty());
+    }
+    // The playlist file the reading needs cannot be read: the save counts,
+    // the record stays whole as it was, its number too.
+    {
+        const auto stick = makeStick("t73_own_unread", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const std::string record = fileBytes(recordOf(stick));
+        fs::create_directories(seabass::infrastructure::paths::stickPlaylistTracksChildren(stick.root));
+        save(stick, put(New, "B04"), both);
+        assert(fileBytes(recordOf(stick)) == record);
+    }
+    std::cout << "ownsaves OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -5507,6 +5865,8 @@ int main(int argc, char **argv)
         testRemembered();
     } else if (which == "leftover") {
         testLeftover();
+    } else if (which == "ownsaves") {
+        testOwnSaves();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

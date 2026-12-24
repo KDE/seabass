@@ -257,7 +257,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // (noteRekordboxBaselineRecordedBySave), not by declaring nothing: it
     // puts the baseline back from the backup with export.pdb. A save
     // without a rekordbox path keeps out of it entirely.
-    const BaselineAtSaveStart baselineAtStart = readBaselineAtSaveStart(ctx);
+    BaselineAtSaveStart baselineAtStart = readBaselineAtSaveStart(ctx);
     const std::string baselineLabel = upfront.empty() ? std::string("rekordbox-baseline") : upfront.front().label;
     if (baselineAtStart.exists && !upfront.empty()) {
         upfront.push_back({baselineAtStart.file, baselineLabel});
@@ -269,12 +269,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // step's own backup finds it done instead of opening a second record.
     // A save that writes export.pdb without declaring it still gets the
     // step's own backup.
+    bool mayWriteExportPdb = importLevelWanted && upfront.empty();  // nothing declared: not known
     if (importLevelWanted && !upfront.empty()) {
         const std::string pdbKey = application::normalizedPathKey(
             FormatWriteSession::databaseFileFor("rekordbox", ctx.rekordboxPath().toStdString()));
         const bool writesExportPdb = std::any_of(upfront.begin(), upfront.end(), [&](const BackupTarget &target) {
             return application::normalizedPathKey(target.file) == pdbKey;
         });
+        mayWriteExportPdb = writesExportPdb;
         if (writesExportPdb) {
             for (const BackupTarget &target : MarkRekordboxImportedChange(ctx.enginePath(), 0).filesToBackup(ctx)) {
                 upfront.push_back({target.file, baselineLabel});
@@ -413,6 +415,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // The readers those looks shared, closed before anything writes the
     // catalogs they read.
     closeStagedTrackReaders(ctx);
+    // export.pdb as it is before the first write, for the record of what
+    // this save changed there (#457). After the beforeSave calls: Undo Last
+    // Save and the page's own save say in theirs that the record is theirs.
+    if (baselineAtStart.exists && !ctx.rekordboxBaselineRecordedBySave() && mayWriteExportPdb) {
+        save_activity::stage(QStringLiteral("loop: reading the rekordbox library for the record"));
+        readRekordboxBeforeSave(ctx, baselineAtStart);
+    }
 
     size_t done = 0;
     // The unit keys of every change that landed (not of one left alone,

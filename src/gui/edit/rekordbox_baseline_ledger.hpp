@@ -7,6 +7,8 @@
 #include <QString>
 
 #include <cstdint>
+#include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,8 +54,18 @@ struct BaselineAtSaveStart
     // Whether the record is there could not be told (why): never taken
     // for no record, and never written over.
     std::string notLookedAt;
+    // export.pdb's tracks and playlists before the save wrote anything
+    // (readRekordboxBeforeSave), in the record's shape and without cues:
+    // what differs from it after the save is the save's own (#457). Unset
+    // with a reason in sideError when it could not be read; unset without
+    // one when the save has nothing to write there.
+    std::optional<domain::RekordboxBaseline> side;
+    std::string sideError;
 };
 BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
+// Fills `start.side`. For a save that may write export.pdb on a stick with
+// a record: it reads the whole of export.pdb.
+void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start);
 
 // The origin ledger of a save that does not record the baseline itself:
 // merges the save's rekordbox writes into the baseline as Seabass's own
@@ -63,7 +75,16 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 // that moved the sequence, with or without such writes: a playlist, folder,
 // import or grid copy save moves it too (#404). Not current means rekordbox
 // exported in between, and advancing would hide that export's changes;
-// then only the ledger is merged.
+// then only the ledger is merged, unless Engine turns out level with all of
+// rekordbox's library after the save: then the record moves on whole, but
+// for the cue, grid and waveform items and the refusals, which are asked
+// again (#451).
+//
+// The playlists, folders, members, order and tracks the save changed are
+// taken into the record item by item (domain::adoptSaveChanges, #457). When
+// either side of the comparison could not be read, the record stays as it
+// is, its sequence too, and the log says why: a record behind asks again,
+// a wrong one would undo what somebody did.
 //
 // Nothing when the stick had no baseline, or the save wrote nothing on the
 // rekordbox side and left export.pdb's sequence where it was (a failed
@@ -72,6 +93,14 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx);
 // recorded or had nothing to record.
 QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, const SaveContext::AfterCommit &after,
                            const std::string &label);
+
+// The remembered answers of `baseline` that stay in a record made from
+// `rekordbox` although their item was not offered: the analysis answers
+// (#136), and a rating kept as Engine's or the mark of a comment Seabass
+// wrote (#108) while rekordbox still holds the value they stand for.
+void carryRememberedAnswers(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
+                            const domain::RekordboxBaseline *baseline, const std::set<std::string> &applied,
+                            std::map<std::string, std::string> &declined);
 
 // "Seabass <version>", the baseline header's writer.
 std::string baselineWriter();

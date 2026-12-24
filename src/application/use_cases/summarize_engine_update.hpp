@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 
 #include "domain/engine_update_planning.hpp"
@@ -28,6 +29,11 @@ std::string engineUpdateNeedName(EngineUpdateNeed need);
 // path Engine cannot hold twice, rows to Clean Up first) are information:
 // the page shows them, and Sync can do nothing about them.
 bool engineUpdateTouchesLibrary(const domain::EngineUpdateProposal &proposal);
+
+// The item key of everything the plan names, refusals, Engine's own and
+// suppressed items included, with the cue items of a row and what a
+// conflict holds back: what a record must not move past while it is open.
+std::set<std::string> engineUpdateItemKeys(const domain::EngineUpdateProposal &proposal);
 
 // The badge's answer from the page's own plan (EngineUpdatePlanner::plan
 // over the Tracks stage, no cues read), so the badge never says "library"

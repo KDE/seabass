@@ -5,18 +5,29 @@
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/product_names.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
+#include <stdexcept>
 #include <system_error>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "application/use_cases/summarize_engine_update.hpp"
+#include "domain/cue_tolerance.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/sync_planning.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "seabass_version.hpp"
 
 namespace seabass::gui
@@ -74,6 +85,239 @@ BaselineAtSaveStart readBaselineAtSaveStart(const SaveContext &ctx)
     return start;
 }
 
+namespace
+{
+
+// export.pdb's side of the stick as it is now, folded as the page folds it
+// (#361), and what the page reads beside it.
+struct RekordboxSide
+{
+    std::vector<domain::Track> tracks;  // no cues
+    application::EngineUpdateStickFacts facts;
+};
+
+RekordboxSide readRekordboxSide(const SaveContext &ctx)
+{
+    RekordboxSide side;
+    const std::string rekordbox = ctx.rekordboxPath().toStdString();
+    side.facts = infrastructure::local::readEngineUpdateStickFacts(rekordbox, ctx.enginePath().toStdString());
+    side.tracks = infrastructure::rekordbox::KaitaiRekordboxReader(rekordbox).readTracks();
+    application::foldEngineUpdateTracksChildren(side.tracks, side.facts);
+    return side;
+}
+
+domain::RekordboxBaseline asRecord(const RekordboxSide &side)
+{
+    return domain::baselineFrom(
+        side.tracks, side.facts.rekordboxPlaylists, side.facts.currentSequence,
+        [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
+        [](const std::string &relative) { return baselinePathKey(relative); });
+}
+
+// Engine's rows, their cues as Engine has them: no lead-in read from any
+// MP3, which only a comparison within half a beat follows here.
+std::vector<domain::Track> readEngineRows(const SaveContext &ctx)
+{
+    infrastructure::engine::LibdjinteropEngineReader reader(ctx.enginePath().toStdString());
+    reader.setCorrectMp3CueTiming(false);
+    std::vector<domain::Track> rows = reader.readTracks();
+    std::erase_if(rows, [](const domain::Track &row) { return !row.streamingSource.empty(); });
+    return rows;
+}
+
+using PairedRows = std::map<const domain::Track *, const domain::Track *>;  // rekordbox's by Engine's
+
+domain::EngineAfterSave engineAfterSave(const RekordboxSide &side, const std::vector<domain::Track> &engine,
+                                        const PairedRows &paired)
+{
+    domain::EngineAfterSave out;
+    for (const auto &node : side.facts.enginePlaylists) {
+        const auto [it, first] =
+            out.playlists.try_emplace(node.path, domain::EngineAfterSave::Node{node.folder, node.countAtPath, {}});
+        if (!first) {
+            it->second.count = std::max(it->second.count + 1, node.countAtPath);
+        }
+    }
+    std::map<std::string, std::vector<domain::MemberEntry>> entries;
+    std::size_t seen = 0;
+    for (const auto &row : engine) {
+        // Under rekordbox's key where the two pair, as the planner has it.
+        const auto pair = paired.find(&row);
+        const std::string &file = pair == paired.end() ? row.filePath : pair->second->filePath;
+        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, file));
+        if (key.empty()) {
+            continue;
+        }
+        out.tracks.insert(key);
+        for (const auto &membership : row.playlists) {
+            entries[membership.name].push_back({membership.position, seen++, key});
+        }
+    }
+    for (auto &[path, list] : entries) {
+        if (const auto it = out.playlists.find(path); it != out.playlists.end()) {
+            it->second.members = domain::orderedMembers(std::move(list));
+        }
+    }
+    return out;
+}
+
+// The cues of the rows the record does not have yet: only theirs are read.
+// They go in where both libraries have the same; where they differ, the
+// row goes in without, and the next sync compares them as it finds them.
+// A row whose cues could not be read stays out (#263).
+void fillCuesOfNewTracks(const SaveContext &ctx, domain::RekordboxBaseline &now, const domain::RekordboxBaseline &record,
+                         const RekordboxSide &side, const PairedRows &paired)
+{
+    std::vector<domain::Track> fresh;
+    for (const auto &track : side.tracks) {
+        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
+        if (!key.empty() && !record.findTrack(key)) {
+            fresh.push_back(track);
+        }
+    }
+    if (fresh.empty()) {
+        return;
+    }
+    infrastructure::rekordbox::KaitaiRekordboxReader(ctx.rekordboxPath().toStdString()).fillCues(fresh);
+    std::map<std::string, const domain::Track *> engineById;  // by rekordbox's sourceId
+    for (const auto &[engineRow, rekordboxRow] : paired) {
+        engineById.emplace(rekordboxRow->sourceId, engineRow);
+    }
+    const domain::RekordboxBaseline read = domain::baselineFrom(
+        fresh, {}, 0, [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
+        [](const std::string &relative) { return baselinePathKey(relative); });
+    std::set<std::string> unread;
+    for (const auto &track : fresh) {
+        const std::string key = baselinePathKey(baselineStickRelativePath(side.facts.stickRoot, track.filePath));
+        if (track.cuesDamaged) {
+            unread.insert(key);
+            continue;
+        }
+        const auto theirs = engineById.find(track.sourceId);
+        const domain::BaselineTrack *row = read.findTrack(key);
+        if (theirs == engineById.end() || theirs->second->cuesDamaged || !row
+            || !domain::sameCuesForSync(track.cues, theirs->second->cues,
+                                        domain::cueToleranceMsFor(track.bpm, theirs->second->bpm))) {
+            continue;
+        }
+        for (const std::size_t i : now.trackRowsOf(key)) {
+            now.tracks[i].cues = row->cues;
+        }
+    }
+    if (!unread.empty()) {
+        std::erase_if(now.tracks, [&](const domain::BaselineTrack &t) { return unread.contains(t.pathKey); });
+        now.trackIndex.invalidate();
+    }
+}
+
+// The record once both libraries are level but for their cues, grids and
+// waveforms (#451): everything as rekordbox has it now, those items, the
+// refusals and every recorded cue as they were.
+domain::RekordboxBaseline levelRecord(const domain::RekordboxBaseline &record, const RekordboxSide &side,
+                                      const domain::RekordboxBaseline &now, const std::set<std::string> &open)
+{
+    std::map<std::string, std::string> declined;
+    carryRememberedAnswers(side.facts.stickRoot, side.tracks, &record, {}, declined);
+    std::vector<domain::Track> tracks = side.tracks;
+    for (auto &track : tracks) {
+        // Not read here: nextBaseline keeps the recorded cues of a row whose
+        // cues are not known, and leaves out a new one, added below.
+        track.cuesDamaged = true;
+    }
+    domain::RekordboxBaseline next = domain::nextBaseline(
+        &record, tracks, side.facts.rekordboxPlaylists, side.facts.currentSequence, open, {}, declined,
+        [&](const std::string &path) { return baselineStickRelativePath(side.facts.stickRoot, path); },
+        [](const std::string &relative) { return baselinePathKey(relative); });
+    for (const auto &row : now.tracks) {
+        if (!record.findTrack(row.pathKey) && !open.contains(domain::trackItemKey(row.pathKey))) {
+            next.tracks.push_back(row);
+        }
+    }
+    next.trackIndex.invalidate();
+    // A cue the DJ said no to stays a no: its value is kept with it.
+    for (const auto &[key, state] : record.declined) {
+        const auto item = domain::parseItemKey(key);
+        if (item
+            && (item->kind == domain::ItemKey::Kind::HotCue || item->kind == domain::ItemKey::Kind::MemoryCue
+                || item->kind == domain::ItemKey::Kind::MemoryLoop)
+            && next.findTrack(item->pathKey)) {
+            next.declined.emplace(key, state);
+        }
+    }
+    return next;
+}
+
+}  // namespace
+
+void readRekordboxBeforeSave(const SaveContext &ctx, BaselineAtSaveStart &start)
+{
+    if (!start.exists || ctx.enginePath().isEmpty()) {
+        return;
+    }
+    try {
+        start.side = asRecord(readRekordboxSide(ctx));
+    } catch (const std::exception &e) {
+        start.sideError = e.what();
+    }
+}
+
+// What a record made from `rekordbox` keeps of the old one beyond the
+// items offered (stageSelected's save, and levelRecord's).
+//
+// The analysis answers the record holds (#136) stay in it, whether or
+// not this save offered their track: nextBaseline keeps only the
+// declines of items offered. A key this save answered anew, either
+// way, takes the new answer (rekordbox's side: no entry, the two agree
+// once it is written).
+//
+// So do a rating kept as Engine's (keptRatingAnswer) and the mark of a
+// comment Seabass wrote (seabassCommentMarker), #108, but only while
+// rekordbox still holds the value they stand for: the stars written
+// back, the comment written. A track this save did not offer has
+// rekordbox and Engine level, so a rekordbox value that moved on means
+// both did; the entry would only hold the record at the old value
+// (nextBaseline keeps a declined item's recorded value), and a later
+// change of either side would then read as both. Dropped, the record
+// takes the value both now have. A question left open is offered and
+// not applied, and nextBaseline carries its entry by itself.
+void carryRememberedAnswers(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
+                            const domain::RekordboxBaseline *baseline, const std::set<std::string> &applied,
+                            std::map<std::string, std::string> &declined)
+{
+    const auto stickRelativeOf = [&](const std::string &filePath) {
+        return baselineStickRelativePath(stickRoot, filePath);
+    };
+    const auto pathKeyOf = [](const std::string &relative) { return baselinePathKey(relative); };
+    std::map<std::string, const domain::Track *> rekordboxNow;  // by pathKey, built when first needed
+    const auto rekordboxTrack = [&](const std::string &itemKey) -> const domain::Track * {
+        if (rekordboxNow.empty()) {
+            for (const auto &track : rekordbox) {
+                rekordboxNow.emplace(pathKeyOf(stickRelativeOf(track.filePath)), &track);
+            }
+        }
+        const auto parsed = domain::parseItemKey(itemKey);
+        const auto it = parsed ? rekordboxNow.find(parsed->pathKey) : rekordboxNow.end();
+        return it == rekordboxNow.end() ? nullptr : it->second;
+    };
+    if (baseline) {
+        for (const auto &[key, state] : baseline->declined) {
+            bool remembered = key.rfind("analysis:", 0) == 0;
+            if (state.rfind("kept ", 0) == 0) {
+                const domain::Track *now = rekordboxTrack(key);
+                const auto stars = now ? domain::effectiveRating(now->rating) : std::nullopt;
+                const std::string held = stars ? std::to_string(*stars) : std::string("none");
+                remembered = now && state.rfind("kept " + held + " over ", 0) == 0;
+            } else if (state.rfind("written ", 0) == 0) {
+                const domain::Track *now = rekordboxTrack(key);
+                remembered = now && domain::seabassCommentMarker(now->comment) == state;
+            }
+            if (remembered && !declined.count(key) && !applied.count(key)) {
+                declined.emplace(key, state);
+            }
+        }
+    }
+}
+
 std::string baselineWriter()
 {
     return std::string("Seabass ") + version::Number;
@@ -124,7 +368,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
         }
         nowSequence = now.librarySequence;
     }
-    if (!hasWrites && (!nowSequence || *nowSequence == *start.pdbSequence)) {
+    if (!hasWrites && nowSequence && *nowSequence == *start.pdbSequence) {
         return {};  // nothing written and nothing to follow
     }
 
@@ -137,10 +381,67 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     if (!baseline) {
         return {};  // gone since the save started; nothing to merge into
     }
+    // The save's own playlists, members and tracks first, so a track that
+    // came with this save is listed when its writes are merged.
+    std::string sequenceNote = "sequence left at " + std::to_string(baseline->pdbSequence) + " (not current at save start)";
+    std::string itemsNote;
+    const auto pdbNow = nowSequence
+        ? nowSequence
+        : [&]() -> std::optional<std::uint64_t> {
+              const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
+              return now.hasRekordboxLibrary ? std::optional<std::uint64_t>(now.librarySequence) : std::nullopt;
+          }();
+    const bool moved = pdbNow && start.pdbSequence && *pdbNow != *start.pdbSequence;
+    bool tookOver = false;
+    // Also on a save that left export.pdb alone while the record is behind:
+    // Engine may be level with it by now (#451).
+    if (pdbNow && start.pdbSequence && (moved || !current) && !ctx.enginePath().isEmpty()) {
+        try {
+            if (moved && !start.side) {
+                throw std::runtime_error("export.pdb was not read before the save"
+                                         + (start.sideError.empty() ? std::string() : ": " + start.sideError));
+            }
+            RekordboxSide side = readRekordboxSide(ctx);
+            std::vector<domain::Track> engine = readEngineRows(ctx);
+            PairedRows paired;
+            for (const auto &[ours, theirs] : application::engineUpdatePairs(side.tracks, engine)) {
+                paired.emplace(theirs, ours);
+            }
+            if (side.facts.baseline) {
+                *baseline = *side.facts.baseline;  // folded, as the sides are
+            }
+            domain::RekordboxBaseline now = asRecord(side);
+            fillCuesOfNewTracks(ctx, now, *baseline, side, paired);
+            const auto adopted = moved
+                ? domain::adoptSaveChanges(*baseline, *start.side, now, engineAfterSave(side, engine, paired))
+                : domain::AdoptedChanges{};
+            tookOver = adopted.taken > 0;
+            itemsNote = "; took over " + std::to_string(adopted.taken) + " playlist and track change(s) of this save, "
+                + std::to_string(adopted.left.size()) + " left for the next sync";
+            if (!current) {
+                application::EngineUpdateStickFacts facts = side.facts;
+                facts.baseline = *baseline;
+                const auto plan = domain::EngineUpdatePlanner::plan(
+                    application::buildEngineUpdateInput(side.tracks, std::move(engine), std::move(facts)));
+                if (!application::engineUpdateTouchesLibrary(plan)) {
+                    tookOver = true;
+                    *baseline = levelRecord(*baseline, side, now, application::engineUpdateItemKeys(plan));
+                    sequenceNote = "Engine has all of the export, sequence now " + std::to_string(baseline->pdbSequence);
+                }
+            }
+        } catch (const std::exception &e) {
+            // The save counts; the record stays whole as it was.
+            ctx.log().record(std::string("rekordbox baseline: left as it was, at sequence ")
+                             + std::to_string(baseline->pdbSequence) + ": " + e.what());
+            return {};
+        }
+    }
+    if (!hasWrites && !nowSequence && !tookOver) {
+        return {};  // behind, and nothing of this save's to add
+    }
     const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites);
     const auto unlisted = domain::recordSeabassWrites(*baseline, writes);
 
-    std::string sequenceNote = "sequence left at " + std::to_string(baseline->pdbSequence) + " (not current at save start)";
     if (nowSequence) {
         baseline->pdbSequence = *nowSequence;
         sequenceNote = "sequence now " + std::to_string(*nowSequence);
@@ -155,7 +456,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     }
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "
-                     + sequenceNote);
+                     + sequenceNote + itemsNote);
     return {};
 }
 
