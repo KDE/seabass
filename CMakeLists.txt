@@ -4170,6 +4170,17 @@ seabass_cli_test(cli_sync_unread_cues EXIT 0
            "\\nsync summary\\n  synced 30 track\\(s\\) to Engine: copied 118 cue\\(s\\) total\\n  synced 8 track\\(s\\) to rekordbox: copied 18 cue\\(s\\) total\\n  synced 1 track\\(s\\) to OneLibrary: copied 1 cue\\(s\\) total\\n"
     FORBID "error:")
 
+# #433: the same sync onto rows as the fixture has them. Those without a
+# sample rate are left alone, each named with why; the others are written.
+set(_cli_sync_no_rate "${CMAKE_BINARY_DIR}/test-fixture-copies/cli_sync_without_a_rate")
+seabass_cli_test(cli_sync_without_a_rate EXIT 0
+    COPY_FROM ${_cli_fixture} COPY_TO ${_cli_sync_no_rate}
+    ARGS sync --auto --rekordbox ${_cli_sync_no_rate}/rekordbox --engine ${_cli_sync_no_rate}/engine
+    EXPECT "was left alone, nothing of it was changed: Engine's library does not hold its sample rate, and its audio file is not on the stick"
+           "\nsync summary\n  synced [1-9][0-9]* track"
+           "\nwarning: +left [1-9][0-9]* track[(]s[)] alone: where Engine has their cues could not be told"
+    FORBID "error:")
+
 # #335: `seabass-cli sync` gives a pad it creates in rekordbox the source's
 # cue name and colour, as the app's two Syncs do: 4f0b5d.mp3 has no hot pad
 # in the fixture's rekordbox, and Engine's named pad 4 and pad 1 loop go
@@ -6455,6 +6466,20 @@ endif()
     endif()
     add_test(NAME engine_damaged_blob_save_test COMMAND engine_damaged_blob_save_test ${CMAKE_SOURCE_DIR}/tests/fixtures)
     set_tests_properties(engine_damaged_blob_save_test PROPERTIES TIMEOUT 300)
+
+    # #433: Engine cues at the row's sample rate or its file's, never at a
+    # guess. See the test's own header.
+    add_executable(engine_cue_rate_test tests/engine_cue_rate_test.cpp)
+    target_include_directories(engine_cue_rate_test PRIVATE src tests)
+    target_compile_definitions(engine_cue_rate_test PRIVATE SEABASS_CLI="$<TARGET_FILE:seabass-cli>")
+    add_dependencies(engine_cue_rate_test seabass-cli)
+    target_link_libraries(engine_cue_rate_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(engine_cue_rate_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME engine_cue_rate_test COMMAND engine_cue_rate_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(engine_cue_rate_test PROPERTIES TIMEOUT 300)
 
     add_executable(copy_cues_mirror_test tests/copy_cues_mirror_test.cpp)
     target_include_directories(copy_cues_mirror_test PRIVATE src)
