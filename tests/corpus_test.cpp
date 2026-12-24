@@ -3115,6 +3115,29 @@ void caseCleanUpDoomedOnlyInAnotherCatalog(const DataSet &set, const fs::path &s
     pass("matrix: a Clean Up schedules the file of a copy only another catalog listed");
 }
 
+// The rekordbox folder's files as the Clean Up page has them: the rows of
+// export.pdb and, where the stick has it, of OneLibrary, folded into files.
+std::vector<domain::Track> scanBoth(const fs::path &pioneer)
+{
+    std::vector<domain::Track> rows = rescanRekordbox(pioneer);
+    if (infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pathToUtf8(pioneer))) {
+        infrastructure::onelibrary::OneLibraryReader reader(pathToUtf8(pioneer));
+        auto oneLibraryRows = reader.readAll();
+        rows.insert(rows.end(), oneLibraryRows.begin(), oneLibraryRows.end());
+    }
+    return application::collapseCatalogRows(rows);
+}
+
+bool listedByBoth(const domain::Track &file)
+{
+    bool rekordbox = false, oneLibrary = false;
+    for (const auto &row : file.catalogRows) {
+        rekordbox = rekordbox || row.format == "rekordbox";
+        oneLibrary = oneLibrary || row.format == "onelibrary";
+    }
+    return rekordbox && oneLibrary;
+}
+
 // Matrix: Clean Up merges play history, in every catalog that keeps it.
 //
 // Run against rekordbox and its OneLibrary mirror, which list the same
@@ -3145,21 +3168,6 @@ void caseCleanUpMergesPlayHistory(const DataSet &set, const fs::path &scratch)
         fs::create_directories(stick);
         fs::copy(*set.rekordboxRoot, stick / "PIONEER", fs::copy_options::recursive);
         return stick;
-    };
-    auto scanBoth = [](const fs::path &pioneer) {
-        std::vector<domain::Track> rows = rescanRekordbox(pioneer);
-        infrastructure::onelibrary::OneLibraryReader reader(pathToUtf8(pioneer));
-        auto oneLibraryRows = reader.readAll();
-        rows.insert(rows.end(), oneLibraryRows.begin(), oneLibraryRows.end());
-        return application::collapseCatalogRows(rows);
-    };
-    auto listedByBoth = [](const domain::Track &file) {
-        bool rekordbox = false, oneLibrary = false;
-        for (const auto &row : file.catalogRows) {
-            rekordbox = rekordbox || row.format == "rekordbox";
-            oneLibrary = oneLibrary || row.format == "onelibrary";
-        }
-        return rekordbox && oneLibrary;
     };
     // The first pair the shaping turns into a plan that satisfies `wanted`.
     auto findPlan = [&](const std::vector<domain::Track> &files,
@@ -3282,74 +3290,122 @@ void caseCleanUpDuplicates(const DataSet &set, const fs::path &scratch, const Ca
         std::cout << "    skipped matrix/cleanup: too few rekordbox tracks\n";
         return;
     }
-    const fs::path root = freshRekordboxCopy(set, scratch, "matrix-cleanup");
-    auto tracks = rescanRekordbox(root);
-    const size_t before = tracks.size();
+    // Laid out as a stick: the save finds OneLibrary from the PIONEER folder.
+    const fs::path stick = scratch / "matrix-cleanup";
+    fs::remove_all(stick);
+    fs::create_directories(stick);
+    const fs::path root = freshRekordboxCopy(set, stick, "PIONEER");
+    const bool hasOneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pathToUtf8(root));
+    const auto files = scanBoth(root);
+    const size_t before = rescanRekordbox(root).size();
 
-    const domain::Track *survivor = nullptr;
-    const domain::Track *doomed = nullptr;
-    for (const auto &t : tracks) {
-        if (survivor == nullptr && t.cues.empty()) {
-            survivor = &t;
-        } else if (doomed == nullptr && !t.cues.empty()) {
-            doomed = &t;
+    // Two of the stick's files, one with no cues in either library and one
+    // with cues, as a group the page would have found and lined up at 0,
+    // and the page's own planner on it: the first pair of which it keeps
+    // the one without. A plan made from export.pdb's rows alone is left
+    // alone by the save where the stick has OneLibrary too: it says nothing
+    // of the rows there that the save would write and remove (#424).
+    const auto listed = [&](const domain::Track &file) {
+        return hasOneLibrary ? listedByBoth(file) : !domain::rowIdIn(file, "rekordbox").empty();
+    };
+    const auto cueless = [](const domain::Track &file) {
+        return file.cues.empty()
+               && std::all_of(file.catalogRows.begin(), file.catalogRows.end(),
+                              [](const domain::CatalogRowRef &row) { return row.cues.empty(); });
+    };
+    // Cues only: a tempo, key, cover or play count the kept copy lacks is
+    // merged as well and writes export.pdb once more, and the work counts
+    // below are of the cues' save. caseCleanUpMergesPlayHistory() has those.
+    const auto withCuesOnly = [](domain::Track file) {
+        file.bpm = 0.0;
+        file.key.clear();
+        file.artworkPath.clear();
+        file.playCount.reset();
+        file.lastPlayedAt.reset();
+        return file;
+    };
+    std::optional<domain::DuplicateCleanupPlan> found;
+    for (const auto &without : files) {
+        if (found || !listed(without) || !cueless(without)) {
+            continue;
         }
-        if (survivor && doomed) {
-            break;
+        for (const auto &with : files) {
+            if (!listed(with) || with.cues.empty() || with.cuesDamaged) {
+                continue;
+            }
+            domain::DuplicateGroup group;
+            group.tracks = {without, withCuesOnly(with)};
+            group.cueShiftsMeasured = true;
+            group.cueShifts = {domain::DuplicateGroup::CueShift{0, 0.0}, domain::DuplicateGroup::CueShift{0, 0.0}};
+            auto candidate = domain::DuplicateCleanupPlanner::plan(group);
+            if (candidate.survivor.filePath == without.filePath && candidate.toRemove.size() == 1
+                && !candidate.wouldStrandAFormat && candidate.cuesLeftOut == 0) {
+                found = std::move(candidate);
+                break;
+            }
         }
     }
-    if (!survivor || !doomed) {
+    if (!found) {
         std::cout << "    skipped matrix/cleanup: need a survivor without cues and a doomed copy with them\n";
-        fs::remove_all(root);
+        fs::remove_all(stick);
         return;
     }
-    const std::string survivorId = survivor->sourceId;
-    const std::string doomedId = doomed->sourceId;
-
-    domain::DuplicateCleanupPlan plan;
-    plan.group.tracks = {*survivor, *doomed};
-    plan.survivor = *survivor;
-    plan.toRemove = {*doomed};
+    const domain::DuplicateCleanupPlan &plan = *found;
+    const domain::Track &doomed = plan.toRemove.front();
+    std::cout << "    clean up: keeps rekordbox row " << domain::rowIdIn(plan.survivor, "rekordbox") << ", removes row "
+              << domain::rowIdIn(doomed, "rekordbox") << " with " << doomed.cues.size() << " cue(s)\n";
     // The union: the survivor has none, so the doomed copy's cues are what
     // must survive it. Losing these is exactly what this feature must never
     // do.
-    plan.mergedCuesForSurvivor = doomed->cues;
+    const std::vector<domain::CuePoint> wantedCues = doomed.cues;
 
     WorkCounters::instance().reset();
     auto change = std::make_shared<gui::CleanupGroupChange>("rekordbox", pathToQString(root), plan, 1);
     auto result = runChanges({change}, root, {});
     const auto counts = WorkCounters::instance().snapshot();
     if (!check(result.error.isEmpty(), "the cleanup save reported no error: " + result.error.toStdString())) {
-        fs::remove_all(root);
+        fs::remove_all(stick);
         return;
     }
 
-    auto after = rescanRekordbox(root);
-    check(after.size() == before - 1, "the doomed copy's row is gone");
-    check(findTrack(after, doomedId) == nullptr, "the doomed copy is really gone");
-    const domain::Track *kept = findTrack(after, survivorId);
-    if (check(kept != nullptr, "the survivor is still there")) {
-        for (const auto &wanted : plan.mergedCuesForSurvivor) {
-            bool landed = false;
-            for (const auto &actual : kept->cues) {
-                if (actual.kind == wanted.kind && actual.hotCueNumber == wanted.hotCueNumber
-                    && actual.positionMs == wanted.positionMs) {
-                    landed = true;
-                }
-            }
-            check(landed, "a cue that only existed on the removed copy survived onto the survivor");
+    // In each library: no row of the doomed copy, and its cues on the kept
+    // one.
+    const auto checkLibrary = [&](const std::vector<domain::Track> &after, const std::string &format) {
+        const std::string in = " (" + format + ")";
+        const auto doomedIds = domain::rowIdsIn(doomed, format);
+        check(!doomedIds.empty(), "the doomed copy was listed" + in);
+        for (const std::string &id : doomedIds) {
+            check(findTrack(after, id) == nullptr, "the doomed copy is really gone" + in);
         }
+        const domain::Track *kept = findTrack(after, domain::rowIdIn(plan.survivor, format));
+        if (!check(kept != nullptr, "the survivor is still there" + in)) {
+            return;
+        }
+        for (const auto &wanted : wantedCues) {
+            const bool landed = std::any_of(kept->cues.begin(), kept->cues.end(), [&](const domain::CuePoint &actual) {
+                return actual.kind == wanted.kind && actual.hotCueNumber == wanted.hotCueNumber
+                       && samePosition(actual.positionMs, wanted.positionMs);
+            });
+            check(landed, "a cue that only existed on the removed copy survived onto the survivor" + in);
+        }
+    };
+    const auto after = rescanRekordbox(root);
+    check(after.size() == before - domain::rowIdsIn(doomed, "rekordbox").size(), "the doomed copy's row is gone");
+    checkLibrary(after, "rekordbox");
+    if (hasOneLibrary) {
+        infrastructure::onelibrary::OneLibraryReader reader(pathToUtf8(root));
+        checkLibrary(reader.readAll(), "onelibrary");
     }
 
     // The removed copy is scheduled, not deleted: the file must still be
     // there and the manifest must name it.
-    const fs::path manifestPath = scratch / "Seabass" / "orphaned" / "pending-deletions.jsonl";
+    const fs::path manifestPath = infrastructure::paths::stickPendingDeletions(stick);
     if (check(fs::exists(manifestPath), "a pending-deletion manifest was written")) {
         infrastructure::cleanup::PendingDeletionManifest manifest(pathToUtf8(manifestPath));
         auto entries = manifest.list();
         bool named = false;
         for (const auto &entry : entries) {
-            if (entry.filePath == doomed->filePath) {
+            if (entry.filePath == doomed.filePath) {
                 named = true;
             }
         }
@@ -3363,8 +3419,7 @@ void caseCleanUpDuplicates(const DataSet &set, const fs::path &scratch, const Ca
     expected.expect("matrix.cleanup.durableWritesPerSave", counts.durableFileWrites,
                     "cleanup durable writes for the whole save unchanged");
     std::cout << "    clean up duplicates: " << counts.describe() << "\n";
-    fs::remove_all(root);
-    fs::remove(manifestPath);
+    fs::remove_all(stick);
     pass("matrix: cleanup keeps every cue, removes the row, and schedules the file");
 }
 
