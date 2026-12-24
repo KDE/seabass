@@ -472,6 +472,7 @@ set(SEABASS_GUI_SOURCES
     qt_progress_reporter.hpp
     stick_catalogs.hpp
     stick_catalogs.cpp
+    edit/changed_since_chosen.hpp
     edit/library_edit_session.hpp
     edit/library_edit_session.cpp
     edit/archive_location.hpp

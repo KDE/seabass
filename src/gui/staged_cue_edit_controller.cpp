@@ -74,6 +74,9 @@ void StagedCueEditController::attachSessionForPath(const QString &path)
     }
     if (m_session) {
         disconnect(m_session, nullptr, this, nullptr);
+        // Another stick: what a save left alone on the last one says
+        // nothing about this one's rows.
+        stagedPlanModel()->clearChangedSinceChosen();
     }
     m_session = session;
     // The session may have a save to undo already, one kept from a page
@@ -90,12 +93,36 @@ void StagedCueEditController::attachSessionForPath(const QString &path)
             &StagedCueEditController::onSessionChangesDiscarded);
 }
 
+void StagedCueEditController::markIfChangedSinceChosen(const QString &changeId)
+{
+    // Told after the save, with the ids and their reasons already known.
+    if (!m_session || !m_session->lastChangedSinceStagedIds().contains(changeId)) {
+        return;
+    }
+    StagedPlanModel *model = stagedPlanModel();
+    QStringList keys;
+    for (const auto &[key, info] : m_stagedByKey) {
+        if (info.changeId != changeId) {
+            continue;
+        }
+        keys << key;
+        // Not listed any more: a rescan dropped it, and its key is all
+        // there is.
+        if (const int index = indexOfStagedKey(key); index >= 0) {
+            keys << model->markKeysAt(index);
+        }
+    }
+    model->markChangedSinceChosen(keys);
+}
+
 void StagedCueEditController::onSessionChangeApplied(const QString &changeId)
 {
     if (changeId == QStringLiteral("undo:last-save")) {
+        stagedPlanModel()->clearChangedSinceChosen();
         reanalyzeAfterUndo();  // prior file bytes are back; the plan list is stale
         return;
     }
+    markIfChangedSinceChosen(changeId);
     for (auto it = m_stagedByKey.begin(); it != m_stagedByKey.end(); ++it) {
         if (it->second.changeId != changeId) {
             continue;
@@ -123,6 +150,7 @@ void StagedCueEditController::onSessionChangesDiscarded()
 {
     m_stagedByKey.clear();
     stagedPlanModel()->clearStaged();
+    stagedPlanModel()->clearChangedSinceChosen();
     clearStagedStatusIfNothingStaged();
     emit stagedChanged();
     onStagedCleared();
@@ -158,6 +186,7 @@ bool StagedCueEditController::stageChange(int index, const QString &key, std::un
     }
     m_stagedByKey[key] = {changeId, description};
     stagedPlanModel()->setStaged(index, true, description);
+    stagedPlanModel()->forgetChangedSinceChosen(index);
     emit stagedChanged();
     return true;
 }

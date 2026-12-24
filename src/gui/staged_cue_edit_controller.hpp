@@ -214,6 +214,10 @@ protected:
     bool m_statusIsAboutStaging = false;
 
 private:
+    // The save left `changeId` alone because the stick had changed since
+    // it was staged: every row it was staged for is marked (#425). Before
+    // the rows go, whose keys the marks are.
+    void markIfChangedSinceChosen(const QString &changeId);
     void onSessionChangeApplied(const QString &changeId);
     void onSessionChangesDiscarded();
 
