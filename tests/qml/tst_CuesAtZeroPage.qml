@@ -38,6 +38,9 @@ TestCase {
             property int stagedIssueCount: 0
             property int stagedJunkCueCount: 0
             property int unstagedJunkCueCount: 0
+            // As the real one: what Remove All would stage, and what it leaves.
+            property int removeAllCueCount: unstagedJunkCueCount
+            property int removeAllLeavesCueCount: 0
             property var junkCues: ListModel {}
             property string errorMessage: ""
             property string statusMessage: ""
@@ -288,6 +291,31 @@ TestCase {
         wait(0);
     }
 
+    // #447: hot cues crowded into the first two seconds are not Remove
+    // All's. The tooltip says they are left; with only those left it is
+    // quiet and says to remove them one by one.
+    function test_removeAllLeavesCrowdedHotCuesAndSaysSo() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const row = {track: {title: "A track", artist: "An artist", filePath: "/nowhere/a.mp3",
+                             durationMs: 0, cues: [], side: "engine", sourceId: "1", artworkPath: ""},
+                     staged: false, format: "engine", positionMs: 0,
+                     reason: "at the very start of the track"};
+        controller.junkCues.append(row);
+        controller.junkCues.append(row);
+        controller.unstagedJunkCueCount = 2;
+        controller.removeAllCueCount = 1;
+        controller.removeAllLeavesCueCount = 1;
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        verify(page !== null, "the page must instantiate");
+        const removeAll = findButton(page, "Remove All");
+        compare(removeAll.enabled, true);
+        verify(removeAll.ToolTip.text.indexOf("every cue at 0:00") >= 0
+                   && removeAll.ToolTip.text.indexOf("left to remove one by one") >= 0, removeAll.ToolTip.text);
+        controller.removeAllCueCount = 0;
+        compare(removeAll.enabled, false, "only crowded hot cues left: nothing for it to take");
+        verify(removeAll.ToolTip.text.indexOf("remove those one by one") >= 0, removeAll.ToolTip.text);
+    }
+
     // Remove and Remove All stage at once: nothing is asked first, since
     // a staged removal is taken back with the row's own Unstage until Save
     // writes it.
@@ -330,7 +358,9 @@ TestCase {
         verify(controller.junkCues.count > 0, "precondition: the fixture has cues that look accidental");
 
         mouseClick(findButton(page, "Remove All"));
-        tryCompare(controller, "unstagedJunkCueCount", 0, 5000);
+        tryCompare(controller, "removeAllCueCount", 0, 5000);
+        // Hot cues crowded into the first two seconds stay (#447).
+        const left = controller.removeAllLeavesCueCount;
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         verify(session.pendingCount > 0, "the removals are staged");
         const summary = saveSession(session);
@@ -342,7 +372,7 @@ TestCase {
         compare(findChild(toast, "confirmationToastLabel").text, summary.written + " cues removed");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
-        compare(controller.junkCues.count, 0, "the written rows are gone from under it");
+        compare(controller.junkCues.count, left, "the written rows are gone from under it");
     }
 
     // Buttons are found by their label, the words the user reads.

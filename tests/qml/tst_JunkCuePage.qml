@@ -162,6 +162,9 @@ TestCase {
             property string scanningFormat: ""
             property string scanPhase: ""
             property int unstagedJunkCueCount: 0
+            // As the real one: what Remove All would stage, and what it leaves.
+            property int removeAllCueCount: unstagedJunkCueCount
+            property int removeAllLeavesCueCount: 0
             property var junkCues: ListModel {}
             property var playlistNames: []
             property var playlistTrackCounts: ({})
@@ -497,16 +500,125 @@ TestCase {
         }
         compare(plantedRows, 2, "the planted track has two rows");
 
+        // Hot cues crowded into the first two seconds stay (#447).
+        const left = controller.removeAllLeavesCueCount;
         controller.removeAllJunkCues();
-        verify(controller.statusMessage.indexOf("Staged removing " + rows + " stray cue") === 0, controller.statusMessage);
+        verify(controller.statusMessage.indexOf("Staged removing " + (rows - left) + " stray cue") === 0,
+               controller.statusMessage);
         const summary = saveSession(session);
         compare(summary.error, "", JSON.stringify(summary));
-        compare(controller.junkCues.count, 0, "every row of every track goes with the save");
+        compare(controller.junkCues.count, left, "every row of every staged track goes with the save");
         // And the stick agrees.
         controller.scan(rb, eng, "");
         tryVerify(() => !controller.busy, 300000, "the second scan finishes");
         compare(controller.errorMessage, "");
-        compare(controller.junkCues.count, 0, "nothing left on the stick either");
+        compare(controller.junkCues.count, left, "nothing else left on the stick either");
+    }
+
+    // #447: Stage Removing All takes the cues at 0:00 its tooltip names,
+    // and leaves a track with hot cues crowded into its first two seconds
+    // (a guess) whole in the list, says how many cues it left, and a tick
+    // still stages that track.
+    readonly property int junkReasonRole: Qt.UserRole + 6
+    function test_removeAllLeavesClusteredHotCues() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const rb = stick + "/PIONEER";
+        const eng = stick + "/Engine Library";
+        // Three hot cues between 1.2 and 1.8 s on a rekordbox track the
+        // fixture lists with a cue at 0:00, saved before the page opens.
+        const before = createTemporaryObject(cuesOnlyControllerComponent, testCase);
+        before.scan(rb, eng, "");
+        tryVerify(() => !before.busy, 300000, "the first scan finishes");
+        let planted = null;
+        for (let i = 0; i < before.junkCues.count && planted === null; ++i) {
+            if (junkRow(before.junkCues, i, testCase.junkFormatRole) === "rekordbox") {
+                planted = junkRow(before.junkCues, i, testCase.junkTrackRole);
+            }
+        }
+        verify(planted !== null, "precondition: a rekordbox track with a stray cue");
+        const taken = planted.cues.filter((cue) => cue.kind === "hot").map((cue) => cue.hotCueNumber);
+        const free = [1, 2, 3, 4, 5, 6, 7, 8].filter((pad) => taken.indexOf(pad) < 0);
+        verify(free.length >= 3, "precondition: three free pads, taken " + JSON.stringify(taken));
+        const adder = createTemporaryObject(addCueComponent, testCase);
+        for (let i = 0; i < 3; ++i) {
+            adder.addCue("rekordbox", rb, planted.sourceId, 1200 + 300 * i, "hot", free[i], "", "", false, 0,
+                         planted.title);
+            compare(adder.errorMessage, "");
+        }
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(rb));
+        const plantedSave = saveSession(session);
+        compare(plantedSave.error, "", JSON.stringify(plantedSave));
+
+        const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: rb, enginePath: eng});
+        const controller = page.consistencyController;
+        const overlay = findChild(page, "junkCueBusyOverlay");
+        tryVerify(() => !overlay.visible, 300000, "the page's scan finishes");
+        compare(controller.errorMessage, "");
+        const rows = controller.junkCues.count;
+        // Every row of an audio file with a clustered row, in any library,
+        // and the planted track's own rows.
+        const trackOf = (i) => junkRow(controller.junkCues, i, testCase.junkFormatRole) + ":"
+                               + junkRow(controller.junkCues, i, testCase.junkTrackRole).sourceId;
+        const fileOf = (i) => junkRow(controller.junkCues, i, testCase.junkTrackRole).filePath;
+        const clusteredFiles = {};
+        for (let i = 0; i < rows; ++i) {
+            if (junkRow(controller.junkCues, i, testCase.junkReasonRole).indexOf("first two seconds") >= 0) {
+                clusteredFiles[fileOf(i)] = true;
+            }
+        }
+        const plantedKey = "rekordbox:" + planted.sourceId;
+        verify(clusteredFiles[planted.filePath] === true, "precondition: the planted cues are listed as crowded");
+        let leftRows = [];
+        let plantedRows = [];
+        let plantedFileRows = 0;
+        for (let i = 0; i < rows; ++i) {
+            if (clusteredFiles[fileOf(i)] === true) {
+                leftRows.push(i);
+            }
+            if (trackOf(i) === plantedKey) {
+                plantedRows.push(i);
+            }
+            if (fileOf(i) === planted.filePath) {
+                ++plantedFileRows;
+            }
+        }
+        verify(plantedRows.length >= 4, "precondition: the cue at 0:00 and three crowded ones, got " + plantedRows.length);
+        verify(rows > leftRows.length, "precondition: tracks with cues at 0:00 alone too");
+        compare(controller.removeAllLeavesCueCount, leftRows.length);
+        compare(controller.removeAllCueCount, rows - leftRows.length);
+        const stageAll = findChild(page, "stageAllButton");
+        compare(stageAll.enabled, true);
+        verify(stageAll.ToolTip.text.indexOf("left to stage one by one") >= 0, stageAll.ToolTip.text);
+
+        controller.removeAllJunkCues();
+        compare(controller.stagedJunkCueCount, rows - leftRows.length, "every cue of the other tracks is staged");
+        for (const i of leftRows) {
+            compare(junkRow(controller.junkCues, i, testCase.junkStagedRole), false, "row " + i + " is left");
+        }
+        verify(controller.statusMessage.indexOf("Staged removing " + (rows - leftRows.length) + " stray cue(s)") === 0,
+               controller.statusMessage);
+        verify(controller.statusMessage.indexOf(" " + leftRows.length + " cues on ") > 0
+                   && controller.statusMessage.indexOf("are left in the list, to stage one by one.") > 0,
+               controller.statusMessage);
+        compare(controller.removeAllCueCount, 0);
+        compare(controller.removeAllLeavesCueCount, leftRows.length);
+        compare(stageAll.enabled, false, "nothing left that it takes");
+        verify(stageAll.ToolTip.text.indexOf("stage those one by one") >= 0, stageAll.ToolTip.text);
+
+        // Picked by hand, the planted track goes, every row of it.
+        controller.removeJunkCue(plantedRows[plantedRows.length - 1]);
+        for (const i of plantedRows) {
+            compare(junkRow(controller.junkCues, i, testCase.junkStagedRole), true, "row " + i + " staged by hand");
+        }
+        compare(controller.removeAllLeavesCueCount, leftRows.length - plantedRows.length);
+        const summary = saveSession(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        controller.scan(rb, eng, "");
+        tryVerify(() => !controller.busy, 300000, "the second scan finishes");
+        // The planted track's rekordbox change writes OneLibrary's list too.
+        compare(controller.junkCues.count, leftRows.length - plantedFileRows,
+                "what is left on the stick is what Stage Removing All left and no tick took");
     }
 
     // The page on a copy of the fixture, its scan done.
@@ -614,7 +726,7 @@ TestCase {
         compare(controller.stagedJunkCueCount, 0);
 
         mouseClick(findChild(page, "stageAllButton"));
-        compare(controller.unstagedJunkCueCount, 0, "every row staged, nothing asked");
+        compare(controller.removeAllCueCount, 0, "every row it takes staged, nothing asked");
         tryCompare(tick, "checked", true, 5000, "the tick follows Stage Removing All");
         verify(controller.statusMessage.indexOf("Staged removing") === 0, controller.statusMessage);
         unstageEveryRow(controller);
@@ -627,7 +739,9 @@ TestCase {
         const page = openScanned();
         const controller = page.consistencyController;
         mouseClick(findChild(page, "stageAllButton"));
-        compare(controller.unstagedJunkCueCount, 0);
+        compare(controller.removeAllCueCount, 0);
+        // Hot cues crowded into the first two seconds stay (#447).
+        const left = controller.removeAllLeavesCueCount;
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
         const summary = saveSession(session);
         compare(summary.error, "", JSON.stringify(summary));
@@ -637,7 +751,7 @@ TestCase {
         compare(findChild(toast, "confirmationToastLabel").text, summary.written + " cues removed");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
-        compare(controller.junkCues.count, 0, "the written rows are gone from under it");
+        compare(controller.junkCues.count, left, "the written rows are gone from under it");
     }
 
     // #78: the page that saved offers the save's undo. One row cleaned

@@ -71,7 +71,7 @@ HealthCheckPage {
             visible: consistencyController?.junkCues.count > 0
             text: "Remove All"
             enabled: !consistencyController?.busy && !consistencyController?.stickReadOnly
-                && consistencyController?.unstagedJunkCueCount > 0
+                && consistencyController?.removeAllCueCount > 0
             ToolTip.visible: hovered
             // It stages; it does not remove. The row buttons
             // beside it say so too -- this one promised an
@@ -84,7 +84,15 @@ HealthCheckPage {
                 ? "This stick cannot be written to. Library Health says why, and what to do."
                 : consistencyController?.unstagedJunkCueCount === 0
                 ? "Every one of them is staged already. Press Save to write it."
+                // Hot cues crowded into the first two seconds are a guess
+                // (#447): their tracks are staged one by one.
+                : consistencyController?.removeAllCueCount === 0
+                ? "What is left is on tracks with hot cues crowded into the first two seconds: "
+                  + "remove those one by one."
                 : "Stage removing every cue at 0:00 listed, in all catalogs. Save writes it."
+                  + (consistencyController?.removeAllLeavesCueCount > 0
+                     ? " Tracks with hot cues crowded into the first two seconds are left to remove one by one."
+                     : "")
             onClicked: consistencyController?.removeAllJunkCues()
         }
         Button {

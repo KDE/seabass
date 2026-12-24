@@ -389,12 +389,20 @@ Page {
                     // Nothing left to stage once they all are: the rows
                     // stay listed with their own Unstage buttons, so the
                     // list being long is no reason for this to be live.
+                    // Hot cues crowded into the first two seconds are a
+                    // guess (#447): their tracks are staged one by one.
                     enabled: !consistencyController.busy && !consistencyController.writing
-                        && consistencyController.unstagedJunkCueCount > 0
+                        && consistencyController.removeAllCueCount > 0
                     ToolTip.visible: hovered
                     ToolTip.text: consistencyController.unstagedJunkCueCount === 0
                         ? "Every one of them is staged already. Press Clean Up to write it."
+                        : consistencyController.removeAllCueCount === 0
+                        ? "What is left is on tracks with hot cues crowded into the first two seconds: "
+                          + "stage those one by one."
                         : "Stage removing every cue at 0:00 listed, in all catalogs."
+                          + (consistencyController.removeAllLeavesCueCount > 0
+                             ? " Tracks with hot cues crowded into the first two seconds are left to stage one by one."
+                             : "")
                     onClicked: consistencyController.removeAllJunkCues()
                 }
                 Button {

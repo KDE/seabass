@@ -2299,6 +2299,35 @@ void LibraryConsistencyController::removeJunkCue(int index)
     stageJunkCue(index);
 }
 
+std::set<std::string> LibraryConsistencyController::filesWithClusteredCues() const
+{
+    std::set<std::string> files;
+    for (const auto &issue : m_junkCueModel.issues()) {
+        if (!domain::isJunkCue(issue.cue)) {
+            files.insert(issue.track.filePath);
+        }
+    }
+    return files;
+}
+
+int LibraryConsistencyController::removeAllCueCount() const
+{
+    const std::set<std::string> clustered = filesWithClusteredCues();
+    const auto &issues = m_junkCueModel.issues();
+    int n = 0;
+    for (std::size_t i = 0; i < issues.size(); ++i) {
+        if (!m_junkCueModel.isStaged(static_cast<int>(i)) && !clustered.count(issues[i].track.filePath)) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+int LibraryConsistencyController::removeAllLeavesCueCount() const
+{
+    return m_junkCueModel.unstagedCount() - removeAllCueCount();
+}
+
 void LibraryConsistencyController::removeAllJunkCues()
 {
     if (busy()) {
@@ -2311,18 +2340,28 @@ void LibraryConsistencyController::removeAllJunkCues()
     // how the work is carried (one change each). A real stick made the
     // difference visible -- 185 stray cues on 173 tracks -- and the
     // message said 173 while 185 cues went.
+    //
+    // The cues at 0:00 only, which is what the button says (#447). Hot
+    // cues crowded into the first two seconds are a guess at what nobody
+    // set, and their track stays whole in the list, in every library, to
+    // be staged one by one: one change per track takes all of its rows,
+    // so its cues at 0:00 stay with them, and a rekordbox change writes
+    // OneLibrary's list too.
+    const std::set<std::string> clustered = filesWithClusteredCues();
     int tracksStaged = 0;
     int cuesStaged = 0;
+    bool refused = false;
     const size_t count = m_junkCueModel.issues().size();
     for (size_t i = 0; i < count; ++i) {
         const QString key = junkKeyFor(m_junkCueModel.issues()[i].track);
-        if (m_stagedJunk.count(key)) {
+        if (m_stagedJunk.count(key) || clustered.count(m_junkCueModel.issues()[i].track.filePath)) {
             continue;
         }
         stageJunkCue(static_cast<int>(i));
         if (!m_stagedJunk.count(key)) {
             // Staging was refused (no session, or the lock has gone).
             // Counting it here would report work that is not staged.
+            refused = true;
             break;
         }
         tracksStaged++;
@@ -2335,11 +2374,33 @@ void LibraryConsistencyController::removeAllJunkCues()
             return;
         }
     }
+    int leftCues = 0;
+    std::set<std::string> leftTracks;
+    for (size_t i = 0; i < count; ++i) {
+        const domain::Track &track = m_junkCueModel.issues()[i].track;
+        if (clustered.count(track.filePath) && !m_stagedJunk.count(junkKeyFor(track))) {
+            ++leftCues;
+            leftTracks.insert(track.filePath);
+        }
+    }
+    const QString left = leftCues == 0 ? QString()
+        : QStringLiteral("%1 on %2 with hot cues crowded into the first two seconds %3 left in the list, to stage "
+                         "one by one.")
+              .arg(leftCues == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(leftCues),
+                   leftTracks.size() == 1 ? QStringLiteral("1 track")
+                                          : QStringLiteral("%1 tracks").arg(leftTracks.size()),
+                   leftCues == 1 ? QStringLiteral("is") : QStringLiteral("are"));
     if (cuesStaged > 0) {
-        setStagedStatusMessage(QStringLiteral("Staged removing %1 stray cue(s) on %2 track(s). Press Save to write "
-                                              "it to the stick.")
-                                   .arg(cuesStaged)
-                                   .arg(tracksStaged));
+        QString said = QStringLiteral("Staged removing %1 stray cue(s) on %2 track(s). Press Save to write "
+                                      "it to the stick.")
+                           .arg(cuesStaged)
+                           .arg(tracksStaged);
+        if (!left.isEmpty()) {
+            said += QLatin1Char(' ') + left;
+        }
+        setStagedStatusMessage(said);
+    } else if (!refused && !left.isEmpty()) {
+        setStatusMessage(QStringLiteral("Nothing at 0:00 was left to stage. ") + left);
     }
 }
 
