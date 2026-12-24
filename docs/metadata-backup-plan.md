@@ -173,6 +173,24 @@ and in the direction that loses the newer cues. Cover art does not count
 as authored: it is not the DJ's work, and a cover arriving from a stick
 must not re-date that row's cues.
 
+Cues, Engine's own cues, rating, comment and play count each have a date of
+their own, in `field_dates` (#441): that of the stick the value was taken
+from. Only a value that changes gets a new one. One that a newer stick has as
+well keeps its date, also when that stick's backup changes something else of
+the track: a stick's date is its whole library's, so it says that the stick
+still has the value, not that the DJ chose it again. With the new date, a
+rating set on another stick in between would lose to the old one without being
+offered. The price is the other case, where the DJ did choose the stored
+rating again on the newest stick: the stick in between lists its own for
+backup, and Restore Metadata does not offer to replace it there. Nothing is
+taken unasked, and once it is backed up the newest stick offers its own again.
+
+`authored_at` is the date of the newest stick any of a row's values was taken
+from, and never goes back when an older stick fills a blank. No field is
+compared by it while the row has its `field_dates`. It speaks for all fields
+of a row without them (a first backup, or one an older Seabass wrote), and
+`field_dates` holds only while `authored_at` is the one it was written beside.
+
 A stick's own date is the newest mtime among its catalog databases, via
 `stick_backup::libraryCatalogModifiedAt()` plus Device Library Plus.
 **Engine's `m.db-wal` is part of that and must stay part of it:** SQLite
@@ -746,7 +764,7 @@ CREATE TABLE tracks (
   library_id TEXT, stick_label TEXT,
   source_format TEXT,
   first_seen TEXT NOT NULL,
-  authored_at TEXT NOT NULL,       -- when a cue/rating/comment last changed, from the SOURCE stick
+  authored_at TEXT NOT NULL,       -- date of the newest SOURCE stick a cue/rating/comment was taken from
   updated_at TEXT NOT NULL
 );
 CREATE TABLE cues (

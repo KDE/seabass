@@ -280,7 +280,7 @@ struct MetadataRestoreProposal
 // (domain/metadata_merge.hpp), the same one the backup direction uses,
 // with the two sides swapped. `stickModifiedAt` is when this stick's
 // catalogs were last written, in seconds since the epoch (0 if unknown);
-// the stored side brings its own Track::metadataModifiedAt.
+// the stored side brings its own Track::datesOfFields().
 //
 // Returns only proposals that offer something. A track already carrying
 // everything the store has is not a decision anyone needs to make.

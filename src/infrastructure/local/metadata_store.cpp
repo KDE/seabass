@@ -41,7 +41,6 @@
 #include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/track_matching.hpp"
-#include "domain/unread_cues.hpp"
 #include "infrastructure/compression/zlib_compressor.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
@@ -785,10 +784,11 @@ void MetadataStore::openAndMigrate()
         CREATE INDEX IF NOT EXISTS dat_cues_track ON dat_cues(track_id);
     )sql");
     // Track::storedDates (#441), with no version of its own either. A row is
-    // in it while its fields are not all as old as its authored_at, the newest
-    // of them. Holds only while the row still has the authored_at it was
-    // written beside: a build that does not know this table can change the
-    // row, and authored_at speaks for all of it again. Dates in seconds.
+    // in it while its fields are not all as old as its authored_at, the date of
+    // the newest stick any was taken from. Holds only while the row still has
+    // the authored_at it was written beside: a build that does not know this
+    // table can change the row, and authored_at speaks for all of it again.
+    // Dates in seconds.
     readOnly |= addTables(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS field_dates (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -1221,7 +1221,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
     // What an authored field written by this run is dated with, and it
     // is NOT "now".
     //
-    // authored_at answers "when did the DJ last change this?", and the
+    // It answers "when did the DJ last change this?", and the
     // answer travels with the value rather than with the run that
     // copied it. Stamping the clock would date everything this backup
     // learned to today: read stick A today and its months-old cues
@@ -1571,25 +1571,16 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             // to today. Neither is anything in the UPDATE above, which
             // is what the software wrote rather than what a person did.
             if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
-                // What was taken is as old as this stick, and what the stick
-                // has as well is at least as new; the rest stays as old as
-                // it was. A stick without a date and cues that could not be
-                // read say nothing of what is stored. The row's own date
-                // never goes back: an older stick can fill a gap in a newer
-                // row.
+                // What was taken is as old as this stick, the rest stays as
+                // old as it was, also where the stick has the same: its date
+                // is its whole library's, so it may be new for something
+                // else, and would then refuse a value the DJ set on another
+                // stick in between. The row's own date never goes back: an
+                // older stick can fill a gap in a newer row.
                 const std::int64_t takenAt = epochFromIsoTimestamp(authoredNow);
-                const auto dateOf = [&](bool taken, bool same, std::int64_t was) {
-                    return taken ? takenAt : same && source.catalogModifiedAt > 0 ? std::max(was, takenAt) : was;
-                };
-                const auto sameCues = [&](const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored) {
-                    return !incoming.empty() && !domain::someCuesUnread(track) && !domain::anyCueAtAGuess(incoming)
-                        && domain::cueSetsEqual(incoming, stored, cueToleranceMs);
-                };
-                dates = {dateOf(writeCues, sameCues(incomingCues, storedCues), dates.cues),
-                         dateOf(writeEngineCues, sameCues(split.engine, storedEngineCues), dates.engineCues),
-                         dateOf(writeRating, track.rating && track.rating == storedRating, dates.rating),
-                         dateOf(writeComment, !track.comment.empty() && track.comment == storedComment, dates.comment),
-                         dateOf(writePlayCount, track.playCount && track.playCount == storedPlayCount, dates.playCount)};
+                dates = {writeCues ? takenAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
+                         writeRating ? takenAt : dates.rating, writeComment ? takenAt : dates.comment,
+                         writePlayCount ? takenAt : dates.playCount};
                 const std::int64_t newest = std::max(takenAt, storedModifiedAt);
                 const std::string authored = isoTimestampFromEpoch(newest);
                 Stmt set(m_db, "UPDATE tracks SET authored_at = ? WHERE id = ?");
@@ -3539,6 +3530,9 @@ std::vector<Track> MetadataStore::readAll()
             // re-run over an untouched stick dated the store later than
             // work someone had done elsewhere in the meantime, and the
             // merge rule then preferred the store to that work.
+            //
+            // It speaks for each field whose own date is not known
+            // (Track::datesOfFields()).
             //
             // Falls back to updated_at for a row migrated from version
             // 1, which did not tell the two apart.

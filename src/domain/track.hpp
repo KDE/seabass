@@ -214,9 +214,9 @@ struct CatalogRowRef
     bool cueRateUnverified = false;
 };
 
-// How old each field of a stored track is: the date of the stick it was taken
-// from, or of a newer one that had the same value when a backup changed
-// something of the track. In seconds since the epoch (#441).
+// How old each field of a stored track is: the date of the stick its value was
+// taken from. That a newer stick has it too leaves it as old as it is: a stick's
+// date is its whole library's. In seconds since the epoch (#441).
 struct StoredDates
 {
     std::int64_t cues = 0;

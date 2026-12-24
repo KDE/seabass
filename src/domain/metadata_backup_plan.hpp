@@ -161,7 +161,7 @@ struct MetadataBackupPlan
 //
 // `stickModifiedAt` is when this stick's catalogs were last written, in
 // seconds since the epoch (0 if unknown); the stored side brings its own
-// Track::metadataModifiedAt. An unknown time never beats a known one.
+// Track::datesOfFields(). An unknown time never beats a known one.
 //
 // Deliberately does not decide what to store. It says what would change
 // and lets the caller choose which of those to hand to
