@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "domain/cue_origins.hpp"
+#include "domain/replaced_values.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::domain
@@ -204,6 +205,11 @@ struct MetadataRestoreProposal
     // The cues this takes away, in the library that loses the most; not
     // those on a pad still in question.
     std::vector<CuePoint> cuesReplaced() const;
+    // What of the stick goes when this track is ticked (#463). `cues` counts
+    // Engine's and loops too, cuesReplaced() with them; a play count is never
+    // restored. `conflict`: there is something in it but for cues on pads
+    // the DJ chose a side for, so Select All leaves the track.
+    ReplacedValues replaced(bool withAnalysis) const;
 
     // A pad that Engine, on the stick or else in the backup, has elsewhere
     // than the backup's `cues`, or than rekordbox now where rekordbox's is

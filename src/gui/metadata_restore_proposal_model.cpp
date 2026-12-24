@@ -153,6 +153,12 @@ QString padsNote(const MetadataRestoreProposal &proposal)
     return pads.join(QLatin1Char(' '));
 }
 
+// How many the track has now, for "2 of its 3 cues".
+int cuesOnStick(const MetadataRestoreProposal &proposal)
+{
+    return static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
+}
+
 QString analysisOfferName(const domain::RestoreAnalysisOffer &offer)
 {
     using Kind = domain::RestoreAnalysisOffer::Kind;
@@ -203,26 +209,18 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     const bool commentHasSomewhereToGo = !commentCatalogs.isEmpty();
 
     const std::vector<domain::CuePoint> replaced = cuesGo ? proposal.cuesReplaced() : std::vector<domain::CuePoint>{};
+    // What goes on the track; what goes from it is a sentence of its own.
     QStringList what;
     if (cuesGo) {
-        const int count = proposal.cuesWritten();
-        const QString cues = count == 1 ? QStringLiteral("1 cue") : QStringLiteral("%1 cues").arg(count);
-        const int current = static_cast<int>(domain::withoutJunkCues(proposal.stickTrack.cues).size());
-        if (replaced.empty()) {
-            what << cues;
-        } else if (static_cast<int>(replaced.size()) >= current) {
-            what << QStringLiteral("%1, replacing the %2 the track has now").arg(cues).arg(replaced.size());
-        } else {
-            what << QStringLiteral("%1, replacing %2 of the %3 the track has now").arg(cues).arg(replaced.size()).arg(current);
-        }
+        what << metadataCounted(proposal.cuesWritten(), "cue");
     }
     if (proposal.ratingOffered && proposal.rating) {
-        what << (*proposal.rating == 0   ? QStringLiteral("its zero-star rating")
-                 : *proposal.rating == 1 ? QStringLiteral("its 1-star rating")
-                                         : QStringLiteral("its %1-star rating").arg(*proposal.rating));
+        what << (*proposal.rating == 0   ? QStringLiteral("a zero-star rating")
+                 : *proposal.rating == 1 ? QStringLiteral("a 1-star rating")
+                                         : QStringLiteral("a %1-star rating").arg(*proposal.rating));
     }
     if (proposal.commentOffered && commentHasSomewhereToGo) {
-        what << QStringLiteral("its comment");
+        what << QStringLiteral("a comment");
     }
 
     QString text;
@@ -231,7 +229,7 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
     } else if (what.isEmpty() && !proposal.padsOpen()) {
         text = QStringLiteral("Restoring writes nothing to this track.");
     } else if (!what.isEmpty()) {
-        text = QStringLiteral("Restoring writes the stored %1 to this track on the stick").arg(metadataSpokenList(what));
+        text = QStringLiteral("Restoring puts %1 from the backup on this track").arg(metadataSpokenList(what));
         text += catalogs.isEmpty() ? QStringLiteral(".") : QStringLiteral(", in %1.").arg(metadataSpokenList(catalogs));
     }
     if (proposal.padsOpen()) {
@@ -239,13 +237,18 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
                    .join(QLatin1Char(' '))
                    .trimmed();
     }
+    if (const QString gone = metadataReplacesNote(proposal.replaced(withAnalysis), cuesOnStick(proposal),
+                                                  QStringLiteral("Replaced on the stick"));
+        !gone.isEmpty()) {
+        text += QLatin1Char(' ') + gone;
+    }
     if (const auto loops = std::count_if(replaced.begin(), replaced.end(), [](const domain::CuePoint &cue) { return cue.isLoop; }); loops > 0) {
         text += loops == 1 ? QStringLiteral(" One of the cues replaced is a loop.")
                            : QStringLiteral(" %1 of the cues replaced are loops.").arg(loops);
     }
     if (const int over = cuesGo ? proposal.startCuesReplaced() : 0; over > 0) {
-        text += over == 1 ? QStringLiteral(" One of them goes over a cue in the track's first second.")
-                              : QStringLiteral(" %1 of them go over cues in the track's first second.").arg(over);
+        text += over == 1 ? QStringLiteral(" One of the cues restored goes over a cue in the track's first second.")
+                              : QStringLiteral(" %1 of the cues restored go over cues in the track's first second.").arg(over);
     }
     if (cuesGo && proposal.replacesUnreadCues(withAnalysis)) {
         text += QStringLiteral(" One of its cue lists on the stick could not be read. Cues added to that one after the "
@@ -314,6 +317,9 @@ QHash<int, QByteArray> RestoreProposalListModel::roleNames() const
         {PadsNoteRole, "padsNote"},
         {PadsFromRole, "padsFrom"},
         {PadsAnswerRole, "padsAnswer"},
+        {ReplacesTextRole, "replacesText"},
+        {ReplacesNoteRole, "replacesNote"},
+        {LeftBySelectAllRole, "leftBySelectAll"},
     };
 }
 
@@ -354,6 +360,16 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return proposal.cuesAdded();
     case CuesReplacedRole:
         return static_cast<int>(proposal.cuesReplaced().size());
+    case ReplacesTextRole:
+        return metadataReplacesText(proposal.replaced(proposal.analysis.offered()));
+    case ReplacesNoteRole:
+        return metadataReplacesNote(proposal.replaced(proposal.analysis.offered()), cuesOnStick(proposal),
+                                    QStringLiteral("Restoring replaces what the stick has"),
+                                    QStringLiteral(" Select All leaves this track for you to tick."));
+    case LeftBySelectAllRole: {
+        const bool withAnalysis = proposal.analysis.offered();
+        return proposal.replaced(withAnalysis).conflict || proposal.replacesUnreadCues(withAnalysis);
+    }
     case FillsAGapRole:
         return proposal.cuesFillAGap;
     case ConflictRole:

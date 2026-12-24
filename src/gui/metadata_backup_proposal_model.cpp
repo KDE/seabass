@@ -218,7 +218,8 @@ QVariant BackupProposalListModel::data(const QModelIndex &index, int role) const
         return storesSummaryOf(proposal);
     case ReplacesNoteRole:
         return metadataReplacesNote(proposal.replaced, proposal.storedCueCount,
-                                    QStringLiteral("Backing up replaces what the backup has"));
+                                    QStringLiteral("Backing up replaces what the backup has"),
+                                    QStringLiteral(" Some of that may come from another stick."));
     case ReplacesAnotherSticksRole:
         return proposal.replaced.conflict;
     case ChangeSummaryRole:

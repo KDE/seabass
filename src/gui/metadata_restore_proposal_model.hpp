@@ -81,6 +81,11 @@ public:
         PadsNoteRole,
         PadsFromRole,
         PadsAnswerRole,
+        // What of the stick a restore replaces (#463): "replaces 2 cues and 4
+        // stars", and as a sentence; empty where nothing goes.
+        ReplacesTextRole,
+        ReplacesNoteRole,
+        LeftBySelectAllRole,  // Select All leaves the row to be ticked by hand
         TickableRole,
     };
 

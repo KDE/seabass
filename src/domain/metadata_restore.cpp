@@ -562,6 +562,36 @@ std::vector<CuePoint> MetadataRestoreProposal::cuesReplaced() const
     return most;
 }
 
+ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
+{
+    ReplacedValues gone;
+    const auto &rows = stickTrack.catalogRows;
+    // Pads still in question hold the cues back, but the others go with them.
+    if (padsOpen() || std::any_of(rows.begin(), rows.end(), [&](const CatalogRowRef &row) { return cuesGoTo(row, withAnalysis); })) {
+        std::vector<CuePoint> lost = cuesReplaced();
+        gone.cues = static_cast<int>(lost.size());
+        if (answer != PadAnswer::Open && !lost.empty()) {
+            const std::vector<PadDifference> chosen = padsThatDiffer();
+            std::erase_if(lost, [&](const CuePoint &cue) {
+                return std::any_of(chosen.begin(), chosen.end(),
+                                   [&](const PadDifference &pad) { return isOnPad(cue, pad.engine.hotCueNumber); });
+            });
+        }
+        gone.conflict = !lost.empty();
+    }
+    if (ratingOffered && ratingConflict && !rows.empty()) {
+        gone.rating = stickTrack.rating;
+        gone.conflict = gone.conflict || gone.rating.has_value();
+    }
+    // DeviceLibrary keeps its comment: it cannot take another.
+    if (commentOffered && commentConflict
+        && std::any_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format != "rekordbox"; })) {
+        gone.comment = stickTrack.comment;
+        gone.conflict = true;
+    }
+    return gone;
+}
+
 int MetadataRestoreProposal::cuesAdded() const
 {
     if (!cuesOffered) {

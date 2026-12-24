@@ -331,6 +331,9 @@ Page {
                     + "seconds, and a track whose length could not be read is not held against it. What "
                     + "it catches is a radio edit and an extended mix filed under one name.\n\n"
                     + controller.mergeRuleHelp
+                    + "\n\n## What Select All leaves to you\n\n"
+                    + "A track where cues, a rating or a comment the stick has now would be replaced is not ticked by "
+                    + "Select All. Its row says what would go. Tick it by hand to restore it."
                     + "\n\n## Nothing is written until you press Restore\n\n"
                     + "Staged tracks are held until then, and the save backs up every file it is about "
                     + "to change before it changes it."
@@ -536,7 +539,8 @@ Page {
             // is for. The search does not narrow it (see stageAll()).
             selectAllTooltip: "Stage every track the stick and playlist pickers include, "
                 + "including any the search is hiding"
-                + ". Tracks whose cues would replace a cue list Seabass could not read are left as they are"
+                + ". Tracks are left as they are where cues, a rating or a comment the stick has now would be replaced, "
+                + "or a cue list Seabass could not read"
                 + (controller.analysesChosen ? ". Beat grids that would replace another are left as they are" : "")
             // Counted over the pickers' selection, which is what a
             // restore covers: "3 of 1,200 staged" on a page narrowed to a
@@ -589,6 +593,9 @@ Page {
                 required property bool tickable
                 required property string padsNote
                 required property int cuesReplaced
+                required property string replacesText
+                required property string replacesNote
+                required property bool leftBySelectAll
                 required property string padsFrom
                 required property string padsAnswer
 
@@ -617,7 +624,7 @@ Page {
                 selectable: proposalRow.tickable
                 reserveSelectionSpace: true
                 cueTooltip: proposalRow.cueSummary
-                // The badge is the "replaces 4" a person hovers to ask what
+                // The badge is the "replaces 4 cues" a person hovers to ask what
                 // exactly would happen: what goes to this track, where, and
                 // which other tracks on the stick get it too.
                 cueBadgeTooltip: proposalRow.restoreSummary
@@ -647,10 +654,14 @@ Page {
                 // the two are different numbers whenever it replaces
                 // rather than fills.
                 readonly property int cuesNew: proposalRow.cuesAdded > 0 ? proposalRow.cuesAdded : proposalRow.cueCount
-                cueBadgeLabel: proposalRow.cuesReplaced > 0
-                    ? "replaces " + proposalRow.cuesReplaced
+                cueBadgeLabel: proposalRow.replacesText.length > 0
+                    ? proposalRow.replacesText
                     : proposalRow.cuesNew + (proposalRow.cuesNew === 1 ? " cue" : " cues")
-                cueBadgeColor: proposalRow.cuesReplaced > 0 ? Theme.warnIcon : Theme.good
+                // Also without cues: a rating or a comment that goes has to
+                // be said there too.
+                cueBadgeShown: proposalRow.cueCount > 0 || proposalRow.replacesText.length > 0
+                // The warning colour is for exactly the rows Select All leaves.
+                cueBadgeColor: proposalRow.leftBySelectAll ? Theme.warnIcon : Theme.good
                 // Only when the cues are actually on offer. A conflict
                 // the stored copy lost still reaches this list whenever
                 // the rating or comment is offered, and the row used to
@@ -658,11 +669,10 @@ Page {
                 // happen -- with no badge beside it to contradict the
                 // claim, because an unoffered cue set has no count.
                 rowNote: proposalRow.padsNote
-                detailNote: [proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
+                detailNote: [proposalRow.replacesNote, proposalRow.cuesNote, proposalRow.analysisNote].filter(s => s.length > 0).join(" ")
                 readonly property string cuesNote: proposalRow.conflict && proposalRow.cuesOffered
-                    ? (proposalRow.cuesReplaced > 0
-                        ? "This track has cues of its own. Restoring replaces " + proposalRow.cuesReplaced + " of them with the stored ones."
-                        : (proposalRow.padsNote.length > 0 ? "" : "The cues this track has now stay."))
+                    ? (proposalRow.cuesReplaced > 0 || proposalRow.padsNote.length > 0
+                        ? "" : "The cues this track has now stay.")
                     : (proposalRow.conflict
                         ? "This track's own cues are staying: the stored ones did not beat them."
                         : (proposalRow.fillsAGap ? "This track has no cues on the stick at all." : ""))

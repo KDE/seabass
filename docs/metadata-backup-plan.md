@@ -213,6 +213,15 @@ from another, all values are that stick's. Otherwise only the values of rows
 that were stored a single time are known. A store that can only be read has no
 table, and none of its values is known.
 
+Restore Metadata asks the same of the stick (#463): the row names the cues
+(Engine's and loops among them), the rating and the comment on the stick that
+go, in the warning colour, and Select All leaves the track to be ticked by hand
+and says how many it left. A cue in the first second, one within the tolerance
+of the backup's and one on a pad the DJ just chose a side for hold nothing
+back, and a play count is never restored. Neither dates nor stick ids excuse a
+value: a stick a full backup was put back on is held back too, because its
+older values look the same as newer ones from a player whose clock is behind.
+
 `authored_at` is the date of the newest stick any of a row's values was taken
 from, and never goes back when an older stick fills a blank. No field is
 compared by it while the row has its `field_dates`. It speaks for all fields
@@ -302,7 +311,8 @@ They narrow **the restore**, not only the list:
   stick in front of you lists it there (`restorePlaylistsOf()`): a
   rebuilt stick may have lost its playlists along with its cues, and a
   playlist created after the backup is still a playlist the DJ can see.
-- Select All stages what the two pickers include, and nothing else.
+- Select All stages what the two pickers include, and nothing else; a track
+  where something the stick has would be replaced is left (see above).
   Narrowing them unstages whatever staged track falls outside, and the
   page says how many. So the save writes exactly the in-scope tracks that
   are ticked, and every count the page shows (the toolbar's "N of M",

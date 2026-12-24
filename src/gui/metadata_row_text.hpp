@@ -80,8 +80,10 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
 }
 
 // The same as a sentence that starts with `opening`, with the comment's text,
-// which a badge has no room for. `cueCount` is how many cues are there now.
-inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int cueCount, const QString &opening)
+// which a badge has no room for. `cueCount` is how many cues are there now;
+// `onConflict` is added where the row is left to be ticked by hand.
+inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int cueCount, const QString &opening,
+                                    const QString &onConflict = {})
 {
     QStringList gone;
     if (replaced.cues > 0) {
@@ -105,7 +107,7 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
     }
     // Concatenated: a comment may hold a "%1" of its own.
     return opening + QStringLiteral(": ") + metadataSpokenList(gone) + QLatin1Char('.')
-        + (replaced.conflict ? QStringLiteral(" Some of that may come from another stick.") : QString());
+        + (replaced.conflict ? onConflict : QString());
 }
 
 // Every cue on a line, for the hover tooltip on a row's cue badge. Built

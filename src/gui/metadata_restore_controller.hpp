@@ -231,6 +231,9 @@ public:
     // difference is invisible the moment the search is cleared. The
     // stick and playlist pickers are the other way round on purpose:
     // they say what the restore is for, and they stay on screen.
+    //
+    // A track is left, and the page told how many, where something the stick
+    // has now would be replaced (#463) or a cue list could not be read (#446).
     Q_INVOKABLE void stageAll();
     Q_INVOKABLE void unstageAll();
     // Where the waveform of the track on list row `row` can be read:

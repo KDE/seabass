@@ -340,6 +340,46 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
     return result;
 }
 
+// What Select All says of the tracks it left: `replacing` for something the
+// stick has now, `unread` for a cue list that could not be read. Beside those,
+// what is always chosen on the row, which alone is not worth a message: the
+// page says it all along.
+QString leftOutText(int replacing, int unread, int padTracks, int gridTracks)
+{
+    const int left = replacing + unread;
+    QString text;
+    if (replacing > 0 && unread > 0) {
+        text = QStringLiteral("%1 tracks were left as they are: %2 because restoring would replace cues, a rating or a "
+                              "comment the stick has now, and %3 because the backup's cues would replace a cue list "
+                              "that could not be read. Tick them by hand to restore them.")
+                   .arg(left).arg(replacing).arg(unread);
+    } else if (replacing > 0) {
+        text = left == 1 ? QStringLiteral("1 track was left as it is: restoring it would replace cues, a rating or a "
+                                          "comment the stick has now. Tick it by hand to restore it.")
+                         : QStringLiteral("%1 tracks were left as they are: restoring them would replace cues, ratings "
+                                          "or comments the stick has now. Tick them by hand to restore them.")
+                               .arg(left);
+    } else {
+        text = left == 1 ? QStringLiteral("1 track was left as it is: it has a cue list on the stick that "
+                                          "could not be read, and the backup's cues would replace it. Tick it "
+                                          "by hand to restore it.")
+                         : QStringLiteral("%1 tracks were left as they are: each has a cue list on the stick "
+                                          "that could not be read, and the backup's cues would replace it. "
+                                          "Tick them by hand to restore them.")
+                               .arg(left);
+    }
+    QStringList choices;
+    if (padTracks > 0) {
+        choices << QStringLiteral("the pads of ") + metadataCounted(padTracks, "track");
+    }
+    if (gridTracks > 0) {
+        choices << QStringLiteral("the beat %1 of ").arg(gridTracks == 1 ? QStringLiteral("grid") : QStringLiteral("grids"))
+                       + metadataCounted(gridTracks, "track");
+    }
+    return choices.isEmpty() ? text
+                             : text + QStringLiteral(" Still for you to choose: ") + metadataSpokenList(choices) + QLatin1Char('.');
+}
+
 }  // namespace
 
 // ---- controller -----------------------------------------------------
@@ -1172,9 +1212,13 @@ void MetadataRestoreController::stageAll()
     // stick has another of is never ticked by it: that is decided track by
     // track. Nor are cues that go over a rekordbox or OneLibrary list that
     // could not be read (#446): a player may still read that list, and it
-    // may be newer than the backup.
+    // may be newer than the backup. Nor a track where something the stick has
+    // now would go (#463), but for a pad the DJ chose a side for.
     std::vector<Wanted> all;
     int unreadLeft = 0;
+    int replacingLeft = 0;
+    int padTracks = 0;
+    int gridTracks = 0;
     for (int index = 0; index < m_model.totalCount(); ++index) {
         if (!m_model.inScope(index)) {
             continue;
@@ -1183,9 +1227,18 @@ void MetadataRestoreController::stageAll()
         const bool analysis = m_model.isAnalysisStaged(index)
                               || proposal.analysis.kind == domain::RestoreAnalysisOffer::Kind::FillsAGap;
         const Wanted one{index, proposal.metadataGoes(analysis), analysis};
-        if (one.metadata && !m_model.isMetadataStaged(index) && proposal.replacesUnreadCues(analysis)) {
-            ++unreadLeft;
-            continue;
+        padTracks += proposal.padsOpen() ? 1 : 0;
+        gridTracks += !analysis && proposal.analysis.kind == domain::RestoreAnalysisOffer::Kind::Replaces ? 1 : 0;
+        if (one.metadata && !m_model.isMetadataStaged(index)) {
+            // Counted once, for the reason that weighs more.
+            if (proposal.replacesUnreadCues(analysis)) {
+                ++unreadLeft;
+                continue;
+            }
+            if (proposal.replaced(analysis).conflict) {
+                ++replacingLeft;
+                continue;
+            }
         }
         if (one.metadata != m_model.isMetadataStaged(index) || one.analysis != m_model.isAnalysisStaged(index)) {
             all.push_back(one);
@@ -1198,16 +1251,8 @@ void MetadataRestoreController::stageAll()
     // staged, and a popup for what the button's own name promised is one
     // more thing to dismiss. Only what it left out is said, first, so a
     // refusal of the stage itself is what stays on screen.
-    if (unreadLeft > 0) {
-        emit actionFeedback(unreadLeft == 1
-                                ? QStringLiteral("1 track was left as it is: it has a cue list on the stick that "
-                                                 "could not be read, and the backup's cues would replace it. Tick it "
-                                                 "by hand to restore it.")
-                                : QStringLiteral("%1 tracks were left as they are: each has a cue list on the stick "
-                                                 "that could not be read, and the backup's cues would replace it. "
-                                                 "Tick them by hand to restore them.")
-                                      .arg(unreadLeft),
-                            false);
+    if (replacingLeft + unreadLeft > 0) {
+        emit actionFeedback(leftOutText(replacingLeft, unreadLeft, padTracks, gridTracks), false);
     }
     stageAs(all, static_cast<int>(all.size()));
 }
