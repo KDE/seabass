@@ -352,6 +352,33 @@ void printListing(const std::map<std::string, std::pair<std::uintmax_t, long lon
     }
 }
 
+// A change that fails, for a save with others before it.
+class FailingChange : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:failing"); }
+    QString description() const override { return QStringLiteral("Fails"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("failed for the test")); }
+};
+
+// The save went through with only change `id` left alone, a note holding
+// `why`, and the reason a page asks for: `changed` when it can be offered
+// again (#425).
+void expectLeftAlone(const SaveLoopResult &result, const QString &id, bool changed, const QString &why)
+{
+    const QStringList offered = changed ? QStringList{id} : QStringList();
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    if (!result.error.isEmpty() || result.leftAloneIds != QStringList{id} || result.changedSinceStagedIds != offered
+        || !notes.contains(why)) {
+        std::cerr << "error \"" << result.error.toStdString() << "\", left alone " << result.leftAloneIds.size()
+                  << ", changed since staged " << result.changedSinceStagedIds.size() << ", notes \""
+                  << notes.toStdString() << "\"\n";
+        assert(false && "the edit is left alone and named, and the save goes through");
+    }
+}
+
 std::shared_ptr<TrackFieldEditChange> ratingChange(const FixtureStick &s, const std::string &file,
                                                    std::optional<int> stars)
 {
@@ -681,7 +708,8 @@ int main(int argc, char **argv)
 
     // 9. OneLibrary lists the file twice, in two spellings: which row is
     //    the track cannot be known, so the edit is refused when it is
-    //    looked up, and a save staged before that fails and writes nothing.
+    //    looked up, and one staged before that is left alone at Save, named,
+    //    and nothing written (#425).
     if (runs(9)) {
         FixtureStick s(fixture, "seabass_track_edit_ambiguous");
         const std::string file = s.threeCatalogTrack().filePath;
@@ -698,15 +726,14 @@ int main(int argc, char **argv)
         assert(rows.oneLibrary.state == CatalogRows::State::Ambiguous);
         assert(rows.refusal().find("more than one spelling") != std::string::npos);
         const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
-        assert(!result.error.isEmpty() && result.error.contains("more than one spelling"));
+        expectLeftAlone(result, staged->id(), false, QStringLiteral("OneLibrary lists it under more than one spelling"));
         expectRatings(s, file, 1, 2, 3);
-        std::cout << "case 9 (two OneLibrary rows in two spellings: refused, nothing written) OK\n";
+        std::cout << "case 9 (two OneLibrary rows in two spellings: refused, left alone at Save) OK\n";
     }
 
     // 10. A catalog that listed the track at staging and does not at Save
-    //     fails the save whole, saying which; each catalog in turn, the
-    //     first (OneLibrary), the second (Engine) and the last (export.pdb),
-    //     and every catalog keeps its own, different, rating.
+    //     leaves the edit alone, saying which (#425); each catalog in turn,
+    //     and every other one keeps its own, different, rating.
     if (runs(10)) {
         for (const std::string lost : {"onelibrary", "engine", "rekordbox"}) {
             FixtureStick s(fixture, "seabass_track_edit_lost_" + lost);
@@ -726,26 +753,21 @@ int main(int argc, char **argv)
                 assert(pdb.removeTrack(static_cast<uint32_t>(std::stoul(copies.at("rekordbox").sourceId))));
                 assert(pdb.commit());
             }
-            const std::string name = lost == "onelibrary" ? "OneLibrary" : lost == "engine" ? "Engine DJ" : "export.pdb";
+            const std::string name = lost == "onelibrary" ? "OneLibrary" : lost == "engine" ? "Engine DJ" : "DeviceLibrary";
             const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
-            if (!result.error.contains(QString::fromStdString(name + " no longer lists"))) {
-                std::cerr << lost << ": " << result.error.toStdString() << "\n";
-                assert(false && "the save fails naming the catalog");
-            }
-            assert(result.rolledBack);
+            expectLeftAlone(result, staged->id(), false, QString::fromStdString(name + " no longer lists it"));
             const Copies after = s.copiesOf(file);
             if (lost != "rekordbox") {
                 assert(after.at("rekordbox").rating == std::optional<int>(1));
             }
             if (lost != "onelibrary") {
-                assert(after.at("onelibrary").rating == std::optional<int>(2) && "OneLibrary, written first, put back");
+                assert(after.at("onelibrary").rating == std::optional<int>(2) && "OneLibrary is not written");
             }
             if (lost != "engine") {
-                assert(after.at("engine").rating == std::optional<int>(3) && "Engine put back");
+                assert(after.at("engine").rating == std::optional<int>(3) && "Engine is not written");
             }
         }
-        std::cout << "case 10 (a catalog losing the row between staging and Save fails the save, first, second or last) "
-                     "OK\n";
+        std::cout << "case 10 (a catalog losing the row between staging and Save leaves the edit alone) OK\n";
     }
 
     // 11. The last write fails (export.pdb's replace meets a folder) with
@@ -791,8 +813,8 @@ int main(int argc, char **argv)
     }
 
     // 13. Twenty tracks edited in one save replace export.pdb once, not
-    //     twenty times (the session's scratch copy), and a failure on the
-    //     last of them still rolls every one back.
+    //     twenty times (the session's scratch copy), and a change after
+    //     them that fails still rolls every one back.
     if (runs(13)) {
         const auto durableWrites = [&](int tracks, bool failLast) {
             FixtureStick s(fixture, "seabass_track_edit_batch_" + std::to_string(tracks) + (failLast ? "f" : ""));
@@ -806,10 +828,7 @@ int main(int argc, char **argv)
                 changes.push_back(ratingChange(s, t.filePath, t.rating.value_or(0) == 5 ? 4 : 5));
             }
             if (failLast) {
-                // The last track's export.pdb row goes before the save.
-                infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(s.pdb()));
-                assert(pdb.removeTrack(static_cast<uint32_t>(std::stoul(candidates[static_cast<size_t>(tracks - 1)].sourceId))));
-                assert(pdb.commit());
+                changes.push_back(std::make_shared<FailingChange>());
             }
             const std::string pdbBefore = fileBytes(s.pdb());
             infrastructure::WorkCounters::instance().reset();
@@ -838,7 +857,7 @@ int main(int argc, char **argv)
         // database onto the stick.
         std::cerr << "    durable writes: 1 track " << one << ", 20 tracks " << twenty << "\n";
         durableWrites(20, true);
-        std::cout << "case 13 (twenty edits, one replace; a failure on the last rolls all back) OK\n";
+        std::cout << "case 13 (twenty edits, one replace; a failure after them rolls all back) OK\n";
     }
 
     // 14. The fixture's Engine library is schema 3.x; a 2.x one is written
@@ -1353,6 +1372,7 @@ int main(int argc, char **argv)
                           << result.leftAloneIds.size() << ", notes \"" << notesOf(result).toStdString() << "\"\n";
                 assert(false && "a rating the player set after staging leaves the edit alone, with a note");
             }
+            assert(result.changedSinceStagedIds == QStringList{change->id()} && "the page can offer it again (#425)");
             expectRatings(s, file, pdb, one, engine);
             // Chosen anew from what the stick holds now, a second save
             // writes: nothing of the first save's reading is kept.
@@ -1388,6 +1408,48 @@ int main(int argc, char **argv)
             assert(s.copiesOf(file).at("rekordbox").comment == "as staged" && "nothing else was written");
         }
         std::cout << "case 21 (a rating or comment changed on the stick after staging is left alone) OK\n";
+    }
+
+    // 22. #425: a library lists the file in another row than when the edit
+    //     was staged (a re-export numbered it anew), or lists it only now:
+    //     what it holds there was not shown, so nothing is written, and the
+    //     page can offer the edit again.
+    if (runs(22)) {
+        {
+            FixtureStick s(fixture, "seabass_track_edit_renumbered");
+            const std::string file = s.threeCatalogTrack().filePath;
+            setRatings(s, file, 1, 2, 3);
+            const auto staged = ratingChange(s, file, 5);
+            const std::string id = s.copiesOf(file).at("onelibrary").sourceId;
+            const std::string stored = oneLibraryPathOf(s, file);
+            // Another row of OneLibrary's is the file's now, rated otherwise.
+            oneLibraryExec(s, "UPDATE content SET path = '/Contents/moved-away.mp3' WHERE content_id = " + id);
+            oneLibraryExec(s, "UPDATE content SET rating = 4, path = ? WHERE content_id = (SELECT min(content_id) FROM "
+                              "content WHERE content_id <> " + id + ")", {stored});
+            assert(s.oneLibraryRating(file) == std::optional<std::int64_t>(4));
+            const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, staged->id(), true, QStringLiteral("OneLibrary lists it differently"));
+            expectRatings(s, file, 1, 4, 3);
+        }
+        {
+            FixtureStick s(fixture, "seabass_track_edit_newly_listed");
+            const std::string file = s.threeCatalogTrack().filePath;
+            setRatings(s, file, 1, 2, 3);
+            const std::string id = s.copiesOf(file).at("engine").sourceId;
+            const std::string path = seabass::testing::sqlRows(pathToUtf8(s.mdb()), "SELECT path FROM Track WHERE id = "
+                                                                                       + id + ";").at(0)[0];
+            const auto setPath = [&](const std::string &to) {
+                assert(seabass::testing::sqlExec(pathToUtf8(s.mdb()),
+                                                 "UPDATE Track SET path = '" + to + "' WHERE id = " + id + ";"));
+            };
+            setPath("../Contents/not-yet.mp3");
+            const auto staged = ratingChange(s, file, 5);
+            setPath(path);
+            const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
+            expectLeftAlone(result, staged->id(), true, QStringLiteral("Engine DJ lists it differently"));
+            expectRatings(s, file, 1, 2, 3);
+        }
+        std::cout << "case 22 (a library listing the file in another row leaves the edit alone) OK\n";
     }
 
     return 0;
