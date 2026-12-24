@@ -922,6 +922,8 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
     // members) and is neither applied nor declined, so it is offered again
     // with the record before. Declined on its own key, a member would stay
     // out after rekordbox renamed its playlist and the create came back.
+    // Nor is a row the page offered unticked and nobody touched (#448): a
+    // far cue move, say, is a "no" only once the person took a tick away.
     std::set<std::string> listedKeys;
     std::set<std::string> tickedKeys;
     for (const Row &row : rows) {
@@ -1002,6 +1004,9 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
         }
         if (untickedWithADependency(row)) {
             continue;  // unticked with what it depends on: offered, not declined
+        }
+        if (!row.header.checkedByDefault && !row.touched) {
+            continue;  // offered unticked and never touched: offered, not declined (#448)
         }
         declined[row.header.key] = row.header.rekordboxState;
         for (const auto &item : row.header.cueItems) {

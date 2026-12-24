@@ -1053,6 +1053,7 @@ bool RekordboxExportSyncListModel::setKeysIncluded(std::vector<std::string> keys
                 // One item: every row of the key goes with it.
                 if (row.included != included) {
                     row.included = included;
+                    row.touched = true;
                     changed = true;
                 }
                 if (included) {

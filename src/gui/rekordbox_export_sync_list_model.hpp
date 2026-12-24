@@ -164,6 +164,9 @@ public:
         std::string artworkPath;
         std::string fallbackArtworkPath;
         bool included = false;
+        // Ticked or unticked since the rows were made: the person's own
+        // choice, where `included` may still be the page's default (#448).
+        bool touched = false;
         QString resolvedSide;
         // Unique for the life of the model, never reused: what an answer's
         // rows name their conflict by while indexes move.

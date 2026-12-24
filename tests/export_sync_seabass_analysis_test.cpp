@@ -715,6 +715,30 @@ int main(int argc, char **argv)
         moved("s one.wav");
         asItWas("s two.wav", "without its cue row");
         asItWas("s eighteen.wav", "when its cue changed after the page was read");
+
+        // #448: s four's far move was offered unticked beside its rating
+        // row, which brings the track into the save, and that save went past
+        // it: the rating landed, the move was left alone by nobody's choice.
+        // That is no "no": when rekordbox's rating of s four changes again
+        // and a row brings the track back, the move is asked again,
+        // unticked, and the grid is no question of its own.
+        asItWas("s four.wav", "with its move left alone");
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            require(rows.setTrackRating(static_cast<std::uint32_t>(std::stoul(pdbRow("s four.wav").sourceId)), 5)
+                        && rows.commit(),
+                    "s four's rating changes in rekordbox");
+        }
+        analyze();
+        require(rowIndex(QStringLiteral("rating"), "s four.wav") >= 0, "a rating row brings s four back");
+        {
+            const Row *far = moveRowOf("s four.wav");
+            std::cout << "  after a save past it: s four's move " << (far ? "offered" : "gone") << ", grid question "
+                      << gridQuestionOf("s four.wav") << "\n";
+            require(far != nullptr, "s four's far move is asked again after a save went past it");
+            require(!far->included, "and is unticked, as before");
+            require(!gridQuestionOf("s four.wav"), "its grid is no question of its own");
+        }
         std::cout << "export_sync_seabass_analysis_test copied OK\n";
         std::fflush(nullptr);
         std::_Exit(0);
@@ -796,6 +820,12 @@ int main(int argc, char **argv)
 
     // (b) and (c): the save, every other tick as the page set it.
     onlyOurRatings();
+    // But s four's far move: the person ticks it and takes the tick away
+    // again, a "no" of their own. (Left as the page offered it, it would
+    // stay offered, #448: the copied lane checks that.)
+    controller.setIncluded(moveRowIndex("s four.wav"), true);
+    controller.setIncluded(moveRowIndex("s four.wav"), false);
+    require(!moveRowOf("s four.wav")->included && moveRowOf("s four.wav")->touched, "s four's move unticked by the person");
     // What Undo must give back: each track's grid and cue on Engine. (Not
     // m.db byte for byte: every Engine save, Undo too, sets Engine's
     // rekordbox import counter to export.pdb's sequence, which the export
@@ -861,10 +891,10 @@ int main(int argc, char **argv)
     {
         const auto record = testing::readBaseline(stick);
         require(record && record->declined.count(domain::cueGridMoveItemKey(keyOf("s four.wav"))) == 1,
-                "s four's move left unticked is remembered");
+                "s four's move the person unticked is remembered");
     }
 
-    // The move left unticked: the grid is a question the next time.
+    // The move the person unticked: the grid is a question the next time.
     waitUntilIdle(controller);
     const std::string pdbAsSaved = [&] {
         std::ifstream in(pdbFile, std::ios::binary);
@@ -878,7 +908,7 @@ int main(int argc, char **argv)
     }
     analyze();
     require(gridQuestionOf("s four.wav") && moveRowOf("s four.wav") == nullptr,
-            "s four's grid is a question once its move was left unticked");
+            "s four's grid is a question once the person unticked its move");
     require(!gridQuestionOf("s one.wav") && moveRowOf("s one.wav") == nullptr, "s one is settled");
 
     // (f) Undo Last Save: m.db and the record as before. It refuses over
