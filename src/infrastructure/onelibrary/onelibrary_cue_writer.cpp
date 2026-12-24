@@ -434,6 +434,17 @@ std::vector<std::optional<size_t>> rowsKept(const std::vector<StoredCueRow> &bef
     return kept;
 }
 
+// A new row's cue_id is above every cue_id the cue table and the
+// bank lists name: a bank link left naming a cue that is gone (an
+// orphan) then never takes in a new cue the DJ did not put there.
+int64_t cueIdForNewRow(const SqlCipherDb &db)
+{
+    SqlCipherStatement highest(db, "SELECT max(ifnull((SELECT max(cue_id) FROM cue), 0), "
+                                   "ifnull((SELECT max(cue_id) FROM hotCueBankList_cue), 0))");
+    highest.step();
+    return highest.columnInt64(0) + 1;
+}
+
 // The columns of the cue table that place a cue other than inUsec and
 // outUsec: the frame and block positions (in150FramePerSec,
 // inMpegFrameNumber, ... and their out* twins) and the beat loop length
@@ -1316,16 +1327,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
 
     db.exec("BEGIN IMMEDIATE;");
     try {
-        // A new row's cue_id is above every cue_id the cue table and the
-        // bank lists name: a bank link left naming a cue that is gone (an
-        // orphan) then never takes in a new cue the DJ did not put there.
-        int64_t nextCueId = 1;
-        {
-            SqlCipherStatement highest(db, "SELECT max(ifnull((SELECT max(cue_id) FROM cue), 0), "
-                                           "ifnull((SELECT max(cue_id) FROM hotCueBankList_cue), 0))");
-            highest.step();
-            nextCueId = highest.columnInt64(0) + 1;
-        }
+        int64_t nextCueId = cueIdForNewRow(db);
         for (int64_t contentId : contentIds) {
             const std::vector<int64_t> &colourOf = coloursByContentId[contentId];
             const RowPlan &plan = plans[contentId];
@@ -1559,6 +1561,7 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
 
     db.exec("BEGIN IMMEDIATE;");
     try {
+        int64_t nextCueId = cueIdForNewRow(db);
         for (const auto &[contentId, table] : before) {
             // The pad's row stays the row it is, and with it its place in a
             // hot cue bank list; a second one of the pad goes.
@@ -1578,12 +1581,13 @@ int64_t OneLibraryCueWriter::writePadRows(SqlCipherDb &db, const std::vector<int
             }
             if (table.onPad.empty()) {
                 SqlCipherStatement insert(db, "INSERT INTO cue (content_id, kind, colorTableIndex, cueComment, isActiveLoop, "
-                                              "inUsec, outUsec) VALUES (?, ?, 0, ?, 0, ?, ?)");
+                                              "inUsec, outUsec, cue_id) VALUES (?, ?, 0, ?, 0, ?, ?, ?)");
                 insert.bindInt64(1, contentId);
                 insert.bindInt64(2, pad);
                 bindComment(insert, 3);
                 insert.bindInt64(4, usec);
                 insert.bindInt64(5, usec);
+                insert.bindInt64(6, nextCueId++);
                 insert.run();
                 continue;
             }
