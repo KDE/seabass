@@ -43,12 +43,15 @@
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_pad_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
@@ -1449,24 +1452,41 @@ public:
     LibraryCatalogCache cache;
 };
 
+bool isAt(const std::optional<CuePoint> &cue, double ms)
+{
+    return cue && std::fabs(cue->positionMs - ms) <= 1.0;
+}
+
+QString pathOf(const Stick &stick, const std::string &format)
+{
+    return format == "engine" ? stick.engineQ() : stick.pioneerQ();
+}
+std::string rowIn(const Stick &stick, const std::string &format)
+{
+    return format == "engine" ? stick.engineId : format == "rekordbox" ? stick.track.rekordboxId : stick.track.contentId;
+}
+
+// Add Cue at 12 seconds.
+std::shared_ptr<AddCueChange> addCue(const Stick &stick, const std::string &format, int pad)
+{
+    return std::make_shared<AddCueChange>(QString::fromStdString(format), pathOf(stick, format),
+                                          QString::fromStdString(rowIn(stick, format)), 12000.0, QStringLiteral("hot"), pad,
+                                          QString(), QString(), false, 0.0, QStringLiteral("Nachtfahrt"));
+}
+
 // Add Cue on the track after an edit of a pad, in one save, with the library
 // read by a page just before: it writes the whole list, and the pad stays
 // where the edit put it.
 void besideAddCue()
 {
-    const auto isAt = [](const std::optional<CuePoint> &cue, double ms) { return cue && std::fabs(cue->positionMs - ms) <= 1.0; };
     for (const std::string format : {"rekordbox", "onelibrary", "engine"}) {
         const std::string what = "Add Cue in " + format;
         const Stick stick("add-cue-" + format);
-        const QString path = format == "engine" ? stick.engineQ() : stick.pioneerQ();
-        const std::string id = format == "engine" ? stick.engineId
-            : format == "rekordbox"               ? stick.track.rekordboxId
-                                                  : stick.track.contentId;
+        const QString path = pathOf(stick, format);
+        const std::string id = rowIn(stick, format);
         const auto before = stick.contents();
         const auto edit = staged(stick, move(1, 3000.0));
-        const auto add = std::make_shared<AddCueChange>(QString::fromStdString(format), path, QString::fromStdString(id), 12000.0,
-                                                        QStringLiteral("hot"), 6, QString(), QString(), false, 0.0,
-                                                        QStringLiteral("Nachtfahrt"));
+        const auto add = addCue(stick, format, 6);
         check(add->owner() == edit->owner(), what + ": can be staged beside the edit");
         CacheThatSeesNoWrite pages;
         check(isAt(pages.padOf(format, path, id, 1), 1000.0), what + ": a page has the pad where it was");
@@ -1500,6 +1520,125 @@ void besideAddCue()
     check(result.rolledBack && result.failedId == edit->id(), "put back: the save fails and goes back");
     sameContents(stick, before, "put back");
     check(isAt(shown(), 1000.0), "put back: the pages have the pad where it is");
+}
+
+// Stands for a change of many Engine rows: the save writes Engine through a
+// copy of m.db from here on, and the stick's own is the one from before it.
+class EngineInACopy : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("addcue:engine-in-a-copy"); }
+    QString description() const override { return QStringLiteral("Engine in a copy"); }
+    QString unit() const override { return QStringLiteral("test"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        check(sharedFormatWriteSession(ctx, "engine", ctx.enginePath().toStdString(), 1000, "test").usesScratch(),
+              "Engine is written in a copy");
+        return ChangeOutcome::success();
+    }
+};
+
+std::vector<std::string> placesOf(const std::vector<CuePoint> &cues)
+{
+    std::vector<std::string> out;
+    for (const CuePoint &cue : cues) {
+        out.push_back((cue.kind == CuePoint::Kind::Hot ? "pad " + std::to_string(cue.hotCueNumber) : std::string("memory cue"))
+                      + (cue.isLoop ? " loop " : " ") + std::to_string(std::llround(cue.positionMs)));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// An edit of a pad after another change of the track in one save, both staged
+// on the stick as it was before it. The edit goes by what the first change
+// left: another pad's is kept, and its own pad, no longer what it was when
+// the edit was made, is left alone.
+void afterAnotherChange()
+{
+    using Changes = std::vector<std::shared_ptr<PendingChange>>;
+    // No pad of the track, before or after: allBut() it is all there is.
+    constexpr int FreePad = 8;
+    const auto saveOf = [](const Stick &stick, bool inACopy, Changes changes) {
+        if (inACopy) {
+            changes.insert(changes.begin(), std::make_shared<EngineInACopy>());
+        }
+        CacheThatSeesNoWrite pages;
+        return save(stick, std::move(changes));
+    };
+    const auto landed = [](const SaveLoopResult &result, std::size_t count, const std::string &what) {
+        check(result.error.isEmpty() && result.skippedIds.isEmpty() && result.appliedIds.size() == static_cast<qsizetype>(count),
+              what + ": saved: " + result.error.toStdString() + result.notes.join(' ').toStdString());
+    };
+    // What the stick holds, all but `pad`, once `first` is saved alone; the
+    // stick is then as it was.
+    const auto leftBy = [&](const Stick &stick, bool inACopy, const std::shared_ptr<PendingChange> &first, int pad,
+                            const std::string &what) {
+        const auto before = stick.contents();
+        const SaveLoopResult result = saveOf(stick, inACopy, {first});
+        landed(result, inACopy ? 2 : 1, what + ", the first alone");
+        Kept kept = allBut(stick, pad);
+        undone(stick, result, before, what + ", the first alone");
+        return kept;
+    };
+    const auto bothLand = [&](const Stick &stick, bool inACopy, const std::function<std::shared_ptr<PendingChange>()> &first,
+                              const PadEdit &edit, const std::string &what) {
+        const Kept others = leftBy(stick, inACopy, first(), edit.pad, what);
+        const auto before = stick.contents();
+        const auto change = staged(stick, edit);
+        const SaveLoopResult result = saveOf(stick, inACopy, {first(), change});
+        landed(result, inACopy ? 3 : 2, what);
+        padIs(stick, edit.pad, edit.positionMs, edit.positionMs * 44.1, what);
+        sameBut(stick, others, edit.pad, what);
+        // What Sync takes for the track's cues at the last save.
+        const std::vector<RekordboxWrite> writes = change->rekordboxWrites();
+        check(writes.size() == 1 && writes[0].cues && placesOf(*writes[0].cues) == placesOf(stick.cuesIn("rekordbox")),
+              what + ": the edit tells the save the cues DeviceLibrary now has");
+        undone(stick, result, before, what);
+    };
+
+    for (const auto &[format, inACopy] : std::vector<std::pair<std::string, bool>>{
+             {"rekordbox", false}, {"onelibrary", false}, {"engine", false}, {"engine", true}}) {
+        const std::string name = format + (inACopy ? "-copy" : "");
+        const std::string in = " in " + format + (inACopy ? ", written in a copy" : "");
+        {
+            const Stick stick("add-cue-first-" + name);
+            bothLand(stick, inACopy, [&, format = format] { return addCue(stick, format, 6); }, move(1, 3000.0),
+                     "Add Cue on another pad" + in + ", then the edit");
+        }
+        // A pad that had a cue when the edit was made, and one that was free.
+        for (const PadEdit &edit : {move(2, 2500.0), set(6, 8000.0)}) {
+            const std::string pad = std::to_string(edit.pad);
+            const std::string what = "Add Cue on pad " + pad + in + ", then the edit of it";
+            const Stick stick("add-cue-same-pad-" + pad + "-" + name);
+            const Kept added = leftBy(stick, inACopy, addCue(stick, format, edit.pad), FreePad, what);
+            const auto before = stick.contents();
+            const auto change = staged(stick, edit);
+            const auto add = addCue(stick, format, edit.pad);
+            check(add->id() != change->id(), what + ": both can be staged");
+            const SaveLoopResult result = saveOf(stick, inACopy, {add, change});
+            check(result.error.isEmpty() && result.appliedIds.contains(add->id()) && result.leftAloneIds == QStringList{change->id()},
+                  what + ": Add Cue is saved and the edit left alone: " + result.error.toStdString());
+            const std::string notes = result.notes.join('\n').toStdString();
+            for (const std::string &words : {"\"Nachtfahrt\" was left alone in every library: hot cue " + pad + " in ",
+                                             std::string(" is not what it was when you made this change")}) {
+                check(notes.find(words) != std::string::npos, what + ": the summary says \"" + words + "\": " + notes);
+            }
+            check(isAt(cueOnPad(stick.cuesIn(format), edit.pad, format), 12000.0), what + ": the cue added is there");
+            sameBut(stick, added, FreePad, what);
+            check(change->rekordboxWrites().empty(), what + ": an edit left alone tells of no cues");
+            undone(stick, result, before, what);
+        }
+    }
+
+    for (const bool inACopy : {false, true}) {
+        for (const auto &[one, other] : {std::pair{move(1, 3000.0), move(2, 2500.0)}, std::pair{move(2, 2500.0), move(1, 3000.0)}}) {
+            const std::string pads = std::to_string(one.pad) + "-" + std::to_string(other.pad);
+            const Stick stick("two-pads-" + pads + (inACopy ? "-copy" : ""));
+            bothLand(stick, inACopy, [&, one = one] { return staged(stick, one); }, other,
+                     "pads " + pads + (inACopy ? ", Engine written in a copy" : ""));
+        }
+    }
 }
 
 // Analyse again on the track beside an edit of a pad, in either order: each
@@ -1711,6 +1850,7 @@ int main(int argc, char **argv)
              {"timelines", engineTimelines},
              {"two-changes", twoChanges},
              {"add-cue", besideAddCue},
+             {"after-another", afterAnotherChange},
              {"analyse-again", besideAnalyseAgain},
              {"refused-staging", refusedAtStaging},
              {"refused-save", refusedAtTheSave}}) {
