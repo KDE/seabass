@@ -448,6 +448,7 @@ bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::stri
 // - A playlist new to the record, or one whose old path another playlist
 //   has now, is taken whole or not at all, unless the save made it so in
 //   both: a save into rekordbox alone leaves Engine's old one at the path.
+//   Nor one at the recorded place of another that rekordbox has elsewhere.
 // - A track new to the record is taken only with nothing to settle about
 //   its rating and comment (ratingAndCommentSettled).
 // - A playlist whose name or place is still open, and which shares no track

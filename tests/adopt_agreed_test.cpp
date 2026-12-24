@@ -400,6 +400,25 @@ void testValues()
 
 int main()
 {
+    // #455: X renamed New in rekordbox alone, a new one at its old name.
+    // Engine's X is still the renamed one, whatever is saved: not the new.
+    for (const bool folder : {true, false}) {
+        const RekordboxBaseline was = side({}, {{10, 0, "X", {}, folder}});
+        const RekordboxBaseline now = side({}, {{10, 0, "New", {}, folder}, {30, 0, "X", {}, folder}});
+        check("a new one at a renamed one's name", was, now, now, engineAs(was), was, {"playlist:10", "playlist:30"});
+        check("made by this save, in rekordbox alone", was, side({}, {{10, 0, "New", {}, folder}}), now, engineAs(was),
+              was, {"playlist:10", "playlist:30"});
+        // Made so in both, or renamed in both before: as both have it.
+        check("both made so by this save", was, was, now, savedInBoth(was, now), now);
+        const RekordboxBaseline renamed = side({}, {{10, 0, "New", {}, folder}});
+        check("the other one renamed in both", renamed, now, now, engineAs(now), now);
+        // The other one gone from rekordbox: X is the new one's.
+        const RekordboxBaseline only = side({}, {{30, 0, "X", {}, folder}});
+        RekordboxBaseline got = was;
+        adoptAgreed(got, only, only, engineAs(was));
+        assert(got.findPlaylist(30) && "its place taken over");
+    }
+
     testBothSides();
     testRekordboxOnly();
     testWaitingRekordboxChange();

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -649,6 +650,51 @@ private:
             unknown = unknown || titles.empty();
         }
         return unknown ? base->findPlaylistByPath(playlist.path) : nullptr;
+    }
+
+    // The recorded item Engine's one playlist at `r`'s path is, where that
+    // is another one than `r` which rekordbox now has somewhere else: it
+    // moved away and `r` came to its place. Null for `r`'s own.
+    const BaselinePlaylist *occupantOf(const BaselinePlaylist &r) const
+    {
+        if (!base || countAt(r.path) != 1) {
+            return nullptr;
+        }
+        if (const BaselinePlaylist *own = base->findPlaylist(r.id); own && own->path == r.path) {
+            return nullptr;
+        }
+        const auto there = std::find_if(in.enginePlaylists.begin(), in.enginePlaylists.end(),
+                                        [&](const EnginePlaylistInfo &playlist) { return playlist.path == r.path; });
+        const BaselinePlaylist *was = there == in.enginePlaylists.end() ? nullptr : recordedAs(*there);
+        if (!was || was->id == r.id || engineTwinOf(r)) {
+            return nullptr;
+        }
+        const BaselinePlaylist *moved = now.findPlaylist(was->id);
+        return moved && moved->path != r.path && moved->folder == was->folder ? was : nullptr;
+    }
+
+    // How much of what Engine has at `path` rekordbox's `r` holds: tracks,
+    // and playlists directly inside by name.
+    std::size_t heldOfEngines(const std::string &path, const BaselinePlaylist &r) const
+    {
+        std::set<std::string> tracks;
+        if (const auto at = eMembers.find(path); at != eMembers.end()) {
+            tracks.insert(at->second.begin(), at->second.end());
+        }
+        std::set<std::string> inside;
+        for (const auto &playlist : in.enginePlaylists) {
+            if (playlist.titles.size() > 1 && joined(playlist.titles, playlist.titles.size() - 1) == path) {
+                inside.insert(playlist.titles.back());
+            }
+        }
+        std::size_t held = 0;
+        for (const auto &member : std::set<std::string>(r.members.begin(), r.members.end())) {
+            held += tracks.count(member);
+        }
+        for (const auto &playlist : now.playlists) {
+            held += playlist.parentId == r.id ? inside.count(ownLeaf(playlist)) : 0;
+        }
+        return held;
     }
 
     // How a place reads: "at the top level", or inside its folder.
@@ -1922,8 +1968,31 @@ private:
             }
             return false;
         };
-        std::stable_partition(order.begin(), order.end(),
-                              [&](std::size_t i) { return !shadowed(now.playlists[i]); });
+        // Likewise one at the place of another that moved away (occupantOf),
+        // and what is inside it: after the one it waits for. Of those that
+        // wait for each other none comes first, and each is refused.
+        const std::size_t never = now.playlists.size() + 1;
+        std::map<std::uint32_t, std::size_t> waits;
+        const std::function<std::size_t(const BaselinePlaylist &)> waitsFor = [&](const BaselinePlaylist &p) {
+            const auto [known, fresh] = waits.emplace(p.id, never);  // met again below: a ring
+            if (!fresh) {
+                return known->second;
+            }
+            std::size_t after = 0;
+            if (const auto *folder = p.parentId != 0 ? now.findPlaylist(p.parentId) : nullptr) {
+                after = waitsFor(*folder);
+            }
+            if (const BaselinePlaylist *was = shared.count(p.path) ? nullptr : occupantOf(p)) {
+                after = std::max(after, std::min(never, waitsFor(*now.findPlaylist(was->id)) + 1));
+            }
+            waits[p.id] = after;
+            return after;
+        };
+        std::map<std::size_t, std::pair<bool, std::size_t>> turn;
+        for (const std::size_t i : order) {
+            turn[i] = {shadowed(now.playlists[i]), waitsFor(now.playlists[i])};
+        }
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return turn[a] < turn[b]; });
 
         // The Engine playlist `r` is paired with (#361), when it has the same
         // name in another folder: at the path the pairing was made for, or
@@ -2091,20 +2160,23 @@ private:
             // titles (#324). A new playlist is created once the renames that
             // move Engine's one away have been made, so it depends on them
             // (and the writer stages them first); anything else is refused.
-            bool twinMovesAway = false;
+            bool movesAway = false;
+            const auto afterItMoved = [&](const BaselinePlaylist &was) {
+                const auto moving = movedBy(was);
+                for (const auto &step : renamesInOrder) {
+                    const std::string by = playlistItemKey(step.pdbId);
+                    if (std::find(moving.begin(), moving.end(), step.pdbId) != moving.end()
+                        && std::find(parentDeps.begin(), parentDeps.end(), by) == parentDeps.end()) {
+                        parentDeps.push_back(by);
+                        st.deps.push_back(by);
+                    }
+                }
+                movesAway = true;
+            };
             if (const EnginePlaylistInfo *twin = engineTwinOf(r)) {
                 const BaselinePlaylist *was = recordedAs(*twin);
                 if (!b && was && pathAfterRenames(*was) != r.path) {
-                    const auto moving = movedBy(*was);
-                    for (const auto &step : renamesInOrder) {
-                        const std::string by = playlistItemKey(step.pdbId);
-                        if (std::find(moving.begin(), moving.end(), step.pdbId) != moving.end()
-                            && std::find(parentDeps.begin(), parentDeps.end(), by) == parentDeps.end()) {
-                            parentDeps.push_back(by);
-                            st.deps.push_back(by);
-                        }
-                    }
-                    twinMovesAway = true;
+                    afterItMoved(*was);
                 } else {
                     twinRefused(r, *twin, state, parentDeps);
                     refusedIds.insert(r.id);
@@ -2113,7 +2185,45 @@ private:
                     continue;
                 }
             }
-            if (countAt(r.path) == 1 && !twinMovesAway) {
+            // Engine's one playlist at the path is one rekordbox moved away
+            // (#455): the same where this plan moves it in Engine too. Where
+            // it does not (two that swapped names), and Engine's holds more
+            // of the other one's than of this, nothing is written into it.
+            if (const BaselinePlaylist *was = occupantOf(r)) {
+                const BaselinePlaylist &moved = *now.findPlaylist(was->id);
+                if (pathAfterRenames(*was) != r.path) {
+                    afterItMoved(*was);
+                } else if (heldOfEngines(r.path, moved) > heldOfEngines(r.path, r)) {
+                    claimedEnginePaths.insert(r.path);
+                    if (b && countOf(*b) == 1) {
+                        claimedEnginePaths.insert(b->path);
+                    }
+                    const std::string what = moved.folder ? "folder" : "playlist";
+                    EngineUpdateConflict conflict;
+                    conflict.header = makeHeader(
+                        key, false, true, EngineUpdateReason::BothChanged,
+                        engineName + "'s " + quoted(r.path) + " is the " + what + " that rekordbox now has as "
+                            + quoted(moved.path) + ", so Seabass does not write this one into it. "
+                            + (countAt(moved.path) > 0
+                                   ? "Give them the same names in " + engineName + " as in rekordbox, then sync again"
+                                   : "Settle the row about " + quoted(moved.path) + " first, then sync again"),
+                        state, parentDeps);
+                    // A refusal: no buttons, the reason says what to do.
+                    out.conflicts.push_back(std::move(conflict));
+                    refusedIds.insert(r.id);
+                    st.deps.push_back(key);
+                    status[r.id] = st;
+                    continue;
+                }
+            }
+            // What only Engine has inside a folder that moves away goes
+            // along with it: not this one either.
+            if (const auto *folder = r.parentId != 0 ? now.findPlaylist(r.parentId) : nullptr;
+                folder && status[folder->id].created && countAt(folder->path) == 1 && countAt(r.path) == 1
+                && engineTitlesAt(r.path).size() != 1) {
+                movesAway = true;
+            }
+            if (countAt(r.path) == 1 && !movesAway) {
                 // Engine's node at the path is an empty folder Seabass
                 // made, whose mark reads folder=true (#360), where rekordbox
                 // has a playlist: Engine shows it as a folder, which takes
@@ -2257,8 +2367,18 @@ private:
             // only where the readings write differently, Engine's copy
             // exactly as recorded; otherwise the rename below, its reason
             // saying why nothing is asked.
-            const bool unsureWhich = b && b->path != r.path && countOf(*b) == 1 && !b->folder && !r.folder
-                && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId) && membersUnsure(*b, r);
+            // A change of its own: each one's own leaf, by id, as a twin
+            // spelling either path is another playlist (#324). Its folder
+            // the same one, but Engine's at the folder's new place is
+            // another that stays there (#455): it moves by itself then.
+            const auto folderSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
+            const bool folderStays = folderSt != status.end() && folderSt->second.planMembers && !folderSt->second.created
+                && folderSt->second.engineNow == parentOf(r);
+            const bool ownChange = b
+                && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId
+                    || (folderStays && pathAfterRenames(*b) != r.path));
+            const bool unsureWhich = b && b->path != r.path && countOf(*b) == 1 && !b->folder && !r.folder && ownChange
+                && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
                 st.deps.push_back(key);
@@ -2269,9 +2389,6 @@ private:
                 claimedEnginePaths.insert(b->path);
                 st.planMembers = true;
                 st.engineNow = b->path;
-                // Each one's own leaf, by id: a twin spelling either path
-                // is another playlist (#324).
-                const bool ownChange = recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId;
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
@@ -2726,13 +2843,15 @@ private:
         const std::string given = playlistTracksChildName(child.folderName);
         const std::string own = "If it is a playlist of your own, move it out of the folder in Browse. Then sync again";
         // Engine's own delete stays, whatever the name (#456).
-        const bool deletedThere = child.recorded && verdict.why == TracksChildUnsure::EngineGone;
+        const bool gone = verdict.why == TracksChildUnsure::EngineGone && at.empty();
+        const bool deletedThere = child.recorded && gone;
+        // Library Health lists only a child it cannot tell itself.
+        const bool listedThere = verdict.is == TracksChildIs::Unsure;
         const std::string next = deletedThere
             ? list + " was deleted in " + engineName + " and stays so. " + own
-            : away || (verdict.why == TracksChildUnsure::Moved && at.empty())
+            : listedThere && (away || (verdict.why == TracksChildUnsure::Moved && at.empty()))
             ? "Library Health says what to rename if it is still that playlist: check the library there. " + own
-            : (verdict.why == TracksChildUnsure::EngineGone ? "If you want " + list + " in " + engineName
-                                                            : std::string("If it is still that playlist"))
+            : (gone ? "If you want " + list + " in " + engineName : std::string("If it is still that playlist"))
                 + ", rename " + quoted(child.childName) + " to " + quoted(given) + " in Browse. " + own;
         return UnsureFolder{"In rekordbox the folder " + quoted(child.folderPath) + " holds " + quoted(child.childName)
                                 + ", where Seabass once put the tracks of " + list

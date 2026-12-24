@@ -246,12 +246,25 @@ void apply(World &w, const EngineUpdateProposal &p, bool takeRekordboxChoice = f
         }
     }
 
-    for (const auto &c : creates) {
-        w.enginePlaylists.push_back(EnginePlaylistInfo{c.path, c.folder, 1});
-        if (!c.folder) {
-            lists[c.path];
+    // As the page stages them: one that waits for a rename goes after it.
+    const auto waits = [&](const PlaylistCreate &c) {
+        return std::any_of(renames.begin(), renames.end(), [&](const PlaylistRename &r) {
+            const auto &needs = c.header.dependsOn;
+            return std::find(needs.begin(), needs.end(), r.header.key) != needs.end();
+        });
+    };
+    const auto create = [&](bool after) {
+        for (const auto &c : creates) {
+            if (waits(c) != after) {
+                continue;
+            }
+            w.enginePlaylists.push_back(EnginePlaylistInfo{c.path, c.folder, 1});
+            if (!c.folder) {
+                lists[c.path];
+            }
         }
-    }
+    };
+    create(false);
     for (const auto &a : adds) {
         Track t = a.rekordbox;
         t.format = "engine";
@@ -270,6 +283,7 @@ void apply(World &w, const EngineUpdateProposal &p, bool takeRekordboxChoice = f
         }
         lists = renamed;
     }
+    create(true);
     for (const auto &m : members) {
         auto &list = lists.at(m.playlistPath);
         if (m.kind == MembershipEdit::Kind::Remove) {
@@ -1643,6 +1657,168 @@ int main()
         assert(std::find(needs.begin(), needs.end(), "playlist:1") != needs.end());
         assert(p.conflicts.empty() && p.membership.empty() && p.playlistsToDelete.empty());
         std::cout << "a new top-level \"A/B\" beside folder A renamed to X is created (#324) OK\n";
+    }
+
+    // #455: a new one at the name rekordbox took from another. It is made
+    // once that one has its new name in Engine, never put into it.
+    {
+        const auto say = [](const EngineUpdateProposal &p) {
+            for (const auto &r : p.playlistsToRename) {
+                std::cerr << "  rename \"" << r.fromPath << "\" to \"" << r.toPath << "\"\n";
+            }
+            for (const auto &c : p.playlistsToCreate) {
+                std::cerr << "  create \"" << c.path << "\"\n";
+            }
+            for (const auto &d : p.playlistsToDelete) {
+                std::cerr << "  delete \"" << d.path << "\"\n";
+            }
+            for (const auto &m : p.membership) {
+                std::cerr << "  " << m.header.key << " in \"" << m.playlistPath << "\"\n";
+            }
+            for (const auto &c : p.conflicts) {
+                std::cerr << "  " << c.header.key << ": " << c.header.reasonText << "\n";
+            }
+        };
+        const auto needs = [](const seabass::domain::EngineUpdateItemHeader &header, const std::string &key) {
+            return std::find(header.dependsOn.begin(), header.dependsOn.end(), key) != header.dependsOn.end();
+        };
+        // Tracks A and B, each in the playlist named for it, in both.
+        const auto world = [](const std::string &a, std::uint32_t aId, const std::string &b, std::uint32_t bId) {
+            World w;
+            w.rekordbox = {rb("1", "Music/A.mp3", {{a, 0, aId}}), rb("2", "Music/B.mp3", {})};
+            w.engine = {en("e1", "Music/A.mp3", {{a, 0}}), en("e2", "Music/B.mp3", {})};
+            if (!b.empty()) {
+                w.rekordbox[1].playlists = {{b, 0, bId}};
+                w.engine[1].playlists = {{b, 0}};
+            }
+            w.importKey = {{"e1", 14204}, {"e2", 14204}};
+            return w;
+        };
+        // Folder X becomes New; a new X with "Set", with a playlist of the
+        // name the old one's has, or with nothing in it.
+        for (const std::string inside : {"Set", "In", "Engine's", ""}) {
+            World w = world("X/In", 11, "", 0);
+            w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/In", false, 11, 10, "In"}};
+            w.enginePlaylists = {{"X", true, 1}, {"X/In", false, 1}};
+            const auto base = baselineOf(w);
+            if (inside == "Engine's") {
+                w.enginePlaylists.push_back({"X/" + inside, false, 1});  // made there since
+            }
+            w.rekordboxPlaylists = {{"New", true, 10, 0, "New"}, {"New/In", false, 11, 10, "In"}, {"X", true, 30, 0, "X", 1}};
+            w.rekordbox[0].playlists = {{"New/In", 0, 11}};
+            if (!inside.empty()) {
+                w.rekordboxPlaylists.push_back({"X/" + inside, false, 31, 30, inside});
+                w.rekordbox[1].playlists = {{"X/" + inside, 0, 31}};
+            }
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.empty() && p.playlistsToDelete.empty());
+            assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "New");
+            assert(p.playlistsToCreate.size() == (inside.empty() ? 1u : 2u) && p.playlistsToCreate[0].path == "X"
+                   && p.playlistsToCreate[0].folder);
+            for (const auto &c : p.playlistsToCreate) {
+                assert(c.header.checkedByDefault && needs(c.header, "playlist:10"));
+            }
+            assert(p.membership.size() == (inside.empty() ? 0u : 1u));
+            apply(w, p);
+            const auto again = plan(w, baselineOf(w));
+            say(again);
+            assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.playlistsToRename.empty()
+                   && again.playlistsToDelete.empty() && again.membership.empty());
+        }
+        // The same for a playlist, and for three in a row: P to Q, Q to R.
+        for (const bool chain : {false, true}) {
+            World w = world("P", 10, chain ? "Q" : "", 20);
+            w.rekordboxPlaylists = {{"P", false, 10, 0, "P"}};
+            w.enginePlaylists = {{"P", false, 1}};
+            if (chain) {
+                w.rekordboxPlaylists.push_back({"Q", false, 20, 0, "Q"});
+                w.enginePlaylists.push_back({"Q", false, 1});
+            }
+            const auto base = baselineOf(w);
+            w.rekordbox.push_back(rb("3", "Music/C.mp3", {{"P", 0, 30}}));
+            w.engine.push_back(en("e3", "Music/C.mp3", {}));
+            w.rekordboxPlaylists = {{"P", false, 30, 0, "P"}, {"Q", false, 10, 0, "Q"}};
+            w.rekordbox[0].playlists = {{"Q", 0, 10}};
+            if (chain) {
+                w.rekordboxPlaylists.push_back({"R", false, 20, 0, "R"});
+                w.rekordbox[1].playlists = {{"R", 0, 20}};
+            }
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.conflicts.empty() && p.playlistsToDelete.empty());
+            assert(p.playlistsToRename.size() == (chain ? 2u : 1u));
+            assert(p.playlistsToRename.back().fromPath == "P" && p.playlistsToRename.back().toPath == "Q");
+            assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].path == "P"
+                   && needs(p.playlistsToCreate[0].header, "playlist:10"));
+            assert(p.membership.size() == 1 && p.membership[0].playlistPath == "P");
+            apply(w, p);
+            const auto again = plan(w, baselineOf(w));
+            say(again);
+            assert(again.conflicts.empty() && again.playlistsToCreate.empty() && again.membership.empty());
+        }
+        // Two that swapped names: asked, nothing written into either.
+        for (const std::string other : {"", "In", "Other"}) {
+            const bool folders = !other.empty();
+            const std::string in = folders ? "/In" : "";
+            const std::string its = folders ? "/" + other : "";
+            World w = world("P" + in, 11, "Q" + its, 21);
+            const auto lists = [&](const std::string &a, const std::string &b) {
+                std::vector<PlaylistInfo> all;
+                if (folders) {
+                    all = {{a, true, 10, 0, a}, {a + in, false, 11, 10, "In"}, {b, true, 20, 0, b}, {b + its, false, 21, 20, other}};
+                } else {
+                    all = {{a, false, 11, 0, a}, {b, false, 21, 0, b}};
+                }
+                return all;
+            };
+            w.rekordboxPlaylists = lists("P", "Q");
+            w.enginePlaylists = folders ? std::vector<EnginePlaylistInfo>{{"P", true, 1}, {"P/In", false, 1}, {"Q", true, 1}, {"Q" + its, false, 1}}
+                                        : std::vector<EnginePlaylistInfo>{{"P", false, 1}, {"Q", false, 1}};
+            w.enginePlaylists = seabass::testing::titled(w.enginePlaylists);
+            const auto base = baselineOf(w);
+            w.rekordboxPlaylists = lists("Q", "P");
+            w.rekordbox[0].playlists = {{"Q" + in, 0, 11}};
+            w.rekordbox[1].playlists = {{"P" + its, 0, 21}};
+            const auto p = plan(w, base);
+            say(p);
+            assert(p.membership.empty() && p.playlistsToCreate.empty() && p.playlistsToRename.empty()
+                   && p.playlistsToDelete.empty());
+            // A folder refused: what is inside it is as well.
+            assert(p.conflicts.size() == (other == "Other" ? 4u : 2u));
+            for (const auto &c : p.conflicts) {
+                assert(!c.header.checkedByDefault && c.rekordboxChoice.empty() && c.engineChoice.empty());
+                // Browse renames in every library at once.
+                assert(c.header.reasonText.find("Browse") == std::string::npos);
+            }
+            // Only the ids went round, the tracks stayed: nothing to ask.
+            // And each with a new one named as the other's, so that neither
+            // folder holds more of Engine's: they stay, what is inside moves.
+            if (other == "Other") {
+                w.rekordboxPlaylists.push_back({"P/In", false, 31, 20, "In", 1});
+                w.rekordboxPlaylists.push_back({"Q/Other", false, 32, 10, "Other", 1});
+                w.rekordbox.push_back(rb("3", "Music/C.mp3", {{"P/In", 0, 31}}));
+                w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"Q/Other", 0, 32}}));
+                w.engine.push_back(en("e3", "Music/C.mp3", {}));
+                w.engine.push_back(en("e4", "Music/D.mp3", {}));
+                const auto both = plan(w, base);
+                say(both);
+                assert(both.conflicts.empty() && both.playlistsToRename.size() == 2 && both.playlistsToCreate.size() == 2);
+                apply(w, both);
+                for (const auto &t : w.engine) {
+                    std::cerr << "  in Engine: " << t.filePath << " in " << t.playlists.at(0).name << "\n";
+                    assert(t.playlists.size() == 1 && t.playlists[0].name == byKey(w.rekordbox, keyOf(t))->playlists[0].name);
+                }
+                continue;
+            }
+            w.rekordbox[0].playlists = {{"P" + in, 0, 21}};
+            w.rekordbox[1].playlists = {{"Q" + in, 0, 11}};
+            const auto ids = plan(w, base);
+            say(ids);
+            assert(ids.conflicts.empty() && ids.membership.empty() && ids.playlistsToCreate.empty()
+                   && ids.playlistsToRename.empty() && ids.playlistsToDelete.empty());
+        }
+        std::cout << "a new playlist at a renamed one's name, and two that swapped names (#455) OK\n";
     }
 
     // Seabass 1.0.0 to 1.0.5 wrote rekordbox's top-level "A/B" to Engine
@@ -5602,6 +5778,12 @@ int main()
             w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"New/Set 1", 0, 11}}));
             w.engine.push_back(en("e4", "Music/D.mp3", {}));
             const auto p = folded(w, foldedRecord(pioneer), paired);
+            // Library Health does not list this one: it is not named.
+            assert(asked(p, 10) == 1);
+            for (const auto &c : p.conflicts) {
+                std::cout << "  #455 ids reused: " << c.header.reasonText << "\n";
+                assert(c.header.reasonText.find("Library Health") == std::string::npos);
+            }
             for (const auto &r : p.playlistsToRename) {
                 assert(!r.header.checkedByDefault);
             }
@@ -5708,6 +5890,30 @@ int main()
                 std::cout << "  #456: " << c.header.reasonText << "\n";
                 assert(c.header.reasonText.find("rename \"Mine\"") == std::string::npos);
             }
+        }
+        // Renamed in Engine: not said to be deleted there. And Library
+        // Health is named only where it lists the folder.
+        for (const bool other : {false, true}) {
+            World w = mine();
+            w.rekordboxPlaylists = seabass::testing::titled(w.rekordboxPlaylists);
+            w.enginePlaylists = {{"Z", true, 1}, {"Z/Sub", false, 2}};
+            w.enginePlaylists[0].id = 1;
+            w.enginePlaylists[1].id = 2;
+            w.engine[0].playlists = {{"Z", 0, 1}};
+            w.engine[1].playlists = {{"Z", 1, 1}};
+            w.engine[2].playlists = {{"Z/Sub", 0, 2}};
+            if (other) {
+                w.rekordbox[0].playlists.clear();
+                w.rekordbox[1].playlists.clear();
+                w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"X/Mine", 0, 11}}));
+                w.engine.push_back(en("e4", "Music/D.mp3", {}));
+            }
+            const auto p = folded(w, foldedRecord(pioneer), paired);
+            for (const auto &c : p.conflicts) {
+                std::cout << "  #456 renamed in Engine: " << c.header.reasonText << "\n";
+                assert(c.header.reasonText.find("was deleted in") == std::string::npos);
+            }
+            assert(!other || asked(p, 10) == 1);
         }
         // #421: rekordbox has X in "F", Engine at the top level, and no
         // record says so. Not created a second time, nor what is in it:

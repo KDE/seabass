@@ -1055,6 +1055,16 @@ private:
                     && sameList(*other, there->second)));
     }
 
+    // The record has another one at `path` that rekordbox now has somewhere
+    // else: Engine's there is that one, not yet renamed (#455).
+    bool anothersPlace(std::uint32_t id, const std::string &path) const
+    {
+        return std::any_of(m_record.playlists.begin(), m_record.playlists.end(), [&](const BaselinePlaylist &p) {
+            const BaselinePlaylist *now = p.id != id && p.path == path ? m_after.findPlaylist(p.id) : nullptr;
+            return now && now->path != path;
+        });
+    }
+
     void playlistsMadeOrRenamed()
     {
         // Folders before what is in them.
@@ -1085,7 +1095,9 @@ private:
                 path ? engineAt(*path, recordTitles(playlist->parentId, title)) : nullptr;
             bool take = node && isKind(*node, playlist->folder);
             if (!mine) {
-                take = take && ((own && node->putHereBySave) || playlist->folder || sameList(*playlist, *node));
+                take = take
+                    && ((own && node->putHereBySave)
+                        || (!anothersPlace(playlist->id, *path) && (playlist->folder || sameList(*playlist, *node))));
                 if (take) {
                     BaselinePlaylist made;
                     made.id = playlist->id;
