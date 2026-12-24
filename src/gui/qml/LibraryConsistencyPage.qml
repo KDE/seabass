@@ -119,6 +119,7 @@ HealthCheckPage {
 
     MessageDialog {
         id: confirmRepairAllDialog
+        objectName: "confirmRepairAllDialog"
         severity: SeabassDialog.Question
         // Without those that changed on the stick since they were chosen
         // (#425): Stage All leaves them out.
