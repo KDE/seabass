@@ -150,8 +150,9 @@ QString trackFieldChangeId(TrackField field, const std::string &filePath);
 // and content.djComment, OneLibraryCueWriter) and Engine (Track.rating
 // and Track.comment through libdjinterop). The track is found in each by
 // its file, the way the moved-file relink finds it (rekordboxLookupSpellings
-// for export.pdb, the writers' own lookups for the others), so a
-// re-export that renumbered the rows does not matter. A catalog that does
+// for export.pdb, the writers' own lookups for the others). After a
+// re-export that renumbered the rows the edit is left alone: the values in
+// the new rows were not the ones shown (#425). A catalog that does
 // not list the file is left alone; one that lists it and cannot take the
 // value fails the change, and the save puts back everything it wrote.
 class TrackFieldEditChange : public PendingChange
@@ -159,8 +160,9 @@ class TrackFieldEditChange : public PendingChange
 public:
     // `rows` is where each catalog listed the file when the edit was
     // staged (findTrackRows()): at Save each must list it the same way,
-    // or the save fails saying which one does not, rather than writing
-    // the others and leaving the catalogs disagreeing.
+    // or the edit is left alone and the save says which one does not
+    // (#425), rather than writing the others and leaving the catalogs
+    // disagreeing.
     TrackFieldEditChange(QString pioneerRoot, QString enginePath, std::string filePath, std::string title,
                          TrackFieldValue value, TrackRows rows);
 
@@ -184,6 +186,8 @@ public:
     // set on the player since is not written over.
     void beforeSave(SaveContext &ctx) override;
     bool looksAtStickBeforeSave() const override { return true; }
+    // Every leaveAlone() of apply() says why.
+    bool notesWhyLeftAlone() const override { return true; }
     ChangeOutcome apply(SaveContext &ctx) override;
 
     const TrackFieldValue &value() const { return m_value; }
@@ -199,8 +203,11 @@ private:
     // The last apply() wrote the rating into export.pdb or OneLibrary.
     bool m_wroteRekordboxSide = false;
     // What beforeSave() found (#424): 0 nothing in the way, 1 the field
-    // changed on the stick since staging, 2 it could not be read again.
+    // changed on the stick since staging, 2 it could not be read again, 3 a
+    // library no longer lists the file, or not by one spelling (#425).
     int m_sinceStaged = 0;
+    // What the summary says when a library lists the file differently.
+    QString m_listingNote;
     // OneLibrary's rows for the file as beforeSave() read them, when it
     // could: apply() checks an unlisted file against them rather than
     // decrypting the database a second time for the same save.

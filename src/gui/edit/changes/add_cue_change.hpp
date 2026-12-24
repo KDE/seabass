@@ -43,8 +43,13 @@ public:
     // only then is it known.
     std::vector<RekordboxWrite> rekordboxWrites() const override;
 
+    bool notesWhyLeftAlone() const override { return m_notedWhyLeftAlone; }
+
 private:
     std::optional<RekordboxWrite> m_written;
+    // The last apply() left the track alone for more than its cue points,
+    // and said why (#425).
+    bool m_notedWhyLeftAlone = false;
     QString m_format;
     QString m_path;
     QString m_sourceId;

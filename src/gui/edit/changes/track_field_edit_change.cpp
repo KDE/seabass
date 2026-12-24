@@ -606,9 +606,29 @@ struct StickAsFound
 };
 constexpr const char *StickAsFoundKey = "track-edit:as-found:";
 
+// Whether a catalog that listed the file no longer does, or not by one
+// spelling (#425): nothing to show the edit against, so it is only named.
+bool lost(const CatalogRows &then, const CatalogRows &now)
+{
+    return now.state == CatalogRows::State::Ambiguous
+        || (then.state == CatalogRows::State::Listed && now.state == CatalogRows::State::NotListed);
+}
+
+// Whether it lists the file, in other rows than when the edit was staged:
+// their values were not the ones shown.
+bool listsOtherRows(const CatalogRows &then, const CatalogRows &now)
+{
+    if (now.state != CatalogRows::State::Listed) {
+        return false;
+    }
+    return then.state != CatalogRows::State::Listed || then.spelling != now.spelling
+        || std::set<std::int64_t>(then.ids.begin(), then.ids.end())
+               != std::set<std::int64_t>(now.ids.begin(), now.ids.end());
+}
+
 // Whether `field` holds the same in each row `now` lists as in the row of
 // the same id `then` listed (#424). A catalog that lists the file
-// differently now is apply()'s to refuse (drifted()), not this check's;
+// differently now is told of before this (lost(), listsOtherRows());
 // a row whose staged value was not read (rows not taken from the index)
 // is not compared.
 bool sameSinceStaged(const CatalogRows &then, const CatalogRows &now, TrackField field, const TrackFieldValue &target)
@@ -647,6 +667,7 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
 {
     ++ctx.sharedForWholeSave<TrackEditCount>(CountKey, [] { return std::make_unique<TrackEditCount>(); }).edits;
     m_sinceStaged = 0;
+    m_listingNote.clear();
     m_oneLibraryAsFound.reset();
     const StickAsFound &found = ctx.sharedForWholeSave<StickAsFound>(
         StickAsFoundKey + application::normalizedPathKey(m_pioneerRoot.toStdString()) + "|"
@@ -671,6 +692,39 @@ void TrackFieldEditChange::beforeSave(SaveContext &ctx)
         m_oneLibraryAsFound = now.oneLibrary;
     }
     const TrackField field = m_value.field;
+    // Where each library lists the file, before what it holds there. A
+    // library gone from the stick, or one Seabass does not write, stays
+    // apply()'s to refuse.
+    struct Listing
+    {
+        const char *format;
+        const CatalogRows &then;
+        const CatalogRows &now;
+    };
+    const Listing listings[] = {{"rekordbox", m_rows.rekordbox, now.rekordbox},
+                                {"onelibrary", m_rows.oneLibrary, now.oneLibrary},
+                                {"engine", m_rows.engine, now.engine}};
+    for (const Listing &at : listings) {
+        if (lost(at.then, at.now)) {
+            m_sinceStaged = 3;
+            m_listingNote = (at.now.state == CatalogRows::State::Ambiguous
+                                 ? QStringLiteral("%1 was left alone: %2 lists it under more than one spelling of its "
+                                                  "path, so Seabass cannot tell which one is the track. Open Browse "
+                                                  "Library again to see what it holds.")
+                                 : QStringLiteral("%1 was left alone: %2 no longer lists it. Open Browse Library again "
+                                                  "to see what it holds."))
+                                .arg(subject(), formatLabel(at.format));
+            return;
+        }
+    }
+    for (const Listing &at : listings) {
+        if (listsOtherRows(at.then, at.now)) {
+            m_sinceStaged = 1;
+            m_listingNote = QStringLiteral("%1 was left alone: %2 lists it differently from when you chose its %3. %4")
+                                .arg(subject(), formatLabel(at.format), fieldName(field), chooseAnewAdvice());
+            return;
+        }
+    }
     if (!sameSinceStaged(m_rows.rekordbox, now.rekordbox, field, m_value)
         || !sameSinceStaged(m_rows.oneLibrary, now.oneLibrary, field, m_value)
         || !sameSinceStaged(m_rows.engine, now.engine, field, m_value)) {
@@ -697,13 +751,19 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
     if (m_sinceStaged != 0) {
         // Changed on the stick since it was staged, or not readable again
         // to tell (#424): written, it would replace what the player set.
+        // Or listed differently, or not any more, by a library (#425).
         const SinceStaged since = m_sinceStaged == 1 ? SinceStaged::Changed : SinceStaged::Unreadable;
+        if (!m_listingNote.isEmpty()) {
+            ctx.addSummaryNote(m_listingNote);
+            ctx.log().record(std::string(Label) + ": " + m_listingNote.toStdString());
+            return ChangeOutcome::leaveAlone(leftAloneReason(since));
+        }
         ctx.addSummaryNote(changedSinceStagedNote(title.toStdString(), fieldName(m_value.field), since));
         ctx.log().record(std::string(Label) + ": left \"" + title.toStdString() + "\" alone: its "
                          + fieldName(m_value.field).toStdString()
                          + (since == SinceStaged::Changed ? " changed on the stick after it was staged"
                                                           : " could not be read again at Save"));
-        return ChangeOutcome::leaveAlone();
+        return ChangeOutcome::leaveAlone(leftAloneReason(since));
     }
     QStringList written;
     try {

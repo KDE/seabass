@@ -521,6 +521,11 @@ SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, co
     return rowCuesSinceStaged(ctx, catalogPath, ownRow(track), fileGoneIsOwnCase);
 }
 
+QString chooseAnewAdvice()
+{
+    return QStringLiteral("Look at it again on this page and choose anew.");
+}
+
 QString changedSinceStagedNote(const std::string &title, const QString &what, SinceStaged since)
 {
     const QString name = QString::fromStdString(title);
@@ -539,9 +544,8 @@ QString changedSinceStagedNote(const std::string &title, const QString &what, Si
     case SinceStaged::Changed:
         break;
     }
-    return QStringLiteral("%1 was left alone: its %2 changed on the stick after you chose this. Look at it again on "
-                          "this page and choose anew.")
-        .arg(name, what);
+    return QStringLiteral("%1 was left alone: its %2 changed on the stick after you chose this. %3")
+        .arg(name, what, chooseAnewAdvice());
 }
 
 void noteChangedSinceStaged(SaveContext &ctx, const domain::Track &row, SinceStaged since, const QString &what,

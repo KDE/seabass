@@ -158,6 +158,7 @@ private:
 ChangeOutcome AddCueChange::apply(SaveContext &ctx)
 {
     m_written.reset();
+    m_notedWhyLeftAlone = false;
     // Never trust whatever cue list the calling page had cached --
     // re-scan fresh (via the shared cache, which itself re-reads
     // whenever the catalog's stamp has moved) so the augmented list
@@ -192,7 +193,15 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         }
     }
     if (!track) {
-        return ChangeOutcome::failure("This track no longer exists in the library. Rescan and try again.");
+        // Gone since the cue was set (#425): the rest of the save goes on.
+        ctx.addSummaryNote(QStringLiteral("%1 was left alone: %2 no longer lists it. Open Browse Library again to see "
+                                          "what it holds.")
+                               .arg(m_trackTitle.isEmpty() ? QStringLiteral("A track") : m_trackTitle,
+                                    formatLabel(m_format.toStdString())));
+        ctx.log().record("add-cue: left " + m_format.toStdString() + " track id=" + id
+                         + " alone: the library no longer lists it");
+        m_notedWhyLeftAlone = true;
+        return ChangeOutcome::leaveAlone();
     }
     // Written as the track's whole set, the new cue would replace the ones
     // that could not be read. Engine's writer skips such a row itself.
@@ -247,7 +256,14 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         // write path rather than another branch of the writer
         // dispatch below.
         if (track->filePath.empty()) {
-            return ChangeOutcome::failure("This track has no known file path in OneLibrary: can't write a cue.");
+            ctx.addSummaryNote(QStringLiteral("%1 was left alone: OneLibrary does not say which file it is, so the cue "
+                                              "cannot be written there. Open Browse Library again to see what it "
+                                              "holds.")
+                                   .arg(track->title.empty() ? QStringLiteral("A track")
+                                                             : QString::fromStdString(track->title)));
+            ctx.log().record("add-cue: left onelibrary track id=" + id + " alone: its row names no file");
+            m_notedWhyLeftAlone = true;
+            return ChangeOutcome::leaveAlone();
         }
         ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot), "add-cue");
         // The row listed and the rows naming its analysis file, never
