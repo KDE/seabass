@@ -2877,16 +2877,18 @@ int main(int argc, char **argv)
             session->save();
             check(finishOne(finished).value("error").toString().isEmpty() && fs::exists(to) && !fs::exists(from),
                   "case 29e: saved, the song moved");
-            // Pulled at the first write after the move back: the stick's
-            // folder goes, as a pulled stick takes it.
+            // Pulled at the first write to the stick after the move back: its
+            // folder goes, as a pulled stick takes it. Not at the edit lock's
+            // renewal beside the stick, which can come before the move.
             static bool armed = false;
             armed = false;
             const fs::path root = stick->root;
             infrastructure::backup::FilesystemBackupStore::setBeforeRestoreMoveForTesting(
                 [](const std::string &, std::size_t) { armed = true; });
             infrastructure::setDurableStepFailureForTests([root](const std::string &path, infrastructure::DurableStep step) {
-                if (armed && !pulled && step == infrastructure::DurableStep::Write
-                    && path.find("/Seabass/") == std::string::npos) {
+                const std::string stickRoot = pathToUtf8(root);
+                if (armed && !pulled && step == infrastructure::DurableStep::Write && path.starts_with(stickRoot)
+                    && path.find("/Seabass/", stickRoot.size()) == std::string::npos) {
                     pull(root);
                     pulled = true;
                 }
