@@ -582,6 +582,9 @@ void SyncPlanListModel::clearStaged()
         emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {StagedRole, StagedDescriptionRole});
     }
     emit countsChanged();
+    if (!m_changed.isEmpty()) {
+        applyChangedMarks();  // no longer hidden by the staging
+    }
 }
 
 // The way the row says it, for a DJ rather than for the writer: a hot cue

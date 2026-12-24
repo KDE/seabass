@@ -683,6 +683,9 @@ void CleanupPlanListModel::clearStaged()
     if (!m_visibleIndices.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_visibleIndices.size()) - 1), {StagedRole, StagedDescriptionRole});
     }
+    if (!m_changed.isEmpty()) {
+        applyChangedMarks();  // no longer hidden by the staging
+    }
 }
 
 PendingDeletionListModel::PendingDeletionListModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -1910,7 +1913,6 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::canUndoChanged, this, &CleanupController::canUndoChanged);
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
-                    m_model.clearChangedSinceChosen();
                     if (m_pendingOnly) {
                         refreshPendingDeletions();  // the lists are back as they were
                     } else if (m_handPicked) {
@@ -1973,7 +1975,6 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
                 m_stagedBySurvivor.clear();
                 m_model.clearStaged();
-                m_model.clearChangedSinceChosen();
                 clearStagedStatusIfNothingStaged();
                 emit plansChanged();
                 emit includedChanged();

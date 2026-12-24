@@ -118,7 +118,7 @@ void StagedCueEditController::markIfChangedSinceChosen(const QString &changeId)
 void StagedCueEditController::onSessionChangeApplied(const QString &changeId)
 {
     if (changeId == QStringLiteral("undo:last-save")) {
-        stagedPlanModel()->clearChangedSinceChosen();
+        // The marks stay (#425): what changed was on the stick before that save.
         reanalyzeAfterUndo();  // prior file bytes are back; the plan list is stale
         return;
     }
@@ -150,7 +150,6 @@ void StagedCueEditController::onSessionChangesDiscarded()
 {
     m_stagedByKey.clear();
     stagedPlanModel()->clearStaged();
-    stagedPlanModel()->clearChangedSinceChosen();
     clearStagedStatusIfNothingStaged();
     emit stagedChanged();
     onStagedCleared();

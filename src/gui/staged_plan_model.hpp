@@ -39,7 +39,8 @@ public:
     virtual void removePlanAt(int index) = 0;
 
     // Drops every row's staged mark without removing any row -- what a
-    // session-wide discard leaves behind.
+    // session-wide discard leaves behind. A row changed since it was chosen
+    // (below) shows that again.
     virtual void clearStaged() = 0;
 
     // --- rows whose choice no longer stands (#425) ---------------------

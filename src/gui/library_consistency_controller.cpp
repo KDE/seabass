@@ -340,7 +340,8 @@ void LibraryConsistencyIssueListModel::clearStaged()
         return;
     }
     std::fill(m_stagedDescriptions.begin(), m_stagedDescriptions.end(), QString());
-    emit dataChanged(index(0), index(static_cast<int>(m_issues.size()) - 1), {StagedRole, StagedDescriptionRole});
+    emit dataChanged(index(0), index(static_cast<int>(m_issues.size()) - 1),
+                     {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
 }
 
 JunkCueIssueListModel::JunkCueIssueListModel(QObject *parent) : QAbstractListModel(parent)
@@ -2009,7 +2010,6 @@ void LibraryConsistencyController::attachSession()
                     &LibraryConsistencyController::canUndoChanged);
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
-                    m_model.clearChangedSinceChosen();
                     rescanAfterWrite();
                     return;
                 }
@@ -2200,7 +2200,6 @@ void LibraryConsistencyController::attachSession()
                 emit importStateChanged();
                 emit sampleRatesChanged();
                 m_model.clearStaged();
-                m_model.clearChangedSinceChosen();
                 m_junkCueModel.clearStaged();
                 clearStagedStatusIfNothingStaged();
                 emit artworkChanged();

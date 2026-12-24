@@ -1022,7 +1022,6 @@ void CueAlignmentController::attachSession()
         // A save undone puts the cue points back where they were.
         if (changeId == QStringLiteral("undo:last-save")) {
             m_savedTracks = -1;
-            m_changed.clear();
             m_written.clear();
             m_rescanAfterSave = true;
         }
@@ -1056,11 +1055,10 @@ void CueAlignmentController::attachSession()
         }
     });
     connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
-        if (!m_staged.isEmpty() || !m_changed.isEmpty()) {
+        if (!m_staged.isEmpty()) {
             m_staged.clear();
             m_placed.clear();
             m_alignAll.clear();
-            m_changed.clear();
             relist();
         }
     });

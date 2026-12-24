@@ -338,7 +338,8 @@ void ConsolidationPlanListModel::clearStaged()
         return;
     }
     std::fill(m_stagedDescriptions.begin(), m_stagedDescriptions.end(), QString());
-    emit dataChanged(index(0), index(static_cast<int>(m_plans.size()) - 1), {StagedRole, StagedDescriptionRole});
+    emit dataChanged(index(0), index(static_cast<int>(m_plans.size()) - 1),
+                     {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
 }
 
 namespace

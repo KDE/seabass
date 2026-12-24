@@ -878,7 +878,6 @@ void MetadataRestoreController::attachSession()
         }
     });
     connect(m_session, &LibraryEditSession::saveFinished, this, &MetadataRestoreController::takeAppliedChanges);
-    connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() { m_model.clearChangedSinceChosen(); });
 }
 
 void MetadataRestoreController::takeAppliedChanges()
@@ -888,9 +887,6 @@ void MetadataRestoreController::takeAppliedChanges()
         return;
     }
     const QSet<QString> applied = std::exchange(m_appliedChanges, {});
-    if (applied.contains(QStringLiteral("undo:last-save"))) {
-        m_model.clearChangedSinceChosen();
-    }
     // Applied and not written (ChangeOutcome::skip): no longer pending, and
     // still to offer.
     const QStringList skippedIds = m_session ? m_session->lastSkippedIds() : QStringList();

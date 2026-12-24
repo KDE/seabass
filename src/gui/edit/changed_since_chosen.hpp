@@ -17,8 +17,9 @@ namespace seabass::gui
 // stick held something else than what the person had chosen on (#425,
 // LeftAloneReason::ChangedSinceStaged). Read again, such a row comes back
 // with what the stick holds now: marked, not ticked, and taken by no "all"
-// button, until the person takes it again or everything is discarded or
-// undone.
+// button, until the person takes that very row again, or the page turns to
+// another stick. Undo Last Save and Discard leave the marks: what changed was
+// on the stick before the save, so it is there after either.
 //
 // By key, never by index: a list read again is a new list. A row may have
 // several keys (every track it is about), and one of them is enough, so a

@@ -2157,6 +2157,9 @@ void RekordboxExportSyncListModel::clearStaged()
     if (!m_rows.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {StagedRole, StagedDescriptionRole});
     }
+    if (!m_changed.isEmpty()) {
+        applyChangedMarks();  // no longer hidden by the staging
+    }
 }
 
 }  // namespace seabass::gui
