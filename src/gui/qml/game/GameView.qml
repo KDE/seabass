@@ -457,7 +457,11 @@ FocusScope {
         const events = Ending.step(ending, input())
         for (const e of events) {
             if (e === "failed") {
-                if (game.air > 1) {
+                if (cheatOptions.lives) {
+                    // Unlimited lives: a failed try costs nothing.
+                    Ending.restartDash(ending)
+                    audio.playEffect("hit")
+                } else if (game.air > 1) {
                     game.air -= 1
                     syncHud()
                     Ending.restartDash(ending)

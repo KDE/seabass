@@ -754,6 +754,26 @@ TestCase {
         }
     }
 
+    function test_aFailedDashCostsNoAirWithUnlimitedLives() {
+        const view = makeView(scratch + "-endinglives");
+        keyClick(Qt.Key_Return);
+        compare(view.mode, "playing");
+        view.cheatOptions = { lives: true, speed: false, harpoons: false, shield: false, magnet: false };
+        view.game.levelIndex = 3;
+        view.finishLevel();
+        compare(view.mode, "ending");
+        compare(view.ending.stage, "dash");
+        for (let n = 1; n <= 2; ++n) {
+            view.game.air = 1;
+            view.ending.breath = 1;
+            view.tick();
+            view.tick();
+            compare(view.mode, "ending", "an empty dash ended a run with unlimited lives");
+            compare(view.ending.stage, "dash");
+            compare(view.game.air, 1);
+        }
+    }
+
     function test_theEndingWalksFromTheDashToTheCredits() {
         const view = makeView(scratch + "-ending");
         keyClick(Qt.Key_Return);
