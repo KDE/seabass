@@ -616,7 +616,14 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         // catch below turned every call into a silent "released 0 bytes".
         // The caller's lock is the stronger guarantee and covers the whole
         // save, this tidy-up included.
-        //
+        if (m_replacedUnreadableNote) {
+            // Any backup may be one of the earlier unfinished save's (#428).
+            // This keeps them through this click only, both halves and a
+            // Carry On included: the torn note is gone afterwards.
+            log().record("save: the stick is short of room, but no automatic backup was deleted: the note of an "
+                         "earlier unfinished save could not be read, so any of them may belong to that save");
+            return 0;
+        }
         // Every record this save made, not only the newest: together they
         // are the undo the user has just been offered.
         // With them the first half's, when this is the second half of

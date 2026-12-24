@@ -320,6 +320,33 @@ int main()
         std::cout << "case 6 (a tight stick releases an earlier save's record, never this save's) OK\n";
     }
 
+    // Case 6b: the note of an earlier unfinished save is torn, and this
+    // save replaces it. No record goes, short of room or not: any may be
+    // the only way back from that save (#428).
+    {
+        const fs::path stick = freshStick(scratch, "tight-torn-note");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        std::string unfinished;
+        {
+            SaveContext earlier(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(earlier.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "An unfinished save"));
+            unfinished = earlier.backupIdOf(seabass::pathToUtf8(rb / "export.pdb"));
+        }
+        const std::string backups = seabass::pathToUtf8(backupsOf(stick));
+        writeFile(seabass::infrastructure::backup::interruptedSaveNote(backups), unfinished.substr(0, 8));
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        assert(ctx.backupOnce(seabass::pathToUtf8(rb / "exportExt.pdb"), "This save"));
+        assert(ctx.replacedUnreadableNote());
+        seabass::infrastructure::backup::StickSpace tight;
+        tight.capacityBytes = 64ull << 30;
+        tight.freeBytes = 0;
+        assert(ctx.releaseAutomaticBackupsIfTight(tight) == 0);
+        assert(FilesystemBackupStore(backups).isRestorable(unfinished) && recordIds(stick).size() == 2);
+        assert(stickLog(stick).find("the note of an earlier unfinished save could not be read") != std::string::npos);
+        std::cout << "case 6b (a torn note of an earlier unfinished save: no record goes) OK\n";
+    }
+
     // Case 7: finish hooks. Every hook runs even after one throws; a
     // tidy-up that failed (either kind) is a warning, anything else an
     // error; the first of each is the one reported; and running them a

@@ -101,6 +101,8 @@ struct SaveLoopResult
     // The save did not finish and may have left something on the stick,
     // whose note offers the way back (SaveContext::noteStands()).
     bool unfinished = false;
+    // SaveContext::replacedUnreadableNote(), for the click's next save.
+    bool replacedUnreadableNote = false;
     std::vector<UndoableBackup> backups;
     // The files the save touched, as it last saw them: what a carry on
     // after an unfinished save compares the stick with (#232 S5).

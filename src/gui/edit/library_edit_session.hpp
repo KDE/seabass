@@ -600,6 +600,9 @@ private:
     // None: one save of everything, as when only one kind waits.
     enum class SaveHalf { None, First, Second };
     SaveHalf m_savingHalf = SaveHalf::None;
+    // A save of this click replaced an earlier unfinished save's note that
+    // could not be read: the click's next one deletes no backup either.
+    bool m_replacedUnreadableNote = false;
     // The first half's summary and skipped ids while the second runs.
     QVariantMap m_firstHalfSummary;
     QStringList m_firstHalfSkippedIds;

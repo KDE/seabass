@@ -4546,6 +4546,43 @@ int main(int argc, char **argv)
         std::cout << "case 36b (the note may still be there: no record goes) done\n";
     }
 
+    // ---- 37. A save in two halves over a torn note, short of room: neither deletes a backup (#428) --------
+    for (const bool cutOff : {false, true}) {
+        if (!runs(2)) {
+            break;
+        }
+        const std::string c37 = cutOff ? "case 37b" : "case 37";
+        seabass::infrastructure::backup::StickSpace space;
+        space.capacityBytes = std::uint64_t{64} << 30;
+        space.freeBytes = 1;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+        Stick stick(scratch / (cutOff ? "thirty-seven-b" : "thirty-seven"));
+        LibraryEditSession *session = open(cutOff ? QStringLiteral("lib-s5-37b") : QStringLiteral("lib-s5-37"), stick);
+        const std::string backups = pathToUtf8(stick.root / "Seabass" / "backups");
+        infrastructure::backup::FilesystemBackupStore store(backups);
+        const std::string unfinished = store.backup(stick.files(), "an-unfinished-save").id;
+        write(infrastructure::backup::interruptedSaveNote(backups), unfinished.substr(0, 8));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulled = false;
+        session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
+        session->stage(std::make_unique<LineChange>(stick.files(), cutOff, "the tree edit\n", QStringLiteral("test:tree"), true));
+        session->save();
+        QString error = finishOne(finished).value("error").toString();
+        if (cutOff) {
+            check(!error.isEmpty() && session->pendingCount() == 1, c37 + ": the second half is cut off");
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            error = carryOn(session).value("error").toString();
+        }
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        check(error.isEmpty() && session->pendingCount() == 0
+                  && stick.lines("the tree edit\n") == std::vector<int>{1, 1, 1},
+              c37 + ": both halves saved: " + error.toStdString());
+        check(store.isRestorable(unfinished), c37 + ": the earlier unfinished save's backup is still there");
+        std::cout << c37 << (cutOff ? " (and carried on)" : " (two halves over a torn note)") << " done\n";
+    }
+
     infrastructure::setDurableStepFailureForTests(nullptr);
     if (failures > 0) {
         std::cerr << "carry_on_interrupted_save_test: " << failures << " FAILED\n";

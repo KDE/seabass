@@ -151,6 +151,8 @@ public:
     // The note this save found could not be read, and this save's has
     // replaced it: what it named is not known.
     bool replacedUnreadableNote() const { return m_replacedUnreadableNote; }
+    // An earlier save of the same click did. Set before the save runs.
+    void setReplacedUnreadableNote(bool replaced) { m_replacedUnreadableNote = replaced; }
 
     // What Undo Last Save compares at its press (#413). A file this save
     // put in place with these bytes, as Seabass's writers told it (see

@@ -1201,7 +1201,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // Without this the tidy-up of a stick short of room deleted the first
     // half's record, and Undo Last Save took back only half.
     std::vector<std::string> spare;
+    bool noteReplaced = false;
     if (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Restoring || m_carryOn == CarryOn::Saving) {
+        noteReplaced = m_replacedUnreadableNote;
         const bool puttingBack = m_carryOn == CarryOn::Restoring;
         for (const auto *backups : {&m_lastBackups, &m_carryOnKept}) {
             if (puttingBack && backups == &m_lastBackups) {
@@ -1214,6 +1216,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             }
         }
     }
+    m_replacedUnreadableNote = noteReplaced;
     // What Undo Last Save restores as Save is pressed: a prune of old
     // backups in this save reads it here, not when it was staged.
     std::vector<std::string> undoMayNeed;
@@ -1247,6 +1250,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            speedRoot,
                                            speedLabel,
                                            spare,
+                                           noteReplaced,
                                            undoMayNeed,
                                            notice,
                                            undoing,
@@ -1307,6 +1311,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             const auto newContext = [&] {
                 ctx.emplace(cancel, *bridge, status, rekordboxPath, enginePath);
                 ctx->spareBackupsOfThisClick(spare);
+                ctx->setReplacedUnreadableNote(noteReplaced);
                 ctx->setBackupsUndoMayNeed(undoMayNeed);
                 ctx->checkBeforeWriting(checkFirst);
                 if (writeCosts) {
@@ -1673,6 +1678,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 result.backups = ctx->takeBackups();
                 result.carryOnStamps = ctx->carryOnStamps();
             }
+            result.replacedUnreadableNote = ctx->replacedUnreadableNote();
             save_activity::stage(QStringLiteral("worker: loop returned"));
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
@@ -1831,6 +1837,7 @@ void LibraryEditSession::onSaveFinished()
         }
     }
 
+    m_replacedUnreadableNote = m_replacedUnreadableNote || result.replacedUnreadableNote;
     bool undoRan = applied.count(QStringLiteral("undo:last-save")) > 0;
     // A save that finished -- an undo included -- takes the stick's note of
     // a save in progress with it; one that did not leaves it, so a session
