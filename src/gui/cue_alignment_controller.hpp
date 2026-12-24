@@ -22,6 +22,7 @@
 #include "domain/cue_beat_alignment.hpp"
 #include "domain/track.hpp"
 #include "gui/async_request.hpp"
+#include "gui/edit/changed_since_chosen.hpp"
 
 namespace seabass::gui
 {
@@ -112,6 +113,9 @@ public:
         // own), and targetMs, where the staged change puts it (-1 when
         // nothing staged moves it).
         CuePointsRole,
+        // Left alone by a save, changed on the stick since it was chosen
+        // (#425): Select All leaves it out until it is ticked on its own.
+        ChangedSinceChosenRole,
     };
     struct Row
     {
@@ -127,6 +131,8 @@ public:
         // Staged by its tick: every listed point onto its own beat unless
         // placed.
         bool alignAll = false;
+        // See ChangedSinceChosenRole.
+        bool changedSinceChosen = false;
     };
 
     explicit CueAlignmentListModel(QObject *parent = nullptr);
@@ -193,8 +199,9 @@ class CueAlignmentController : public QObject
     Q_PROPERTY(int tracksWithCues READ tracksWithCues NOTIFY scanChanged)
     Q_PROPERTY(int tracksMeasured READ tracksMeasured NOTIFY scanChanged)
     // The cue points listed. Over every track at the tolerance set, shown
-    // or not: those that can be ticked (not the ones whose cues are all off
-    // by one amount), the ticked and staged ones, and how many of the
+    // or not: those Select All ticks (not the ones whose cues are all off
+    // by one amount, nor the ones changed on the stick since they were
+    // chosen, #425), the ticked and staged ones, and how many of the
     // ticked the playlist chosen leaves out of sight.
     Q_PROPERTY(int cuePointCount READ cuePointCount NOTIFY listChanged)
     Q_PROPERTY(int tickableCount READ tickableCount NOTIFY listChanged)
@@ -322,6 +329,9 @@ private:
     // The rows the playlist chosen leaves out of m_model.
     std::vector<CueAlignmentListModel::Row> m_hidden;
     QSet<QString> m_staged;  // keys
+    // Keys a save left alone, changed on the stick since they were chosen.
+    // Over every read of the stick, until ticked or placed again.
+    ChangedSinceChosen m_changed;
     QHash<QString, std::map<int, int>> m_placed;  // key -> point -> beats from its own
     QSet<QString> m_alignAll;                     // keys staged by their tick
     // Keys a save wrote since the last read: off the list at once, until

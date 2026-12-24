@@ -499,6 +499,8 @@ QVariant CueAlignmentListModel::data(const QModelIndex &index, int role) const
         }
         return points;
     }
+    case ChangedSinceChosenRole:
+        return row.changedSinceChosen;
     }
     return {};
 }
@@ -511,7 +513,7 @@ QHash<int, QByteArray> CueAlignmentListModel::roleNames() const
         {DetailRole, "detail"},   {SameOffsetRole, "sameOffset"}, {TickedRole, "ticked"},
         {StagedRole, "staged"},   {LibraryOffsetRole, "libraryOffset"},
         {SourceIdRole, "sourceId"}, {LibraryPathRole, "libraryPath"}, {DurationMsRole, "durationMs"},
-        {CuePointsRole, "cuePoints"},
+        {CuePointsRole, "cuePoints"}, {ChangedSinceChosenRole, "changedSinceChosen"},
     };
 }
 
@@ -555,7 +557,8 @@ void CueAlignmentListModel::setPlacement(int row, std::map<int, int> placed, boo
     r.placed = std::move(placed);
     r.alignAll = alignAll;
     r.staged = staged;
-    emit dataChanged(index(row), index(row), {CuePointsRole, StagedRole, TickedRole});
+    r.changedSinceChosen = r.changedSinceChosen && !staged;  // chosen again
+    emit dataChanged(index(row), index(row), {CuePointsRole, StagedRole, TickedRole, ChangedSinceChosenRole});
 }
 
 // ---- The controller ----
@@ -661,6 +664,7 @@ void CueAlignmentController::relist()
             row.staged = m_staged.contains(measured.key);
             row.placed = m_placed.value(measured.key);
             row.alignAll = m_alignAll.contains(measured.key);
+            row.changedSinceChosen = !row.staged && m_changed.has(measured.key);
             (chosen.empty() || in.count(chosen) > 0 ? rows : m_hidden).push_back(std::move(row));
         }
     }
@@ -694,7 +698,9 @@ int CueAlignmentController::cuePointCount() const
 
 int CueAlignmentController::tickableCount() const
 {
-    const auto tickable = [this](const auto &row) { return !m_model.trackOf(row).held(); };
+    const auto tickable = [this](const auto &row) {
+        return !m_model.trackOf(row).held() && !row.changedSinceChosen;
+    };
     return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), tickable)
                             + std::count_if(m_hidden.begin(), m_hidden.end(), tickable));
 }
@@ -934,7 +940,9 @@ void CueAlignmentController::tickAll(bool ticked)
     // page's edits are staged).
     const auto tick = [this](const CueAlignmentListModel::Row &row, const auto &stage) {
         const MeasuredTrack &measured = m_model.trackOf(row);
-        if (row.alignAll || measured.held()) {
+        // Nor one that changed on the stick since it was chosen (#425):
+        // that one is looked at, and ticked, on its own.
+        if (row.alignAll || measured.held() || row.changedSinceChosen) {
             return true;
         }
         m_alignAll.insert(measured.key);
@@ -979,6 +987,7 @@ void CueAlignmentController::attachSession()
     }
     if (m_session) {
         disconnect(m_session, nullptr, this, nullptr);
+        m_changed.clear();  // another stick's
     }
     m_session = session;
     if (!m_session) {
@@ -1006,10 +1015,14 @@ void CueAlignmentController::attachSession()
             m_alignAll.remove(key);
             m_rescanAfterSave = true;
             m_written.insert(key);
+            if (m_session->lastChangedSinceStagedIds().contains(changeId)) {
+                m_changed.add({key});
+            }
         }
         // A save undone puts the cue points back where they were.
         if (changeId == QStringLiteral("undo:last-save")) {
             m_savedTracks = -1;
+            m_changed.clear();
             m_written.clear();
             m_rescanAfterSave = true;
         }
@@ -1043,10 +1056,11 @@ void CueAlignmentController::attachSession()
         }
     });
     connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
-        if (!m_staged.isEmpty()) {
+        if (!m_staged.isEmpty() || !m_changed.isEmpty()) {
             m_staged.clear();
             m_placed.clear();
             m_alignAll.clear();
+            m_changed.clear();
             relist();
         }
     });
@@ -1084,6 +1098,7 @@ bool CueAlignmentController::stageTrack(const CueAlignmentListModel::Row &r)
         return false;
     }
     m_staged.insert(measured.key);
+    m_changed.forget({measured.key});
     return true;
 }
 
