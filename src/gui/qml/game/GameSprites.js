@@ -133,30 +133,65 @@ function fishFrame(phase, dead) {
 // of sunglasses. Digits 0..9 are the ramp from the dark back to the belly.
 const hiRamp = ["#1c2c3b", "#2b4054", "#3c5367", "#4f6a82", "#6a849b", "#869fb3", "#a6bccb", "#c3d3de", "#dde8ef", "#f3f8fb"]
 const hiFishColours = { k: "#0a1119", r: "#c0565f", R: "#e08088", e: "#ffffff", p: "#0d1822", x: "#0d1822",
-                        g: "#0c1220", G: "#27406a", F: "#e9eff4", h: "#ffffff", m: "#2a3a4c", t: "#1c2c3b" }
+                        g: "#0c1220", G: "#27406a", B: "#4a86e0", F: "#e9eff4", h: "#ffffff", m: "#5d7189", s: "#b4c8de", t: "#1c2c3b" }
 hiRamp.forEach((c, i) => { hiFishColours[String(i)] = c })
-const hiShadesColours = { g: "#0c1220", G: "#27406a", F: "#e9eff4", h: "#ffffff", k: "#0a1119" }
+const hiShadesColours = { g: "#0c1220", G: "#27406a", B: "#4a86e0", F: "#e9eff4", h: "#ffffff", k: "#0a1119", s: "#b4c8de", m: "#5d7189" }
 
-// The sunglasses, painted into a grid at (ox, oy): a white frame ring,
-// a dark lens with a lighter lower half, a bright glint and a bridge.
+// The sunglasses, like the mascot's: big, black, a straight flat top bar,
+// two wide lenses that narrow toward the bottom, a short bridge, a blue
+// strip and a diagonal glint on each lens, and a light rim on the top
+// edge so the black still reads on dark water. Painted at (ox, oy), 16 x 8.
+const hiShadesRows = [
+    "mmmmmmmmmmmmmmmm",
+    "kkkkkkkkkkkkkkkk",
+    "kBBBhBBkkBBBhBBk",
+    "kBBhBBGkkBBhBBGk",
+    "kBhGGGGkkBhGGGGk",
+    "kGGGGGGkkGGGGGGk",
+    ".kggggkkkkggggk.",
+    "..kkkk....kkkk.."
+]
 function hiShadesInto(px, ox, oy) {
-    const cx = ox + 6
-    const cy = oy + 4.5
-    for (let y = oy; y < oy + 10; y++) {
-        for (let x = ox; x < ox + 13; x++) {
-            const dx = (x + 0.5 - cx - 0.5) / 6.5
-            const dy = (y + 0.5 - cy) / 5
-            const d = dx * dx + dy * dy
-            if (d <= 1) {
-                px[y][x] = d > 0.62 ? "F" : (y - oy >= 6 ? "G" : "g")
+    for (let y = 0; y < hiShadesRows.length; y++) {
+        const row = hiShadesRows[y]
+        for (let x = 0; x < row.length; x++) {
+            if (row[x] !== ".") {
+                px[oy + y][ox + x] = row[x]
             }
         }
     }
-    // the glint, a diagonal streak on the upper left of the lens
-    for (const p of [[3, 2], [4, 2], [4, 3], [5, 3], [3, 3]]) {
-        px[oy + p[1]][ox + p[0]] = "h"
+}
+
+// The arm running back from the shades, and the headphones behind it: an
+// ear cup with a rim and a band arching over the head.
+function hiHeadphonesInto(px, cx, cy) {
+    // the band: a curve from the top of the ear cup over the head
+    const set = (x, y, c) => {
+        if (y >= 0 && x >= 0 && y < px.length && x < px[0].length) {
+            px[y][x] = c
+        }
     }
-    px[oy + 6][ox + 8] = "h"
+    for (let i = 0; i <= 40; i++) {
+        const t = i / 40
+        const x = Math.round((1 - t) * (1 - t) * -1 + 2 * (1 - t) * t * -2 + t * t * 12)
+        const y = Math.round((1 - t) * (1 - t) * -4 + 2 * (1 - t) * t * -17 + t * t * -7)
+        set(cx + x, cy + y, "m")
+        set(cx + x, cy + y + 1, "g")
+        set(cx + x + 1, cy + y + 1, "g")
+        set(cx + x, cy + y + 2, "g")
+    }
+    // the ear cup: a dark disc with a light rim and a glint
+    for (let y = -5; y <= 5; y++) {
+        for (let x = -4; x <= 4; x++) {
+            const d = (x * x) / 17 + (y * y) / 28
+            if (d <= 1) {
+                set(cx + x, cy + y, d > 0.62 ? "m" : "g")
+            }
+        }
+    }
+    set(cx - 1, cy - 2, "s")
+    set(cx, cy - 3, "s")
+    set(cx - 1, cy - 3, "s")
 }
 
 function hiFishFrame(phase, dead) {
@@ -238,21 +273,24 @@ function hiFishFrame(phase, dead) {
         outline(px, "k")
         return px
     }
-    // the temple runs back from the lens toward the gill
-    for (let x = 40; x < 45; x++) {
-        px[10][x] = "F"
+    hiHeadphonesInto(px, 38, 14)
+    // the arm runs back from the frame to the ear cup
+    for (let x = 39; x < 43; x++) {
+        px[10][x] = "k"
+        px[11][x] = "k"
     }
-    hiShadesInto(px, 45, 6)
+    hiShadesInto(px, 43, 7)
     outline(px, "k")
     return px
 }
 
 function hiShadesGrid() {
-    const px = blank(15, 12)
-    for (let x = 0; x < 3; x++) {
-        px[5][x] = "F"
+    const px = blank(22, 10)
+    for (let x = 0; x < 6; x++) {
+        px[3][x] = "k"
+        px[4][x] = "k"
     }
-    hiShadesInto(px, 2, 1)
+    hiShadesInto(px, 5, 1)
     outline(px, "k")
     return px
 }
