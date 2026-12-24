@@ -259,7 +259,7 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
                                : QStringLiteral("\"%1\" was left alone: its cue points could not be read again.").arg(title));
         ctx.log().record(label + ": left \"" + m_track.title + "\" (" + m_track.format + ", id=" + m_track.sourceId
                          + ") alone: " + (now ? "its cues changed after they were read" : "its cues could not be read again"));
-        return ChangeOutcome::skip();
+        return ChangeOutcome::skip(now ? LeftAloneReason::ChangedSinceStaged : LeftAloneReason::Other);
     }
 
     // Where each cue was before Seabass first moved it (#192), recorded

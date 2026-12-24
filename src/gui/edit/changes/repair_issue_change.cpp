@@ -237,7 +237,7 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
         row.format = issueFormat(m_issue).toStdString();
         noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), "consistency",
                                QStringLiteral("Its repair was left alone, the broken rows with it."));
-        return ChangeOutcome::leaveAlone();
+        return ChangeOutcome::leaveAlone(leftAloneReason(m_sinceStaged));
     }
     const QString format = issueFormat(m_issue);
     const auto &survivor = *m_issue.survivor;

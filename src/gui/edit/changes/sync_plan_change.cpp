@@ -473,16 +473,15 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
             // error, or the row gone) or holds other cues than were read.
             const bool unreadable = !found.targetReadable || !found.sourceReadable;
             const std::string &side = (!found.targetReadable || !targetAsRead) ? targetFormat : src.format;
+            const SinceStaged since = unreadable ? SinceStaged::Unreadable : SinceStaged::Changed;
             if (m_leftAloneAsChosen) {
                 const domain::Track &changed = side == targetFormat ? tgt : src;
-                noteChangedSinceStaged(ctx, changed,
-                                       unreadable ? SinceStaged::Unreadable : SinceStaged::Changed,
-                                       QStringLiteral("cues"), "sync");
+                noteChangedSinceStaged(ctx, changed, since, QStringLiteral("cues"), "sync");
                 m_leftAloneSinceChosen = true;
-                return ChangeOutcome::leaveAlone();
+                return ChangeOutcome::leaveAlone(leftAloneReason(since));
             }
             noteCuesNotAsRead(ctx, tgt, side, unreadable, "sync");
-            return ChangeOutcome::skip();
+            return ChangeOutcome::skip(leftAloneReason(since));
         }
     }
     if (looksAgainBeforeWrite) {

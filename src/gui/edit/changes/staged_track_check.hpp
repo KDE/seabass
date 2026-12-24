@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "domain/track.hpp"
+#include "gui/edit/pending_change.hpp"
 
 namespace seabass::gui
 {
@@ -50,6 +51,13 @@ enum class SinceStaged {
     FileGone,
     Damaged,
 };
+// Why a change that found this is left alone: only something else read on
+// the stick can be shown and offered again (#425), not a row that is
+// damaged or gone.
+inline LeftAloneReason leftAloneReason(SinceStaged since)
+{
+    return since == SinceStaged::Changed ? LeftAloneReason::ChangedSinceStaged : LeftAloneReason::Other;
+}
 SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
                             bool fileGoneIsOwnCase = false);
 

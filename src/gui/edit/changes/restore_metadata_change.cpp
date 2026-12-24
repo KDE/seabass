@@ -743,7 +743,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         row.sourceId = sourceId;
         noteChangedSinceStaged(ctx, row, m_sinceStaged, QStringLiteral("cues"), LogTag,
                                QStringLiteral("Nothing else of it was restored there."));
-        return ChangeOutcome::leaveAlone();
+        return ChangeOutcome::leaveAlone(leftAloneReason(m_sinceStaged));
     }
     // Its rating or comment changed there since (#424): the same.
     if (m_annotationSinceStaged != SinceStaged::Same) {
@@ -757,7 +757,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
             : annotationWritten(m_proposal);
         noteChangedSinceStaged(ctx, row, m_annotationSinceStaged, annotationFieldsText(named),
                                LogTag);
-        return ChangeOutcome::leaveAlone();
+        return ChangeOutcome::leaveAlone(leftAloneReason(m_annotationSinceStaged));
     }
 
     // One writer per format for the whole save, not one per track. The
@@ -971,7 +971,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         if (wroteIntoWriteRoot) {
             writer.session.noteItemApplied();
         }
-        return ChangeOutcome::leaveAlone();
+        return ChangeOutcome::leaveAlone(since == RatingSinceRead::Changed || since == RatingSinceRead::RowsChanged
+                                             ? LeftAloneReason::ChangedSinceStaged
+                                             : LeftAloneReason::Other);
     }
     // Every format, rekordbox included: the rating goes into
     // session.writeRoot()/rekordbox/export.pdb, which IS the scratch

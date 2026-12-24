@@ -223,7 +223,9 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
             noteChangedSinceStaged(ctx, row, since, QStringLiteral("cues"), "copy-cues",
                                    QStringLiteral("The other copies in its group kept their cue points too."));
         }
-        return ChangeOutcome::leaveAlone();
+        const bool allRead = std::all_of(m_changedSinceStaged.begin(), m_changedSinceStaged.end(),
+                                         [](const auto &changed) { return changed.second == SinceStaged::Changed; });
+        return ChangeOutcome::leaveAlone(allRead ? LeftAloneReason::ChangedSinceStaged : LeftAloneReason::Other);
     }
     std::string key = "dup:" + m_format.toStdString();
     std::unordered_map<std::string, std::string> oneLibrarySourceIdToPath;

@@ -633,7 +633,9 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             noteChangedSinceStaged(ctx, s.first->row, s.first->since,
                                    s.first->what + QStringLiteral(" in ") + in, "cleanup");
         }
-        return ChangeOutcome::leaveAlone();
+        const bool allRead = std::all_of(m_changedSinceStaged.begin(), m_changedSinceStaged.end(),
+                                         [](const RowSinceStaged &row) { return row.since == SinceStaged::Changed; });
+        return ChangeOutcome::leaveAlone(allRead ? LeftAloneReason::ChangedSinceStaged : LeftAloneReason::Other);
     }
 
     // Decided for EVERY catalog before ANY of them is written. A collapsed
