@@ -65,7 +65,7 @@ namespace fs = std::filesystem;
 namespace
 {
 
-enum class Behavior { Ok, Skip, LeaveAlone, LeaveAloneAndCancel, DamagedRow, Fail, Throw, CancelDuringApply };
+enum class Behavior { Ok, Skip, LeaveAlone, LeaveAloneAndCancel, DamagedRow, DamagedRowAndCancel, Fail, Throw, CancelDuringApply };
 
 struct Log
 {
@@ -106,6 +106,9 @@ public:
             return ChangeOutcome::leaveAlone();
         case Behavior::LeaveAlone:
             return ChangeOutcome::leaveAlone();
+        case Behavior::DamagedRowAndCancel:
+            const_cast<CancellationToken &>(ctx.cancel()).cancel();
+            throw seabass::infrastructure::engine::DamagedEngineRowError("row 7: quickCues is damaged");
         case Behavior::DamagedRow:
             throw seabass::infrastructure::engine::DamagedEngineRowError("row 7: quickCues is damaged");
         case Behavior::Ok:
@@ -1060,6 +1063,35 @@ int main()
         assert(!begunAfterLeftAlone && "a piece left alone does not begin its unit");
         assert(begunAfterWritten && "one that was written does");
         std::cout << "case 2h (the unit goes on after a piece left alone, and begins with the first written) OK\n";
+    }
+
+    // 2i. A cancel that arrives while a piece meets a damaged Engine row:
+    //     the other pieces of its unit leave the staged list with it. Kept
+    //     staged, the next save would write them without it. Nothing else
+    //     is written, also not what is only linked to the unit through
+    //     another change.
+    {
+        Log log;
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<UnitPiece>("t1:engine", QStringList{"t1"}, Behavior::DamagedRowAndCancel, log),
+            std::make_shared<UnitPiece>("t1:rekordbox", QStringList{"t1"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("t2:engine", QStringList{"t2"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("t3:add", QStringList{"t3"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("playlist", QStringList{"t1", "t3"}, Behavior::Ok, log),
+            std::make_shared<UnitPiece>("t1:onelibrary", QStringList{"t1"}, Behavior::Ok, log),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        const QStringList unit{"t1:engine", "t1:rekordbox", "playlist", "t1:onelibrary"};
+        if (result.appliedIds != unit) {
+            std::cerr << "case 2i: off the staged list: " << result.appliedIds.join(' ').toStdString() << "\n";
+        }
+        assert(result.cancelled && !result.rolledBack && result.error.isEmpty());
+        assert(result.appliedIds == unit && "the whole unit leaves the staged list, and nothing else");
+        assert(result.leftAloneIds == unit && result.damagedRowIds == unit);
+        assert(log.applied.isEmpty() && "nothing is written after the cancel");
+        std::cout << "case 2i (a cancel at a damaged row does not split the unit) OK\n";
     }
 
     // 4b. A cancel while the changes read the stick again (#424) stops the

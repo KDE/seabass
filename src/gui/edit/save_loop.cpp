@@ -478,17 +478,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // Between units only: the rest of a unit a cancel arrived inside
         // still lands, wherever it is staged (PendingChange::unitKeys()),
         // and nothing else does.
-        if (ctx.cancel().cancelled()) {
+        // Asked once a change: a cancel may arrive at any moment.
+        const bool cancelled = ctx.cancel().cancelled();
+        if (cancelled) {
             if (!result.cancelled) {
                 result.cancelled = true;
                 finishesAUnit = changesACancelLetsLand(landedKeys, changes, index);
             }
-            if (!finishesAUnit[index]) {
-                continue;
-            }
         }
         // The rest of a unit whose change met a damaged Engine row (below)
-        // is not applied either: a unit lands whole or not at all.
+        // is not applied either: a unit lands whole or not at all. Also
+        // after a cancel: still staged without the part that met the row,
+        // the next save would write these alone.
         if (sharesAKey(change->unitKeys(), skippedUnitKeys)) {
             const bool damaged = sharesAKey(change->unitKeys(), damagedUnitKeys);
             ctx.log().record("save: skipped \"" + change->description().toStdString()
@@ -505,6 +506,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 result.damagedRowIds << change->id();
             }
             ctx.progress().tick(itemsTick(++done));
+            continue;
+        }
+        if (cancelled && !finishesAUnit[index]) {
             continue;
         }
         ctx.status(change->subject());
